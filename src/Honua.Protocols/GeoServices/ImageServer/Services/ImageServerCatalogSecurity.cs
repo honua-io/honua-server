@@ -8,6 +8,8 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
+using Honua.Core.Queries.Filters.GeoServicesSql;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -202,7 +204,42 @@ internal static class ImageServerCatalogSecurity
         }
         catch (ArgumentException)
         {
-            throw new ImageServerCatalogFilterException("Query references a masked catalog field.");
+            throw MaskedFieldReference();
+        }
+
+        ThrowIfWhereNamesMaskedCatalogField(query.Where, maskedFields);
+    }
+
+    // The catalog filter resolves padded and alias spellings of a field, so masks are compared
+    // on the canonical field each reference resolves to.
+    private static void ThrowIfWhereNamesMaskedCatalogField(string? where, ImmutableArray<string> maskedFields)
+    {
+        if (maskedFields.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(where))
+        {
+            return;
+        }
+
+        FilterExpression expression;
+        try
+        {
+            expression = new GeoServicesSqlParser().Parse(where);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return;
+        }
+
+        var maskedCanonicalFields = maskedFields
+            .Select(field => ImageServerCatalogFields.ResolveCanonicalName(field) ?? field)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (FeatureQuerySecurity.CollectFieldReferences(expression).Any(reference =>
+                ImageServerCatalogFields.ResolveCanonicalName(reference) is { } canonical &&
+                maskedCanonicalFields.Contains(canonical)))
+        {
+            throw MaskedFieldReference();
         }
     }
+
+    private static ImageServerCatalogFilterException MaskedFieldReference()
+        => new("Query references a masked catalog field.");
 }

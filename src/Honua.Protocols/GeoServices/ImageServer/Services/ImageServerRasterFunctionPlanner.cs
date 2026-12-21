@@ -300,8 +300,8 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                // A later (outer) Stretch in the chain supersedes an inner one.
-                stretch = mapping.Stretch ?? stretch;
+                // The walk visits the outer function first, and an outer Stretch supersedes an inner one.
+                stretch ??= mapping.Stretch;
             }
             else if (string.Equals(current.RasterFunction, "Colormap", StringComparison.OrdinalIgnoreCase))
             {
@@ -311,7 +311,7 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                colormap = mapping.Colormap ?? colormap;
+                colormap ??= mapping.Colormap;
             }
             else if (string.Equals(current.RasterFunction, "Clip", StringComparison.OrdinalIgnoreCase))
             {
@@ -321,7 +321,12 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                clipRegion = mapping.ClipRegion ?? clipRegion;
+                if (clipRegion is not null && mapping.ClipRegion is not null)
+                {
+                    return NestedFunctionNotImplemented("Clip");
+                }
+
+                clipRegion ??= mapping.ClipRegion;
             }
             else if (string.Equals(current.RasterFunction, "ExtractBand", StringComparison.OrdinalIgnoreCase))
             {
@@ -375,8 +380,12 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                // A later (outer) BandArithmetic supersedes an inner one.
-                bandArithmetic = mapping.BandArithmetic ?? bandArithmetic;
+                if (bandArithmetic is not null && mapping.BandArithmetic is not null)
+                {
+                    return NestedFunctionNotImplemented("BandArithmetic");
+                }
+
+                bandArithmetic ??= mapping.BandArithmetic;
             }
             else if (string.Equals(current.RasterFunction, "Hillshade", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(current.RasterFunction, "Slope", StringComparison.OrdinalIgnoreCase) ||
@@ -388,8 +397,12 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                // A later (outer) terrain function supersedes an inner one.
-                terrain = mapping.Terrain ?? terrain;
+                if (terrain is not null && mapping.Terrain is not null)
+                {
+                    return NestedFunctionNotImplemented("terrain (Hillshade/Slope/Aspect)");
+                }
+
+                terrain ??= mapping.Terrain;
                 if (bands is not null)
                 {
                     singleBandConsumer = current.RasterFunction;
@@ -419,6 +432,10 @@ internal sealed class ImageServerRasterFunctionPlanner
 
         return RenderingRuleMapping.Executable(stretch, colormap, clipRegion, bands, bandArithmetic, terrain);
     }
+
+    private static RenderingRuleMapping NestedFunctionNotImplemented(string function)
+        => RenderingRuleMapping.NotImplemented(
+            $"A renderingRule that nests one {function} function inside another is not implemented.");
 
     // Translates a Hillshade/Slope/Aspect raster function into the canonical
     // RasterTerrainFunction. GSR encodes hillshade illumination as Azimuth/Altitude and a

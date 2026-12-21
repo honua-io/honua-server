@@ -353,6 +353,30 @@ public sealed partial class PostgresRasterStoreUnalignedMosaicTests(PostgresFixt
     }
 
     [IntegrationTest]
+    public async Task IdentifyMosaicAsync_WithSelectedBand_ReportsThatBandAndItsContributor()
+    {
+        var schemaName = await CreateSchemaAsync();
+        try
+        {
+            var lowHigh = await InsertTwoBandRasterAsync(schemaName, "low-high", band1: 1, band2: 10, Day(1));
+            var highLow = await InsertTwoBandRasterAsync(schemaName, "high-low", band1: 2, band2: 3, Day(2));
+            var store = CreateStore(schemaName);
+            var secondBand = new RasterIdentifyRendering(null, null, null, Bands: [2]);
+
+            var minimum = await store.IdentifyMosaicAsync(
+                LayerId, [lowHigh, highLow], RasterMergeStrategy.Min, 0.5, 1.5, 4326, secondBand);
+
+            minimum.BandValues.Should().ContainSingle();
+            Band(minimum, 1).Should().Be(3);
+            minimum.ContributingRasterIds.Should().Equal([highLow]);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetClippedMosaicStatisticsAndHistogramsAsync_WithMixedResolutionRasters_AnalyseTheAlignedUnion()
     {
         await WithNestedMosaicAsync(async (store, ids) =>
