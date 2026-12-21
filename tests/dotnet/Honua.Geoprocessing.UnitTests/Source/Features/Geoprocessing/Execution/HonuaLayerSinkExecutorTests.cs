@@ -463,7 +463,7 @@ public sealed class HonuaLayerSinkExecutorTests
             .AddService("svc", "svc", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
             .AddResource("res", "parcels")
             .AddStorageBinding("bind", "res", "etl.parcels", storageLayerId: 42)
-            .AddPublication("pub", "svc", "res", null, 0, "bind", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub", "svc", "res", layerIndex: 0, storageBindingId: "bind")
             .Build();
         var permissions = Substitute.For<IPermissionResolver>();
         permissions.AuthorizeAsync(

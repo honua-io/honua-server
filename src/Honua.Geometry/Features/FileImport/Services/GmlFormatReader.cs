@@ -580,10 +580,17 @@ internal static class GmlFormatReader
 
     private static void DropRepeatedJoinPosition(List<Coordinate> coordinates, int segmentStart)
     {
-        if (segmentStart > 0 && coordinates[segmentStart].Equals2D(coordinates[segmentStart - 1]))
+        if (segmentStart == 0)
         {
-            coordinates.RemoveAt(segmentStart);
+            return;
         }
+
+        if (!coordinates[segmentStart].Equals2D(coordinates[segmentStart - 1]))
+        {
+            throw new UnreadableGeometryException("a curve segment does not start where the previous segment ends");
+        }
+
+        coordinates.RemoveAt(segmentStart);
     }
 
     private static bool IsNonLinearCurveSegment(string localName)

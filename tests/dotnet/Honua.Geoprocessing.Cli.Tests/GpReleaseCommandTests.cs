@@ -161,6 +161,24 @@ public sealed class GpReleaseCommandTests : IDisposable
     }
 
     [Fact]
+    public void Release_TrackedFileDeletedFromIncludedDirectory_IsRefusedByName()
+    {
+        var project = CreateProject();
+        var helper = Path.Join(project, "tools", "summary", "process", "helper.py");
+        File.WriteAllText(helper, "VALUE = 1\n");
+        Git(project, "add", ".");
+        Git(project, "commit", "-qm", "add helper module");
+        WriteReceipt(project);
+        File.Delete(helper);
+
+        var result = Run(project, "out");
+
+        result.Exit.Should().Be(1);
+        result.Stderr.Should().Contain("uncommitted changes").And.Contain("helper.py");
+        File.Exists(Path.Join(project, "out", "process-release-lock.json")).Should().BeFalse();
+    }
+
+    [Fact]
     public void Release_RefusesASourceShaThatIsNotCheckedOut()
     {
         var project = CreateProject();

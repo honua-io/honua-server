@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -52,6 +53,35 @@ internal sealed partial class ConsoleJobService
             RetryProgressResetFailed(logger, retried.OperationId, ex);
             return null;
         }
+    }
+
+    // A concurrent retry request may have been admitted instead; its attempt needs the reopened entry.
+    private async Task RestoreRetryProgressUnlessRetriedElsewhereAsync(
+        IExecutionJobStore jobStore,
+        ExecutionJobRecord terminalJob,
+        RetryProgressReset? reopened)
+    {
+        if (reopened is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var current = await jobStore.GetAsync(terminalJob.OperationId, CancellationToken.None).ConfigureAwait(false);
+            if (current is not null
+                && (current.ManualRetryGeneration != terminalJob.ManualRetryGeneration || !current.Status.IsTerminal()))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            RetryProgressResetFailed(logger, terminalJob.OperationId, ex);
+            return;
+        }
+
+        await RestoreRetryProgressAsync(terminalJob.OperationId, reopened).ConfigureAwait(false);
     }
 
     private async Task RestoreRetryProgressAsync(string jobId, RetryProgressReset? reopened)

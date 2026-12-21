@@ -474,7 +474,7 @@ internal sealed partial class ConsoleJobService(
         {
             if (!admitted)
             {
-                await RestoreRetryProgressAsync(job.OperationId, reopenedProgress).ConfigureAwait(false);
+                await RestoreRetryProgressUnlessRetriedElsewhereAsync(jobStore, job, reopenedProgress).ConfigureAwait(false);
             }
         }
 

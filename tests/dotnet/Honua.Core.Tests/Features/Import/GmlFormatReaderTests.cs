@@ -640,6 +640,20 @@ public sealed class GmlFormatReaderTests
     }
 
     [UnitTest]
+    public async Task ReadStreamingAsync_CurveWithDisconnectedSegments_IsUnreadableNotBridged()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:LineStringSegment><gml:posList>0 0 1 0</gml:posList></gml:LineStringSegment>
+              <gml:LineStringSegment><gml:posList>5 5 6 5</gml:posList></gml:LineStringSegment>
+            </gml:segments></gml:Curve>
+            """));
+
+        features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>()
+            .Which.Reason.Should().Contain("previous segment");
+    }
+
+    [UnitTest]
     public async Task ReadStreamingAsync_CurveWithArcSegment_IsUnreadableNotStraightened()
     {
         var features = await CollectAsync(SingleGeometryFeature("""

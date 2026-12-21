@@ -1259,7 +1259,42 @@ public sealed class GeometryServiceAdvancedOperationsTests
         return rings;
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Intersect)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/intersect")]
+    public async Task Intersect_PolygonByCrossingPolyline_NamesThePolylineResultType()
+    {
+        var response = await OverlayUnitSquareAsync("intersect", """{"paths": [[[-1,0.5],[2,0.5]]]}""");
+
+        response.GeometryType.Should().Be("esriGeometryPolyline");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Intersect)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/intersect")]
+    public async Task Intersect_PolygonByPolylineOutside_ReturnsEmptyPaths()
+    {
+        var response = await OverlayUnitSquareAsync("intersect", """{"paths": [[[5,5],[6,6]]]}""");
+
+        response.GeometryType.Should().Be("esriGeometryPolyline");
+        response.Geometries![0].GetProperty("paths").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Difference)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/difference")]
+    public async Task Difference_PolygonByCrossingPolyline_KeepsThePolygon()
+    {
+        var response = await OverlayUnitSquareAsync("difference", """{"paths": [[[-1,0.5],[2,0.5]]]}""");
+
+        response.GeometryType.Should().Be("esriGeometryPolygon");
+        response.Geometries![0].GetProperty("rings").GetArrayLength().Should().Be(1);
+    }
+
     private async Task<JsonElement> IntersectUnitSquareAsync(string operatorGeometry)
+        => (await OverlayUnitSquareAsync("intersect", operatorGeometry)).Geometries![0];
+
+    private async Task<GeometryServiceResponse> OverlayUnitSquareAsync(string operation, string operatorGeometry)
     {
         var body = $$"""
         {
@@ -1276,7 +1311,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
 
         using var requestContent = new StringContent(body, Encoding.UTF8, "application/json");
         var response = await _fixture.Client.PostAsync(
-            "/rest/services/Utilities/Geometry/GeometryServer/intersect",
+            $"/rest/services/Utilities/Geometry/GeometryServer/{operation}",
             requestContent);
 
         response.Be200Ok();
@@ -1284,7 +1319,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
         var result = JsonSerializer.Deserialize(content, GeometryServiceJsonContext.Default.GeometryServiceResponse);
         result.Should().NotBeNull();
         result!.Geometries.Should().HaveCount(1);
-        return result.Geometries![0];
+        return result;
     }
 
     [IntegrationTest]

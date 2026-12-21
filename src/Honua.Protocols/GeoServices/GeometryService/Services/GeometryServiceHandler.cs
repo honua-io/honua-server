@@ -585,11 +585,13 @@ internal sealed class GeometryServiceHandler(
             operatorParameterName: "envelope");
     }
 
+    private const string DifferenceOperationName = "difference";
+
     public async Task<IResult> HandleDifferenceAsync(HttpContext context, CancellationToken ct)
     {
         return await HandleBinaryGeometryOperationAsync(
             context,
-            operationName: "difference",
+            operationName: DifferenceOperationName,
             operation: (target, other, srid, token) => _operationService.DifferenceAsync(target, other, srid, token),
             ct);
     }
@@ -3948,11 +3950,7 @@ internal sealed class GeometryServiceHandler(
         var operatorWkb = _geometryConverter.ConvertGeoServicesJsonToWkb(parameters.OperatorGeometryJson);
         var reader = new WKBReader();
         var operatorGeometry = reader.Read(operatorWkb);
-        // An overlay result is no larger in dimension than either input, so a polygon cut by a
-        // polyline returns paths, and polygons that only touch return an empty polygon.
-        var resultShape = new ResultShape(
-            parameters.GeometryType,
-            Math.Min(TargetDimensionFor(parameters.GeometryType), (int)operatorGeometry.Dimension));
+        var resultShape = OverlayResultShape(operationName, parameters.GeometryType, operatorGeometry);
         var results = new List<byte[]>(parameters.GeometryJsonStrings.Length);
 
         foreach (var geomJson in parameters.GeometryJsonStrings)
@@ -4153,6 +4151,27 @@ internal sealed class GeometryServiceHandler(
     // kept at, with lower-dimension results returned as empty geometries.
     private readonly record struct ResultShape(string? GeometryType, int Dimension);
 
+    // An intersection is no larger in dimension than either input, so a polygon cut by a
+    // polyline returns paths, and polygons that only touch return an empty polygon. A
+    // difference keeps what is left of the input, so it keeps the input's type.
+    private static ResultShape OverlayResultShape(string operationName, string? inputGeometryType, Geometry operatorGeometry)
+    {
+        var inputDimension = TargetDimensionFor(inputGeometryType);
+        var operatorDimension = (int)operatorGeometry.Dimension;
+        if (operationName == DifferenceOperationName || operatorDimension >= inputDimension)
+        {
+            return new ResultShape(inputGeometryType, inputDimension);
+        }
+
+        var loweredType = operatorDimension switch
+        {
+            1 => "esriGeometryPolyline",
+            0 => operatorGeometry is Point ? "esriGeometryPoint" : "esriGeometryMultipoint",
+            _ => inputGeometryType
+        };
+        return new ResultShape(loweredType, operatorDimension);
+    }
+
     private GeometryServiceResponse ConvertToResponse(List<byte[]> wkbs, int srid, string? geometryType)
         => ConvertToResponse(wkbs, srid, new ResultShape(geometryType, TargetDimensionFor(geometryType)));
 
@@ -4192,6 +4211,12 @@ internal sealed class GeometryServiceHandler(
         if (geometry is null || geometry.IsEmpty || (int)geometry.Dimension < shape.Dimension)
         {
             return CreateEmptyGeometryElement(shape.GeometryType, srid);
+        }
+
+        if (geometry is Point point && NormalizeGeometryType(shape.GeometryType) == "esriGeometryMultipoint")
+        {
+            return _geometryConverter.ConvertWkbToGeoServicesGeometry(
+                new WKBWriter().Write(point.Factory.CreateMultiPoint([point])), srid);
         }
 
         if (geometry is GeometryCollection and not (MultiPoint or MultiLineString or MultiPolygon))

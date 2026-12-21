@@ -153,7 +153,7 @@ internal static class GpReleaseBuilder
             }
         }
 
-        var dirty = git.DirtyPaths(sourcePaths);
+        var dirty = git.DirtyPaths(sourcePaths, includeRoots.Select(root => root.Absolute));
         if (dirty is null)
         {
             errors.Add("git status failed for the release inputs; the checkout cannot be confirmed clean");
@@ -483,24 +483,29 @@ internal static class GpReleaseBuilder
                 entries.Where(entry => entry.IsSubmodule).Select(entry => entry.Path).ToList());
         }
 
-        public string[]? DirtyPaths(IEnumerable<string> paths)
+        // A tracked file deleted from an included directory no longer exists to be listed as a
+        // source path, so deletions are read for each include root as well.
+        public string[]? DirtyPaths(IEnumerable<string> paths, IEnumerable<string> includeRoots)
         {
-            var arguments = new List<string> { "status", "--porcelain", "--untracked-files=all", "--" };
-            arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
-            var output = Run(_root, arguments.ToArray());
-            if (output is null)
+            var changed = Status("--untracked-files=all", paths);
+            var underRoots = Status("--untracked-files=no", includeRoots);
+            if (changed is null || underRoots is null)
             {
                 return null;
             }
 
-            if (output.Length == 0)
-            {
-                return [];
-            }
-
-            return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Length > 3 ? line[3..].Trim() : line.Trim())
+            return changed
+                .Concat(underRoots.Where(static line => line.Length > 3 && line.AsSpan(0, 2).Contains('D')))
+                .Select(static line => line.Length > 3 ? line[3..].Trim() : line.Trim())
+                .Distinct(StringComparer.Ordinal)
                 .ToArray();
+        }
+
+        private string[]? Status(string untrackedFiles, IEnumerable<string> paths)
+        {
+            var arguments = new List<string> { "status", "--porcelain", untrackedFiles, "--" };
+            arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
+            return Run(_root, arguments.ToArray())?.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static string? Run(string directory, params string[] arguments)

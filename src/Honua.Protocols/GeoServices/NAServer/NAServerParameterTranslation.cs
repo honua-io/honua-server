@@ -881,7 +881,7 @@ internal static class NAServerParameterTranslation
         return builder.Append('}').ToString();
     }
 
-    // Esri rings carry shells and holes in one list, so they are assembled into polygons
+    // GeoServices rings carry shells and holes in one list, so they are assembled into polygons
     // first: a second outer ring is its own closed area, not a hole outside the first shell.
     private static string RingsToGeoJson(
         JsonElement geometry,
