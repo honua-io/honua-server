@@ -92,24 +92,7 @@ done
 # Check prerequisites
 echo -e "${YELLOW}Checking prerequisites...${NC}"
 
-if ! command -v docker &> /dev/null; then
-    echo -e "${RED}❌ Docker not found. Please install Docker${NC}"
-    exit 1
-fi
-
-cite_require_python3
-
-if ! command -v docker-compose &> /dev/null && ! command -v docker compose &> /dev/null; then
-    echo -e "${RED}❌ Docker Compose not found. Please install Docker Compose${NC}"
-    exit 1
-fi
-
-# Determine docker compose command
-if command -v docker-compose &> /dev/null; then
-    COMPOSE_CMD="docker-compose"
-else
-    COMPOSE_CMD="docker compose"
-fi
+cite_check_prereqs
 
 wait_for_honua_server() {
     local context_label="${1:-Honua Server}"
@@ -375,29 +358,7 @@ $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-c
 
 # Wait for tests to complete
 echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-start_time=$(date +%s)
-
-while true; do
-    current_time=$(date +%s)
-    elapsed=$((current_time - start_time))
-
-    if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
-        echo -e "${RED}❌ CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
-        CITE_RUNNER_EXIT_CODE=124
-        break
-    fi
-
-    # Check if cite-runner container has finished
-    if ! $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps cite-runner | grep -q "Up"; then
-        break
-    fi
-
-    if [[ $((elapsed % 30)) -eq 0 ]]; then
-        echo "CITE tests running... (${elapsed}s elapsed)"
-    fi
-
-    sleep 5
-done
+cite_wait_for_runner
 
 # Copy results from Docker volume
 echo -e "${YELLOW}Extracting CITE test results...${NC}"

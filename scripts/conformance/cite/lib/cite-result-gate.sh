@@ -8,6 +8,58 @@ cite_require_python3() {
     fi
 }
 
+cite_check_prereqs() {
+    if ! command -v docker &> /dev/null; then
+        echo -e "${RED}Docker not found. Please install Docker${NC}"
+        exit 1
+    fi
+    cite_require_python3
+    if ! command -v docker-compose &> /dev/null && ! command -v docker compose &> /dev/null; then
+        echo -e "${RED}Docker Compose not found. Please install Docker Compose${NC}"
+        exit 1
+    fi
+    if command -v docker-compose &> /dev/null; then
+        COMPOSE_CMD="docker-compose"
+    else
+        COMPOSE_CMD="docker compose"
+    fi
+}
+
+cite_wait_for_runner() {
+    local start_time current_time elapsed
+    start_time=$(date +%s)
+    while true; do
+        current_time=$(date +%s)
+        elapsed=$((current_time - start_time))
+        if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
+            echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
+            CITE_RUNNER_EXIT_CODE=124
+            break
+        fi
+        if ! $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps cite-runner | grep -q "Up"; then
+            break
+        fi
+        if [[ $((elapsed % 30)) -eq 0 ]]; then
+            echo "CITE tests running... (${elapsed}s elapsed)"
+        fi
+        sleep 5
+    done
+}
+
+cite_print_parsed_summary() {
+    local results_dir="$1"
+    if [[ "$RESULTS_FOUND" == "true" ]]; then
+        echo "Results saved to: ${results_dir}/"
+        echo "Total tests executed: $TOTAL_TESTS"
+        echo "Tests passed: $PASSED_TESTS"
+        echo "Tests failed: $FAILED_TESTS"
+        echo "Tests skipped: $SKIPPED_TESTS"
+        echo "Tests canttell: $CANTTELL_TESTS"
+    else
+        echo -e "${RED}No authoritative test results found${NC}"
+    fi
+}
+
 cite_adopt_container_exit_code() {
     local container_id="$1"
     if [[ -n "$container_id" && ${CITE_RUNNER_EXIT_CODE:-0} -eq 0 ]]; then

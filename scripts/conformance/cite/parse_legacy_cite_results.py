@@ -204,8 +204,9 @@ def _find_latest_testng_xml(results_dir: Path) -> Path | None:
     return matches[-1] if matches else None
 
 
-def _tally_session_file(xml_file: Path, counts: dict[str, int]) -> None:
+def _tally_session_file(xml_file: Path) -> dict[str, int]:
     root = _parse_xml_root(xml_file)
+    counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "canttell": 0}
     for elem in _matching_elements(root, "endtest"):
         code = _parse_non_negative_int(elem.attrib.get("result"), f"{xml_file}:endtest/@result")
         counts["total"] += 1
@@ -217,6 +218,7 @@ def _tally_session_file(xml_file: Path, counts: dict[str, int]) -> None:
             counts["canttell"] += 1
         else:
             counts["failed"] += 1
+    return counts
 
 
 def _parse_session_logs(results_dir: Path, session_prefix: str) -> ParsedResults | None:
@@ -232,7 +234,8 @@ def _parse_session_logs(results_dir: Path, session_prefix: str) -> ParsedResults
         return None
     counts = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "canttell": 0}
     for xml_file in xml_files:
-        _tally_session_file(xml_file, counts)
+        for key, value in _tally_session_file(xml_file).items():
+            counts[key] += value
     return _build_results(counts) if counts["total"] > 0 else None
 
 
