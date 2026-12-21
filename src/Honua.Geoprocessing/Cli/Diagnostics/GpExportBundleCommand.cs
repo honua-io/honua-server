@@ -29,10 +29,16 @@ internal sealed record GpExportBundleContext(
     TextWriter Output,
     TextWriter Error);
 
-internal sealed record ExportedBundle(
-    GpExportBundleOptions Options,
-    GpDiagnosticBundleDocument Document,
-    string? CorrelationId);
+internal sealed record ExportedBundle
+{
+    public required GpExportBundleOptions Options { get; init; }
+
+    public required GpDiagnosticBundleDocument Document { get; init; }
+
+    public required string Body { get; init; }
+
+    public string? CorrelationId { get; init; }
+}
 
 // Exports one job's diagnostic bundle so `reproduce` can run it locally. Input data is
 // included only when the caller names each input; the server records who authorized it.
@@ -61,6 +67,27 @@ internal static class GpExportBundleCommand
             return 1;
         }
 
+        var exported = await FetchBundleAsync(context, options, cancellationToken).ConfigureAwait(false);
+        if (exported is null)
+        {
+            return 1;
+        }
+
+        if (!await TryWriteNewFileAsync(options.OutputPath, exported.Body, cancellationToken).ConfigureAwait(false))
+        {
+            context.Error.WriteLine($"error   : {options.OutputPath} appeared during the export; nothing was overwritten.");
+            return 1;
+        }
+
+        WriteSummary(context.Output, exported);
+        return 0;
+    }
+
+    private static async Task<ExportedBundle?> FetchBundleAsync(
+        GpExportBundleContext context,
+        GpExportBundleOptions options,
+        CancellationToken cancellationToken)
+    {
         using var http = context.CreateHttpClient(options);
         using var request = BuildRequest(options);
         using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -69,24 +96,14 @@ internal static class GpExportBundleCommand
         {
             context.Error.WriteLine(
                 $"error   : export failed: {(int)response.StatusCode} {response.StatusCode}. {DescribeProblem(body)}");
-            return 1;
+            return null;
         }
 
         var document = ParseBundle(body, context.Error);
-        if (document is null)
-        {
-            return 1;
-        }
-
-        if (!await TryWriteNewFileAsync(options.OutputPath, body, cancellationToken).ConfigureAwait(false))
-        {
-            context.Error.WriteLine($"error   : {options.OutputPath} appeared during the export; nothing was overwritten.");
-            return 1;
-        }
-
         var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? string.Join(",", values) : null;
-        WriteSummary(context.Output, new ExportedBundle(options, document, correlationId));
-        return 0;
+        return document is null
+            ? null
+            : new ExportedBundle { Options = options, Document = document, Body = body, CorrelationId = correlationId };
     }
 
     internal static GpExportBundleOptions ParseOptions(string[] args)
