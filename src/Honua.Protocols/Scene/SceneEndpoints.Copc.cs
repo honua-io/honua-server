@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Caching;
@@ -28,6 +29,7 @@ internal static partial class SceneEndpoints
                 ["GET", "HEAD"],
                 HandleGetCopc)
             .WithName("GetSceneCopc")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDisplayName("Get Scene COPC Point Cloud")
             .WithSummary("Stream byte ranges of a Cloud Optimized Point Cloud (.copc.laz) scene")
             .WithDescription("Serves bounded HTTP 206 Partial Content byte ranges and HEAD metadata for a COPC scene.")

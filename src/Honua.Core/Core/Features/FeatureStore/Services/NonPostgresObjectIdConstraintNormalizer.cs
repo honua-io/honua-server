@@ -45,6 +45,14 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
         return Normalize(query, translation, proved, providerLabel, primaryKeyColumn);
     }
 
+    // FeatureServer sends requested object ids as a translated SqlFilter that supplements Where.
+    // Lifting that id list into ObjectIds lets a provider that re-parses Where serve the request;
+    // any other supplemental predicate is left in place for the provider to refuse.
+    public static FeatureQuery LiftSupplementalObjectIds(FeatureQuery query, string providerLabel, string primaryKeyColumn)
+        => query.SqlFilterSupplementsWhere && LiftObjectIdList(query, providerLabel, primaryKeyColumn) is { } lifted
+            ? lifted with { SqlFilterSupplementsWhere = false }
+            : query;
+
     public static FeatureQuery Normalize(
         FeatureQuery query,
         SqlFragment? translationOfWhere,
@@ -62,14 +70,12 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
             return query with { SqlFilter = null };
         }
 
-        var whereIsBlank = string.IsNullOrWhiteSpace(query.Where);
-        var whereIsNoOp = !whereIsBlank && NoOpWhereRegex().IsMatch(query.Where!);
-        if ((whereIsBlank || whereIsNoOp)
-            && TryReadObjectIdInList(sqlFilter.Sql, sqlFilter.Parameters, startIndex: 0, primaryKeyColumn, out var objectIds))
+        if (LiftObjectIdList(query, providerLabel, primaryKeyColumn) is { } lifted)
         {
-            var lifted = ApplyObjectIds(query, objectIds, providerLabel);
-            return whereIsNoOp ? lifted with { Where = null } : lifted;
+            return lifted;
         }
+
+        var whereIsBlank = string.IsNullOrWhiteSpace(query.Where);
 
         if (translationProved
             && translationOfWhere is not null
@@ -86,6 +92,21 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
         }
 
         return query;
+    }
+
+    private static FeatureQuery? LiftObjectIdList(FeatureQuery query, string providerLabel, string? primaryKeyColumn)
+    {
+        var whereIsBlank = string.IsNullOrWhiteSpace(query.Where);
+        var whereIsNoOp = !whereIsBlank && NoOpWhereRegex().IsMatch(query.Where!);
+        if (query.SqlFilter is not { } sqlFilter
+            || !(whereIsBlank || whereIsNoOp)
+            || !TryReadObjectIdInList(sqlFilter.Sql, sqlFilter.Parameters, startIndex: 0, primaryKeyColumn, out var objectIds))
+        {
+            return null;
+        }
+
+        var lifted = ApplyObjectIds(query, objectIds, providerLabel);
+        return whereIsNoOp ? lifted with { Where = null } : lifted;
     }
 
     private static FeatureQuery ApplyObjectIds(FeatureQuery query, ImmutableArray<long> objectIds, string providerLabel)
@@ -266,7 +287,7 @@ internal static partial class NonPostgresObjectIdConstraintNormalizer
     private static partial Regex AndTokenRegex();
 
     [GeneratedRegex(
-        @"^\(?\s*(?:""attributes""|attributes)\s*->>\s*'(?<field>[^']+)'\s*\)?\z",
+        @"^(?:NULLIF\(\s*(?:""attributes""|attributes)\s*->>\s*'(?<field>[^']+)'\s*,\s*''\s*\)::(?:bigint|integer|smallint)|\(?\s*(?:""attributes""|attributes)\s*->>\s*'(?<field>[^']+)'\s*\)?)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex JsonAttributeRegex();
 }

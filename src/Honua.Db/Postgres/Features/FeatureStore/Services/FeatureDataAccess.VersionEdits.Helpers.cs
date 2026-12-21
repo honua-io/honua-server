@@ -49,6 +49,7 @@ internal sealed partial class FeatureDataAccess
         VersionedBatchSession session,
         CancellationToken cancellationToken)
     {
+        await WaitForPostAndBlockNextAsync(session, cancellationToken).ConfigureAwait(false);
         var failed = !session.EditBatch.Operations.IsDefaultOrEmpty
             ? await ExecuteOrderedVersionedOperationsAsync(session, cancellationToken).ConfigureAwait(false)
             : await ExecuteUnorderedVersionedEditsAsync(session, cancellationToken).ConfigureAwait(false);
@@ -65,6 +66,18 @@ internal sealed partial class FeatureDataAccess
         var versionedResult = BuildVersionedSuccessResult(session);
         return await CommitStagedResultAsync(session.Connection, session.Transaction, versionedResult, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // Taken before any feature row lock: a post locks the version row first and the feature rows second.
+    private async Task WaitForPostAndBlockNextAsync(VersionedBatchSession session, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT 1 FROM honua.gdb_versions WHERE version_id = $1 FOR KEY SHARE",
+            session.Connection,
+            session.Transaction);
+        ApplyCommandTimeout(command, _queryTimeoutSeconds);
+        command.Parameters.AddWithValue(session.VersionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> ExecuteOrderedVersionedOperationsAsync(

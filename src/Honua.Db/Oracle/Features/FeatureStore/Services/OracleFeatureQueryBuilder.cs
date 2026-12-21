@@ -33,8 +33,9 @@ internal static partial class OracleFeatureQueryBuilder
         {
             // Distinct values are attribute tuples. A real primary key or geometry would
             // make every row unique. Literal 0 keeps the reader contract (non-null id)
-            // without uniquifying the DISTINCT projection.
-            sb.Append("SELECT DISTINCT 0 AS \"__objectid\", CAST(NULL AS BLOB) AS \"__geometry\"");
+            // without uniquifying the DISTINCT projection. The geometry placeholder is an
+            // untyped NULL because Oracle rejects LOB expressions in a DISTINCT select list.
+            sb.Append("SELECT DISTINCT 0 AS \"__objectid\", NULL AS \"__geometry\"");
             AppendQuotedAttributeColumns(sb, projectedAttributes);
         }
         else

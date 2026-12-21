@@ -26,14 +26,14 @@ public static class TemporalServiceCollectionExtensions
         services.TryAddSingleton<ITemporalMaskingPolicy, PassthroughTemporalMaskingPolicy>();
         services.TryAddSingleton<InProcessTemporalCorrectiveJobSink>();
         services.TryAddScoped<ITemporalCorrectiveJobSink, TenantOwnedTemporalCorrectiveJobSink>();
-        services.TryAddScoped<ITemporalRollbackRunner>(static provider => new TemporalRollbackRunner(
+        services.TryAddScoped<ITemporalRollbackRunner, TemporalRollbackRunner>();
+        services.TryAddScoped(static provider => new TemporalRollbackExecution(
             new TemporalRollbackDependencies
             {
                 HistoryStore = provider.GetRequiredService<ITemporalHistoryStore>(),
                 FeatureWriter = provider.GetRequiredService<IFeatureWriter>(),
                 ChangeTracker = provider.GetRequiredService<IChangeTracker>(),
-                JobSink = provider.GetRequiredService<ITemporalCorrectiveJobSink>(),
-                ScopeFactory = provider.GetRequiredService<IServiceScopeFactory>()
+                Announcer = provider.GetRequiredService<ITemporalRollbackAnnouncer>()
             }));
         return services;
     }

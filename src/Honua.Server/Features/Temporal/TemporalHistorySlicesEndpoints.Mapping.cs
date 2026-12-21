@@ -61,7 +61,8 @@ internal static partial class TemporalHistorySlicesEndpoints
                     Generation = revision.Generation,
                     Operation = revision.Operation.ToString(),
                     ChangedAt = revision.ChangedAtUtc.ToString(TimestampFormat, CultureInfo.InvariantCulture),
-                    Attribution = ToResponse(revision.Attribution)
+                    Attribution = ToResponse(revision.Attribution),
+                    CompactedBaseline = revision.IsCompactedBaseline
                 })
                 .ToArray(),
             NextCursor = timeline.NextCursor

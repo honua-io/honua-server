@@ -44,6 +44,10 @@ public readonly record struct Feature
     [JsonIgnore]
     public bool PreserveOmittedGeometry { get; init; }
 
+    // A create gets a new id unless this is set. Only a rollback sets it, to bring a deleted feature back under its Id.
+    [JsonIgnore]
+    public bool CreateUnderOwnId { get; init; }
+
     public static Feature Create(long id, byte[]? geometry, ImmutableDictionary<string, object?> attributes)
         => new() { Id = id, Geometry = geometry, Attributes = attributes };
 

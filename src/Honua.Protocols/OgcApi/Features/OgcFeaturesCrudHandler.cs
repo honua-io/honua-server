@@ -141,32 +141,29 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
             }
 
-            var created = await handler._featureReader.GetAsync(layerId, createResult.ObjectId.Value, cancellationToken);
-            if (!created.HasValue)
-            {
-                return StandardErrorHelpers.CreateInternalServerError(context, "Created feature could not be reloaded.");
-            }
-
-            var responseFeature = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                handler._featureReader,
-                layerId,
-                resource,
-                createResult.ObjectId.Value,
-                inputCrs,
-                cancellationToken).ConfigureAwait(false);
-            if (!responseFeature.HasValue)
-            {
-                return StandardErrorHelpers.CreateInternalServerError(context, "Created feature response could not be projected.");
-            }
-
+            var objectId = createResult.ObjectId.Value;
             await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
+            var created = await CommittedEditReadback.ReadOrFallbackAsync(
+                () => handler._featureReader.GetAsync(layerId, objectId, cancellationToken), null).ConfigureAwait(false);
             await handler.TryPublishFeatureChangeAsync(
                 context,
                 layerId,
-                created.Value.Id,
+                objectId,
                 "create",
-                created.Value).ConfigureAwait(false);
-            var featureIdString = OgcFeatureIdentifierResolver.FormatPublicId(responseFeature.Value, resource);
+                created ?? feature).ConfigureAwait(false);
+            var responseFeature = created is null
+                ? null
+                : await CommittedEditReadback.ReadOrFallbackAsync(
+                    () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+                        handler._featureReader, layerId, resource, objectId, inputCrs, cancellationToken),
+                    null).ConfigureAwait(false);
+            if (created is not { } stored || responseFeature is not { } projected)
+            {
+                HonuaTelemetry.SetSuccess(activity);
+                return Results.StatusCode(StatusCodes.Status201Created);
+            }
+
+            var featureIdString = OgcFeatureIdentifierResolver.FormatPublicId(projected, resource);
             var createLinks = OgcFeaturesUtilities.BuildFeatureLinks(
                 context.Request,
                 collectionId,
@@ -174,10 +171,10 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 MediaTypes.GeoJson,
                 inputCrs.Uri);
             context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-            context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(created.Value, _etagService, resource.HiddenSchemaFieldNames());
+            context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource.HiddenSchemaFieldNames());
             var locationUrl = OgcFeaturesUtilities.BuildFeatureSelfUrl(context.Request, collectionId, featureIdString);
             context.Response.Headers.Location = locationUrl;
-            var response = ToOgcFeature(responseFeature.Value, resource, inputCrs.AxisOrder, createLinks);
+            var response = ToOgcFeature(projected, resource, inputCrs.AxisOrder, createLinks);
 
             HonuaTelemetry.SetSuccess(activity);
             return Results.Json(response, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson, statusCode: StatusCodes.Status201Created);

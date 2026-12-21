@@ -29,6 +29,14 @@ public interface ITemporalHistoryStore
         long toGeneration,
         CancellationToken cancellationToken = default);
 
+    Task<TemporalRollbackScope> MeasureRollbackAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<TemporalRollbackFeature>> GetRollbackFeaturesAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default);
+
     Task<long?> ResolveCheckpointGenerationAsync(
         int storageLayerId,
         TemporalCheckpointKind kind,

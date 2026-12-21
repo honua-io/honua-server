@@ -55,7 +55,14 @@ internal sealed partial class FeatureQueryBuilder
             sql.Append(", ROW_NUMBER() OVER (PARTITION BY ");
             AppendFieldList(sql, topFilter.GroupByFields);
             sql.Append(" ORDER BY ");
-            AppendOrderByFieldList(sql, topFilter.OrderByFields);
+            var (rankingTerms, nextParamIndex) = BuildCallerOrderTerms(topFilter.OrderByFields, paramIndex, parameters);
+            paramIndex = nextParamIndex;
+            if (!HasObjectIdOrdering(topFilter.OrderByFields))
+            {
+                rankingTerms.Add($"{DatabaseSchema.ObjectIdColumn} ASC");
+            }
+
+            sql.Append(string.Join(", ", rankingTerms));
             sql.Append(") AS rn");
 
             // FROM table WHERE layer_id = $1
@@ -120,25 +127,6 @@ internal sealed partial class FeatureQueryBuilder
             }
 
             sql.Append(GetFieldExpression(fields[i]));
-        }
-    }
-
-    private static void AppendOrderByFieldList(StringBuilder sql, ImmutableArray<OrderByClause> orderByFields)
-    {
-        for (var i = 0; i < orderByFields.Length; i++)
-        {
-            if (i > 0)
-            {
-                sql.Append(", ");
-            }
-
-            if (!IsValidFieldName(orderByFields[i].Field))
-            {
-                throw new ArgumentException($"Invalid order-by field name: {orderByFields[i].Field}");
-            }
-
-            sql.Append(GetFieldExpression(orderByFields[i].Field));
-            sql.Append(orderByFields[i].Ascending ? " ASC" : " DESC");
         }
     }
 }

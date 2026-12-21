@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.Stac;
 using Honua.Protocols.Stac.Models;
@@ -95,4 +96,50 @@ public sealed class StacSearchContractTests
 
         orderBy.Should().ContainSingle().Which.Field.Should().Be("record_key");
     }
+
+    [Fact]
+    public void FieldsParameter_PropertiesWildcardWithAnotherField_SelectsEveryProperty()
+    {
+        var resource = CreateCloudCoverResource();
+
+        SearchEndpoints.TryParseFieldsParameter("id,properties", out var fields, out var parseError)
+            .Should().BeTrue(parseError);
+        SearchEndpoints.TryBuildFieldSelection(
+            resource,
+            fields!,
+            out var outFields,
+            out var projection,
+            out var error).Should().BeTrue(error);
+
+        outFields.Should().Contain(["name", "cloud_cover"]);
+        projection!.SelectedProperties.Should().Contain(["name", "cloud_cover"]);
+    }
+
+    [Fact]
+    public void SortWithFieldsOmittingTheSortField_ReadsTheSortFieldWithoutReturningIt()
+    {
+        var resource = CreateCloudCoverResource();
+        var request = new StacSearchRequest
+        {
+            Sortby = ImmutableArray.Create(new StacSortDefinition { Field = "properties.cloud_cover" }),
+            Fields = new StacFieldsExtension { Includes = ImmutableArray.Create("id", "properties.name") }
+        };
+
+        var (isSuccess, query, projection, error) = SearchEndpoints.TryApplySortAndFieldSelection(
+            request, resource, new FeatureQuery());
+
+        isSuccess.Should().BeTrue(error);
+        query.OutFields.Should().Contain(["name", "cloud_cover"]);
+        projection!.SelectedProperties.Should().NotContain("cloud_cover");
+    }
+
+    private static MetadataV2Object CreateCloudCoverResource()
+        => new()
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "cloud_cover", Type = MetadataV2FieldType.Double }
+            ]
+        };
 }

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Asp.Versioning.Builder;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Assets;
 using Microsoft.AspNetCore.Mvc;
 
@@ -26,6 +27,7 @@ internal static partial class WorkTaskEndpoints
         tasks.MapGet("/{taskId:guid}/attachments/{attachmentId:guid}", HandleDownloadAttachment)
             .RequireAuthorization()
             .WithName("DownloadWorkTaskAttachment")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download authorized task evidence.")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces(StatusCodes.Status200OK)
@@ -82,6 +84,7 @@ internal static partial class WorkTaskEndpoints
         tasks.MapGet("/{taskId:guid}/request-photos/{photoId:guid}/content", HandleDownloadRequestPhoto)
             .RequireAuthorization()
             .WithName("DownloadWorkTaskRequestPhoto")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download validated original bytes for an authorized request photo.")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces(StatusCodes.Status200OK)

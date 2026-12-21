@@ -6,6 +6,7 @@ using Honua.Core.Features.Compliance;
 using Honua.Core.Features.Metadata;
 using Honua.Core.Features.Portal;
 using Honua.Core.Features.Temporal;
+using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Server.Features.Temporal;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Server.Features.Admin;
@@ -224,6 +225,7 @@ internal static class FeatureRegistrationExtensions
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildServiceCollectionExtensions.AddNetworkTopologyRebuildJobs(services, configuration);
         services.AddAnalysisContent(configuration);
         services.AddTemporalHistory();
+        services.AddSingleton<ITemporalRollbackAnnouncer, TemporalRollbackAnnouncer>();
         services.AddAnalysisReporting(configuration);
         services.AddCapabilityManifest(configuration);
         // Register the capability-gate OpenAPI document transformer into the

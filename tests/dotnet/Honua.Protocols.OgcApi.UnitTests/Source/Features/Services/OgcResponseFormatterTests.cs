@@ -261,6 +261,48 @@ public class OgcResponseFormatterTests
     }
 
     [UnitTest]
+    public void BuildHtmlDocument_LinksThatAlreadyCarryAFormat_CarryOnlyHtml()
+    {
+        var json = """
+            {
+              "type": "FeatureCollection",
+              "links": [
+                { "href": "/ogc/features/collections/a/items?limit=10&offset=10&f=html", "rel": "next", "type": "text/html" },
+                { "href": "/ogc/features/collections/a/items?f=geojson#top", "rel": "self", "type": "application/geo+json" },
+                { "href": "/ogc/features/collections/a/items?f=json", "rel": "alternate", "type": "application/json" }
+              ]
+            }
+            """;
+
+        var html = OgcResponseFormatter.BuildHtmlDocument("Test", json);
+
+        html.Should().Contain("href=\"/ogc/features/collections/a/items?limit=10&amp;offset=10&amp;f=html\"");
+        html.Should().Contain("href=\"/ogc/features/collections/a/items?f=html#top\"");
+        html.Should().Contain("href=\"/ogc/features/collections/a/items?f=json\"");
+        html.Should().NotContain("f=html&amp;f=html");
+    }
+
+    [UnitTest]
+    public async Task FormatMetadataResponse_JsonLinkWithFormat_ReplacesFormatWithHtml()
+    {
+        var payload = new LandingPage
+        {
+            Title = "Test",
+            Links =
+            [
+                Link.Create("/ogc/records/collections?f=json", "data", MediaTypes.Json),
+                Link.Create("/ogc/records?f=json", "alternate", MediaTypes.Json)
+            ]
+        };
+
+        var html = await RenderMetadataHtmlAsync(payload);
+
+        html.Should().Contain("href=\"/ogc/records/collections?f=html\"");
+        html.Should().Contain("href=\"/ogc/records?f=json\"");
+        html.Should().NotContain("f=json&amp;f=html");
+    }
+
+    [UnitTest]
     public async Task FormatMetadataResponse_UnsafeLinkSchemes_OmitsAnchorElements()
     {
         var payload = new LandingPage
@@ -276,16 +318,7 @@ public class OgcResponseFormatterTests
             ]
         };
 
-        var result = OgcCommonUtilities.FormatMetadataResponse(
-            payload, OgcJsonContext.Default.LandingPage, MediaTypes.Html, "Landing");
-        await using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
-            .AddLogging()
-            .BuildServiceProvider();
-        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
-        context.Response.Body = new MemoryStream();
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        var html = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
+        var html = await RenderMetadataHtmlAsync(payload);
 
         html.Should().NotContain("href=\"javascript:");
         html.Should().NotContain("href=\"\tjava");
@@ -311,5 +344,19 @@ public class OgcResponseFormatterTests
 
         gml.Should().NotContain("<injected/>");
         gml.Should().Contain("&lt;/gml:pos&gt;&lt;injected/&gt;");
+    }
+
+    private static async Task<string> RenderMetadataHtmlAsync(LandingPage payload)
+    {
+        var result = OgcCommonUtilities.FormatMetadataResponse(
+            payload, OgcJsonContext.Default.LandingPage, MediaTypes.Html, "Landing");
+        await using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .BuildServiceProvider();
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        return await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
     }
 }

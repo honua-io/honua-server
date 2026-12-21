@@ -24,21 +24,20 @@ public class MySqlFeatureQueryBuilderTests
 
     public MySqlFeatureQueryBuilderTests()
     {
-        var mapping = new MySqlLayerMapping
-        {
-            LayerId = LayerId,
-            TableName = "parcels",
-            SchemaName = "honua",
-            GeometryColumn = "geom",
-            PrimaryKeyColumn = "id",
-            Srid = 4326,
-            AttributeColumns = ["name", "area", "type"],
-            GeometryType = GeometryType.Polygon
-        };
-
-        var registry = new MySqlLayerMappingRegistry([mapping]);
-        _builder = new MySqlFeatureQueryBuilder(registry);
+        _builder = new MySqlFeatureQueryBuilder(new MySqlLayerMappingRegistry([CreateParcelsMapping()]));
     }
+
+    private static MySqlLayerMapping CreateParcelsMapping() => new()
+    {
+        LayerId = LayerId,
+        TableName = "parcels",
+        SchemaName = "honua",
+        GeometryColumn = "geom",
+        PrimaryKeyColumn = "id",
+        Srid = 4326,
+        AttributeColumns = ["name", "area", "type"],
+        GeometryType = GeometryType.Polygon
+    };
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
@@ -456,6 +455,35 @@ public class MySqlFeatureQueryBuilderTests
         var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
 
         Assert.Equal(filter.Geometry, Assert.IsType<byte[]>(Assert.Single(result.WhereParameters)));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_GeographicEnvelopeIntersects_TestsBoxOnPlanarCoordinates()
+    {
+        var envelope = CreateEnvelopeFilter(BoundingBox.Create(-125, 25, -65, 50)) with { AllowEnvelopeOnly = false };
+        var query = new FeatureQuery { SpatialFilter = envelope };
+
+        var result = _builder.BuildSelectQuery(LayerId, query);
+
+        Assert.Contains(
+            "MBRIntersects(`geom`, ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat')) AND ST_Intersects(ST_SRID(`geom`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0))",
+            result.Sql,
+            StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_GeographicEnvelopeIntersectsOnMariaDb_KeepsNativeIntersects()
+    {
+        var builder = new MySqlFeatureQueryBuilder(
+            new MySqlLayerMappingRegistry([CreateParcelsMapping()]), MySqlEngineFlavor.MariaDb);
+        var envelope = CreateEnvelopeFilter(BoundingBox.Create(-125, 25, -65, 50)) with { AllowEnvelopeOnly = false };
+
+        var result = builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = envelope });
+
+        Assert.Contains("ST_Intersects(`geom`, ST_GeomFromWKB(@p0, 4326))", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ST_SRID(", result.Sql, StringComparison.Ordinal);
     }
 
     private static SpatialFilter CreateEnvelopeFilter(BoundingBox envelope)

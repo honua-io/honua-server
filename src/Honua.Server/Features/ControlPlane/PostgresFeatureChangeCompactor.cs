@@ -95,13 +95,16 @@ internal sealed partial class PostgresFeatureChangeCompactor(
             return null;
         }
 
+        var compactedRange = new CompactedRange(
+            cutoff,
+            await ReadNewestChangeTimeAsync(session, cutoff, cancellationToken).ConfigureAwait(false));
         var result = await ExecuteCompactionBatchAsync(
             session,
             new CompactionBatch(cutoff, run.BatchSize),
             cancellationToken).ConfigureAwait(false);
         if (result.DeletedCount > 0 || result.PromotedCount > 0)
         {
-            await RecordCompactedThroughAsync(session, cutoff, cancellationToken).ConfigureAwait(false);
+            await RecordCompactedThroughAsync(session, compactedRange, cancellationToken).ConfigureAwait(false);
         }
 
         return result.DeletedCount;
@@ -261,14 +264,32 @@ internal sealed partial class PostgresFeatureChangeCompactor(
             : new CompactionBatchResult(0, 0);
     }
 
-    private static async Task RecordCompactedThroughAsync(
+    // Read before the batch runs: the rows it deletes may hold the newest change time.
+    private static async Task<DateTime?> ReadNewestChangeTimeAsync(
         CompactionSession session,
         long cutoff,
         CancellationToken cancellationToken)
     {
+        const string sql = """
+            SELECT MAX(changed_at)
+            FROM honua.feature_changes
+            WHERE version_id IS NULL AND generation <= @cutoff
+            """;
+        await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
+        command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, cutoff);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is DateTime changedAt
+            ? changedAt
+            : null;
+    }
+
+    private static async Task RecordCompactedThroughAsync(
+        CompactionSession session,
+        CompactedRange range,
+        CancellationToken cancellationToken)
+    {
         if (!await ColumnExistsAsync(
                 session,
-                new HonuaColumnRef("feature_change_prefix", "compacted_through"),
+                new HonuaColumnRef("feature_change_prefix", "compacted_through_changed_at"),
                 cancellationToken).ConfigureAwait(false))
         {
             return;
@@ -276,11 +297,16 @@ internal sealed partial class PostgresFeatureChangeCompactor(
 
         const string sql = """
             UPDATE honua.feature_change_prefix
-            SET compacted_through = GREATEST(compacted_through, @cutoff)
+            SET compacted_through = GREATEST(compacted_through, @cutoff),
+                compacted_through_changed_at = GREATEST(compacted_through_changed_at, @newest_change)
             WHERE singleton
             """;
         await using var command = new NpgsqlCommand(sql, session.Connection, session.Transaction);
-        command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, cutoff);
+        command.Parameters.AddWithValue("@cutoff", NpgsqlDbType.Bigint, range.Cutoff);
+        command.Parameters.Add(new NpgsqlParameter("@newest_change", NpgsqlDbType.TimestampTz)
+        {
+            Value = range.NewestChangeAt.HasValue ? range.NewestChangeAt.Value : DBNull.Value
+        });
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -358,4 +384,6 @@ internal sealed partial class PostgresFeatureChangeCompactor(
     private readonly record struct CompactionSession(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
     private sealed record CompactionBatchResult(int DeletedCount, int PromotedCount);
+
+    private sealed record CompactedRange(long Cutoff, DateTime? NewestChangeAt);
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 using NpgsqlTypes;
@@ -13,8 +14,6 @@ namespace Honua.Db.Postgres.Features.Infrastructure;
 // again over the new table in the same transaction.
 internal static class GeometryFamilyViews
 {
-    internal const int MaxIdentifierLength = 63;
-
     internal const string MarkerPrefix = "honua-geometry-family:";
 
     private const string DependsOnTableSql = """
@@ -26,9 +25,7 @@ internal static class GeometryFamilyViews
               AND d.refobjid = to_regclass(format('%I.%I', @schema, @table)))
         """;
 
-    private static readonly string[] _families = ["Point", "LineString", "Polygon"];
-
-    internal static IReadOnlyList<string> Families => _families;
+    internal static IReadOnlyList<string> Families => GeometryFamilyViewNames.Families;
 
     internal sealed record TableScope
     {
@@ -55,18 +52,7 @@ internal static class GeometryFamilyViews
 
     internal sealed record Detached(string ViewName, FamilyFilter Filter);
 
-    internal static string ViewName(string table, string family)
-    {
-        var suffix = family switch
-        {
-            "Point" => "__honua_pt",
-            "LineString" => "__honua_ln",
-            "Polygon" => "__honua_pg",
-            _ => throw new ArgumentOutOfRangeException(nameof(family), family, "Unknown geometry family.")
-        };
-        var stemLength = Math.Min(table.Length, MaxIdentifierLength - suffix.Length);
-        return string.Concat(table.AsSpan(0, stemLength), suffix);
-    }
+    internal static string ViewName(string table, string family) => GeometryFamilyViewNames.ViewName(table, family);
 
     internal static string TypeList(string family) => family switch
     {
@@ -160,7 +146,7 @@ internal static class GeometryFamilyViews
 
     private static async Task<List<Detached>> ReadDependentViewsAsync(TableScope scope, CancellationToken cancellationToken)
     {
-        var names = _families.Select(family => ViewName(scope.Table, family)).ToArray();
+        var names = Families.Select(family => ViewName(scope.Table, family)).ToArray();
         await using var command = scope.Command($"""
             SELECT c.relname, obj_description(c.oid, 'pg_class')
             FROM pg_class c
@@ -178,7 +164,7 @@ internal static class GeometryFamilyViews
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var viewName = reader.GetString(0);
-            var family = _families[Array.IndexOf(names, viewName)];
+            var family = Families[Array.IndexOf(names, viewName)];
             views.Add(new Detached(viewName, new FamilyFilter(family, reader.GetString(1)[MarkerPrefix.Length..])));
         }
 
