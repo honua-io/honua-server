@@ -157,10 +157,31 @@ public sealed class LocalProcessWorkspaceGatewayTests
     [InlineData("http://127.0.0.1:7194/?key=value")]
     [InlineData("http://user:password@127.0.0.1:7194/")]
     [InlineData("http://169.254.169.254/")]
+    [InlineData("http://[::ffff:169.254.169.254]/")]
+    [InlineData("http://fe80::1/")]
+    [InlineData("http://100.64.0.1/")]
+    [InlineData("http://0.0.0.1/")]
     public void Configuration_RejectsUnpinnedOrPublicEndpoints(string url)
     {
         using var client = new HttpClient();
         Assert.Throws<ArgumentException>(() => Create(client, url));
+    }
+
+    [UnitTheory]
+    [InlineData("http://localhost./")]
+    [InlineData("http://LOCALHOST/")]
+    [InlineData("http://worker.localhost/")]
+    [InlineData("http://host.docker.internal/")]
+    [InlineData("http://host.docker.internal./")]
+    [InlineData("http://[::ffff:10.0.0.1]/")]
+    [InlineData("http://[::ffff:172.16.0.1]/")]
+    [InlineData("http://[::ffff:192.168.1.1]/")]
+    [InlineData("http://[fd00::1]/")]
+    public void Configuration_AcceptsCanonicalPrivateAndLoopbackEndpoints(string url)
+    {
+        using var client = new HttpClient();
+        var gateway = Create(client, url);
+        Assert.True(gateway.IsConfigured);
     }
 
     private static LocalProcessWorkspaceGateway Create(HttpClient client, string url = "http://127.0.0.1:7194") => new(client,
