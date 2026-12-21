@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin;
@@ -130,11 +129,9 @@ public sealed class Wave3SessionRevocationTests
         var sessionId = await sessionStore.CreateAuthenticatedSessionAsync(session, CancellationToken.None);
         using var oidcHandler = new StubOidcHandler(rsaKey, issuer, now) { GrantDelay = TimeSpan.FromMilliseconds(300) };
         var leases = new InMemoryLeaseStore();
-        var nodes = new[]
-        {
-            CreateRefresher(sessionStore, issuer, oidcHandler, leases),
-            CreateRefresher(sessionStore, issuer, oidcHandler, leases),
-        };
+        AdminOidcSessionRefresher CreateNode()
+            => new(sessionStore, CreateOidcOptions(issuer), CreateHttpClientFactory(oidcHandler), leases);
+        var nodes = new[] { CreateNode(), CreateNode() };
         await using var requestServices = CreateRequestServices();
 
         var refreshed = await Task.WhenAll(nodes.Select(node => node.TryRefreshAsync(
@@ -165,9 +162,11 @@ public sealed class Wave3SessionRevocationTests
     };
 
     private static AdminOidcSessionRefresher CreateRefresher(
-        AdminAuthSessionStore sessionStore, string issuer, HttpMessageHandler handler, ILeaseStore? leases = null)
-    {
-        var oidcOptions = Options.Create(new OidcAuthenticationOptions
+        AdminAuthSessionStore sessionStore, string issuer, HttpMessageHandler handler)
+        => new(sessionStore, CreateOidcOptions(issuer), CreateHttpClientFactory(handler));
+
+    private static IOptions<OidcAuthenticationOptions> CreateOidcOptions(string issuer)
+        => Options.Create(new OidcAuthenticationOptions
         {
             Enabled = true,
             RequireHttps = true,
@@ -180,9 +179,12 @@ public sealed class Wave3SessionRevocationTests
                 ValidateIssuerSigningKey = true,
             },
         });
+
+    private static IHttpClientFactory CreateHttpClientFactory(HttpMessageHandler handler)
+    {
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false));
-        return new AdminOidcSessionRefresher(sessionStore, oidcOptions, factory, leases);
+        return factory;
     }
 
     private static ServiceProvider CreateRequestServices()

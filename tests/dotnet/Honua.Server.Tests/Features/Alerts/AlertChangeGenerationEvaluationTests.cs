@@ -195,7 +195,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
                 ThresholdStateJson = "{}"
             });
 
-            var candidates = await states.GetDwellCandidatesAsync(due, AlertEvaluationScopes.EveryRule, 5000);
+            var candidates = await states.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(due, AlertEvaluationScopes.EveryRule, 5000));
             candidates.Where(state => state.LayerId == layerId).Select(static state => state.ObjectId)
                 .Should().BeEquivalentTo(new long[] { 1, 3 });
         }

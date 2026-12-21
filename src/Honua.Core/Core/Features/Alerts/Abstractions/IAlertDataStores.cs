@@ -69,9 +69,7 @@ public interface IAlertStateStore
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<AlertStateSnapshot>> GetDwellCandidatesAsync(
-        DateTimeOffset dueBefore,
-        AlertEvaluationScope scope,
-        int maxCount,
+        AlertDwellCandidateQuery query,
         CancellationToken cancellationToken = default);
 }
 

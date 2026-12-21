@@ -166,7 +166,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         }
 
         var states = await _stateStore
-            .GetDwellCandidatesAsync(evaluatedAt, scope, batchSize, cancellationToken)
+            .GetDwellCandidatesAsync(new AlertDwellCandidateQuery(evaluatedAt, scope, batchSize), cancellationToken)
             .ConfigureAwait(false);
 
         if (states.Count == 0)

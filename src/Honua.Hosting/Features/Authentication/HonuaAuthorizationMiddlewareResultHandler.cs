@@ -40,9 +40,7 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
             await RecordAuthorizationOutcomeAsync(context, authorizeResult).ConfigureAwait(false);
         }
 
-        if (authorizeResult.Forbidden &&
-            policy.Requirements.Any(static requirement => requirement is AdminApproveRequirement) &&
-            HasFailureReason(authorizeResult, AdminApproveAuthorizationHandler.MissingGrantCode))
+        if (IsMissingApproveGrant(policy, authorizeResult))
         {
             await ProblemDetailsHelpers.CreateAdminProblem(
                 context,
@@ -81,6 +79,11 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
             ? $"This credential has read-only admin access; {context.Request.Method} requests need the 'admin:write' permission."
             : "This credential does not have the admin permission this request needs.";
     }
+
+    private static bool IsMissingApproveGrant(AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
+        => authorizeResult.Forbidden
+           && policy.Requirements.Any(static requirement => requirement is AdminApproveRequirement)
+           && HasFailureReason(authorizeResult, AdminApproveAuthorizationHandler.MissingGrantCode);
 
     private static bool HasFailureReason(
         PolicyAuthorizationResult authorizeResult,

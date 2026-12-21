@@ -29,8 +29,8 @@ public sealed partial class AlertChangeGenerationEvaluationTests
         {
             var states = new PostgresAlertStateStore(new TestConnectionProvider(database.DataSource), NullLogger<PostgresAlertStateStore>.Instance);
 
-            var due = await states.GetDwellCandidatesAsync(now, AlertEvaluationScopes.EveryRule, 1000);
-            var firstDue = await states.GetDwellCandidatesAsync(now, AlertEvaluationScopes.EveryRule, 1);
+            var due = await states.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(now, AlertEvaluationScopes.EveryRule, 1000));
+            var firstDue = await states.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(now, AlertEvaluationScopes.EveryRule, 1));
 
             due.Where(static state => state.LayerId == DwellSweepLayerId)
                 .Select(static state => (state.RuleId, state.ObjectId))
@@ -58,7 +58,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests
                 new HashSet<AlertTriggerType> { AlertTriggerType.Enter, AlertTriggerType.Exit, AlertTriggerType.Dwell },
                 AlertEdition.Pro);
 
-            var due = await states.GetDwellCandidatesAsync(now, proGeofenceScope, 1000);
+            var due = await states.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(now, proGeofenceScope, 1000));
 
             due.Where(static state => state.LayerId == ScopedSweepLayerId)
                 .Select(static state => state.RuleId)

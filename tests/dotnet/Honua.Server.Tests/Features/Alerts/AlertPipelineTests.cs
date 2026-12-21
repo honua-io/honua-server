@@ -42,7 +42,7 @@ public sealed class AlertPipelineTests
         var evaluated = await sut.SweepDwellAsync(DateTimeOffset.UtcNow, 10, CancellationToken.None);
 
         evaluated.Should().Be(0);
-        await stateStore.DidNotReceiveWithAnyArgs().GetDwellCandidatesAsync(default, default!, default, default);
+        await stateStore.DidNotReceiveWithAnyArgs().GetDwellCandidatesAsync(default!, default);
     }
 
     [UnitTest]
@@ -134,7 +134,9 @@ public sealed class AlertPipelineTests
             new AlertStateSnapshot { RuleId = rule.RuleId, LayerId = rule.LayerId, ObjectId = 101, Inside = true, EnteredAt = DateTimeOffset.UtcNow.AddMinutes(-5), LastGeneration = 2 }
         };
 
-        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), EveryRule, 10, Arg.Any<CancellationToken>())
+        stateStore.GetDwellCandidatesAsync(
+                Arg.Is<AlertDwellCandidateQuery>(query => query.Scope == EveryRule && query.MaxCount == 10),
+                Arg.Any<CancellationToken>())
             .Returns(dueStates);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
@@ -265,7 +267,9 @@ public sealed class AlertPipelineTests
             CreateState(rule.RuleId, rule.LayerId, 101, 2) with { Inside = true, EnteredAt = DateTimeOffset.UtcNow.AddMinutes(-5) }
         };
 
-        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), EveryRule, 10, Arg.Any<CancellationToken>())
+        stateStore.GetDwellCandidatesAsync(
+                Arg.Is<AlertDwellCandidateQuery>(query => query.Scope == EveryRule && query.MaxCount == 10),
+                Arg.Any<CancellationToken>())
             .Returns(dueStates);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
@@ -538,7 +542,7 @@ public sealed class AlertPipelineTests
         };
         IReadOnlyList<AlertOutboxEntry>? captured = null;
 
-        stateStore.GetDwellCandidatesAsync(due, EveryRule, 10, Arg.Any<CancellationToken>()).Returns([state]);
+        stateStore.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(due, EveryRule, 10), Arg.Any<CancellationToken>()).Returns([state]);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
         ruleRepository.GetZonesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
