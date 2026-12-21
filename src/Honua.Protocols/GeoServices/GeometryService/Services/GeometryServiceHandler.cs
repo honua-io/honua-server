@@ -65,241 +65,171 @@ internal sealed partial class GeometryServiceHandler(
         ["esriAcres"] = 4_046.8564224
     };
 
-    public async Task<IResult> HandleBufferAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleBufferAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "buffer", ExecuteBufferRequestAsync, ct);
+
+    private async Task<IResult> ExecuteBufferRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "buffer", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            // Parse geometries
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            // Parse spatial references
-            var (inSr, inSrError) = await ResolveRequiredSpatialReferenceAsync(values, "inSR", ct);
-            if (inSrError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", inSrError);
-                return CreateError(context, 400, inSrError);
-            }
-
-            var (outSr, outSrError) = await ResolveOptionalSpatialReferenceAsync(values, "outSR", ct);
-            if (outSrError is not null)
-            {
-                return CreateError(context, 400, outSrError);
-            }
-
-            var (bufferSr, bufferSrError) = await ResolveOptionalSpatialReferenceAsync(values, "bufferSR", ct);
-            if (bufferSrError is not null)
-            {
-                return CreateError(context, 400, bufferSrError);
-            }
-
-            // Parse distances
-            var (distances, distError) = GeometryServiceRequestParser.ParseDoubleArray(
-                GeometryServiceRequestParser.GetValue(values, "distances"),
-                requestLimits.MaxGeometriesPerRequest);
-            if (distError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", distError);
-                return CreateError(context, 400, distError);
-            }
-
-            if (distances.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", "No distances provided");
-                return CreateError(context, 400, "Parameter 'distances' is required and must contain at least one value.");
-            }
-
-            // The service descriptor advertises maxBufferCount; enforce it against the
-            // RESULT count (geometries x distances) per GSR semantics, not just each
-            // input list, so one request cannot trigger up to 10^6 buffer operations.
-            if ((long)geomStrings.Length * distances.Length > requestLimits.MaxGeometriesPerRequest)
-            {
-                var bufferCountError =
-                    $"The product of 'geometries' and 'distances' counts exceeds the maximum buffer count of {requestLimits.MaxGeometriesPerRequest}.";
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", bufferCountError);
-                return CreateError(context, 400, bufferCountError);
-            }
-
-            var unit = GeometryServiceRequestParser.GetValue(values, "unit");
-            var unionResults = GeometryServiceRequestParser.ParseBool(
-                GeometryServiceRequestParser.GetValue(values, "unionResults"));
-            var geodesic = GeometryServiceRequestParser.ParseBool(
-                GeometryServiceRequestParser.GetValue(values, "geodesic"));
-            // GSR buffer spec: when 'unit' is omitted the distance units derive from
-            // bufferSR, else inSR — outSR never participates in unit derivation (it
-            // only selects the buffering/output SR below).
-            var distanceUnitToMetersFactor = await ResolveDistanceUnitToMetersFactorAsync(
-                context.RequestServices,
-                bufferSr ?? inSr!.Value,
-                unit,
-                ct).ConfigureAwait(false);
-
-            var parameters = new BufferParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                InSR = inSr!.Value,
-                OutSR = outSr.HasValue && outSr.Value > 0 ? outSr.Value : null,
-                BufferSR = bufferSr.HasValue && bufferSr.Value > 0 ? bufferSr.Value : null,
-                Distances = distances,
-                Unit = unit,
-                DistanceUnitToMetersFactor = distanceUnitToMetersFactor,
-                UnionResults = unionResults,
-                Geodesic = geodesic,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            // Geodesic buffers always execute in geographic space (effectively EPSG:4326);
-            // a client-supplied bufferSR would be silently ignored, so reject the conflict
-            // up front rather than producing surprising output.
-            if (parameters.Geodesic
-                && parameters.BufferSR.HasValue
-                && parameters.BufferSR.Value != parameters.InSR
-                && parameters.BufferSR.Value != 4326)
-            {
-                const string conflictMessage =
-                    "Parameter 'bufferSR' is not compatible with 'geodesic=true'. "
-                    + "Geodesic buffers execute in geographic coordinates; omit 'bufferSR' or set geodesic=false.";
-                GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", conflictMessage);
-                return CreateError(context, 400, conflictMessage);
-            }
-
-            GeometryServiceLog.RequestParsed(_logger, "buffer", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-
-            return await ExecuteBufferAsync(parameters, scope, ct);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var (distances, distError) = ParseBufferDistances(request, geomInput.Geometries.Length);
+        if (distError is not null)
         {
-            throw;
+            return distError;
         }
-        catch (ArgumentException ex)
+
+        var (parameters, paramError) = await BuildBufferParametersAsync(request, geomInput, distances, ct).ConfigureAwait(false);
+        if (paramError is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return paramError;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "buffer", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the buffer operation.");
-        }
+
+        GeometryServiceLog.RequestParsed(_logger, "buffer", parameters!.GeometryJsonStrings.Length, parameters.GeometryType);
+        return await ExecuteBufferAsync(parameters, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleSimplifyAsync(HttpContext context, CancellationToken ct)
+    private (double[] Distances, IResult? Error) ParseBufferDistances(
+        GeometryOperationRequest request,
+        int geometryCount)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "simplify", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var (distances, distError) = GeometryServiceRequestParser.ParseDoubleArray(
+            GeometryServiceRequestParser.GetValue(request.Values, "distances"),
+            request.MaxGeometriesPerRequest);
+        if (distError is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "simplify", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            // Parse geometries
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "simplify", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "simplify", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            // GSR simplify uses "sr" not "inSR"
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "simplify", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new SimplifyParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "simplify", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-
-            return await ExecuteSimplifyAsync(parameters, scope, ct);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", distError);
+            return ([], CreateError(request.Context, 400, distError));
         }
-        catch (OperationCanceledException)
+
+        if (distances.Length == 0)
         {
-            throw;
+            GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", "No distances provided");
+            return ([], CreateError(request.Context, 400, "Parameter 'distances' is required and must contain at least one value."));
         }
-        catch (ArgumentException ex)
+
+        // The service descriptor advertises maxBufferCount; enforce it against the
+        // RESULT count (geometries x distances) per GSR semantics, not just each
+        // input list, so one request cannot trigger up to 10^6 buffer operations.
+        if ((long)geometryCount * distances.Length > request.MaxGeometriesPerRequest)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "simplify", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            var bufferCountError =
+                $"The product of 'geometries' and 'distances' counts exceeds the maximum buffer count of {request.MaxGeometriesPerRequest}.";
+            GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", bufferCountError);
+            return ([], CreateError(request.Context, 400, bufferCountError));
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        return (distances, null);
+    }
+
+    private async Task<(BufferParameters? Parameters, IResult? Error)> BuildBufferParametersAsync(
+        GeometryOperationRequest request,
+        ParsedGeometriesInput geomInput,
+        double[] distances,
+        CancellationToken ct)
+    {
+        var inSrInput = await ResolveRequiredSrAsync(request, "inSR", ct);
+        if (inSrInput.Error is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "simplify", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the simplify operation.");
+            return (null, inSrInput.Error);
         }
+
+        var outSrInput = await ResolveOptionalSrAsync(request, "outSR", ct);
+        if (outSrInput.Error is not null)
+        {
+            return (null, outSrInput.Error);
+        }
+
+        var bufferSrInput = await ResolveOptionalSrAsync(request, "bufferSR", ct);
+        if (bufferSrInput.Error is not null)
+        {
+            return (null, bufferSrInput.Error);
+        }
+
+        var values = request.Values;
+        var unit = GeometryServiceRequestParser.GetValue(values, "unit");
+        // GSR buffer spec: when 'unit' is omitted the distance units derive from
+        // bufferSR, else inSR — outSR never participates in unit derivation (it
+        // only selects the buffering/output SR below).
+        var distanceUnitToMetersFactor = await ResolveDistanceUnitToMetersFactorAsync(
+            request.Context.RequestServices, bufferSrInput.Srid ?? inSrInput.Srid, unit, ct).ConfigureAwait(false);
+        var parameters = new BufferParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            InSR = inSrInput.Srid,
+            OutSR = outSrInput.Srid is > 0 ? outSrInput.Srid.Value : null,
+            BufferSR = bufferSrInput.Srid is > 0 ? bufferSrInput.Srid.Value : null,
+            Distances = distances,
+            Unit = unit,
+            DistanceUnitToMetersFactor = distanceUnitToMetersFactor,
+            UnionResults = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "unionResults")),
+            Geodesic = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "geodesic")),
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        return ValidateGeodesicBufferSr(request.Context, parameters) is { } conflictError
+            ? (null, conflictError)
+            : (parameters, null);
+    }
+
+    private IResult? ValidateGeodesicBufferSr(HttpContext context, BufferParameters parameters)
+    {
+        // Geodesic buffers always execute in geographic space (effectively EPSG:4326);
+        // a client-supplied bufferSR would be silently ignored, so reject the conflict
+        // up front rather than producing surprising output.
+        if (parameters.Geodesic
+            && parameters.BufferSR.HasValue
+            && parameters.BufferSR.Value != parameters.InSR
+            && parameters.BufferSR.Value != 4326)
+        {
+            const string conflictMessage =
+                "Parameter 'bufferSR' is not compatible with 'geodesic=true'. "
+                + "Geodesic buffers execute in geographic coordinates; omit 'bufferSR' or set geodesic=false.";
+            GeometryServiceLog.InvalidGeometryInput(_logger, "buffer", conflictMessage);
+            return CreateError(context, 400, conflictMessage);
+        }
+
+        return null;
+    }
+
+    public Task<IResult> HandleSimplifyAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "simplify", ExecuteSimplifyRequestAsync, ct);
+
+    private async Task<IResult> ExecuteSimplifyRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
+        if (geomInput.Error is not null)
+        {
+            return geomInput.Error;
+        }
+
+        // GSR simplify uses "sr" not "inSR"
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
+        {
+            return srInput.Error;
+        }
+
+        var parameters = new SimplifyParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "simplify", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+
+        return await ExecuteSimplifyAsync(parameters, request.Scope, ct);
     }
 
     internal static DatumTransformationSelection? SelectProjectDatumTransformation(
@@ -330,235 +260,152 @@ internal sealed partial class GeometryServiceHandler(
         return null;
     }
 
-    public async Task<IResult> HandleProjectAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleProjectAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "project", ExecuteProjectRequestAsync, ct);
+
+    private async Task<IResult> ExecuteProjectRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "project", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            // Parse geometries
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            // Parse spatial references
-            var (inSr, inSrError) = await ResolveRequiredSpatialReferenceAsync(values, "inSR", ct);
-            if (inSrError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", inSrError);
-                return CreateError(context, 400, inSrError);
-            }
-
-            var (outSr, outSrError) = await ResolveRequiredSpatialReferenceAsync(values, "outSR", ct);
-            if (outSrError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", outSrError);
-                return CreateError(context, 400, outSrError);
-            }
-
-            var inputSrid = inSr.GetValueOrDefault();
-            var outputSrid = outSr.GetValueOrDefault();
-
-            // GeometryServer names these parameters `transformation` and `transformForward`.
-            // Continue accepting Honua's earlier `datumTransformation` alias for compatibility.
-            var transformationValue = GeometryServiceRequestParser.GetValue(values, "transformation");
-            if (string.IsNullOrWhiteSpace(transformationValue))
-            {
-                transformationValue = GeometryServiceRequestParser.GetValue(values, "datumTransformation");
-            }
-
-            bool? transformForward = null;
-            var transformForwardValue = GeometryServiceRequestParser.GetValue(values, "transformForward");
-            if (!string.IsNullOrWhiteSpace(transformForwardValue))
-            {
-                if (!bool.TryParse(transformForwardValue, out var parsedTransformForward))
-                {
-                    return CreateError(context, 400, "Parameter 'transformForward' must be a boolean.");
-                }
-
-                transformForward = parsedTransformForward;
-            }
-
-            var datumCatalog = context.RequestServices
-                .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
-            var transformationInSr = await _spatialReferenceResolver
-                .ResolveGeodeticBaseSridAsync(inputSrid, ct)
-                .ConfigureAwait(false);
-            var transformationOutSr = await _spatialReferenceResolver
-                .ResolveGeodeticBaseSridAsync(outputSrid, ct)
-                .ConfigureAwait(false);
-            DatumAreaEnvelope? projectEnvelope = null;
-            if (TryGeographicGeometryEnvelope(geomStrings, inputSrid, out var west, out var south, out var east, out var north))
-            {
-                projectEnvelope = new DatumAreaEnvelope(west, south, east, north);
-            }
-
-            var datumResolution = GeoServicesDatumTransformationResolver.Resolve(datumCatalog,
-                new GeoServicesDatumTransformationResolver.ResolutionRequest
-                {
-                    Value = transformationValue,
-                    Forward = transformForward,
-                    FromSrid = transformationInSr,
-                    ToSrid = transformationOutSr,
-                    Envelope = projectEnvelope,
-                    CoordinateEpoch = GeometryServiceRequestParser.GetValue(values, "coordinateEpoch")
-                });
-            if (datumResolution.Error is { } datumError)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "project", datumError);
-                return CreateError(context, 400, datumError);
-            }
-            var datumSelection = datumResolution.Selection;
-
-            var parameters = new ProjectParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                InSR = inputSrid,
-                OutSR = outputSrid,
-                // Explicit operations, including projected endpoints, execute through
-                // ST_TransformPipeline. Composition with the defining conversion lives
-                // in DatumTransformSql. With no requested operation, retain PROJ's
-                // SRID-only choice except a geographic noop.
-                DatumTransformation = SelectProjectDatumTransformation(
-                    transformationValue,
-                    datumSelection,
-                    inputSrid,
-                    outputSrid,
-                    transformationInSr,
-                    transformationOutSr),
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "project", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-
-            return await ExecuteProjectAsync(parameters, scope, ct);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var inSrInput = await ResolveRequiredSrAsync(request, "inSR", ct);
+        if (inSrInput.Error is not null)
         {
-            throw;
+            return inSrInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var outSrInput = await ResolveRequiredSrAsync(request, "outSR", ct);
+        if (outSrInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "project", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return outSrInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var (datumTransformation, datumError) = await ResolveProjectDatumTransformationAsync(
+            request,
+            geomInput.Geometries,
+            inSrInput.Srid,
+            outSrInput.Srid,
+            ct).ConfigureAwait(false);
+        if (datumError is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "project", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the project operation.");
+            return datumError;
         }
+
+        var parameters = new ProjectParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            InSR = inSrInput.Srid,
+            OutSR = outSrInput.Srid,
+            DatumTransformation = datumTransformation,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "project", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return await ExecuteProjectAsync(parameters, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleUnionAsync(HttpContext context, CancellationToken ct)
+    private async Task<(DatumTransformationSelection? Selection, IResult? Error)> ResolveProjectDatumTransformationAsync(
+        GeometryOperationRequest request,
+        string[] geometries,
+        int inputSrid,
+        int outputSrid,
+        CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "union", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var (transformationValue, transformForward, forwardError) = ParseProjectTransformationInputs(request);
+        if (forwardError is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "union", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "union", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "union", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "union", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new UnionParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "union", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return await ExecuteUnionAsync(parameters, scope, ct);
+            return (null, forwardError);
         }
-        catch (OperationCanceledException)
+
+        var datumCatalog = request.Context.RequestServices
+            .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
+        var transformationInSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputSrid, ct).ConfigureAwait(false);
+        var transformationOutSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(outputSrid, ct).ConfigureAwait(false);
+        DatumAreaEnvelope? projectEnvelope = TryGeographicGeometryEnvelope(geometries, inputSrid, out var west, out var south, out var east, out var north)
+            ? new DatumAreaEnvelope(west, south, east, north)
+            : null;
+
+        var datumResolution = GeoServicesDatumTransformationResolver.Resolve(datumCatalog,
+            new GeoServicesDatumTransformationResolver.ResolutionRequest
+            {
+                Value = transformationValue,
+                Forward = transformForward,
+                FromSrid = transformationInSr,
+                ToSrid = transformationOutSr,
+                Envelope = projectEnvelope,
+                CoordinateEpoch = GeometryServiceRequestParser.GetValue(request.Values, "coordinateEpoch")
+            });
+        if (datumResolution.Error is { } datumError)
         {
-            throw;
+            GeometryServiceLog.InvalidGeometryInput(_logger, "project", datumError);
+            return (null, CreateError(request.Context, 400, datumError));
         }
-        catch (ArgumentException ex)
+
+        // Explicit operations, including projected endpoints, execute through
+        // ST_TransformPipeline. Composition with the defining conversion lives
+        // in DatumTransformSql. With no requested operation, retain PROJ's
+        // SRID-only choice except a geographic noop.
+        return (SelectProjectDatumTransformation(
+            transformationValue, datumResolution.Selection, inputSrid, outputSrid, transformationInSr, transformationOutSr), null);
+    }
+
+    private static (string? TransformationValue, bool? TransformForward, IResult? Error) ParseProjectTransformationInputs(
+        GeometryOperationRequest request)
+    {
+        // GeometryServer names these parameters `transformation` and `transformForward`.
+        // Continue accepting Honua's earlier `datumTransformation` alias for compatibility.
+        var transformationValue = GeometryServiceRequestParser.GetValue(request.Values, "transformation");
+        if (string.IsNullOrWhiteSpace(transformationValue))
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "union", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            transformationValue = GeometryServiceRequestParser.GetValue(request.Values, "datumTransformation");
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var transformForwardValue = GeometryServiceRequestParser.GetValue(request.Values, "transformForward");
+        if (string.IsNullOrWhiteSpace(transformForwardValue))
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "union", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the union operation.");
+            return (transformationValue, null, null);
         }
+
+        if (!bool.TryParse(transformForwardValue, out var parsedTransformForward))
+        {
+            return (null, null, CreateError(request.Context, 400, "Parameter 'transformForward' must be a boolean."));
+        }
+
+        return (transformationValue, parsedTransformForward, null);
+    }
+
+    public Task<IResult> HandleUnionAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "union", ExecuteUnionRequestAsync, ct);
+
+    private async Task<IResult> ExecuteUnionRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
+        if (geomInput.Error is not null)
+        {
+            return geomInput.Error;
+        }
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
+        {
+            return srInput.Error;
+        }
+
+        var parameters = new UnionParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "union", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return await ExecuteUnionAsync(parameters, request.Scope, ct);
     }
 
     public async Task<IResult> HandleIntersectAsync(HttpContext context, CancellationToken ct)
@@ -596,1524 +443,862 @@ internal sealed partial class GeometryServiceHandler(
             ct);
     }
 
-    public async Task<IResult> HandleAreaAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleAreaAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "area", ExecuteAreaRequestAsync, ct);
+
+    private async Task<IResult> ExecuteAreaRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "area", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var polygons = GetPreferredValue(values, "polygons", "geometries");
+        if (string.IsNullOrWhiteSpace(polygons))
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var polygons = GetPreferredValue(values, "polygons", "geometries");
-            if (string.IsNullOrWhiteSpace(polygons))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", "Missing polygons");
-                return CreateError(context, 400, "Parameter 'polygons' is required.");
-            }
-
-            var (geomStrings, _, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                polygons,
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", geomError);
-                return CreateError(context, 400, geomError.Replace("'geometries'", "'polygons'", StringComparison.Ordinal));
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'polygons' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (calculationType, calculationError) = ResolveMeasurementCalculationType(values);
-            if (calculationError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "area", calculationError);
-                return CreateError(context, 400, calculationError);
-            }
-
-            var parameters = new MeasurementParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                SR = sr!.Value,
-                AreaUnit = GeometryServiceRequestParser.GetValue(values, "areaUnit"),
-                LengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit"),
-                CalculationType = calculationType,
-                VertexBudget = GeometryServiceVertexBudget.Create(context)
-            };
-
-            var spatialContext = await ResolveMeasurementSpatialContextAsync(
-                context.RequestServices,
-                parameters.SR,
-                ct).ConfigureAwait(false);
-
-            return await ExecuteAreasAndLengthsAsync(parameters, spatialContext, scope, ct);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "area", "Missing polygons");
+            return CreateError(context, 400, "Parameter 'polygons' is required.");
         }
-        catch (OperationCanceledException)
+
+        var geomInput = ParseRequiredGeometries(request, "polygons", polygons);
+        if (geomInput.Error is not null)
         {
-            throw;
+            return geomInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "area", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return srInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var (calculationType, calculationError) = ResolveMeasurementCalculationType(values);
+        if (calculationError is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "area", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the area operation.");
+            GeometryServiceLog.InvalidGeometryInput(_logger, "area", calculationError);
+            return CreateError(context, 400, calculationError);
         }
+
+        var parameters = new MeasurementParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            SR = srInput.Srid,
+            AreaUnit = GeometryServiceRequestParser.GetValue(values, "areaUnit"),
+            LengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit"),
+            CalculationType = calculationType,
+            VertexBudget = GeometryServiceVertexBudget.Create(context)
+        };
+
+        var spatialContext = await ResolveMeasurementSpatialContextAsync(
+            context.RequestServices,
+            parameters.SR,
+            ct).ConfigureAwait(false);
+
+        return await ExecuteAreasAndLengthsAsync(parameters, spatialContext, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleLengthAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleLengthAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "length", ExecuteLengthRequestAsync, ct);
+
+    private async Task<IResult> ExecuteLengthRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "length", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var polylines = GetPreferredValue(values, "polylines", "geometries");
+        if (string.IsNullOrWhiteSpace(polylines))
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var polylines = GetPreferredValue(values, "polylines", "geometries");
-            if (string.IsNullOrWhiteSpace(polylines))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", "Missing polylines");
-                return CreateError(context, 400, "Parameter 'polylines' is required.");
-            }
-
-            var (geomStrings, _, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                polylines,
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", geomError);
-                return CreateError(context, 400, geomError.Replace("'geometries'", "'polylines'", StringComparison.Ordinal));
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'polylines' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (calculationType, calculationError) = ResolveMeasurementCalculationType(values);
-            if (calculationError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "length", calculationError);
-                return CreateError(context, 400, calculationError);
-            }
-
-            var parameters = new MeasurementParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                SR = sr!.Value,
-                LengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit"),
-                CalculationType = calculationType,
-                VertexBudget = GeometryServiceVertexBudget.Create(context)
-            };
-
-            var spatialContext = await ResolveMeasurementSpatialContextAsync(
-                context.RequestServices,
-                parameters.SR,
-                ct).ConfigureAwait(false);
-
-            return await ExecuteLengthAsync(parameters, spatialContext, scope, ct);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "length", "Missing polylines");
+            return CreateError(context, 400, "Parameter 'polylines' is required.");
         }
-        catch (OperationCanceledException)
+
+        var geomInput = ParseRequiredGeometries(request, "polylines", polylines);
+        if (geomInput.Error is not null)
         {
-            throw;
+            return geomInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "length", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return srInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var (calculationType, calculationError) = ResolveMeasurementCalculationType(values);
+        if (calculationError is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "length", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the length operation.");
+            GeometryServiceLog.InvalidGeometryInput(_logger, "length", calculationError);
+            return CreateError(context, 400, calculationError);
         }
+
+        var parameters = new MeasurementParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            SR = srInput.Srid,
+            LengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit"),
+            CalculationType = calculationType,
+            VertexBudget = GeometryServiceVertexBudget.Create(context)
+        };
+
+        var spatialContext = await ResolveMeasurementSpatialContextAsync(
+            context.RequestServices,
+            parameters.SR,
+            ct).ConfigureAwait(false);
+
+        return await ExecuteLengthAsync(parameters, spatialContext, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleDistanceAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleDistanceAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "distance", ExecuteDistanceRequestAsync, ct);
+
+    private async Task<IResult> ExecuteDistanceRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "distance", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var geometry1 = ParseRequiredSingleGeometry(request, "geometry1");
+        if (geometry1.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "distance", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geometry1, geom1Error) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "geometry1"),
-                "geometry1",
-                requestLimits.MaxGeometryJsonLength);
-            if (geom1Error is not null || string.IsNullOrWhiteSpace(geometry1))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "distance", geom1Error ?? "Missing geometry1");
-                return CreateError(context, 400, geom1Error ?? "Parameter 'geometry1' is required.");
-            }
-
-            var (geometry2, geom2Error) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "geometry2"),
-                "geometry2",
-                requestLimits.MaxGeometryJsonLength);
-            if (geom2Error is not null || string.IsNullOrWhiteSpace(geometry2))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "distance", geom2Error ?? "Missing geometry2");
-                return CreateError(context, 400, geom2Error ?? "Parameter 'geometry2' is required.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "distance", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new DistanceParameters
-            {
-                Geometry1Json = geometry1,
-                Geometry2Json = geometry2,
-                SR = sr!.Value,
-                DistanceUnit = GeometryServiceRequestParser.GetValue(values, "distanceUnit"),
-                Geodesic = GeometryServiceRequestParser.ParseBool(
-                    GeometryServiceRequestParser.GetValue(values, "geodesic"))
-            };
-
-            var spatialContext = await ResolveMeasurementSpatialContextAsync(
-                context.RequestServices,
-                parameters.SR,
-                ct).ConfigureAwait(false);
-
-            return await ExecuteDistanceAsync(parameters, spatialContext, scope, ct);
+            return geometry1.Error;
         }
-        catch (OperationCanceledException)
+
+        var geometry2 = ParseRequiredSingleGeometry(request, "geometry2");
+        if (geometry2.Error is not null)
         {
-            throw;
+            return geometry2.Error;
         }
-        catch (ArgumentException ex)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "distance", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return srInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var parameters = new DistanceParameters
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "distance", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the distance operation.");
-        }
+            Geometry1Json = geometry1.Geometry!,
+            Geometry2Json = geometry2.Geometry!,
+            SR = srInput.Srid,
+            DistanceUnit = GeometryServiceRequestParser.GetValue(request.Values, "distanceUnit"),
+            Geodesic = GeometryServiceRequestParser.ParseBool(
+                GeometryServiceRequestParser.GetValue(request.Values, "geodesic"))
+        };
+
+        var spatialContext = await ResolveMeasurementSpatialContextAsync(
+            request.Context.RequestServices,
+            parameters.SR,
+            ct).ConfigureAwait(false);
+
+        return await ExecuteDistanceAsync(parameters, spatialContext, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleRelationAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleRelationAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "relation", ExecuteRelationRequestAsync, ct);
+
+    private async Task<IResult> ExecuteRelationRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "relation", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var geom1Input = ParseGeometriesArray(request, "geometries1", GeometryServiceRequestParser.GetValue(values, "geometries1"));
+        if (geom1Input.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geometries1, _, geom1Error) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries1"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geom1Error is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", geom1Error);
-                return CreateError(context, 400, geom1Error.Replace("'geometries'", "'geometries1'", StringComparison.Ordinal));
-            }
-
-            var (geometries2, _, geom2Error) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries2"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geom2Error is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", geom2Error);
-                return CreateError(context, 400, geom2Error.Replace("'geometries'", "'geometries2'", StringComparison.Ordinal));
-            }
-
-            if (geometries1.Length == 0 || geometries2.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "No geometries provided");
-                return CreateError(context, 400, "Parameters 'geometries1' and 'geometries2' must each contain at least one geometry.");
-            }
-
-            // Each list is individually capped, but the operation is pairwise; cap the
-            // product so one request cannot demand up to 10^6 synchronous DE-9IM
-            // evaluations on a request thread.
-            if ((long)geometries1.Length * geometries2.Length > MaxRelationPairsPerRequest)
-            {
-                var pairCountError =
-                    $"The product of 'geometries1' and 'geometries2' counts exceeds the maximum of {MaxRelationPairsPerRequest} pairs.";
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", pairCountError);
-                return CreateError(context, 400, pairCountError);
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var relation = GeometryServiceRequestParser.GetValue(values, "relation");
-            if (string.IsNullOrWhiteSpace(relation))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "Missing relation");
-                return CreateError(context, 400, "Parameter 'relation' is required.");
-            }
-
-            var relationParam = GeometryServiceRequestParser.GetValue(values, "relationParam");
-            if (RelationRequiresRelationParam(relation) && string.IsNullOrWhiteSpace(relationParam))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "Missing relationParam");
-                return CreateError(
-                    context,
-                    400,
-                    "Parameter 'relationParam' (a DE-9IM pattern) is required when 'relation' is 'esriGeometryRelationRelation'.");
-            }
-
-            if (!IsSupportedRelation(relation))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "relation", $"Unsupported relation '{relation}'");
-                return CreateError(
-                    context,
-                    400,
-                    $"Parameter 'relation' value '{relation}' is not supported.");
-            }
-
-            var parameters = new RelationParameters
-            {
-                Geometries1Json = geometries1,
-                Geometries2Json = geometries2,
-                SR = sr!.Value,
-                Relation = relation,
-                RelationParam = relationParam,
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            return ExecuteRelation(parameters, scope, ct);
+            return geom1Input.Error;
         }
-        catch (OperationCanceledException)
+
+        var geom2Input = ParseGeometriesArray(request, "geometries2", GeometryServiceRequestParser.GetValue(values, "geometries2"));
+        if (geom2Input.Error is not null)
         {
-            throw;
+            return geom2Input.Error;
         }
-        catch (ArgumentException ex)
+
+        if (ValidateRelationGeometryCounts(request, geom1Input.Geometries.Length, geom2Input.Geometries.Length) is { } countError)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return countError;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "relation", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the relation operation.");
+            return srInput.Error;
         }
+
+        var (relation, relationParam, relationError) = ValidateRelationOperator(request);
+        if (relationError is not null)
+        {
+            return relationError;
+        }
+
+        var parameters = new RelationParameters
+        {
+            Geometries1Json = geom1Input.Geometries,
+            Geometries2Json = geom2Input.Geometries,
+            SR = srInput.Srid,
+            Relation = relation!,
+            RelationParam = relationParam,
+            OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+        };
+
+        return ExecuteRelation(parameters, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleDensifyAsync(HttpContext context, CancellationToken ct)
+    private IResult? ValidateRelationGeometryCounts(GeometryOperationRequest request, int count1, int count2)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "densify", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        if (count1 == 0 || count2 == 0)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (maxSegmentLength, segmentError) = ParseRequiredPositiveDouble(
-                GeometryServiceRequestParser.GetValue(values, "maxSegmentLength"),
-                "maxSegmentLength");
-            if (segmentError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", segmentError);
-                return CreateError(context, 400, segmentError);
-            }
-
-            // GSR densify spec: when geodesic=true, maxSegmentLength is expressed in
-            // lengthUnit (meters when omitted) rather than SR units; when geodesic=false
-            // (or omitted) maxSegmentLength is in SR units and lengthUnit is ignored.
-            // geodesic=true: maxSegmentLength is a ground length. Vertices are inserted
-            // along the spheroid. geodesic=false keeps planar densify in SR units.
-            var geodesicDensify = GeometryServiceRequestParser.ParseBool(
-                GeometryServiceRequestParser.GetValue(values, "geodesic"));
-            var maxSegmentLengthNative = maxSegmentLength;
-            if (geodesicDensify)
-            {
-                var lengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit");
-                maxSegmentLengthNative = maxSegmentLength
-                    * GeometryServiceRequestParser.GetUnitMultiplier(lengthUnit);
-                if (!double.IsFinite(maxSegmentLengthNative) || maxSegmentLengthNative <= 0)
-                {
-                    GeometryServiceLog.InvalidGeometryInput(_logger, "densify", "maxSegmentLength overflows after unit conversion.");
-                    return CreateError(context, 400, "Parameter 'maxSegmentLength' overflows after unit conversion.");
-                }
-            }
-
-            var parameters = new DensifyParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                MaxSegmentLength = maxSegmentLengthNative,
-                Geodesic = geodesicDensify,
-                VertexBudget = GeometryServiceVertexBudget.Create(context),
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings)
-            };
-
-            var spatialContext = await ResolveMeasurementSpatialContextAsync(
-                context.RequestServices,
-                parameters.SR,
-                ct).ConfigureAwait(false);
-
-            GeometryServiceLog.RequestParsed(_logger, "densify", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return await ExecuteDensifyAsync(parameters, spatialContext, scope, ct).ConfigureAwait(false);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "No geometries provided");
+            return CreateError(request.Context, 400, "Parameters 'geometries1' and 'geometries2' must each contain at least one geometry.");
         }
-        catch (OperationCanceledException)
+
+        // Each list is individually capped, but the operation is pairwise; cap the
+        // product so one request cannot demand up to 10^6 synchronous DE-9IM
+        // evaluations on a request thread.
+        if ((long)count1 * count2 > MaxRelationPairsPerRequest)
         {
-            throw;
+            var pairCountError =
+                $"The product of 'geometries1' and 'geometries2' counts exceeds the maximum of {MaxRelationPairsPerRequest} pairs.";
+            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", pairCountError);
+            return CreateError(request.Context, 400, pairCountError);
         }
-        catch (ArgumentException ex)
-        {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "densify", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
-        }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "densify", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the densify operation.");
-        }
+
+        return null;
     }
 
-    public async Task<IResult> HandleConvexHullAsync(HttpContext context, CancellationToken ct)
+    private (string? Relation, string? RelationParam, IResult? Error) ValidateRelationOperator(GeometryOperationRequest request)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "convexHull", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var relation = GeometryServiceRequestParser.GetValue(request.Values, "relation");
+        if (string.IsNullOrWhiteSpace(relation))
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "convexHull", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "convexHull", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "convexHull", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "convexHull", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new ConvexHullParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "convexHull", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return ExecuteConvexHull(parameters, scope);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "Missing relation");
+            return (null, null, CreateError(request.Context, 400, "Parameter 'relation' is required."));
         }
-        catch (OperationCanceledException)
+
+        var relationParam = GeometryServiceRequestParser.GetValue(request.Values, "relationParam");
+        if (RelationRequiresRelationParam(relation) && string.IsNullOrWhiteSpace(relationParam))
         {
-            throw;
+            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", "Missing relationParam");
+            return (null, null, CreateError(
+                request.Context,
+                400,
+                "Parameter 'relationParam' (a DE-9IM pattern) is required when 'relation' is 'esriGeometryRelationRelation'."));
         }
-        catch (ArgumentException ex)
+
+        if (!IsSupportedRelation(relation))
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "convexHull", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            GeometryServiceLog.InvalidGeometryInput(_logger, "relation", $"Unsupported relation '{relation}'");
+            return (null, null, CreateError(
+                request.Context,
+                400,
+                $"Parameter 'relation' value '{relation}' is not supported."));
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "convexHull", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the convexHull operation.");
-        }
+
+        return (relation, relationParam, null);
     }
 
-    public async Task<IResult> HandleGeneralizeAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleDensifyAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "densify", ExecuteDensifyRequestAsync, ct);
+
+    private async Task<IResult> ExecuteDensifyRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "generalize", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (maxDeviation, deviationError) = ParseRequiredPositiveDouble(
-                GeometryServiceRequestParser.GetValue(values, "maxDeviation"),
-                "maxDeviation");
-            if (deviationError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", deviationError);
-                return CreateError(context, 400, deviationError);
-            }
-
-            var maxDeviationInSpatialReferenceUnits = maxDeviation;
-            var deviationUnit = GeometryServiceRequestParser.GetValue(values, "deviationUnit");
-            if (!string.IsNullOrWhiteSpace(deviationUnit))
-            {
-                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
-                    .ConfigureAwait(false);
-                maxDeviationInSpatialReferenceUnits = maxDeviation
-                    * GeometryServiceRequestParser.GetUnitMultiplier(deviationUnit)
-                    / spatialContext.MetersPerNativeUnit;
-                if (!double.IsFinite(maxDeviationInSpatialReferenceUnits) || maxDeviationInSpatialReferenceUnits <= 0)
-                {
-                    GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
-                    return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
-                }
-            }
-
-            var parameters = new GeneralizeParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                MaxDeviation = maxDeviationInSpatialReferenceUnits,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "generalize", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return ExecuteGeneralize(parameters, scope);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            throw;
+            return srInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var (maxSegmentLengthNative, geodesicDensify, segmentError) = ParseDensifySegmentLength(request);
+        if (segmentError is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return segmentError;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var parameters = new DensifyParameters
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "generalize", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the generalize operation.");
-        }
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            MaxSegmentLength = maxSegmentLengthNative,
+            Geodesic = geodesicDensify,
+            VertexBudget = GeometryServiceVertexBudget.Create(context),
+            ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries)
+        };
+
+        var spatialContext = await ResolveMeasurementSpatialContextAsync(
+            context.RequestServices,
+            parameters.SR,
+            ct).ConfigureAwait(false);
+
+        GeometryServiceLog.RequestParsed(_logger, "densify", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return await ExecuteDensifyAsync(parameters, spatialContext, request.Scope, ct).ConfigureAwait(false);
     }
 
-    public async Task<IResult> HandleLabelPointsAsync(HttpContext context, CancellationToken ct)
+    private (double MaxSegmentLengthNative, bool Geodesic, IResult? Error) ParseDensifySegmentLength(GeometryOperationRequest request)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "labelPoints", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var values = request.Values;
+        var (maxSegmentLength, segmentError) = ParseRequiredPositiveDouble(
+            GeometryServiceRequestParser.GetValue(values, "maxSegmentLength"),
+            "maxSegmentLength");
+        if (segmentError is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var polygons = GetPreferredValue(values, "polygons", "geometries");
-            if (string.IsNullOrWhiteSpace(polygons))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", "Missing polygons");
-                return CreateError(context, 400, "Parameter 'polygons' is required.");
-            }
-
-            var (geomStrings, _, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                polygons,
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", geomError);
-                return CreateError(context, 400, geomError.Replace("'geometries'", "'polygons'", StringComparison.Ordinal));
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'polygons' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new LabelPointsParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "labelPoints", parameters.GeometryJsonStrings.Length, "esriGeometryPolygon");
-            return ExecuteLabelPoints(parameters, scope);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "densify", segmentError);
+            return (0, false, CreateError(request.Context, 400, segmentError));
         }
-        catch (OperationCanceledException)
+
+        // GSR densify spec: when geodesic=true, maxSegmentLength is expressed in
+        // lengthUnit (meters when omitted) rather than SR units; when geodesic=false
+        // (or omitted) maxSegmentLength is in SR units and lengthUnit is ignored.
+        // geodesic=true: maxSegmentLength is a ground length. Vertices are inserted
+        // along the spheroid. geodesic=false keeps planar densify in SR units.
+        var geodesicDensify = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "geodesic"));
+        var maxSegmentLengthNative = maxSegmentLength;
+        if (geodesicDensify)
         {
-            throw;
+            var lengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit");
+            maxSegmentLengthNative = maxSegmentLength * GeometryServiceRequestParser.GetUnitMultiplier(lengthUnit);
+            if (!double.IsFinite(maxSegmentLengthNative) || maxSegmentLengthNative <= 0)
+            {
+                GeometryServiceLog.InvalidGeometryInput(_logger, "densify", "maxSegmentLength overflows after unit conversion.");
+                return (0, false, CreateError(request.Context, 400, "Parameter 'maxSegmentLength' overflows after unit conversion."));
+            }
         }
-        catch (ArgumentException ex)
-        {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
-        }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "labelPoints", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the labelPoints operation.");
-        }
+
+        return (maxSegmentLengthNative, geodesicDensify, null);
     }
 
-    public async Task<IResult> HandleCutAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleConvexHullAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "convexHull", ExecuteConvexHullRequestAsync, ct);
+
+    private async Task<IResult> ExecuteConvexHullRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "cut", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "cut", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "target"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "cut", geomError);
-                return CreateError(context, 400, geomError.Replace("'geometries'", "'target'", StringComparison.Ordinal));
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "cut", "No target geometries provided");
-                return CreateError(context, 400, "Parameter 'target' must contain at least one geometry.");
-            }
-
-            var (cutter, cutterError) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "cutter"),
-                "cutter",
-                requestLimits.MaxGeometryJsonLength);
-            if (cutterError is not null || string.IsNullOrWhiteSpace(cutter))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "cut", cutterError ?? "Missing cutter");
-                return CreateError(context, 400, cutterError ?? "Parameter 'cutter' is required.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "cut", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new CutParameters
-            {
-                TargetJsonStrings = geomStrings,
-                GeometryType = geomType,
-                CutterJson = cutter,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings, [cutter]),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "cut", parameters.TargetJsonStrings.Length, parameters.GeometryType);
-            return ExecuteCut(parameters, scope);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            throw;
+            return srInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var parameters = new ConvexHullParameters
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "cut", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
-        }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "cut", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the cut operation.");
-        }
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "convexHull", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return ExecuteConvexHull(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleTrimExtendAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleGeneralizeAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "generalize", ExecuteGeneralizeRequestAsync, ct);
+
+    private async Task<IResult> ExecuteGeneralizeRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "trimExtend", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, _, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "polylines"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", geomError);
-                return CreateError(context, 400, geomError.Replace("'geometries'", "'polylines'", StringComparison.Ordinal));
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", "No polylines provided");
-                return CreateError(context, 400, "Parameter 'polylines' must contain at least one geometry.");
-            }
-
-            var (trimExtendTo, trimError) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "trimExtendTo"),
-                "trimExtendTo",
-                requestLimits.MaxGeometryJsonLength);
-            if (trimError is not null || string.IsNullOrWhiteSpace(trimExtendTo))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", trimError ?? "Missing trimExtendTo");
-                return CreateError(context, 400, trimError ?? "Parameter 'trimExtendTo' is required.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new TrimExtendParameters
-            {
-                PolylineJsonStrings = geomStrings,
-                TrimExtendToJson = trimExtendTo,
-                SR = sr!.Value,
-                ExtendHow = GeometryServiceRequestParser.GetValue(values, "extendHow"),
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings, [trimExtendTo]),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "trimExtend", parameters.PolylineJsonStrings.Length, "esriGeometryPolyline");
-            return ExecuteTrimExtend(parameters, scope);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            throw;
+            return srInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var (maxDeviation, deviationError) = ParseRequiredPositiveDouble(
+            GeometryServiceRequestParser.GetValue(values, "maxDeviation"),
+            "maxDeviation");
+        if (deviationError is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", deviationError);
+            return CreateError(context, 400, deviationError);
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var maxDeviationInSpatialReferenceUnits = maxDeviation;
+        var deviationUnit = GeometryServiceRequestParser.GetValue(values, "deviationUnit");
+        if (!string.IsNullOrWhiteSpace(deviationUnit))
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "trimExtend", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the trimExtend operation.");
+            var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, srInput.Srid, ct)
+                .ConfigureAwait(false);
+            maxDeviationInSpatialReferenceUnits = maxDeviation
+                * GeometryServiceRequestParser.GetUnitMultiplier(deviationUnit)
+                / spatialContext.MetersPerNativeUnit;
+            if (!double.IsFinite(maxDeviationInSpatialReferenceUnits) || maxDeviationInSpatialReferenceUnits <= 0)
+            {
+                GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
+                return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
+            }
         }
+
+        var parameters = new GeneralizeParameters
+        {
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            MaxDeviation = maxDeviationInSpatialReferenceUnits,
+            ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "generalize", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return ExecuteGeneralize(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleOffsetAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleLabelPointsAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "labelPoints", ExecuteLabelPointsRequestAsync, ct);
+
+    private async Task<IResult> ExecuteLabelPointsRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "offset", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var polygons = GetPreferredValue(request.Values, "polygons", "geometries");
+        if (string.IsNullOrWhiteSpace(polygons))
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var offsetRaw = GeometryServiceRequestParser.GetValue(values, "offsetDistance");
-            if (string.IsNullOrWhiteSpace(offsetRaw)
-                || !double.TryParse(offsetRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var offsetDistance)
-                || double.IsNaN(offsetDistance) || double.IsInfinity(offsetDistance))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "Invalid offsetDistance");
-                return CreateError(context, 400, "Parameter 'offsetDistance' is required and must be a number.");
-            }
-
-            var bevelRaw = GeometryServiceRequestParser.GetValue(values, "bevelRatio");
-            var bevelRatio = DefaultBevelRatio;
-            if (!string.IsNullOrWhiteSpace(bevelRaw)
-                && double.TryParse(bevelRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedBevel)
-                && double.IsFinite(parsedBevel)
-                && parsedBevel > 0)
-            {
-                bevelRatio = parsedBevel;
-            }
-
-            // GSR offset spec: offsetUnit is the unit OF the supplied distance; when
-            // omitted, units derive from sr. The offset itself is computed in the SR's
-            // native units, so convert supplied-unit -> meters -> native units rather
-            // than feeding a meters value to planar NTS math (100 ft on sr=4326 must
-            // become ~0.00027 degrees, not 30.48 "degrees").
-            var offsetUnit = GeometryServiceRequestParser.GetValue(values, "offsetUnit");
-            var offsetDistanceNative = offsetDistance;
-            if (!string.IsNullOrWhiteSpace(offsetUnit))
-            {
-                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
-                    .ConfigureAwait(false);
-                offsetDistanceNative = offsetDistance
-                    * GeometryServiceRequestParser.GetUnitMultiplier(offsetUnit)
-                    / spatialContext.MetersPerNativeUnit;
-                if (!double.IsFinite(offsetDistanceNative))
-                {
-                    GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
-                    return CreateError(context, 400, "Parameter 'offsetDistance' overflows after unit conversion.");
-                }
-            }
-
-            var parameters = new OffsetParameters
-            {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                SR = sr!.Value,
-                OffsetDistance = offsetDistanceNative,
-                OffsetUnit = offsetUnit,
-                OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
-                BevelRatio = bevelRatio,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "offset", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return ExecuteOffset(parameters, scope);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "labelPoints", "Missing polygons");
+            return CreateError(request.Context, 400, "Parameter 'polygons' is required.");
         }
-        catch (OperationCanceledException)
+
+        var geomInput = ParseRequiredGeometries(request, "polygons", polygons);
+        if (geomInput.Error is not null)
         {
-            throw;
+            return geomInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "offset", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return srInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var parameters = new LabelPointsParameters
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "offset", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the offset operation.");
-        }
+            GeometryJsonStrings = geomInput.Geometries,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "labelPoints", parameters.GeometryJsonStrings.Length, "esriGeometryPolygon");
+        return ExecuteLabelPoints(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleAutoCompleteAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleCutAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "cut", ExecuteCutRequestAsync, ct);
+
+    private async Task<IResult> ExecuteCutRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "autoComplete", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var targetInput = ParseGeometriesArray(request, "target", GeometryServiceRequestParser.GetValue(request.Values, "target"));
+        if (targetInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var polygonsRaw = GeometryServiceRequestParser.GetValue(values, "polygons");
-            var (polygonStrings, _, polygonError) = string.IsNullOrWhiteSpace(polygonsRaw)
-                ? ([], (string?)null, (string?)null)
-                : GeometryServiceRequestParser.ParseGeometries(
-                    polygonsRaw,
-                    requestLimits.MaxGeometriesPerRequest,
-                    requestLimits.MaxGeometryJsonLength);
-            if (polygonError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", polygonError);
-                return CreateError(context, 400, polygonError.Replace("'geometries'", "'polygons'", StringComparison.Ordinal));
-            }
-
-            var (polylineStrings, _, polylineError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "polylines"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (polylineError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", polylineError);
-                return CreateError(context, 400, polylineError.Replace("'geometries'", "'polylines'", StringComparison.Ordinal));
-            }
-
-            if (polylineStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", "No polylines provided");
-                return CreateError(context, 400, "Parameter 'polylines' must contain at least one geometry.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new AutoCompleteParameters
-            {
-                PolygonJsonStrings = polygonStrings,
-                PolylineJsonStrings = polylineStrings,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, polygonStrings, polylineStrings),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "autoComplete", parameters.PolylineJsonStrings.Length, "esriGeometryPolygon");
-            return ExecuteAutoComplete(parameters, scope);
+            return targetInput.Error;
         }
-        catch (OperationCanceledException)
+
+        if (targetInput.Geometries.Length == 0)
         {
-            throw;
+            GeometryServiceLog.InvalidGeometryInput(_logger, "cut", "No target geometries provided");
+            return CreateError(request.Context, 400, "Parameter 'target' must contain at least one geometry.");
         }
-        catch (ArgumentException ex)
+
+        var cutterInput = ParseRequiredSingleGeometry(request, "cutter");
+        if (cutterInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return cutterInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "autoComplete", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the autoComplete operation.");
+            return srInput.Error;
         }
+
+        var parameters = new CutParameters
+        {
+            TargetJsonStrings = targetInput.Geometries,
+            GeometryType = targetInput.GeometryType,
+            CutterJson = cutterInput.Geometry!,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, targetInput.Geometries, [cutterInput.Geometry!]),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "cut", parameters.TargetJsonStrings.Length, parameters.GeometryType);
+        return ExecuteCut(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleReshapeAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleTrimExtendAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "trimExtend", ExecuteTrimExtendRequestAsync, ct);
+
+    private async Task<IResult> ExecuteTrimExtendRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "reshape", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var polylineInput = ParseGeometriesArray(request, "polylines", GeometryServiceRequestParser.GetValue(request.Values, "polylines"));
+        if (polylineInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "reshape", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (target, targetError) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "target"),
-                "target",
-                requestLimits.MaxGeometryJsonLength);
-            if (targetError is not null || string.IsNullOrWhiteSpace(target))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "reshape", targetError ?? "Missing target");
-                return CreateError(context, 400, targetError ?? "Parameter 'target' is required.");
-            }
-
-            var (reshaper, reshaperError) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, "reshaper"),
-                "reshaper",
-                requestLimits.MaxGeometryJsonLength);
-            if (reshaperError is not null || string.IsNullOrWhiteSpace(reshaper))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "reshape", reshaperError ?? "Missing reshaper");
-                return CreateError(context, 400, reshaperError ?? "Parameter 'reshaper' is required.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "reshape", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var parameters = new ReshapeParameters
-            {
-                TargetJson = target,
-                ReshaperJson = reshaper,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, [target], [reshaper]),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
-            };
-
-            GeometryServiceLog.RequestParsed(_logger, "reshape", 1, null);
-            return ExecuteReshape(parameters, scope);
+            return polylineInput.Error;
         }
-        catch (OperationCanceledException)
+
+        if (polylineInput.Geometries.Length == 0)
         {
-            throw;
+            GeometryServiceLog.InvalidGeometryInput(_logger, "trimExtend", "No polylines provided");
+            return CreateError(request.Context, 400, "Parameter 'polylines' must contain at least one geometry.");
         }
-        catch (ArgumentException ex)
+
+        var trimInput = ParseRequiredSingleGeometry(request, "trimExtendTo");
+        if (trimInput.Error is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "reshape", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return trimInput.Error;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "reshape", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the reshape operation.");
+            return srInput.Error;
         }
+
+        var parameters = new TrimExtendParameters
+        {
+            PolylineJsonStrings = polylineInput.Geometries,
+            TrimExtendToJson = trimInput.Geometry!,
+            SR = srInput.Srid,
+            ExtendHow = GeometryServiceRequestParser.GetValue(request.Values, "extendHow"),
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, polylineInput.Geometries, [trimInput.Geometry!]),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "trimExtend", parameters.PolylineJsonStrings.Length, "esriGeometryPolyline");
+        return ExecuteTrimExtend(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleFindTransformationsAsync(HttpContext context, CancellationToken ct)
+    public Task<IResult> HandleOffsetAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "offset", ExecuteOffsetRequestAsync, ct);
+
+    private async Task<IResult> ExecuteOffsetRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "findTransformations", HonuaTelemetry.Protocols.GeometryService, "geometry");
+        var context = request.Context;
+        var values = request.Values;
 
-        try
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(values, "geometries"));
+        if (geomInput.Error is not null)
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "findTransformations", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (inSr, inSrError) = await ResolveRequiredSpatialReferenceAsync(values, "inSR", ct);
-            if (inSrError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "findTransformations", inSrError);
-                return CreateError(context, 400, inSrError);
-            }
-
-            var (outSr, outSrError) = await ResolveRequiredSpatialReferenceAsync(values, "outSR", ct);
-            if (outSrError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "findTransformations", outSrError);
-                return CreateError(context, 400, outSrError);
-            }
-
-            var numOfResults = 1;
-            var numOfResultsValue = GeometryServiceRequestParser.GetValue(values, "numOfResults");
-            if (!string.IsNullOrWhiteSpace(numOfResultsValue) &&
-                (!int.TryParse(
-                    numOfResultsValue,
-                    System.Globalization.NumberStyles.Integer,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out numOfResults) ||
-                 numOfResults is 0 or < -1))
-            {
-                return CreateError(context, 400, "Parameter 'numOfResults' must be -1 or a positive integer.");
-            }
-
-            var parameters = new FindTransformationsParameters
-            {
-                InSR = await _spatialReferenceResolver
-                    .ResolveGeodeticBaseSridAsync(inSr!.Value, ct)
-                    .ConfigureAwait(false),
-                OutSR = await _spatialReferenceResolver
-                    .ResolveGeodeticBaseSridAsync(outSr!.Value, ct)
-                    .ConfigureAwait(false),
-                NumOfResults = numOfResults
-            };
-
-            var datumCatalog = context.RequestServices
-                .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
-            return ExecuteFindTransformations(parameters, datumCatalog, scope);
+            return geomInput.Error;
         }
-        catch (OperationCanceledException)
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            throw;
+            return srInput.Error;
         }
-        catch (ArgumentException ex)
+
+        var (offsetDistanceNative, offsetUnit, bevelRatio, offsetError) = await ParseOffsetParametersAsync(request, srInput.Srid, ct).ConfigureAwait(false);
+        if (offsetError is not null)
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "findTransformations", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            return offsetError;
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+
+        var parameters = new OffsetParameters
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "findTransformations", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the findTransformations operation.");
-        }
+            GeometryJsonStrings = geomInput.Geometries,
+            GeometryType = geomInput.GeometryType,
+            SR = srInput.Srid,
+            OffsetDistance = offsetDistanceNative,
+            OffsetUnit = offsetUnit,
+            OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
+            BevelRatio = bevelRatio,
+            ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "offset", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+        return ExecuteOffset(parameters, request.Scope);
     }
 
-    public async Task<IResult> HandleToGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
+    private async Task<(double OffsetDistanceNative, string? OffsetUnit, double BevelRatio, IResult? Error)> ParseOffsetParametersAsync(
+        GeometryOperationRequest request,
+        int srid,
+        CancellationToken ct)
     {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "toGeoCoordinateString", HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        var values = request.Values;
+        var offsetRaw = GeometryServiceRequestParser.GetValue(values, "offsetDistance");
+        if (string.IsNullOrWhiteSpace(offsetRaw)
+            || !double.TryParse(offsetRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var offsetDistance)
+            || double.IsNaN(offsetDistance) || double.IsInfinity(offsetDistance))
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (conversionType, typeError) = ResolveGeoCoordinateConversionType(values);
-            if (typeError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", typeError);
-                return CreateError(context, 400, typeError);
-            }
-
-            var (coordinates, coordError) = ParseCoordinatePairs(
-                GeometryServiceRequestParser.GetValue(values, "coordinates"),
-                requestLimits.MaxGeometriesPerRequest);
-            if (coordError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", coordError);
-                return CreateError(context, 400, coordError);
-            }
-
-            if (coordinates.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", "No coordinates provided");
-                return CreateError(context, 400, "Parameter 'coordinates' must contain at least one coordinate.");
-            }
-
-            var (numOfDigits, digitsError) = ParseNumOfDigits(GeometryServiceRequestParser.GetValue(values, "numOfDigits"));
-            if (digitsError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", digitsError);
-                return CreateError(context, 400, digitsError);
-            }
-
-            var conversionMode = GeometryServiceRequestParser.GetValue(values, "conversionMode");
-            var (oldStyle, zoneOneAt180, modeError) = ResolveMgrsConversionMode(conversionType, conversionMode);
-            if (modeError is not null)
-            {
-                return CreateError(context, 400, modeError);
-            }
-
-            var addSpacesRaw = GeometryServiceRequestParser.GetValue(values, "addSpaces");
-            var roundingRaw = GeometryServiceRequestParser.GetValue(values, "rounding");
-
-            var parameters = new ToGeoCoordinateStringParameters
-            {
-                Coordinates = coordinates,
-                SR = sr!.Value,
-                ConversionType = conversionType,
-                ConversionMode = conversionMode,
-                NumOfDigits = numOfDigits,
-                AddSpaces = string.IsNullOrWhiteSpace(addSpacesRaw)
-                    ? string.Equals(conversionType, "USNG", StringComparison.OrdinalIgnoreCase)
-                    : GeometryServiceRequestParser.ParseBool(addSpacesRaw),
-                Rounding = string.IsNullOrWhiteSpace(roundingRaw) || GeometryServiceRequestParser.ParseBool(roundingRaw),
-                OldStyle = oldStyle,
-                ZoneOneAt180 = zoneOneAt180
-            };
-
-            return await ExecuteToGeoCoordinateStringAsync(parameters, scope, ct).ConfigureAwait(false);
+            GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "Invalid offsetDistance");
+            return (0, null, 0, CreateError(request.Context, 400, "Parameter 'offsetDistance' is required and must be a number."));
         }
-        catch (OperationCanceledException)
+
+        var bevelRaw = GeometryServiceRequestParser.GetValue(values, "bevelRatio");
+        var bevelRatio = DefaultBevelRatio;
+        if (!string.IsNullOrWhiteSpace(bevelRaw)
+            && double.TryParse(bevelRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedBevel)
+            && double.IsFinite(parsedBevel)
+            && parsedBevel > 0)
         {
-            throw;
+            bevelRatio = parsedBevel;
         }
-        catch (ArgumentException ex)
+
+        // GSR offset spec: offsetUnit is the unit OF the supplied distance; when
+        // omitted, units derive from sr. The offset itself is computed in the SR's
+        // native units, so convert supplied-unit -> meters -> native units rather
+        // than feeding a meters value to planar NTS math (100 ft on sr=4326 must
+        // become ~0.00027 degrees, not 30.48 "degrees").
+        var offsetUnit = GeometryServiceRequestParser.GetValue(values, "offsetUnit");
+        var offsetDistanceNative = offsetDistance;
+        if (!string.IsNullOrWhiteSpace(offsetUnit))
         {
-            GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
+            var spatialContext = await ResolveMeasurementSpatialContextAsync(request.Context.RequestServices, srid, ct)
+                .ConfigureAwait(false);
+            offsetDistanceNative = offsetDistance
+                * GeometryServiceRequestParser.GetUnitMultiplier(offsetUnit)
+                / spatialContext.MetersPerNativeUnit;
+            if (!double.IsFinite(offsetDistanceNative))
+            {
+                GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
+                return (0, null, 0, CreateError(request.Context, 400, "Parameter 'offsetDistance' overflows after unit conversion."));
+            }
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "toGeoCoordinateString", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the toGeoCoordinateString operation.");
-        }
+
+        return (offsetDistanceNative, offsetUnit, bevelRatio, null);
     }
 
-    public async Task<IResult> HandleFromGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
-    {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "fromGeoCoordinateString", HonuaTelemetry.Protocols.GeometryService, "geometry");
+    public Task<IResult> HandleAutoCompleteAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "autoComplete", ExecuteAutoCompleteRequestAsync, ct);
 
+    private async Task<IResult> ExecuteAutoCompleteRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var polygonsRaw = GeometryServiceRequestParser.GetValue(request.Values, "polygons");
+        var polygonStrings = Array.Empty<string>();
+        if (!string.IsNullOrWhiteSpace(polygonsRaw))
+        {
+            var polygonInput = ParseGeometriesArray(request, "polygons", polygonsRaw);
+            if (polygonInput.Error is not null)
+            {
+                return polygonInput.Error;
+            }
+
+            polygonStrings = polygonInput.Geometries;
+        }
+
+        var polylineInput = ParseGeometriesArray(request, "polylines", GeometryServiceRequestParser.GetValue(request.Values, "polylines"));
+        if (polylineInput.Error is not null)
+        {
+            return polylineInput.Error;
+        }
+
+        if (polylineInput.Geometries.Length == 0)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "autoComplete", "No polylines provided");
+            return CreateError(request.Context, 400, "Parameter 'polylines' must contain at least one geometry.");
+        }
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
+        {
+            return srInput.Error;
+        }
+
+        var parameters = new AutoCompleteParameters
+        {
+            PolygonJsonStrings = polygonStrings,
+            PolylineJsonStrings = polylineInput.Geometries,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, polygonStrings, polylineInput.Geometries),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "autoComplete", parameters.PolylineJsonStrings.Length, "esriGeometryPolygon");
+        return ExecuteAutoComplete(parameters, request.Scope);
+    }
+
+    public Task<IResult> HandleReshapeAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "reshape", ExecuteReshapeRequestAsync, ct);
+
+    private async Task<IResult> ExecuteReshapeRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var targetInput = ParseRequiredSingleGeometry(request, "target");
+        if (targetInput.Error is not null)
+        {
+            return targetInput.Error;
+        }
+
+        var reshaperInput = ParseRequiredSingleGeometry(request, "reshaper");
+        if (reshaperInput.Error is not null)
+        {
+            return reshaperInput.Error;
+        }
+
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
+        {
+            return srInput.Error;
+        }
+
+        var parameters = new ReshapeParameters
+        {
+            TargetJson = targetInput.Geometry!,
+            ReshaperJson = reshaperInput.Geometry!,
+            SR = srInput.Srid,
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, [targetInput.Geometry!], [reshaperInput.Geometry!]),
+            OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
+        };
+
+        GeometryServiceLog.RequestParsed(_logger, "reshape", 1, null);
+        return ExecuteReshape(parameters, request.Scope);
+    }
+
+    public Task<IResult> HandleFindTransformationsAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "findTransformations", ExecuteFindTransformationsRequestAsync, ct);
+
+    private async Task<IResult> ExecuteFindTransformationsRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var inSrInput = await ResolveRequiredSrAsync(request, "inSR", ct);
+        if (inSrInput.Error is not null)
+        {
+            return inSrInput.Error;
+        }
+
+        var outSrInput = await ResolveRequiredSrAsync(request, "outSR", ct);
+        if (outSrInput.Error is not null)
+        {
+            return outSrInput.Error;
+        }
+
+        var numOfResults = 1;
+        var numOfResultsValue = GeometryServiceRequestParser.GetValue(request.Values, "numOfResults");
+        if (!string.IsNullOrWhiteSpace(numOfResultsValue) &&
+            (!int.TryParse(
+                numOfResultsValue,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out numOfResults) ||
+             numOfResults is 0 or < -1))
+        {
+            return CreateError(request.Context, 400, "Parameter 'numOfResults' must be -1 or a positive integer.");
+        }
+
+        var parameters = new FindTransformationsParameters
+        {
+            InSR = await _spatialReferenceResolver
+                .ResolveGeodeticBaseSridAsync(inSrInput.Srid, ct)
+                .ConfigureAwait(false),
+            OutSR = await _spatialReferenceResolver
+                .ResolveGeodeticBaseSridAsync(outSrInput.Srid, ct)
+                .ConfigureAwait(false),
+            NumOfResults = numOfResults
+        };
+
+        var datumCatalog = request.Context.RequestServices
+            .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
+        return ExecuteFindTransformations(parameters, datumCatalog, request.Scope);
+    }
+
+    public Task<IResult> HandleToGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "toGeoCoordinateString", ExecuteToGeoCoordinateStringRequestAsync, ct);
+
+    private async Task<IResult> ExecuteToGeoCoordinateStringRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
+        {
+            return srInput.Error;
+        }
+
+        var (parameters, paramError) = BuildToGeoCoordinateStringParameters(request, srInput.Srid);
+        if (paramError is not null)
+        {
+            return paramError;
+        }
+
+        return await ExecuteToGeoCoordinateStringAsync(parameters!, request.Scope, ct).ConfigureAwait(false);
+    }
+
+    private (ToGeoCoordinateStringParameters? Parameters, IResult? Error) BuildToGeoCoordinateStringParameters(
+        GeometryOperationRequest request,
+        int srid)
+    {
+        var values = request.Values;
+        var (conversionType, typeError) = ResolveGeoCoordinateConversionType(values);
+        if (typeError is not null)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", typeError);
+            return (null, CreateError(request.Context, 400, typeError));
+        }
+
+        var (coordinates, coordError) = ParseCoordinatePairs(
+            GeometryServiceRequestParser.GetValue(values, "coordinates"), request.MaxGeometriesPerRequest);
+        if (coordError is not null)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", coordError);
+            return (null, CreateError(request.Context, 400, coordError));
+        }
+
+        if (coordinates.Length == 0)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", "No coordinates provided");
+            return (null, CreateError(request.Context, 400, "Parameter 'coordinates' must contain at least one coordinate."));
+        }
+
+        var (numOfDigits, digitsError) = ParseNumOfDigits(GeometryServiceRequestParser.GetValue(values, "numOfDigits"));
+        if (digitsError is not null)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "toGeoCoordinateString", digitsError);
+            return (null, CreateError(request.Context, 400, digitsError));
+        }
+
+        var conversionMode = GeometryServiceRequestParser.GetValue(values, "conversionMode");
+        var (oldStyle, zoneOneAt180, modeError) = ResolveMgrsConversionMode(conversionType, conversionMode);
+        if (modeError is not null)
+        {
+            return (null, CreateError(request.Context, 400, modeError));
+        }
+
+        var addSpacesRaw = GeometryServiceRequestParser.GetValue(values, "addSpaces");
+        var roundingRaw = GeometryServiceRequestParser.GetValue(values, "rounding");
+        return (new ToGeoCoordinateStringParameters
+        {
+            Coordinates = coordinates,
+            SR = srid,
+            ConversionType = conversionType,
+            ConversionMode = conversionMode,
+            NumOfDigits = numOfDigits,
+            AddSpaces = string.IsNullOrWhiteSpace(addSpacesRaw)
+                ? string.Equals(conversionType, "USNG", StringComparison.OrdinalIgnoreCase)
+                : GeometryServiceRequestParser.ParseBool(addSpacesRaw),
+            Rounding = string.IsNullOrWhiteSpace(roundingRaw) || GeometryServiceRequestParser.ParseBool(roundingRaw),
+            OldStyle = oldStyle,
+            ZoneOneAt180 = zoneOneAt180
+        }, null);
+    }
+
+    public Task<IResult> HandleFromGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
+        => ExecuteOperationAsync(context, "fromGeoCoordinateString", ExecuteFromGeoCoordinateStringRequestAsync, ct);
+
+    private async Task<IResult> ExecuteFromGeoCoordinateStringRequestAsync(GeometryOperationRequest request, CancellationToken ct)
+    {
         try
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
+            var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+            if (srInput.Error is not null)
             {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
+                return srInput.Error;
             }
 
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
+            var (parameters, paramError) = BuildFromGeoCoordinateStringParameters(request, srInput.Srid);
+            if (paramError is not null)
             {
-                return CreateError(context, 400, formatError);
+                return paramError;
             }
 
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", srError);
-                return CreateError(context, 400, srError);
-            }
-
-            var (conversionType, typeError) = ResolveGeoCoordinateConversionType(values);
-            if (typeError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", typeError);
-                return CreateError(context, 400, typeError);
-            }
-
-            var (strings, stringsError) = ParseGeoCoordinateStrings(
-                GeometryServiceRequestParser.GetValue(values, "strings"),
-                requestLimits.MaxGeometriesPerRequest);
-            if (stringsError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", stringsError);
-                return CreateError(context, 400, stringsError);
-            }
-
-            if (strings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", "No strings provided");
-                return CreateError(context, 400, "Parameter 'strings' must contain at least one grid reference string.");
-            }
-
-            var conversionMode = GeometryServiceRequestParser.GetValue(values, "conversionMode");
-            var (oldStyle, _, modeError) = ResolveMgrsConversionMode(conversionType, conversionMode);
-            if (modeError is not null)
-            {
-                return CreateError(context, 400, modeError);
-            }
-
-            var parameters = new FromGeoCoordinateStringParameters
-            {
-                Strings = strings,
-                SR = sr!.Value,
-                ConversionType = conversionType,
-                ConversionMode = conversionMode,
-                OldStyle = oldStyle
-            };
-
-            return await ExecuteFromGeoCoordinateStringAsync(parameters, scope, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
+            return await ExecuteFromGeoCoordinateStringAsync(parameters!, request.Scope, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
         {
@@ -2121,18 +1306,55 @@ internal sealed partial class GeometryServiceHandler(
             // (and pathological numeric tails could overflow); these are client input
             // errors, not server faults.
             GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, "Invalid grid reference string input.");
+            request.Scope.RecordException(ex);
+            return CreateError(request.Context, 400, "Invalid grid reference string input.");
         }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+    }
+
+    private (FromGeoCoordinateStringParameters? Parameters, IResult? Error) BuildFromGeoCoordinateStringParameters(
+        GeometryOperationRequest request,
+        int srid)
+    {
+        var context = request.Context;
+        var values = request.Values;
+
+        var (conversionType, typeError) = ResolveGeoCoordinateConversionType(values);
+        if (typeError is not null)
         {
-            GeometryServiceLog.GeometryOperationFailed(_logger, "fromGeoCoordinateString", ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, "An internal error occurred during the fromGeoCoordinateString operation.");
+            GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", typeError);
+            return (null, CreateError(context, 400, typeError));
         }
+
+        var (strings, stringsError) = ParseGeoCoordinateStrings(
+            GeometryServiceRequestParser.GetValue(values, "strings"),
+            request.MaxGeometriesPerRequest);
+        if (stringsError is not null)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", stringsError);
+            return (null, CreateError(context, 400, stringsError));
+        }
+
+        if (strings.Length == 0)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", "No strings provided");
+            return (null, CreateError(context, 400, "Parameter 'strings' must contain at least one grid reference string."));
+        }
+
+        var conversionMode = GeometryServiceRequestParser.GetValue(values, "conversionMode");
+        var (oldStyle, _, modeError) = ResolveMgrsConversionMode(conversionType, conversionMode);
+        if (modeError is not null)
+        {
+            return (null, CreateError(context, 400, modeError));
+        }
+
+        return (new FromGeoCoordinateStringParameters
+        {
+            Strings = strings,
+            SR = srid,
+            ConversionType = conversionType,
+            ConversionMode = conversionMode,
+            OldStyle = oldStyle
+        }, null);
     }
 
     private async Task<IResult> ExecuteToGeoCoordinateStringAsync(
@@ -3846,99 +3068,45 @@ internal sealed partial class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceGeometryResponse, contentType: "application/json");
     }
 
-    private async Task<IResult> HandleBinaryGeometryOperationAsync(
+    private Task<IResult> HandleBinaryGeometryOperationAsync(
         HttpContext context,
         string operationName,
         Func<byte[], byte[], int, CancellationToken, Task<byte[]>> operation,
         CancellationToken ct,
         string operatorParameterName = "geometry")
-    {
-        using var scope = HonuaTelemetryScope.StartFeature(
-            operationName, HonuaTelemetry.Protocols.GeometryService, "geometry");
-
-        try
+        => ExecuteOperationAsync(context, operationName, async (request, token) =>
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
+            var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
+            if (geomInput.Error is not null)
             {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
+                return geomInput.Error;
             }
 
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
+            var operatorInput = ParseRequiredSingleGeometry(request, operatorParameterName);
+            if (operatorInput.Error is not null)
             {
-                return CreateError(context, 400, formatError);
+                return operatorInput.Error;
             }
 
-            var (geomStrings, geomType, geomError) = GeometryServiceRequestParser.ParseGeometries(
-                GeometryServiceRequestParser.GetValue(values, "geometries"),
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength);
-            if (geomError is not null)
+            var srInput = await ResolveRequiredSrAsync(request, "sr", token);
+            if (srInput.Error is not null)
             {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, geomError);
-                return CreateError(context, 400, geomError);
-            }
-
-            if (geomStrings.Length == 0)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, "No geometries provided");
-                return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
-            }
-
-            var (operatorGeometry, operatorError) = GeometryServiceRequestParser.ParseSingleGeometry(
-                GeometryServiceRequestParser.GetValue(values, operatorParameterName),
-                parameterName: operatorParameterName,
-                maxGeometryJsonLength: requestLimits.MaxGeometryJsonLength);
-            if (operatorError is not null || string.IsNullOrWhiteSpace(operatorGeometry))
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, operatorError ?? $"Missing {operatorParameterName}");
-                return CreateError(context, 400, operatorError ?? $"Parameter '{operatorParameterName}' is required.");
-            }
-
-            var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
-            if (srError is not null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, srError);
-                return CreateError(context, 400, srError);
+                return srInput.Error;
             }
 
             var parameters = new BinaryGeometryOperationParameters
             {
-                GeometryJsonStrings = geomStrings,
-                GeometryType = geomType,
-                OperatorGeometryJson = operatorGeometry,
-                SR = sr!.Value,
-                ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings, [operatorGeometry]),
-                OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+                GeometryJsonStrings = geomInput.Geometries,
+                GeometryType = geomInput.GeometryType,
+                OperatorGeometryJson = operatorInput.Geometry!,
+                SR = srInput.Srid,
+                ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries, [operatorInput.Geometry!]),
+                OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
             };
 
             GeometryServiceLog.RequestParsed(_logger, operationName, parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return await ExecuteBinaryOperationAsync(parameters, operationName, operation, scope, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (ArgumentException ex)
-        {
-            GeometryServiceLog.InvalidGeometryInput(_logger, operationName, ex.Message);
-            scope.RecordException(ex);
-            return CreateError(context, 400, ClientMessage(ex));
-        }
-        // Intentionally generic: this is a top-level protocol request handler; any
-        // unexpected failure (parsing bugs, provider errors, etc.) must map to a
-        // generic 500 rather than crash the host or leak internals to the client.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            GeometryServiceLog.GeometryOperationFailed(_logger, operationName, ex.Message, ex);
-            scope.RecordException(ex);
-            return CreateError(context, 500, $"An internal error occurred during the {operationName} operation.");
-        }
-    }
+            return await ExecuteBinaryOperationAsync(parameters, operationName, operation, request.Scope, token);
+        }, ct);
 
     private async Task<IResult> ExecuteBinaryOperationAsync(
         BinaryGeometryOperationParameters parameters,
