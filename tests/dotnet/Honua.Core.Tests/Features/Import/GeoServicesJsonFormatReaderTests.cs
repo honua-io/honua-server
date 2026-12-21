@@ -105,6 +105,108 @@ public sealed class GeoServicesJsonFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadStreamingAsync_CurveRings_ReturnsDensifiedPolygon()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":4},"geometry":{"curveRings":[[[0,0],[0,10],[10,10],[10,0],{"c":[[0,0],[5,-5]]}]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().ContainSingle();
+        var polygon = features[0].Geometry.Should().BeOfType<Polygon>().Subject;
+        polygon.IsValid.Should().BeTrue();
+        polygon.Area.Should().BeApproximately(100 + (Math.PI * 25 / 2), 0.5);
+        polygon.EnvelopeInternal.MinY.Should().BeApproximately(-5, 0.01);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_CurvePaths_ReturnsDensifiedLineString()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":5},"geometry":{"curvePaths":[[[0,0],{"c":[[2,0],[1,1]]}]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().ContainSingle();
+        var line = features[0].Geometry.Should().BeOfType<LineString>().Subject;
+        line.NumPoints.Should().BeGreaterThan(3);
+        line.EndPoint.X.Should().Be(2);
+        line.EnvelopeInternal.MaxY.Should().BeApproximately(1, 0.01);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_MalformedCurveSegment_ReportsOnlyThatRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":1},"geometry":{"curvePaths":[[[0,0],{"q":[[2,0]]}]]}},
+            {"attributes":{"id":2},"geometry":{"paths":[[[0,0],[1,1]]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        var unreadable = features[0].Should().BeOfType<UnreadableSourceFeature>().Subject;
+        unreadable.FeatureIndex.Should().Be(0);
+        unreadable.Reason.Should().Contain("true curve");
+        features[1].Geometry.Should().BeOfType<LineString>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_CurvePathWithNullMeasures_ImportsLikeLinearPath()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolyline","hasM":true,"spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":1},"geometry":{"curvePaths":[[[0,0,null],{"c":[[2,0,null],[1,1]]}]]}},
+            {"attributes":{"id":2},"geometry":{"paths":[[[0,0,null],[1,1,null]]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        var curve = features[0].Geometry.Should().BeOfType<LineString>().Subject;
+        curve.EndPoint.X.Should().Be(2);
+        curve.EnvelopeInternal.MaxY.Should().BeApproximately(1, 0.01);
+        features[1].Geometry.Should().BeOfType<LineString>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_UnrecognisedGeometryObject_ReportsTheRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":1},"geometry":{"curvePaths":{"c":[[2,0],[1,1]]}}},
+            {"attributes":{"id":2},"geometry":{"x":5}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2).And.AllBeOfType<UnreadableSourceFeature>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_EmptyGeometryObjects_ImportWithoutGeometry()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":3857},"features":[
+            {"attributes":{"id":1},"geometry":{}},
+            {"attributes":{"id":2},"geometry":{"x":null,"y":null,"spatialReference":{"wkid":3857}}},
+            {"attributes":{"id":3},"geometry":{"x":"NaN","y":"NaN"}},
+            {"attributes":{"id":4},"geometry":{"paths":[]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(4).And.OnlyContain(feature => feature is NetTopologySuite.Features.Feature && feature.Geometry == null);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadStreamingAsync_SameWindingNestedRings_PreservesIslandAndItsHole()
     {
         const string json = """

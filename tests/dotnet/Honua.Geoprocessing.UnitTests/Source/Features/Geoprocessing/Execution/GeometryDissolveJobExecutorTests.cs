@@ -252,6 +252,28 @@ public sealed class GeometryDissolveJobExecutorTests
     // Helpers
     // -------------------------------------------------------------------------
 
+    [UnitTest]
+    public async Task ExecuteAsync_ProjectedInput_OutputIsReadInTheSameCrsByTheNextStep()
+    {
+        string? publishedUri = null;
+        var context = Substitute.For<IJobExecutionContext>();
+        context.OperationId.Returns("op-projected");
+        context
+            .When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => publishedUri = call.ArgAt<string>(0));
+        var record = CreateJobRecord(
+            processId: GeometryDissolveJobExecutor.HandledProcessId,
+            includeInputs: true,
+            wkbsJson: BuildWkbsJson(BuildBox(980_000, 200_000, 981_000, 201_000)),
+            srid: "2263");
+
+        var result = await CreateExecutor().ExecuteAsync(record, context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        FeatureCollectionArtifact.TryParseDataUri(publishedUri, out var features, out var error).Should().BeTrue(error);
+        features.Should().ContainSingle().Which.Geometry.SRID.Should().Be(2263);
+    }
+
     private static GeometryDissolveJobExecutor CreateExecutor(long maxArtifactBytes = 50L * 1024L * 1024L)
     {
         var options = new GeoprocessingExecutorOptions

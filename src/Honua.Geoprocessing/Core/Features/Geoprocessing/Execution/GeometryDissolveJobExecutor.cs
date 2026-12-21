@@ -194,6 +194,7 @@ internal sealed partial class GeometryDissolveJobExecutor : IProcessExecutor
         {
             jsonWriter.WriteStartObject();
             jsonWriter.WriteString("type", "FeatureCollection");
+            new FeatureArtifactSpatialReference("known", srid).Write(jsonWriter);
             jsonWriter.WriteString("processId", HandledProcessId);
             jsonWriter.WriteNumber("inputSrid", srid);
             jsonWriter.WriteNumber("inputCount", inputCount);
