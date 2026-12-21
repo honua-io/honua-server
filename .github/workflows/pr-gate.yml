@@ -108,7 +108,7 @@ jobs:
         if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce' && github.event_name == 'pull_request'
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}

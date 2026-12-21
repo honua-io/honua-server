@@ -264,7 +264,7 @@ jobs:
           output: trivy-filesystem-results.sarif
 
       - name: Upload filesystem SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles('trivy-filesystem-results.sarif') != ''
         with:
           sarif_file: trivy-filesystem-results.sarif
@@ -353,7 +353,7 @@ jobs:
           failure-threshold: error
 
       - name: Upload Hadolint SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles(format('hadolint-results-{0}.sarif', matrix.variant)) != ''
         with:
           sarif_file: hadolint-results-${{ matrix.variant }}.sarif
@@ -414,7 +414,7 @@ jobs:
           trivyignores: ${{ matrix.trivyignore }}
 
       - name: Upload container Trivy SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles(format('trivy-container-results-{0}.sarif', matrix.variant)) != ''
         with:
           sarif_file: trivy-container-results-${{ matrix.variant }}.sarif
@@ -832,13 +832,13 @@ jobs:
               --output "release-image-${arch}.sarif"
           done
       - name: Upload amd64 release image SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles('release-image-amd64.sarif') != ''
         with:
           sarif_file: release-image-amd64.sarif
           category: trivy-release-amd64
       - name: Upload arm64 release image SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles('release-image-arm64.sarif') != ''
         with:
           sarif_file: release-image-arm64.sarif

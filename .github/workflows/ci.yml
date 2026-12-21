@@ -1905,7 +1905,7 @@ jobs:
         id: credential
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}
@@ -2884,7 +2884,7 @@ jobs:
       - name: Configure AWS credentials for Bedrock smoke
         if: steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available == 'true'
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN }}
           role-session-name: honua-mcp-llm-smoke
