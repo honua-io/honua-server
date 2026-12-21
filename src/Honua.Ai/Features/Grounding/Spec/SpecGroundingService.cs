@@ -346,27 +346,22 @@ internal sealed partial class SpecGroundingService
 
         if (TryParseSummaryCompute(clause, out var summaryCompute))
         {
-            if (RequiresHeavyConfirmation(summaryCompute.OperatorName))
+            var step = new AddComputeMutation(
+                summaryCompute.ComputeId,
+                summaryCompute.OperatorName,
+                summaryCompute.Inputs,
+                summaryCompute.Parameters);
+            if (MentionsZonalStatistics(step.OperatorName))
             {
-                var binding = BuildHeavyConfirmationBinding(
-                    document,
-                    summaryCompute.ComputeId,
-                    summaryCompute.OperatorName,
-                    summaryCompute.Inputs,
-                    summaryCompute.Parameters,
-                    principal);
-                var clarification = CreateHeavyConfirmation(summaryCompute.OperatorName, binding);
+                var binding = BuildHeavyConfirmationBinding(document, step, principal);
+                var clarification = CreateHeavyConfirmation(step.OperatorName, binding);
                 if (!IsConfirmed(clarificationAnswer, clarification.Request.IntentId, "heavy.confirm"))
                 {
                     return ClausePlanResult.FromClarification(clarification);
                 }
             }
 
-            return PlanCompute(document, summaryCompute.ComputeId, new AddComputeMutation(
-                summaryCompute.ComputeId,
-                summaryCompute.OperatorName,
-                summaryCompute.Inputs,
-                summaryCompute.Parameters));
+            return PlanCompute(document, step.ComputeId, step);
         }
 
         if (TryParseBuffer(clause, out var buffer))
@@ -507,29 +502,16 @@ internal sealed partial class SpecGroundingService
 
         if (ContainsNearAmbiguity(lower) && !HasDirectOperator(lower))
         {
-            var clarification = CreateOperatorClarification();
-            var answer = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "operator.selection");
-            if (string.IsNullOrWhiteSpace(answer))
-            {
-                return ClausePlanResult.FromClarification(clarification);
-            }
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.Unresolvable,
+                "'near' needs a distance. Use '<features> within <distance> of <features>'.");
         }
 
-        if (RequiresHeavyConfirmation(lower))
+        if (MentionsZonalStatistics(lower))
         {
-            var binding = BuildHeavyConfirmationBinding(
-                document,
-                computeId: null,
-                operatorName: "zonal_stats",
-                inputs: null,
-                parameters: null,
-                principal,
-                rawClause: clause);
-            var clarification = CreateHeavyConfirmation("zonal_stats", binding);
-            if (!IsConfirmed(clarificationAnswer, clarification.Request.IntentId, "heavy.confirm"))
-            {
-                return ClausePlanResult.FromClarification(clarification);
-            }
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.Unresolvable,
+                "Zonal statistics need explicit inputs. Use 'runs zonal_stats as <id> on <inputs> using <parameters>'.");
         }
 
         if (TryParseShowMap(clause, out var map))
@@ -1406,28 +1388,6 @@ internal sealed partial class SpecGroundingService
             }).ToArray());
     }
 
-    private static SpecClarificationEnvelope CreateOperatorClarification()
-    {
-        const string questionId = "operator.selection";
-        var operators = new[]
-        {
-            new SpecClarificationCandidate { CandidateType = "operator", Id = "buffer", Label = "buffer", OperatorName = "buffer" },
-            new SpecClarificationCandidate { CandidateType = "operator", Id = "spatial_join", Label = "spatial_join", OperatorName = "spatial_join" }
-        };
-
-        return CreateClarificationEnvelope(
-            ClarificationReasonCode.AmbiguousProcess,
-            questionId,
-            ClarificationQuestionKind.SingleSelect,
-            "Which operation should be used?",
-            operators.Select(candidate => new ClarificationOption
-            {
-                Id = candidate.Id,
-                Label = candidate.Label
-            }).ToArray(),
-            operators);
-    }
-
     private static string? ValidateSummaryScopePredicate(
         SpecDocument document,
         IReadOnlyList<GroundingCatalogLayer> layers,
@@ -1550,35 +1510,23 @@ internal sealed partial class SpecGroundingService
 
     private string BuildHeavyConfirmationBinding(
         SpecDocument document,
-        string? computeId,
-        string operatorName,
-        IReadOnlyDictionary<string, string>? inputs,
-        IReadOnlyDictionary<string, string>? parameters,
-        ClaimsPrincipal? principal,
-        string? rawClause = null)
+        AddComputeMutation step,
+        ClaimsPrincipal? principal)
     {
         var sb = new StringBuilder();
         sb.Append("spec=").Append(_canonicalizer.ToJson(document)).Append('\n');
-        sb.Append("compute=").Append(computeId ?? string.Empty).Append('|').Append(operatorName).Append('\n');
-        if (inputs is not null)
+        sb.Append("compute=").Append(step.ComputeId).Append('|').Append(step.OperatorName).Append('\n');
+        foreach (var entry in step.Inputs.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
         {
-            foreach (var entry in inputs.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
-            {
-                sb.Append("input=").Append(entry.Key).Append('=').Append(entry.Value).Append('\n');
-            }
+            sb.Append("input=").Append(entry.Key).Append('=').Append(entry.Value).Append('\n');
         }
 
-        if (parameters is not null)
+        if (step.Parameters is { } parameters)
         {
             foreach (var entry in parameters.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
             {
                 sb.Append("param=").Append(entry.Key).Append('=').Append(entry.Value).Append('\n');
             }
-        }
-
-        if (!string.IsNullOrWhiteSpace(rawClause))
-        {
-            sb.Append("clause=").Append(rawClause.Trim()).Append('\n');
         }
 
         var userId = principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value
@@ -1684,7 +1632,7 @@ internal sealed partial class SpecGroundingService
         return $"spec-grounding-{Convert.ToHexString(hash.AsSpan(0, 12)).ToLowerInvariant()}";
     }
 
-    private static bool RequiresHeavyConfirmation(string value)
+    private static bool MentionsZonalStatistics(string value)
         => value.Contains("zonal_stats", StringComparison.OrdinalIgnoreCase) ||
            value.Contains("zonal stats", StringComparison.OrdinalIgnoreCase) ||
            value.Contains("zonal statistics", StringComparison.OrdinalIgnoreCase);
