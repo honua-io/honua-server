@@ -41,6 +41,29 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
     }
 
     [IntegrationTest]
+    public async Task CopyFeatureDataAsync_SourceWithOnlyNegativeKeys_StartsItsSequenceAtTheMinimum()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyNegativeKeys");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.wells (gid SERIAL PRIMARY KEY, well_name TEXT);
+                INSERT INTO {schemaName}.wells (gid, well_name) VALUES (-2, 'deep'), (-1, 'shallow');
+                """);
+
+            var outcome = await CopyAsync(schemaName, "wells", "wells_copy");
+
+            outcome.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            (await ScalarAsync(schemaName, $"INSERT INTO {schemaName}.wells_copy (well_name) VALUES ('new') RETURNING gid;"))
+                .Should().Be(1);
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task CopyFeatureDataAsync_TargetFilledFromAnotherSource_ReportsTargetHoldsOtherData()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyTargetOwner");

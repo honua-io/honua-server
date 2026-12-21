@@ -49,14 +49,29 @@ internal sealed partial class PostgresMigrationCatalogWriter
             """;
         foreach (var column in await ReadColumnNamesAsync(target, identityColumnsSql, cancellationToken).ConfigureAwait(false))
         {
-            await using var advance = new NpgsqlCommand(
-                $"SELECT setval(pg_get_serial_sequence(@relation, @column), COALESCE(MAX({SqlIdentifier.QuoteIdentifier(column)}), 0) + 1, false) FROM {target.Ident};",
-                target.Connection,
-                target.Transaction);
+            await using var advance = new NpgsqlCommand(NextValuePastCopiedRowsSql(target.Ident, column), target.Connection, target.Transaction);
             advance.Parameters.AddWithValue("@relation", target.Ident);
             advance.Parameters.AddWithValue("@column", column);
             await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // The next value follows the copied keys in the sequence's own direction and stays inside its bounds:
+    // keys below an ascending sequence's minimum (negative ids, for example) leave it at that minimum.
+    private static string NextValuePastCopiedRowsSql(string targetIdent, string column)
+    {
+        var key = SqlIdentifier.QuoteIdentifier(column);
+        return $"""
+            SELECT setval(
+                seq.seqrelid::regclass,
+                CASE WHEN seq.seqincrement > 0
+                    THEN GREATEST(COALESCE((SELECT MAX({key}) FROM {targetIdent}) + 1, seq.seqstart), seq.seqmin)
+                    ELSE LEAST(COALESCE((SELECT MIN({key}) FROM {targetIdent}) - 1, seq.seqstart), seq.seqmax)
+                END,
+                false)
+            FROM pg_sequence seq
+            WHERE seq.seqrelid = pg_get_serial_sequence(@relation, @column)::regclass;
+            """;
     }
 
     private static async Task<List<string>> ReadColumnNamesAsync(
