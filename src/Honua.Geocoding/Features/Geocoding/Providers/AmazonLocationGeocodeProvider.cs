@@ -414,12 +414,12 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 });
 
             var score = CalculateSearchScore(result, i);
-            var point = result.Place?.Geometry?.Point is { Count: >= 2 } coordinates ? coordinates : null;
+            var (x, y) = ReadPoint(result.Place?.Geometry?.Point);
 
             candidates.Add(new GeocodeCandidate(
                 Address: result.Place?.Label ?? "Unknown Address",
-                X: point?[0] ?? 0,
-                Y: point?[1] ?? 0,
+                X: x,
+                Y: y,
                 Score: score,
                 Attributes: attributes,
                 ProviderId: result.PlaceId,
@@ -434,6 +434,9 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
 
         return candidates;
     }
+
+    private static (double X, double Y) ReadPoint(List<double>? point)
+        => point is { Count: >= 2 } ? (point[0], point[1]) : (0, 0);
 
     private ReverseGeocodeMatch? ConvertReverseResult(
         SearchForPositionResult? result,
