@@ -2437,13 +2437,14 @@ internal sealed class GeometryServiceHandler(
 
     // Splits a target geometry by a cutter polyline. Polylines are split where the
     // cutter crosses them; polygons are split into the pieces formed by the cutter
-    // dividing the area. Returns the original geometry unchanged when no cut occurs.
-    private static Geometry[] CutGeometry(Geometry target, Geometry cutter)
+    // dividing the area. Returns no pieces when no cut occurs.
+    internal static Geometry[] CutGeometry(Geometry target, Geometry cutter)
     {
         // GSR /cut returns no pieces (and no cutIndexes) when the cutter does not actually
-        // cut the target. ST_Crosses mirrors PostGIS ST_Split semantics: a cutter that only
-        // touches or misses the target produces no cut (avoids the false-positive cutIndex).
-        if (!target.Crosses(cutter))
+        // cut the target. A polygon is cut when the cutter divides it into two or more pieces,
+        // including a cutter whose ends lie on the boundary; a polyline is cut where the cutter
+        // crosses it. A cutter that only touches or misses the target produces no cut.
+        if (target is IPolygonal ? !target.Intersects(cutter) : !target.Crosses(cutter))
         {
             return Array.Empty<Geometry>();
         }

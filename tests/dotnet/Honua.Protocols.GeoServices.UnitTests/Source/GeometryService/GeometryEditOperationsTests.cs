@@ -74,6 +74,29 @@ public sealed class GeometryEditOperationsTests
     }
 
     [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_PolygonByCutterEndingOnBoundary_ReturnsTwoHalves()
+    {
+        var target = Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0)));
+        var cutter = Line((0, 5), (10, 5));
+
+        var pieces = GeometryServiceHandler.CutGeometry(target, cutter);
+
+        pieces.Should().HaveCount(2);
+        pieces.Should().OnlyContain(piece => Math.Abs(piece.Area - 50) < 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_PolygonByCutterTouchingBoundaryOnly_ReturnsNoPieces()
+    {
+        var target = Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0)));
+        var cutter = Line((-5, 0), (15, 0));
+
+        GeometryServiceHandler.CutGeometry(target, cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
     [Operation(Operations.TrimExtend)]
     public void TrimExtend_TrimLineOrientedNorth_KeepsWestPart()
     {
@@ -151,6 +174,9 @@ public sealed class GeometryEditOperationsTests
             new Coordinate(0, 1),
             new Coordinate(0, 0),
         ]);
+
+    private static LinearRing Ring(params (double X, double Y)[] coordinates)
+        => Factory.CreateLinearRing(coordinates.Select(coordinate => new Coordinate(coordinate.X, coordinate.Y)).ToArray());
 
     private static LineString Line(params (double X, double Y)[] coordinates)
         => Factory.CreateLineString(coordinates.Select(coordinate => new Coordinate(coordinate.X, coordinate.Y)).ToArray());
