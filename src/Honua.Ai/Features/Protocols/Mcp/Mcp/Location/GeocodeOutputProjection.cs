@@ -11,6 +11,8 @@ internal sealed class GeocodeOutputProjection(IServiceProvider services, int out
 {
     public const int ProviderSrid = 4326;
 
+    public int OutSrid => outSrid;
+
     public async ValueTask<(double X, double Y)> ToOutputSridAsync((double X, double Y) point, CancellationToken cancellationToken)
     {
         if (outSrid == ProviderSrid)
