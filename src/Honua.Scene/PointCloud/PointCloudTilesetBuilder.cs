@@ -264,7 +264,10 @@ public static class PointCloudTilesetBuilder
             (nw.Count > 0 ? 1 : 0) + (ne.Count > 0 ? 1 : 0);
         if (nonEmpty <= 1)
         {
-            return MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError);
+            var envelope = MemberEnvelope(projected, memberIndices);
+            return envelope == (west, south, east, north)
+                ? MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError)
+                : BuildNode(projected, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError, options);
         }
 
         var childError = geometricError * 0.5;
@@ -293,6 +296,26 @@ public static class PointCloudTilesetBuilder
             MinHeight = sampleMin,
             MaxHeight = sampleMax
         };
+    }
+
+    private static (double West, double South, double East, double North) MemberEnvelope(
+        ProjectedPoint[] projected,
+        int[] memberIndices)
+    {
+        var west = double.PositiveInfinity;
+        var south = double.PositiveInfinity;
+        var east = double.NegativeInfinity;
+        var north = double.NegativeInfinity;
+        foreach (var index in memberIndices)
+        {
+            var point = projected[index];
+            west = Math.Min(west, point.Lon);
+            south = Math.Min(south, point.Lat);
+            east = Math.Max(east, point.Lon);
+            north = Math.Max(north, point.Lat);
+        }
+
+        return (west, south, east, north);
     }
 
     private static void AddChild(

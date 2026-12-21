@@ -11,6 +11,7 @@ public static partial class LasPointCloudReader
 {
     private const int PublicHeaderMinLength = 227; // LAS 1.2 public header size.
     private const ulong PointsPerCancellationCheck = 65_536;
+    private const int LegacyClassificationBits = 0x1F;
 
     public static LasHeader ReadHeader(ReadOnlySpan<byte> source)
     {
@@ -194,6 +195,7 @@ public static partial class LasPointCloudReader
         var hasIntensity = true; // every supported format carries intensity.
         var colorOffset = ColorByteOffset(format);
         var classificationOffset = ClassificationByteOffset(format);
+        var classificationMask = ClassificationMask(format);
 
         // Validate header-derived offsets and the full point-record window using
         // long/ulong math BEFORE narrowing to int so attacker-controlled header
@@ -263,7 +265,7 @@ public static partial class LasPointCloudReader
                 ? BinaryPrimitives.ReadUInt16LittleEndian(record.Slice(12, 2))
                 : (ushort)0;
 
-            var classification = record[classificationOffset];
+            var classification = (byte)(record[classificationOffset] & classificationMask);
 
             ushort r = 0, g = 0, b = 0;
             if (hasColor)
@@ -294,6 +296,9 @@ public static partial class LasPointCloudReader
     };
 
     private static int ClassificationByteOffset(byte format) => format >= 6 ? 16 : 15;
+
+    // Formats 0-5 share the classification byte with the synthetic, key-point and withheld flags in bits 5-7.
+    private static int ClassificationMask(byte format) => format >= 6 ? byte.MaxValue : LegacyClassificationBits;
 
     private static int ColorByteOffset(byte format) => format switch
     {

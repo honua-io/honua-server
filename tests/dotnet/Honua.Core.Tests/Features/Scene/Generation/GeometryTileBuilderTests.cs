@@ -205,6 +205,35 @@ public sealed class GeometryTileBuilderTests
     }
 
     [UnitTest]
+    public void BuildGlb_ExtrusionWithZeroHeight_EmitsOnlyTheFootprintWithoutZeroAreaWalls()
+    {
+        var feature = new SceneFeature
+        {
+            Id = 1,
+            Geometry = new SceneFeatureGeometry
+            {
+                Kind = SceneGeometryKind.Polygon,
+                Vertices = SquareRing()
+            },
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["height"] = null
+            }
+        };
+        var extrusion = new MetadataV2ExtrusionInfo
+        {
+            HeightField = "height",
+            Unit = MetadataV2VerticalUnits.Meters
+        };
+
+        var glb = GeometryTileBuilder.BuildGlb([feature], [], extrusion);
+
+        using var doc = JsonDocument.Parse(ExtractJsonChunk(glb));
+        const int footprintFanVertexCount = 6;
+        doc.RootElement.GetProperty("accessors")[0].GetProperty("count").GetInt32().Should().Be(footprintFanVertexCount);
+    }
+
+    [UnitTest]
     public void BuildGlb_RejectsHeterogeneousGeometryTypes()
     {
         var pointFeature = new SceneFeature

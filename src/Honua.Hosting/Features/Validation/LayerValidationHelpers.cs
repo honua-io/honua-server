@@ -1191,49 +1191,15 @@ internal static partial class LayerValidationHelpers
             return validation;
         }
 
-        // Per-operation authorization (BH3-001/BH3-014): when the caller supplies the specific
-        // CRUD operation (OData POST=Insert / PATCH/PUT=Update / DELETE=Delete), the RBAC
-        // data-editor gate bypass is narrowed to that operation so an insert-only grantee cannot
-        // Update or Delete and vice-versa. Absent an operation, any write grant satisfies the gate.
-        var rbacError = operation is { } op
-            ? await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                op,
-                cancellationToken).ConfigureAwait(false)
-            : await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                cancellationToken).ConfigureAwait(false);
-        if (rbacError != null)
+        validation = await AuthorizeDataEditorAsync(context, (validation, operation), cancellationToken).ConfigureAwait(false);
+        if (!validation.IsValid)
         {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                rbacError);
-        }
-
-        var canonicalError = await EnforceCanonicalServiceWriteAccessAsync(
-            context,
-            (validation, operation),
-            cancellationToken).ConfigureAwait(false);
-        if (canonicalError != null)
-        {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                canonicalError);
+            return validation;
         }
 
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above. Callers that pass no operation (for example
-        // the geoprocessing sink) keep the coarse any-write behaviour.
+        // OGC API Features surface above. Callers that pass no operation keep the
+        // coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)
         {

@@ -77,7 +77,16 @@ public sealed class TileNode
 public sealed class BoundingVolume
 {
     [JsonPropertyName("region")]
-    public double[] Region { get; set; } = new double[6];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double[]? Region { get; set; }
+
+    [JsonPropertyName("box")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double[]? Box { get; set; }
+
+    [JsonPropertyName("sphere")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double[]? Sphere { get; set; }
 }
 
 public sealed class TileContent

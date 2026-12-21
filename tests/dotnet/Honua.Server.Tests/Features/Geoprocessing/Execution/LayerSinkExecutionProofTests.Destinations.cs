@@ -61,6 +61,23 @@ public sealed partial class LayerSinkExecutionProofTests
     }
 
     [IntegrationTest]
+    public async Task HonuaLayerSink_AppendToPublishedLayer_RebuildsTheSnapshotTilesRead()
+    {
+        var (table, layerId) = await ImportAndPublishParcelsAsync();
+
+        var result = await RunStep(ParcelStep(table, "append-snapshot", """
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[30,40]},"properties":{"name":"far","pop":1}}
+            """));
+
+        result.Result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.Result.ErrorMessage);
+        result.Result.Warnings.Should().BeEmpty();
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT count(*) FROM \"{_schema}\".features WHERE layer_id = {layerId}", connection);
+        (await command.ExecuteScalarAsync()).Should().Be(2L);
+    }
+
+    [IntegrationTest]
     public async Task HonuaLayerSink_AppendWithMismatchedOrUnknownField_FailsNamingTheField()
     {
         var (table, _) = await ImportAndPublishParcelsAsync();
