@@ -386,6 +386,30 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
         storage.Keys.Should().Contain($"scenes/publish-race/{second.DatasetId:N}/tileset.json");
     }
 
+    [UnitTest]
+    public async Task ImportAsync_WideFlatBox_TakesTheLowestHeightFromTheBottomFaceCentre()
+    {
+        const double equatorRadius = 6_378_137.0;
+        var tilesetJson = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $$"""
+            {
+              "asset": { "version": "1.1" },
+              "geometricError": 100.0,
+              "root": {
+                "boundingVolume": { "box": [{{equatorRadius}}, 0, 0, 0, 50000, 0, 0, 0, 50000, 10, 0, 0] },
+                "geometricError": 0.0,
+                "content": { "uri": "tiles/0.glb" }
+              }
+            }
+            """);
+        var zip = CreateZip(("tileset.json", Encoding.UTF8.GetBytes(tilesetJson)), ("tiles/0.glb", BuildSampleGlb()));
+
+        var outcome = await _importer.ImportAsync(new SceneTilesetArchiveImportRequest(zip, SceneId: "wide-box"), CancellationToken.None);
+
+        outcome.Extent!.ZMin.Should().BeApproximately(-10.0, 0.5);
+    }
+
     private static byte[] BuildSampleGlb()
         => ObjToGlbConverter.Convert(Encoding.UTF8.GetBytes("v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n")).GlbBytes;
 
