@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Microsoft.Extensions.ObjectPool;
+using NetTopologySuite.IO;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -54,6 +55,66 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
         {
             visible.Attributes.Should().NotContainKey("secret");
             json.Should().NotContain("base-one");
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 1, 1)]
+    [InlineData(1, 1, 1)]
+    [InlineData(2, 1, 0)]
+    [InlineData(20, 1, 0)]
+    [InlineData(0, int.MaxValue, 2)]
+    [InlineData(0, 0, 0)]
+    [InlineData(1, 0, 0)]
+    [InlineData(2, 0, 0)]
+    public async Task QueryAsync_ManagedSnapshotPages_KeepAuthorizedTotal(int offset, int limit, int expectedRows)
+    {
+        var reader = CreateReader(secured: true);
+        var page = await reader.QueryAsync(1, new FeatureQuery
+        {
+            Offset = offset,
+            Limit = limit,
+            IncludeReadStateToken = true
+        });
+
+        page.TotalCount.Should().Be(2);
+        page.HasMoreResults.Should().Be(offset + expectedRows < 2);
+        page.Items.Should().HaveCount(expectedRows);
+        var expectedId = offset + 1L;
+        foreach (var item in page.Items)
+        {
+            item.Id.Should().Be(expectedId++);
+            item.ReadStateToken.Should().NotBeNullOrEmpty();
+            item.Attributes.Should().NotContainKey("secret");
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 1, 0)]
+    [InlineData(1, 1, 1)]
+    [InlineData(1, 0, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 1)]
+    public async Task QueryAsync_ManagedSnapshotNearestPages_MatchOrdinaryReads(int nearest, int offset, int limit)
+    {
+        var reader = CreateReader(secured: true);
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.CreateKnnFilter(new WKTReader().Read("POINT(0 0)").AsBinary(), nearest, srid: 4326),
+            Offset = offset,
+            Limit = limit
+        };
+
+        var ordinary = await reader.QueryAsync(1, query);
+        var snapshot = await reader.QueryAsync(1, query with { IncludeReadStateToken = true });
+
+        snapshot.TotalCount.Should().Be(ordinary.TotalCount);
+        snapshot.HasMoreResults.Should().Be(ordinary.HasMoreResults);
+        snapshot.Items.Select(item => item.Id).Should().Equal(ordinary.Items.Select(item => item.Id));
+        foreach (var item in snapshot.Items)
+        {
+            item.ReadStateToken.Should().NotBeNullOrEmpty();
+            item.Attributes.Should().NotContainKey("secret");
         }
     }
 

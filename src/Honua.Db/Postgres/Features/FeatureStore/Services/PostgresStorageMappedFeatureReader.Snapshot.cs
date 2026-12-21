@@ -55,12 +55,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return row.Feature;
     }
 
+    private static bool ShouldProbeSnapshotPage(FeatureQuery query) =>
+        IsNearestNeighborQuery(query)
+            ? query.NearestNeighborCountExceedsLimit()
+            : query.Limit is > 0 and < int.MaxValue;
+
     private async Task<QueryResult<Feature>> QueryManagedSnapshotsAsync(
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
-        var hasLimit = query.Limit is int limit && limit > 0;
-        var sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.ManagedSnapshot, hasLimit), comparison: null);
+        var probe = ShouldProbeSnapshotPage(query);
+        var sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.ManagedSnapshot, probe), comparison: null);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var items = ImmutableArray.CreateBuilder<Feature>();
         var omittedGeometryCount = 0L;
@@ -71,7 +76,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var row = ReadManagedSnapshotFeature(reader, snapshotContext);
-                if (row.GeometryOmitted && (!hasLimit || items.Count < query.Limit!.Value))
+                if (row.GeometryOmitted && (!probe || items.Count < query.Limit!.Value))
                 {
                     omittedGeometryCount++;
                 }
@@ -82,7 +87,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         ReportOmittedGeometries(omittedGeometryCount, query);
 
-        var hasMore = hasLimit && items.Count > query.Limit!.Value;
+        var hasMore = probe && items.Count > query.Limit!.Value;
         if (hasMore)
         {
             items.RemoveAt(items.Count - 1);
@@ -109,17 +114,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         ManagedSnapshotPage page,
         CancellationToken cancellationToken)
     {
-        if (!page.HasMore)
+        // Match QueryNearestNeighborsAsync: its total describes the bounded page,
+        // and a probe inside the nearest set is the only evidence of another row.
+        if (IsNearestNeighborQuery(page.Query))
         {
-            var total = page.Items.Length == 0 ? 0L : page.Query.Offset.GetValueOrDefault() + page.Items.Length;
-            return total == 0 ? QueryResult<Feature>.Empty() : QueryResult<Feature>.Create(total, page.Items, hasMoreResults: false);
+            return QueryResult<Feature>.Create(page.Items.Length, page.Items, page.HasMore);
+        }
+
+        var offset = page.Query.Offset.GetValueOrDefault();
+        var end = (long)offset + page.Items.Length;
+        // An empty later page or LIMIT 0 cannot establish the number of authorized rows.
+        if (!page.HasMore && (page.Items.Length > 0 || (offset == 0 && page.Query.Limit != 0)))
+        {
+            return QueryResult<Feature>.Create(end, page.Items, hasMoreResults: false);
         }
 
         var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
         var totalCount = Math.Max(
             await ExecuteCountOnConnectionAsync(connection, page.Query, countOptions).ConfigureAwait(false),
-            page.Items.Length);
-        return QueryResult<Feature>.Create(totalCount, page.Items, hasMoreResults: true);
+            page.HasMore ? end + 1 : 0);
+        var hasMore = page.HasMore || (page.Query.Limit == 0 && offset < totalCount);
+        return QueryResult<Feature>.Create(totalCount, page.Items, hasMore);
     }
 
     private static ManagedSnapshotOrdinals ResolveSnapshotOrdinals(NpgsqlDataReader reader) => new()
