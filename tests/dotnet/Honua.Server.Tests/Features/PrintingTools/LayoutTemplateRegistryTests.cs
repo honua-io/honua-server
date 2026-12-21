@@ -242,6 +242,15 @@ public sealed class LayoutTemplateRegistryTests
     }
 
     [Fact]
+    public void ResolveExtentSrid_WebMercatorWkidOnly_ResolvesToEpsg3857()
+    {
+        var sr = new WebMapSpatialReference { Wkid = 102100 };
+
+        PrintingToolsRequestHandlers.ResolveExtentSrid(sr).Should().Be(3857);
+        PrintingToolsRequestHandlers.ResolveExtentSrid(null, sr).Should().Be(3857);
+    }
+
+    [Fact]
     public void ResolveExtentSrid_NullSpatialReference_DefaultsTo4326()
     {
         var srid = PrintingToolsRequestHandlers.ResolveExtentSrid(null);

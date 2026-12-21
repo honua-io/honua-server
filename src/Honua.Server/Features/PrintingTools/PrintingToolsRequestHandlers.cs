@@ -17,6 +17,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
@@ -661,14 +662,13 @@ internal static partial class PrintingToolsRequestHandlers
         return PrintFrameGeometry.GroundScaleDenominator(mapScale, renderExtent, srid);
     }
 
-    // The latest EPSG code is preferred over a GSR well-known id.
+    // The latest EPSG code is preferred over a GSR well-known id, and Web Mercator aliases resolve to EPSG:3857.
     internal static int ResolveExtentSrid(WebMapSpatialReference? spatialReference, WebMapSpatialReference? mapLevelSr = null)
     {
-        var srid = spatialReference?.LatestWkid ?? spatialReference?.Wkid;
-        if (srid.HasValue) return srid.Value;
-
-        var fallback = mapLevelSr?.LatestWkid ?? mapLevelSr?.Wkid;
-        return fallback ?? 4326;
+        var srid = spatialReference?.LatestWkid ?? spatialReference?.Wkid
+            ?? mapLevelSr?.LatestWkid ?? mapLevelSr?.Wkid
+            ?? 4326;
+        return SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid);
     }
 
     internal static string? ValidateOperationalLayerCount(WebMapDefinition webMap, int maxLayers)
