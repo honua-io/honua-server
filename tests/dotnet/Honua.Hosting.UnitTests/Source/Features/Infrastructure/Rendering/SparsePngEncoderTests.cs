@@ -172,6 +172,47 @@ public class SparsePngEncoderTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(256, 256)]
+    [InlineData(257, 255)]
+    public void TryEncode_UnfilteredPointMaps_PreservesAllStraightChannelsAcrossRows(int width, int height)
+    {
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var rgba = pixels.GetPixelSpan<uint>();
+        var index = rgba.Length;
+        for (var alpha = 0; alpha <= 255; alpha++)
+        {
+            for (var channel = 0; channel <= alpha; channel++)
+            {
+                rgba[--index] = (uint)(alpha << 24 | channel << 16 | (alpha - channel) << 8 | channel / 2);
+            }
+        }
+
+        SparsePngEncoder.TryEncode(pixels).Should().BeNull();
+        SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.Sub).Should().BeNull();
+        var png = SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.None);
+        png.Should().NotBeNull();
+        var response = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None);
+        response.Should().Equal(png!);
+        var straight = info.WithAlphaType(SKAlphaType.Unpremul);
+        using var expected = SKBitmap.Decode(EncodeUsingSkia(surface), straight);
+        using var actual = SKBitmap.Decode(response, straight);
+        actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void TryEncode_UnfilteredPointMapAbovePixelBudget_LeavesEncodingToSkia()
+    {
+        var info = new SKImageInfo(257, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.SteelBlue);
+        using var pixels = surface.PeekPixels();
+        SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.None).Should().BeNull();
+    }
+
     private static void AssertSparsePng(SKSurface surface, SKImageInfo info)
     {
         var png = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png");

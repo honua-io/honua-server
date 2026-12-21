@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.IO.Compression;
 using Honua.Infrastructure.Helpers;
 using SkiaSharp;
@@ -9,11 +10,13 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static class SparsePngEncoder
 {
+    private const int SmallMapPixels = 256 * 256;
+    private const int BlockBytes = 32 * 1024;
     private static readonly Lazy<byte[]?> StraightChannels = new(BuildChannelTable);
     private sealed record TransparentPng(SKSizeI Size, byte[] Bytes);
     private static TransparentPng? _lastTransparent;
 
-    internal static byte[]? TryEncode(SKPixmap pixels)
+    internal static byte[]? TryEncode(SKPixmap pixels, SKPngEncoderFilterFlags? filter = null)
     {
         var info = pixels.Info;
         if (!BitConverter.IsLittleEndian || info.ColorType != SKColorType.Rgba8888 ||
@@ -29,10 +32,59 @@ internal static class SparsePngEncoder
         var count = FindSparsePixels(rgba, offsets);
         if (count < 0)
         {
-            return null;
+            // Only the transparent circle layer opts out of prediction. Leave other
+            // filters and larger maps to Skia.
+            return filter == SKPngEncoderFilterFlags.None && rgba.Length <= SmallMapPixels &&
+                StraightChannels.Value is { } channels
+                ? EncodePoints(new SKSizeI(info.Width, info.Height), rgba, channels)
+                : null;
         }
 
         return EncodeSparse(info, rgba, offsets[..count]);
+    }
+
+    private static byte[] EncodePoints(SKSizeI size, ReadOnlySpan<uint> rgba, byte[] channels)
+    {
+        // Repeated circle edges benefit from matching beyond runs of transparent pixels.
+        using var compressed = new PooledByteBuffer(BlockBytes);
+        using (var zlib = new ZLibStream(compressed, new ZLibCompressionOptions { CompressionLevel = 2 }, leaveOpen: true))
+        {
+            var stride = size.Width * 4 + 1;
+            var rowsPerBlock = BlockBytes / stride;
+            using var buffer = new PooledByteBuffer(rowsPerBlock * stride);
+            var block = buffer.GetSpan(rowsPerBlock * stride);
+            for (var y = 0; y < size.Height; y += rowsPerBlock)
+            {
+                var count = Math.Min(rowsPerBlock, size.Height - y);
+                for (var row = 0; row < count; row++)
+                {
+                    var source = rgba.Slice((y + row) * size.Width, size.Width);
+                    WritePointRow(block.Slice(row * stride, stride), source, channels);
+                }
+
+                zlib.Write(block[..(count * stride)]);
+            }
+        }
+
+        return WritePng(compressed.WrittenSpan, size);
+    }
+
+    private static void WritePointRow(Span<byte> row, ReadOnlySpan<uint> source, byte[] channels)
+    {
+        row[0] = 0;
+        for (var x = 0; x < source.Length; x++)
+        {
+            var pixel = source[x];
+            var target = row.Slice(x * 4 + 1, 4);
+            if (pixel == 0 || pixel >= 0xff000000u)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(target, pixel);
+            }
+            else
+            {
+                WriteStraightRgba(target, pixel, channels);
+            }
+        }
     }
 
     private static byte[]? EncodeSparse(SKImageInfo info, ReadOnlySpan<uint> rgba, ReadOnlySpan<int> offsets)
@@ -68,7 +120,7 @@ internal static class SparsePngEncoder
         internal void Compress(Stream output, SKSizeI size)
         {
             // Keep a single write for small images. Prepare the rows before starting zlib.
-            if (_rgba.Length > 256 * 256)
+            if (_rgba.Length > SmallMapPixels)
             {
                 using var encoder = CreateEncoder(output);
                 WriteBlocks(encoder, size);
@@ -94,7 +146,7 @@ internal static class SparsePngEncoder
             // Include each row's zero filter byte in the block budget. Otherwise a
             // 512 x 512 image just exceeds 1 MiB and rents a 2 MiB array from the pool.
             var stride = size.Width * 4 + 1;
-            var rowsPerBlock = (32 * 1024) / stride;
+            var rowsPerBlock = BlockBytes / stride;
             var capacity = rowsPerBlock * stride;
             using var buffer = new PooledByteBuffer(capacity);
             var block = buffer.GetSpan(capacity);
@@ -215,12 +267,16 @@ internal static class SparsePngEncoder
     {
         using var compressed = new PooledByteBuffer(4096);
         rows.Compress(compressed, size);
+        return WritePng(compressed.WrittenSpan, size);
+    }
 
+    private static byte[] WritePng(ReadOnlySpan<byte> compressed, SKSizeI size)
+    {
         // Signature, IHDR, sBIT, IDAT framing and IEND total 73 bytes.
-        using var output = new MemoryStream(compressed.WrittenSpan.Length + 73);
+        using var output = new MemoryStream(compressed.Length + 73);
         PngChunks.WriteHeader(output, size, PngChunks.Rgba);
         PngChunks.WriteChunk(output, "sBIT"u8, [8, 8, 8, 8]);
-        PngChunks.WriteChunk(output, "IDAT"u8, compressed.WrittenSpan);
+        PngChunks.WriteChunk(output, "IDAT"u8, compressed);
         PngChunks.WriteChunk(output, "IEND"u8, []);
         // The stream owns its buffer. Exclude spare capacity if the chunk layout changes.
         return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();

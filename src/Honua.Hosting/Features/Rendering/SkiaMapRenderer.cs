@@ -368,9 +368,9 @@ internal sealed class SkiaMapRenderer : IDisposable
         if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
         {
             using var pixels = surface.PeekPixels();
-            if (pixels is not null && SparsePngEncoder.TryEncode(pixels) is { } sparse)
+            if (pixels is not null && SparsePngEncoder.TryEncode(pixels, pngFilter) is { } png)
             {
-                return sparse;
+                return png;
             }
 
             if (pngFilter is { } filter)
