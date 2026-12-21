@@ -281,6 +281,52 @@ public sealed class PointCloudTilesetBuilderTests
             .Which.Code.Should().Be(Honua.Core.Features.Scene.Domain.SceneGenerationErrorCodes.ModelAssetInvalid);
     }
 
+    [UnitTest]
+    public void Build_ClusterInOneQuadrantWithDistantOutlier_KeepsEveryTileWithinThePointLimit()
+    {
+        const int maxPointsPerTile = 50;
+        var points = new List<LasPoint>();
+        for (var r = 0; r < 20; r++)
+        {
+            for (var c = 0; c < 20; c++)
+            {
+                points.Add(new LasPoint(0.0001 * (c + 1), 0.0001 * (r + 1), 1.0, 0, 2, false, 0, 0, 0));
+            }
+        }
+
+        points.Add(new LasPoint(1.0, 1.0, 1.0, 0, 2, false, 0, 0, 0));
+
+        var result = PointCloudTilesetBuilder.Build(
+            points,
+            IdentityGeo,
+            new PointCloudTilingOptions { MaxPointsPerTile = maxPointsPerTile, MaxDepth = 12, InteriorSampleCount = 16 });
+
+        result.Tiles.Values.Select(PointsLength).Should().OnlyContain(count => count <= maxPointsPerTile);
+    }
+
+    [UnitTest]
+    public void Build_CoincidentPointsAboveTheLimit_EndInOneLeaf()
+    {
+        var points = Enumerable.Range(0, 120)
+            .Select(_ => new LasPoint(0.001, 0.001, 1.0, 0, 2, false, 0, 0, 0))
+            .Append(new LasPoint(1.0, 1.0, 1.0, 0, 2, false, 0, 0, 0))
+            .ToList();
+
+        var result = PointCloudTilesetBuilder.Build(
+            points,
+            IdentityGeo,
+            new PointCloudTilingOptions { MaxPointsPerTile = 50, MaxDepth = 12, InteriorSampleCount = 16 });
+
+        result.Tiles.Values.Select(PointsLength).Should().Contain(120);
+    }
+
+    private static int PointsLength(byte[] tile)
+    {
+        var featureJsonLen = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(tile.AsSpan(12, 4));
+        using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(tile, 28, featureJsonLen));
+        return doc.RootElement.GetProperty("POINTS_LENGTH").GetInt32();
+    }
+
     private static List<(byte R, byte G, byte B)> ExtractRgb(byte[] tile)
     {
         var featureJsonLen = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(tile.AsSpan(12, 4));

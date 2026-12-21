@@ -22,7 +22,7 @@ internal sealed class ClipTransformExecutor(
         StepInputReader inputs,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var region = SpatialFilterTransformExecutor.ReadRegion(inputs);
+        var region = FeatureRegion.Read(inputs);
 
         await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -36,13 +36,15 @@ internal sealed class ClipTransformExecutor(
         }
     }
 
-    private static Feature? ClipFeature(IFeature feature, NtsGeometry region)
+    private static Feature? ClipFeature(IFeature feature, FeatureRegion featureRegion)
     {
         var geometry = feature.Geometry;
         if (geometry is null || geometry.IsEmpty)
         {
             return null;
         }
+
+        var region = featureRegion.GeometryFor(geometry);
 
         // Cheap envelope reject before the overlay for features clearly outside the region.
         if (!geometry.EnvelopeInternal.Intersects(region.EnvelopeInternal))

@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -279,10 +280,18 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                     : null,
                 Enabled = true
             };
+            var publication = new ImportedPublication
+            {
+                Refresh = new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
+                ConnectionString = connectionString,
+                Request = publishRequest,
+                Imported = importResult with { Schema = resolvedSchema, PhysicalTableName = physicalTable }
+            };
 
-            publishedLayer = await publishingService
-                .PublishLayerAsync(connectionString, publishRequest, cancellationToken)
-                .ConfigureAwait(false);
+            publishedLayer = await RefreshPublishedLayerAsync(publication, cancellationToken).ConfigureAwait(false)
+                ?? await publishingService
+                    .PublishLayerAsync(connectionString, publishRequest, cancellationToken)
+                    .ConfigureAwait(false);
         }
         catch (LayerPublishingException ex)
         {
@@ -423,6 +432,46 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(100, "Import completed", cancellationToken).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded(warnings.Count > 0 ? warnings : null);
+    }
+
+    // A re-run finds the table already published by the earlier run: that layer is refreshed and kept. Null leaves
+    // the publish to decide, which also refuses a table that another service already publishes.
+    private static async Task<PublishedLayerSummary?> RefreshPublishedLayerAsync(
+        ImportedPublication publication, CancellationToken cancellationToken)
+    {
+        var (refresh, connectionString, request, imported) =
+            (publication.Refresh, publication.ConnectionString, publication.Request, publication.Imported);
+        var publishing = refresh.Services.GetRequiredService<ILayerPublishingService>();
+        var existingLayerId = await publishing
+            .FindPublishedSourceLayerAsync(connectionString, request, cancellationToken)
+            .ConfigureAwait(false);
+        if (existingLayerId is null)
+        {
+            return null;
+        }
+
+        var refreshed = await ImportedSnapshotRefresher.RefreshAsync(refresh, imported, cancellationToken).ConfigureAwait(false);
+        if (!refreshed.Success)
+        {
+            throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, refreshed.ErrorMessage!, existingLayerId);
+        }
+
+        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName;
+        var layers = await publishing
+            .ListPublishedLayersAsync(connectionString, serviceName, request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        return layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
+    }
+
+    private sealed record ImportedPublication
+    {
+        public required ImportedSnapshotRefresher.Refresh Refresh { get; init; }
+
+        public required string ConnectionString { get; init; }
+
+        public required LayerPublishRequest Request { get; init; }
+
+        public required ImportResult Imported { get; init; }
     }
 
     private static bool TryReadInputs(StepInputReader inputs, out ImportDatasetInputs request, out string error)
@@ -699,5 +748,9 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         [LoggerMessage(9206, LogLevel.Warning,
             "Import dataset executor job {OperationId}: extent refresh did not complete")]
         public static partial void ExtentRefreshFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9208, LogLevel.Error,
+            "Import dataset executor job {OperationId}: a layer published from the imported table was not refreshed")]
+        public static partial void SnapshotRefreshFailed(ILogger logger, string operationId, Exception exception);
     }
 }

@@ -94,6 +94,8 @@ internal sealed partial class PointCloudScenePublishExecutor
                 ex);
         }
 
+        EnsureGeographicBounds(tileset.BoundsDegrees);
+
         // 2. Resolve + validate the registry-bound identifiers and options.
         var sceneId = ResolveSceneId(request.SceneId, intentId);
         var displayName = ResolveDisplayName(request.DisplayName, sceneId);
@@ -164,6 +166,18 @@ internal sealed partial class PointCloudScenePublishExecutor
                 "projected or unsupported. v1 point-cloud ingest supports geographic coordinates only " +
                 "(EPSG:4326, EPSG:4979, or OGC CRS84). Reproject the LAS to geographic coordinates before ingest."),
         };
+    }
+
+    private static void EnsureGeographicBounds(double[] boundsDegrees)
+    {
+        var extentError = SceneDatasetValidator.ValidateExtent(
+            new SceneExtent(boundsDegrees[0], boundsDegrees[1], boundsDegrees[2], boundsDegrees[3]));
+        if (extentError is not null)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.LayerCrsUnknown}: LAS coordinates are not geographic longitude/latitude " +
+                $"({extentError}) Supply sourceEpsg with the LAS coordinate reference system so the point cloud is reprojected.");
+        }
     }
 
     private static string ResolveSceneId(string? explicitId, string intentId)
