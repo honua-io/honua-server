@@ -17,17 +17,34 @@ internal static partial class SceneEndpoints
 {
     private const int RevisionChangedRetrySeconds = 1;
 
-    private sealed record OriginAsset(
-        HttpContext Context,
-        SceneDataset Scene,
-        SceneObjectAssetMetadata Metadata,
-        ISceneObjectOriginReader Reader,
-        SceneResponseCaching Caching)
+    private sealed record OriginAsset
     {
+        public required HttpContext Context { get; init; }
+
+        public required SceneDataset Scene { get; init; }
+
+        public required SceneObjectAssetMetadata Metadata { get; init; }
+
+        public required ISceneObjectOriginReader Reader { get; init; }
+
+        public required SceneResponseCaching Caching { get; init; }
+
         public required string ETag { get; init; }
     }
 
     private readonly record struct SceneResponseCaching(TimeSpan MaxAge, SceneAccessTokenTransport TokenTransport);
+
+    // One scene asset a request asks the object origin for, and how its response may be cached.
+    private sealed record OriginAssetRequest
+    {
+        public required HttpContext Context { get; init; }
+
+        public required SceneDataset Scene { get; init; }
+
+        public required string AssetPath { get; init; }
+
+        public required SceneResponseCaching Caching { get; init; }
+    }
 
     internal static async Task EnsureLocalAssetsAsync(
         HttpContext context,
@@ -40,14 +57,10 @@ internal static partial class SceneEndpoints
         }
     }
 
-    private static async Task<IResult> ServeFromObjectOriginAsync(
-        HttpContext context,
-        SceneDataset scene,
-        string assetPath,
-        SceneResponseCaching caching,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> ServeFromObjectOriginAsync(OriginAssetRequest request, CancellationToken cancellationToken)
     {
-        var asset = await FindOriginAssetAsync(context, scene, assetPath, caching, cancellationToken).ConfigureAwait(false);
+        var context = request.Context;
+        var asset = await FindOriginAssetAsync(request, cancellationToken).ConfigureAwait(false);
         if (asset is null)
         {
             return StandardErrorHelpers.CreateNotFound(context, "Scene asset was not found.");
@@ -72,19 +85,20 @@ internal static partial class SceneEndpoints
         return await StreamOriginAssetAsync(asset, range, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<OriginAsset?> FindOriginAssetAsync(
-        HttpContext context,
-        SceneDataset scene,
-        string assetPath,
-        SceneResponseCaching caching,
-        CancellationToken cancellationToken)
+    private static async Task<OriginAsset?> FindOriginAssetAsync(OriginAssetRequest request, CancellationToken cancellationToken)
     {
+        var (context, scene) = (request.Context, request.Scene);
         var reader = context.RequestServices.GetRequiredService<ISceneObjectOriginReader>();
-        var metadata = await reader.GetMetadataAsync(scene, assetPath, cancellationToken).ConfigureAwait(false);
+        var metadata = await reader.GetMetadataAsync(scene, request.AssetPath, cancellationToken).ConfigureAwait(false);
         return metadata is null
             ? null
-            : new OriginAsset(context, scene, metadata, reader, caching)
+            : new OriginAsset
             {
+                Context = context,
+                Scene = scene,
+                Metadata = metadata,
+                Reader = reader,
+                Caching = request.Caching,
                 ETag = await ConfigurationResponseETag
                     .ForResponseAsync(context, metadata.ETag, metadata.ContentType)
                     .ConfigureAwait(false)

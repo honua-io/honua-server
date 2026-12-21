@@ -10,11 +10,16 @@ using Honua.Scene.Assets;
 
 namespace Honua.Infrastructure.Scene;
 
-internal sealed record SceneAssetUpload(
-    ICloudFileStorage? Storage,
-    string StagingDirectory,
-    string OutputDirectory,
-    string SceneId);
+internal sealed record SceneAssetUpload
+{
+    public required ICloudFileStorage? Storage { get; init; }
+
+    public required string StagingDirectory { get; init; }
+
+    public required string OutputDirectory { get; init; }
+
+    public required string SceneId { get; init; }
+}
 
 internal static class SceneAssetStorageUploader
 {

@@ -252,19 +252,7 @@ public sealed class SceneJobBudgetTests
             .Concat(Enum.GetValues<SceneLimit>().Select(limit => limit.ToWireValue()))
             .Concat(["active", "superseded", "abandoned", "in_flight"])
             .ToHashSet(StringComparer.Ordinal);
-        var instruments = new HashSet<string>(StringComparer.Ordinal);
-        var labels = new List<object?>();
-        using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, self) =>
-        {
-            if (instrument.Meter == HonuaTelemetry.Meter && instrument.Name.StartsWith("honua_scene_", StringComparison.Ordinal))
-            {
-                self.EnableMeasurementEvents(instrument);
-            }
-        };
-        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Capture(instrument, tags));
-        listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Capture(instrument, tags));
-        listener.Start();
+        using var measurements = new SceneMeasurements();
 
         var budget = CreateBudget(new SceneBudgetOptions { MaxPointCount = 5 });
         await budget.RunAsync(
@@ -286,27 +274,15 @@ public sealed class SceneJobBudgetTests
             CancellationToken.None));
 
         await CreateSampler().SampleAsync(CancellationToken.None);
-        listener.RecordObservableInstruments();
+        measurements.RecordObservableInstruments();
 
-        instruments.Should().Contain(
+        measurements.Instruments.Should().Contain(
         [
             "honua_scene_limit_rejections_total", "honua_scene_jobs_finished_total", "honua_scene_job_duration_ms",
             "honua_scene_job_staged_bytes", "honua_scene_source_bytes_total", "honua_scene_published_bytes_total",
             "honua_scene_published_objects_total", "honua_scene_stored_bytes", "honua_scene_stored_scenes",
         ]);
-        labels.Should().OnlyContain(value => value is string && allowed.Contains((string)value));
-
-        void Capture(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
-        {
-            lock (labels)
-            {
-                instruments.Add(instrument.Name);
-                foreach (var tag in tags)
-                {
-                    labels.Add(tag.Value);
-                }
-            }
-        }
+        measurements.Labels.Should().OnlyContain(value => value is string && allowed.Contains((string)value));
     }
 
     [UnitTest]
@@ -357,4 +333,44 @@ public sealed class SceneJobBudgetTests
 
     private static async Task<SceneLimitDiagnostic> Refusal(Func<Task> act)
         => (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+
+    // Records every scene instrument the shared meter publishes, with each label value it is measured with.
+    private sealed class SceneMeasurements : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+
+        public SceneMeasurements()
+        {
+            _listener.InstrumentPublished = (instrument, self) =>
+            {
+                if (instrument.Meter == HonuaTelemetry.Meter && instrument.Name.StartsWith("honua_scene_", StringComparison.Ordinal))
+                {
+                    self.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Capture(instrument, tags));
+            _listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Capture(instrument, tags));
+            _listener.Start();
+        }
+
+        public HashSet<string> Instruments { get; } = new(StringComparer.Ordinal);
+
+        public List<object?> Labels { get; } = [];
+
+        public void RecordObservableInstruments() => _listener.RecordObservableInstruments();
+
+        public void Dispose() => _listener.Dispose();
+
+        private void Capture(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            lock (Labels)
+            {
+                Instruments.Add(instrument.Name);
+                foreach (var tag in tags)
+                {
+                    Labels.Add(tag.Value);
+                }
+            }
+        }
+    }
 }

@@ -322,7 +322,7 @@ public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : ICl
     {
         var part = _content.Chunk(4).ElementAt(number - 1);
         return service.UploadPartAsync(
-            key, new StagedPartUpload(number, System.Security.Cryptography.SHA256.HashData(part), null, new MemoryStream(part)), default);
+            key, new StagedPartUpload { PartNumber = number, Sha256 = System.Security.Cryptography.SHA256.HashData(part), DeclaredBytes = null, Content = new MemoryStream(part) }, default);
     }
 
     private async Task<object> TryCompleteAsync(StagedUploadSessionKey key)

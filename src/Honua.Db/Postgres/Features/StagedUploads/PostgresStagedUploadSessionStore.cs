@@ -129,5 +129,11 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
         => $"SELECT part_number, size_bytes, content_sha256, storage_key FROM {database.Parts} WHERE session_id = @session";
 
     private static StagedUploadPart MapPart(NpgsqlDataReader reader)
-        => new(reader.GetInt32(0), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2), reader.GetString(3));
+        => new()
+        {
+            Number = reader.GetInt32(0),
+            SizeBytes = reader.GetInt64(1),
+            Sha256 = reader.GetFieldValue<byte[]>(2),
+            StorageKey = reader.GetString(3),
+        };
 }

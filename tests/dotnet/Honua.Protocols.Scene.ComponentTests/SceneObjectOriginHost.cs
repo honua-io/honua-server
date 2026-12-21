@@ -59,7 +59,7 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
     public static async Task<SceneObjectOriginHost> StartAsync()
     {
         var origin = new SceneObjectOriginHost();
-        origin._host = await SceneComponentTests.StartAsync(configure: origin.Configure);
+        origin._host = await SceneComponentTests.StartAsync(new SceneHostOptions { Configure = origin.Configure });
         return origin;
     }
 

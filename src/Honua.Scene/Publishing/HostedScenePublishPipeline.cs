@@ -167,7 +167,7 @@ internal static class HostedScenePublishPipeline
     {
         // Replicate staged tileset to object store before registering so any node can hydrate it (ADR-0060).
         var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            new SceneAssetUpload(request.Storage, paths.StagingDirectory, paths.OutputDirectory, request.SceneId),
+            new SceneAssetUpload { Storage = request.Storage, StagingDirectory = paths.StagingDirectory, OutputDirectory = paths.OutputDirectory, SceneId = request.SceneId },
             request.Job,
             cancellationToken).ConfigureAwait(false);
         if (storagePrefix is not null)

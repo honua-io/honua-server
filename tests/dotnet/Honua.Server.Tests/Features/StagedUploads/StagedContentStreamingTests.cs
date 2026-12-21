@@ -35,7 +35,7 @@ public sealed class StagedContentStreamingTests : IDisposable
         var beforePart = GC.GetTotalAllocatedBytes(precise: true);
         var written = await _store.WritePartAsync(_sessionId, new StagedPartContent(1, PartBytes, source));
         var partAllocation = GC.GetTotalAllocatedBytes(precise: true) - beforePart;
-        var part = new StagedUploadPart(1, written.SizeBytes, written.Sha256, written.StorageKey);
+        var part = new StagedUploadPart { Number = 1, SizeBytes = written.SizeBytes, Sha256 = written.Sha256, StorageKey = written.StorageKey };
 
         var beforeAssembly = GC.GetTotalAllocatedBytes(precise: true);
         var assembled = await _store.AssembleAsync(_sessionId, [part, part with { Number = 2 }]);

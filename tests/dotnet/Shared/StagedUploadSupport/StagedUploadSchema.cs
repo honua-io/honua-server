@@ -61,7 +61,7 @@ internal sealed class StagedUploadSchema : IAsyncDisposable
     };
 
     public static StagedUploadPart Part(int number, byte[] content, string storageKey)
-        => new(number, content.Length, SHA256.HashData(content), storageKey);
+        => new() { Number = number, SizeBytes = content.Length, Sha256 = SHA256.HashData(content), StorageKey = storageKey };
 
     public Task ExpireSessionAsync(Guid sessionId) => ExecuteAsync($"""
         UPDATE "{_schema}".staged_upload_sessions

@@ -15,24 +15,25 @@ public sealed class SceneOutputProjectionTests
 {
     private const int BytesPerVertex = 16;
 
-    public static TheoryData<SceneGeometryKind, bool> Shapes => new()
+    // The height field extrudes polygons; null leaves the geometry flat.
+    public static TheoryData<SceneGeometryKind, string?> Shapes => new()
     {
-        { SceneGeometryKind.Polygon, true },
-        { SceneGeometryKind.Polygon, false },
-        { SceneGeometryKind.LineString, false },
-        { SceneGeometryKind.Point, false }
+        { SceneGeometryKind.Polygon, "height" },
+        { SceneGeometryKind.Polygon, null },
+        { SceneGeometryKind.LineString, null },
+        { SceneGeometryKind.Point, null }
     };
 
     [UnitTheory]
     [MemberData(nameof(Shapes))]
-    public void TileBytes_MatchesTheVerticesTheBuilderEmits(SceneGeometryKind kind, bool extruded)
+    public void TileBytes_MatchesTheVerticesTheBuilderEmits(SceneGeometryKind kind, string? heightField)
     {
         SceneFeature[] features = [Feature(kind, ringPoints: 6), Feature(kind, ringPoints: 4)];
-        var extrusion = extruded ? new MetadataV2ExtrusionInfo { HeightField = "height" } : null;
+        var extrusion = heightField is null ? null : new MetadataV2ExtrusionInfo { HeightField = heightField };
 
         var glb = GeometryTileBuilder.BuildGlb(features, [], extrusion);
 
-        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, [], WithColors: false))
+        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, [], Symbology: null))
             .Should().Be(PositionAccessorCount(glb) * BytesPerVertex);
     }
 
@@ -55,14 +56,16 @@ public sealed class SceneOutputProjectionTests
 
         var glb = GeometryTileBuilder.BuildGlb(features, attributes, extrusion);
 
-        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, attributes, WithColors: false))
+        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, attributes, Symbology: null))
             .Should().Be(BufferViewBytes(glb));
     }
 
     [UnitTest]
     public void VertexCount_ExtrudedRing_IsTwelvePerVertexLessTwelve()
     {
-        SceneOutputProjection.VertexCount(Feature(SceneGeometryKind.Polygon, ringPoints: 5), extruded: true)
+        SceneOutputProjection.VertexCount(
+                Feature(SceneGeometryKind.Polygon, ringPoints: 5),
+                new MetadataV2ExtrusionInfo { HeightField = "height" })
             .Should().Be((12 * 5) - 12);
     }
 

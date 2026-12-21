@@ -12,7 +12,16 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.StagedUploads;
 
-internal sealed record StagedPartUpload(int PartNumber, byte[] Sha256, long? DeclaredBytes, Stream Content);
+internal sealed record StagedPartUpload
+{
+    public required int PartNumber { get; init; }
+
+    public required byte[] Sha256 { get; init; }
+
+    public required long? DeclaredBytes { get; init; }
+
+    public required Stream Content { get; init; }
+}
 
 internal sealed class StagedUploadService(
     IStagedUploadSessionStore sessions,
@@ -74,7 +83,7 @@ internal sealed class StagedUploadService(
                 throw new StagedUploadException(StagedUploadFailure.DigestMismatch, "The part content does not match its digest.");
             }
 
-            var part = new StagedUploadPart(upload.PartNumber, written.SizeBytes, written.Sha256, written.StorageKey);
+            var part = new StagedUploadPart { Number = upload.PartNumber, SizeBytes = written.SizeBytes, Sha256 = written.Sha256, StorageKey = written.StorageKey };
             var winner = await sessions.AcknowledgePartAsync(key, part, CancellationToken.None).ConfigureAwait(false);
             if (winner.StorageKey != written.StorageKey)
             {

@@ -88,8 +88,13 @@ internal static class StagedUploadEndpoints
     private static async Task<IResult> HandleUploadPartAsync(
         Guid sessionId, int partNumber, HttpContext context, StagedUploadService uploads)
     {
-        var upload = new StagedPartUpload(
-            partNumber, ParseContentDigest(context.Request), context.Request.ContentLength, context.Request.Body);
+        var upload = new StagedPartUpload
+        {
+            PartNumber = partNumber,
+            Sha256 = ParseContentDigest(context.Request),
+            DeclaredBytes = context.Request.ContentLength,
+            Content = context.Request.Body,
+        };
         var part = await uploads.UploadPartAsync(Key(context, sessionId), upload, context.RequestAborted).ConfigureAwait(false);
         return Results.Json(UploadPartResponse.From(part), StagedUploadJsonContext.Default.UploadPartResponse);
     }

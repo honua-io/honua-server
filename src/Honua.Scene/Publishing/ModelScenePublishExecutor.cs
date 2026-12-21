@@ -166,26 +166,28 @@ internal sealed partial class ModelScenePublishExecutor
                 normalized.GlbBytes,
                 cancellationToken)).ConfigureAwait(false);
 
-            var commit = new ScenePublishCommitContext(
-                Registration: _registration,
-                Storage: _storage,
-                Job: job,
-                SceneId: sceneId,
-                DisplayName: displayName,
-                Description: request.Description,
-                StagingDirectory: stagingDirectory,
-                OutputDirectory: outputDirectory,
-                TilesetFileName: RootTilesetFileName,
-                DatasetType: SceneDatasetType.HostedTiles,
-                Extent: extent,
-                Crs: "EPSG:4979",
-                CacheMaxAgeSeconds: cacheMaxAge,
-                EditionGate: request.EditionGate,
-                RequiresAuth: request.RequiresAuth,
-                CreatedBy: request.CreatedBy ?? "publisher",
-                OnOverwroteStaleFinalDir: stale => ModelIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
-                OnRegistrationCompensated: (id, deactivated) => ModelIngestLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
-                OnRegistrationCompensationFailed: (id, ex) => ModelIngestLog.RegistrationCompensationFailed(_logger, sceneId, id, ex));
+            var commit = new ScenePublishCommitContext
+            {
+                Registration = _registration,
+                Storage = _storage,
+                Job = job,
+                SceneId = sceneId,
+                DisplayName = displayName,
+                Description = request.Description,
+                StagingDirectory = stagingDirectory,
+                OutputDirectory = outputDirectory,
+                TilesetFileName = RootTilesetFileName,
+                DatasetType = SceneDatasetType.HostedTiles,
+                Extent = extent,
+                Crs = "EPSG:4979",
+                CacheMaxAgeSeconds = cacheMaxAge,
+                EditionGate = request.EditionGate,
+                RequiresAuth = request.RequiresAuth,
+                CreatedBy = request.CreatedBy ?? "publisher",
+                OnOverwroteStaleFinalDir = stale => ModelIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
+                OnRegistrationCompensated = (id, deactivated) => ModelIngestLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
+                OnRegistrationCompensationFailed = (id, ex) => ModelIngestLog.RegistrationCompensationFailed(_logger, sceneId, id, ex),
+            };
 
             try
             {

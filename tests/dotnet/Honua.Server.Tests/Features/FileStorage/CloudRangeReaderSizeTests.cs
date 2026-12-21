@@ -107,7 +107,7 @@ public sealed class CloudRangeReaderSizeTests
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
-    public async Task ReadRangeStreamAsync_AzureExpectedETag_PinsTheReadAndReportsAReplacedBlob()
+    public async Task ReadPinnedRangeStreamAsync_AzureExpectedETag_PinsTheReadAndReportsAReplacedBlob()
     {
         BlobDownloadOptions? sent = null;
         var blob = new Mock<BlobClient>();
@@ -120,7 +120,14 @@ public sealed class CloudRangeReaderSizeTests
         client.Setup(value => value.GetBlobContainerClient("bucket")).Returns(container.Object);
 
         var exception = await Record.ExceptionAsync(
-            () => new AzureBlobRangeReader(client.Object).ReadRangeStreamAsync("bucket", "key", 8, 16, "revision-1"));
+            () => new AzureBlobRangeReader(client.Object).ReadPinnedRangeStreamAsync(new Honua.Core.Features.Infrastructure.Domain.CloudObjectRange
+            {
+                Bucket = "bucket",
+                Key = "key",
+                Offset = 8,
+                Length = 16,
+                ExpectedETag = "revision-1",
+            }));
 
         exception.Should().BeOfType<Honua.Core.Features.Infrastructure.Domain.CloudFileRevisionChangedException>();
         sent!.Conditions.IfMatch.Should().Be(new ETag("revision-1"));

@@ -130,7 +130,7 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
             for (var index = 0; index < 8; index++)
             {
                 var lease = await admission.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, Bytes: 0), CancellationToken.None);
-                var submission = new SceneJobSubmission(SceneSourceKind.Archive, null, null, "https://example.test");
+                var submission = new SceneJobSubmission { SourceKind = SceneSourceKind.Archive, RequestedSceneId = null, DisplayName = null, BaseUrl = "https://example.test" };
                 coordinator.Submit(lease, submission, async (_, token) =>
                 {
                     await release.Task.WaitAsync(token);

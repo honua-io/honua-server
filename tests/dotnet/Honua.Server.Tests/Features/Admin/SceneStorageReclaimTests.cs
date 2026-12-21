@@ -280,7 +280,7 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
             "SELECT unserved_since IS NOT NULL FROM honua.scene_job_ledger WHERE job_id = @job_id", jobId))!;
 
     private static SceneJobReservation Reservation()
-        => new(Guid.NewGuid(), Guid.NewGuid(), SceneSourceKind.Model, SourceBytes: 1);
+        => new() { JobId = Guid.NewGuid(), DatasetId = Guid.NewGuid(), SourceKind = SceneSourceKind.Model, SourceBytes = 1 };
 
     private async Task<string> StoreOutputAsync(SceneJobReservation reservation, string sceneId)
     {
@@ -344,60 +344,5 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
             { new StringContent("21.3069"), "latitude" },
         };
         return await _client.PostAsync(ModelPath, form);
-    }
-
-    // Holds each expected registration until all of them arrive, so concurrent ingests all pass their
-    // conflict check and finish their upload before any of them registers.
-    private sealed class RegistrationRendezvous
-    {
-        private static readonly TimeSpan MostWait = TimeSpan.FromSeconds(30);
-
-        private readonly TaskCompletionSource _allArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _expected;
-        private int _arrived;
-
-        public int Arrived => Volatile.Read(ref _arrived);
-
-        public void Expect(int registrations) => _expected = registrations;
-
-        public async Task WaitAsync()
-        {
-            if (_expected == 0)
-            {
-                return;
-            }
-
-            if (Interlocked.Increment(ref _arrived) >= _expected)
-            {
-                _allArrived.TrySetResult();
-            }
-
-            await _allArrived.Task.WaitAsync(MostWait);
-        }
-    }
-
-    private sealed class RendezvousRegistration(ISceneRegistrationService inner, RegistrationRendezvous rendezvous)
-        : ISceneRegistrationService
-    {
-        public async Task<SceneDatasetRecord> RegisterAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default)
-        {
-            await rendezvous.WaitAsync();
-            return await inner.RegisterAsync(record, cancellationToken);
-        }
-
-        public Task<SceneDatasetRecord?> GetAsync(Guid datasetId, CancellationToken cancellationToken = default)
-            => inner.GetAsync(datasetId, cancellationToken);
-
-        public Task<SceneDatasetRecord?> GetBySceneIdAsync(string id, CancellationToken cancellationToken = default)
-            => inner.GetBySceneIdAsync(id, cancellationToken);
-
-        public Task<IReadOnlyList<SceneDatasetRecord>> ListAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
-            => inner.ListAsync(includeInactive, cancellationToken);
-
-        public Task<SceneDatasetRecord> UpdateAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default)
-            => inner.UpdateAsync(record, cancellationToken);
-
-        public Task<bool> DeactivateAsync(Guid datasetId, CancellationToken cancellationToken = default)
-            => inner.DeactivateAsync(datasetId, cancellationToken);
     }
 }

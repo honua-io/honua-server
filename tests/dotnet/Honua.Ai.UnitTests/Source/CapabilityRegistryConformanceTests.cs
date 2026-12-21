@@ -17,6 +17,7 @@ using Honua.Core.Features.Reporting.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Services;
 using Honua.Server.Tests.Features.Protocols.Mcp;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
@@ -30,68 +31,6 @@ namespace Honua.Ai.Tests.Capabilities;
 public sealed class CapabilityRegistryConformanceTests
 {
     private static readonly CapabilityRegistry Registry = new();
-
-    // The capability roster, sourced from
-    // CapabilityManifestService.BuildCapabilities (honua.capability_manifest.v1).
-    // That service cannot be constructed from a unit test (its options
-    // snapshot bundles internal option types in Honua.Hosting/Honua.Import that
-    // are not visible here), so this roster is pinned here like the taxonomy
-    // roster in McpTaxonomyAlignmentTests. Adding a capability to
-    // BuildCapabilities requires adding a registry descriptor AND updating this
-    // list — that is the intended freeze discipline, not incidental duplication.
-    private static readonly string[] ManifestCapabilityIds =
-    [
-        "package.metadata-v2",
-        "package.release-package",
-        "package.gitops-manifest",
-        "package.map",
-        "package.app",
-        "provider.redshift",
-        "provider.snowflake",
-        "provider.databricks",
-        "temporal.filtering",
-        "temporal.extent-discovery",
-        "temporal.histogram",
-        "temporal.time-series-tiles",
-        "temporal.animation-api",
-        "serve.3d-tiles-scene",
-        "serve.i3s-scene",
-        "serve.3d-geovolumes",
-        "serve.ogc-api-edr",
-        "scene.catalog",
-        "scene.bim-ingest",
-        "scene.pointcloud-ingest",
-        "sync.offline",
-        "realtime.feature-streams",
-        "serve.sensorthings",
-        "serve.geoservices-imageserver",
-        "serve.wmts",
-        "serve.ogc-api-coverages",
-        "alerts.geofence",
-        "jobs.runner",
-        "ai.spec-apply",
-        "ai.grounding",
-        "gitops.release-manifest",
-        "admin.multi-tenancy",
-        "transport.grpc",
-        "transport.grpc-web",
-        "transport.native-grpc",
-        "transport.mcp",
-        "transport.qgis",
-        "security.mtls",
-        "preview.file-import",
-        "query.features",
-        "analysis.spatial",
-        "publication.metadata-release",
-        "upload.file",
-        "edit.features",
-        "collaboration.feature-locks",
-        "collaboration.feature-locks.cross-node",
-        "console.content.persistent",
-        "edit.geoservices-version-tokens",
-        "versioning.branch",
-        "operate.status",
-    ];
 
     [UnitTest]
     public void Registry_IsNotEmpty()
@@ -284,7 +223,7 @@ public sealed class CapabilityRegistryConformanceTests
             .Select(d => d.Id)
             .ToHashSet(StringComparer.Ordinal);
 
-        registryManifestIds.Should().BeEquivalentTo(ManifestCapabilityIds,
+        registryManifestIds.Should().BeEquivalentTo(ManifestCapabilityRoster.Ids,
             "every #1186 capability-manifest capability must have exactly one registry descriptor and vice versa");
     }
 

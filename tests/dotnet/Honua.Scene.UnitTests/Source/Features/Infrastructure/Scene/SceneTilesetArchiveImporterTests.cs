@@ -373,7 +373,7 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
         Directory.CreateDirectory(_outputRoot);
         await File.WriteAllTextAsync(Path.Join(_outputRoot, "tileset.json"), "{}");
         var storage = new InMemoryCloudFileStorage();
-        var upload = new SceneAssetUpload(storage, _outputRoot, OutputDirectory: _outputRoot, "publish-race");
+        var upload = new SceneAssetUpload { Storage = storage, StagingDirectory = _outputRoot, OutputDirectory = _outputRoot, SceneId = "publish-race" };
         var first = await SceneJobTestSupport.AdmitAsync();
         var second = await SceneJobTestSupport.AdmitAsync();
 

@@ -57,7 +57,7 @@ internal sealed partial class SceneJobAdmissionControl(
         CancellationToken cancellationToken)
     {
         var refusal = await ledger.ReserveCapacityAsync(
-            new SceneJobReservation(lease.JobId, lease.DatasetId, source.Kind, source.Bytes),
+            new SceneJobReservation { JobId = lease.JobId, DatasetId = lease.DatasetId, SourceKind = source.Kind, SourceBytes = source.Bytes },
             Budgets.ToLedgerLimits(),
             cancellationToken).ConfigureAwait(false);
         ThrowIfRefused(source.Kind, refusal);

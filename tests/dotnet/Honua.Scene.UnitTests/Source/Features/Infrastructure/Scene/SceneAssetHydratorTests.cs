@@ -287,7 +287,7 @@ public sealed class SceneAssetHydratorTests : IDisposable
 
         var job = await SceneJobTestSupport.AdmitAsync();
         var prefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            new SceneAssetUpload(storage, stagingDir, OutputDirectory: stagingDir, sceneId), job, CancellationToken.None);
+            new SceneAssetUpload { Storage = storage, StagingDirectory = stagingDir, OutputDirectory = stagingDir, SceneId = sceneId }, job, CancellationToken.None);
         prefix.Should().Be($"{storage.ObjectKeyPrefix}{SceneAssetHydration.BuildPrefix(sceneId)}/{job.DatasetId:N}");
         return (prefix!, files);
     }

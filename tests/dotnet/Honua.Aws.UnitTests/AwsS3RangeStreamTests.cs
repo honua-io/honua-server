@@ -16,13 +16,16 @@ public sealed class AwsS3RangeStreamTests
 {
     private const string ETag = "\"revision-1\"";
 
+    private static CloudObjectRange Tile(long offset, string expectedETag)
+        => new() { Bucket = "bucket", Key = "tile", Offset = offset, Length = 4, ExpectedETag = expectedETag };
+
     [UnitTest]
-    public async Task ReadRangeStreamAsync_ExpectedETag_PinsTheRangeAndStreamsWithoutBuffering()
+    public async Task ReadPinnedRangeStreamAsync_ExpectedETag_PinsTheRangeAndStreamsWithoutBuffering()
     {
         using var body = new TrackingStream([10, 11, 12, 13]);
         using var s3 = new StubS3Client { Body = body };
 
-        var stream = await new AwsS3RangeReader(s3).ReadRangeStreamAsync("bucket", "tile", 8, 4, ETag);
+        var stream = await new AwsS3RangeReader(s3).ReadPinnedRangeStreamAsync(Tile(8, ETag));
 
         Assert.Equal(ETag, s3.LastRequest!.EtagToMatch);
         Assert.Equal("bytes=8-11", s3.LastRequest.ByteRange.FormattedByteRange);
@@ -40,16 +43,16 @@ public sealed class AwsS3RangeStreamTests
     }
 
     [UnitTest]
-    public async Task ReadRangeStreamAsync_ReplacedOrMissingObject_MapsTheProviderStatus()
+    public async Task ReadPinnedRangeStreamAsync_ReplacedOrMissingObject_MapsTheProviderStatus()
     {
         using var s3 = new StubS3Client { Failure = HttpStatusCode.PreconditionFailed };
         var reader = new AwsS3RangeReader(s3);
 
-        await Assert.ThrowsAsync<CloudFileRevisionChangedException>(() => reader.ReadRangeStreamAsync("bucket", "tile", 0, 4, ETag));
+        await Assert.ThrowsAsync<CloudFileRevisionChangedException>(() => reader.ReadPinnedRangeStreamAsync(Tile(0, ETag)));
 
         s3.Failure = HttpStatusCode.NotFound;
-        await Assert.ThrowsAsync<FileNotFoundException>(() => reader.ReadRangeStreamAsync("bucket", "tile", 0, 4, ETag));
-        await Assert.ThrowsAnyAsync<ArgumentException>(() => reader.ReadRangeStreamAsync("bucket", "tile", 0, 4, " "));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => reader.ReadPinnedRangeStreamAsync(Tile(0, ETag)));
+        await Assert.ThrowsAnyAsync<ArgumentException>(() => reader.ReadPinnedRangeStreamAsync(Tile(0, " ")));
     }
 
     private sealed class StubS3Client() : AmazonS3Client(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)

@@ -3,7 +3,16 @@
 
 namespace Honua.Core.Features.Scene.Domain;
 
-public sealed record SceneJobReservation(Guid JobId, Guid DatasetId, SceneSourceKind SourceKind, long SourceBytes);
+public sealed record SceneJobReservation
+{
+    public required Guid JobId { get; init; }
+
+    public required Guid DatasetId { get; init; }
+
+    public required SceneSourceKind SourceKind { get; init; }
+
+    public required long SourceBytes { get; init; }
+}
 
 public sealed record SceneOutputReservation(Guid JobId, long Bytes, int Objects)
 {

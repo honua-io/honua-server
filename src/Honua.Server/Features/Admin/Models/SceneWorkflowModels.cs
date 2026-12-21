@@ -97,7 +97,16 @@ public sealed class SceneJobStatusResponse
     public DateTimeOffset? CompletedAt { get; set; }
 }
 
-public sealed record SceneJobLimit(string Name, string Scope, long Maximum, long? Requested);
+public sealed record SceneJobLimit
+{
+    public required string Name { get; init; }
+
+    public required string Scope { get; init; }
+
+    public required long Maximum { get; init; }
+
+    public required long? Requested { get; init; }
+}
 
 public sealed class SceneAssetLifecycleResponse
 {

@@ -17,7 +17,13 @@ namespace Honua.Server.Tests.Features.StagedUploads;
 [Collection("Unit")]
 public sealed class StagedUploadContractDriftTests
 {
-    private static readonly StagedUploadPart _part = new(1, 8, new byte[32], "part-1.private");
+    private static readonly StagedUploadPart _part = new()
+    {
+        Number = 1,
+        SizeBytes = 8,
+        Sha256 = new byte[32],
+        StorageKey = "part-1.private",
+    };
 
     private static readonly StagedUploadSession _uploading = new()
     {

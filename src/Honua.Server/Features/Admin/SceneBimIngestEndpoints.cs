@@ -129,7 +129,7 @@ internal static partial class SceneBimIngestEndpoints
             var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
             var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
                 context,
-                new SceneJobSubmission(SceneSourceKind.CityGml, request.SceneId, request.DisplayName, asyncBaseUrl),
+                new SceneJobSubmission { SourceKind = SceneSourceKind.CityGml, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = asyncBaseUrl },
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<CityGmlScenePublishExecutor>();

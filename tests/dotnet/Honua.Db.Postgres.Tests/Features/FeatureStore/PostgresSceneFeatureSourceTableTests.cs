@@ -115,43 +115,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     private MetadataV2GraphSnapshot TowerSnapshot() => new(
         new MetadataV2Graph
         {
-            Resources =
-            [
-                new MetadataV2Object
-                {
-                    Metadata = new() { Id = "towers", Name = "Towers" },
-                    Type = MetadataV2ObjectType.FeatureDataset,
-                    StorageBindingIds = ["binding-towers"],
-                    Spatial = new()
-                    {
-                        SpatialReference = new() { Srid = 3857, Crs = "EPSG:3857" },
-                        GeometryType = MetadataV2GeometryType.Point,
-                        PrimaryGeometryField = "geometry",
-                    },
-                    SchemaFields =
-                    [
-                        new() { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
-                        new() { Name = "height", Type = MetadataV2FieldType.Double },
-                        new() { Name = "geometry", Type = MetadataV2FieldType.Geometry },
-                    ],
-                },
-            ],
-            StorageBindings =
-            [
-                new MetadataV2StorageBinding
-                {
-                    Metadata = new() { Id = "binding-towers" },
-                    ResourceId = "towers",
-                    StorageType = MetadataV2StorageType.RelationalTable,
-                    StorageLayerId = TowerLayer,
-                    Locator = _schema + ".towers",
-                    Options = new Dictionary<string, JsonElement>
-                    {
-                        ["sourceBacked"] = JsonSerializer.SerializeToElement(true),
-                        ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
-                    },
-                },
-            ],
+            Resources = [TowerResource()],
+            StorageBindings = [TowerBinding()],
             Services = [new MetadataV2Service { Metadata = new() { Id = "service" } }],
             Publications =
             [
@@ -167,4 +132,37 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         },
         "test",
         DateTimeOffset.UtcNow);
+
+    private static MetadataV2Object TowerResource() => new()
+    {
+        Metadata = new() { Id = "towers", Name = "Towers" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        StorageBindingIds = ["binding-towers"],
+        Spatial = new()
+        {
+            SpatialReference = new() { Srid = 3857, Crs = "EPSG:3857" },
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "geometry",
+        },
+        SchemaFields =
+        [
+            new() { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+            new() { Name = "height", Type = MetadataV2FieldType.Double },
+            new() { Name = "geometry", Type = MetadataV2FieldType.Geometry },
+        ],
+    };
+
+    private MetadataV2StorageBinding TowerBinding() => new()
+    {
+        Metadata = new() { Id = "binding-towers" },
+        ResourceId = "towers",
+        StorageType = MetadataV2StorageType.RelationalTable,
+        StorageLayerId = TowerLayer,
+        Locator = _schema + ".towers",
+        Options = new Dictionary<string, JsonElement>
+        {
+            ["sourceBacked"] = JsonSerializer.SerializeToElement(true),
+            ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
+        },
+    };
 }

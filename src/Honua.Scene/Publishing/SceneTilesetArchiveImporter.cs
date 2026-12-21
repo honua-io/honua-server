@@ -140,13 +140,15 @@ internal sealed partial class SceneTilesetArchiveImporter
         try
         {
             SceneOutputGuard.Run(() => Directory.CreateDirectory(stagingDirectory));
-            var extracted = await ExtractArchiveSafelyAsync(
-                request.ArchiveBytes,
-                stagingDirectory,
-                tilesetFileName,
-                limits,
-                job,
-                cancellationToken).ConfigureAwait(false);
+            var extraction = new ArchiveExtraction
+            {
+                ArchiveBytes = request.ArchiveBytes,
+                StagingDirectory = stagingDirectory,
+                TilesetFileName = tilesetFileName,
+                Limits = limits,
+                Job = job,
+            };
+            var extracted = await ExtractArchiveSafelyAsync(extraction, cancellationToken).ConfigureAwait(false);
 
             var inspection = ValidateExtractedTileset(
                 stagingDirectory,
@@ -161,26 +163,28 @@ internal sealed partial class SceneTilesetArchiveImporter
                 inspection.Extent,
                 request.RequiresAuth);
 
-            var commit = new ScenePublishCommitContext(
-                Registration: _registration,
-                Storage: _storage,
-                Job: job,
-                SceneId: sceneId,
-                DisplayName: displayName,
-                Description: request.Description,
-                StagingDirectory: stagingDirectory,
-                OutputDirectory: outputDirectory,
-                TilesetFileName: tilesetFileName,
-                DatasetType: SceneDatasetType.HostedTiles,
-                Extent: inspection.Extent,
-                Crs: "EPSG:4979",
-                CacheMaxAgeSeconds: cacheMaxAge,
-                EditionGate: request.EditionGate,
-                RequiresAuth: request.RequiresAuth,
-                CreatedBy: request.CreatedBy ?? "publisher",
-                OnOverwroteStaleFinalDir: stale => ArchiveImportLog.PromotionOverwroteStaleFinalDir(_logger, stale),
-                OnRegistrationCompensated: (id, deactivated) => ArchiveImportLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
-                OnRegistrationCompensationFailed: (id, ex) => ArchiveImportLog.RegistrationCompensationFailed(_logger, sceneId, id, ex));
+            var commit = new ScenePublishCommitContext
+            {
+                Registration = _registration,
+                Storage = _storage,
+                Job = job,
+                SceneId = sceneId,
+                DisplayName = displayName,
+                Description = request.Description,
+                StagingDirectory = stagingDirectory,
+                OutputDirectory = outputDirectory,
+                TilesetFileName = tilesetFileName,
+                DatasetType = SceneDatasetType.HostedTiles,
+                Extent = inspection.Extent,
+                Crs = "EPSG:4979",
+                CacheMaxAgeSeconds = cacheMaxAge,
+                EditionGate = request.EditionGate,
+                RequiresAuth = request.RequiresAuth,
+                CreatedBy = request.CreatedBy ?? "publisher",
+                OnOverwroteStaleFinalDir = stale => ArchiveImportLog.PromotionOverwroteStaleFinalDir(_logger, stale),
+                OnRegistrationCompensated = (id, deactivated) => ArchiveImportLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
+                OnRegistrationCompensationFailed = (id, ex) => ArchiveImportLog.RegistrationCompensationFailed(_logger, sceneId, id, ex),
+            };
 
             try
             {
@@ -221,14 +225,26 @@ internal sealed partial class SceneTilesetArchiveImporter
         }
     }
 
+    // One archive to extract into a staging directory, within the import limits and the job's output budget.
+    private sealed record ArchiveExtraction
+    {
+        public required byte[] ArchiveBytes { get; init; }
+
+        public required string StagingDirectory { get; init; }
+
+        public required string TilesetFileName { get; init; }
+
+        public required SceneTilesetArchiveImportOptions Limits { get; init; }
+
+        public required SceneJobLease Job { get; init; }
+    }
+
     private static async Task<ExtractedArchiveResult> ExtractArchiveSafelyAsync(
-        byte[] archiveBytes,
-        string stagingDirectory,
-        string tilesetFileName,
-        SceneTilesetArchiveImportOptions limits,
-        SceneJobLease job,
+        ArchiveExtraction extraction,
         CancellationToken cancellationToken)
     {
+        var (archiveBytes, stagingDirectory, tilesetFileName) = (extraction.ArchiveBytes, extraction.StagingDirectory, extraction.TilesetFileName);
+        var (limits, job) = (extraction.Limits, extraction.Job);
         using var memory = new MemoryStream(archiveBytes, writable: false);
         ZipArchive archive;
         try

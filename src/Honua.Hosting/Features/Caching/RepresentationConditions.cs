@@ -13,7 +13,7 @@ internal static class RepresentationConditions
     {
         if (requestHeaders.TryGetValue(HeaderNames.IfMatch, out var ifMatch))
         {
-            if (TryParseTags(ifMatch.ToString(), out var tags) && !Matches(tags, etag, useStrongComparison: true))
+            if (TryParseTags(ifMatch.ToString(), out var tags) && !MatchesStrongly(tags, etag))
             {
                 return StatusCodes.Status412PreconditionFailed;
             }
@@ -25,7 +25,7 @@ internal static class RepresentationConditions
 
         if (requestHeaders.TryGetValue(HeaderNames.IfNoneMatch, out var ifNoneMatch))
         {
-            return TryParseTags(ifNoneMatch.ToString(), out var tags) && Matches(tags, etag, useStrongComparison: false)
+            return TryParseTags(ifNoneMatch.ToString(), out var tags) && MatchesWeakly(tags, etag)
                 ? StatusCodes.Status304NotModified
                 : null;
         }
@@ -43,8 +43,11 @@ internal static class RepresentationConditions
                && candidate.Tag != "*"
                && candidate.Compare(etag, useStrongComparison: true));
 
-    private static bool Matches(IList<EntityTagHeaderValue> candidates, EntityTagHeaderValue etag, bool useStrongComparison)
-        => candidates.Any(candidate => candidate.Tag == "*" || candidate.Compare(etag, useStrongComparison));
+    private static bool MatchesStrongly(IList<EntityTagHeaderValue> candidates, EntityTagHeaderValue etag)
+        => candidates.Any(candidate => candidate.Tag == "*" || candidate.Compare(etag, useStrongComparison: true));
+
+    private static bool MatchesWeakly(IList<EntityTagHeaderValue> candidates, EntityTagHeaderValue etag)
+        => candidates.Any(candidate => candidate.Tag == "*" || candidate.Compare(etag, useStrongComparison: false));
 
     private static bool TryParseTags(string value, out IList<EntityTagHeaderValue> tags)
         => EntityTagHeaderValue.TryParseList([value], out tags!);

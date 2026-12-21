@@ -89,7 +89,7 @@ internal sealed partial class CopcScenePublishExecutor
                 .ConfigureAwait(false);
 
             var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-                new SceneAssetUpload(_storage, stagingDirectory, outputDirectory, sceneId), job, cancellationToken).ConfigureAwait(false);
+                new SceneAssetUpload { Storage = _storage, StagingDirectory = stagingDirectory, OutputDirectory = outputDirectory, SceneId = sceneId }, job, cancellationToken).ConfigureAwait(false);
             if (storagePrefix is not null)
             {
                 await SceneAssetHydration.WriteMarkerAsync(

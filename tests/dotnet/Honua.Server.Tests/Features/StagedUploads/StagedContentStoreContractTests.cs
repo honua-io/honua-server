@@ -96,7 +96,7 @@ public abstract class StagedContentStoreContractTests
         => Store.WritePartAsync(_sessionId, new StagedPartContent(number, declaredBytes ?? content.Length, new MemoryStream(content)));
 
     private static StagedUploadPart ToPart(int number, StagedContentWrite write)
-        => new(number, write.SizeBytes, write.Sha256, write.StorageKey);
+        => new() { Number = number, SizeBytes = write.SizeBytes, Sha256 = write.Sha256, StorageKey = write.StorageKey };
 
     private async Task<byte[]> ReadAsync(string storageKey)
     {

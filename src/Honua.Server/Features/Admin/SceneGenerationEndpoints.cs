@@ -93,7 +93,7 @@ internal static partial class SceneGenerationEndpoints
             var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
             var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
                 context,
-                new SceneJobSubmission(SceneSourceKind.FeatureLayer, request.SceneId, request.DisplayName, asyncBaseUrl),
+                new SceneJobSubmission { SourceKind = SceneSourceKind.FeatureLayer, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = asyncBaseUrl },
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<SceneTilesPublishExecutor>();

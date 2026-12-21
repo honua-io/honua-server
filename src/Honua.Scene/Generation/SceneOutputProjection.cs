@@ -7,10 +7,11 @@ using Honua.Core.Features.Scene.Domain;
 
 namespace Honua.Core.Features.Scene.Generation;
 
+// A tile carries per-vertex colors exactly when its layer declares 3D symbology.
 public sealed record SceneTileLayout(
     MetadataV2ExtrusionInfo? Extrusion,
     IReadOnlyList<SceneAttributeSchema> Attributes,
-    bool WithColors);
+    Symbology3D? Symbology);
 
 // Projects the binary buffers GeometryTileBuilder will emit (vertex buffers and property table
 // columns), so a job can be refused before the buffers are allocated. Mirrors the builder's
@@ -34,7 +35,7 @@ public static class SceneOutputProjection
     public static long FeatureBytes(SceneFeature feature, SceneTileLayout layout)
     {
         ArgumentNullException.ThrowIfNull(layout);
-        var vertexBytes = VertexCount(feature, layout.Extrusion is not null) * BytesPerVertex(layout.WithColors);
+        var vertexBytes = VertexCount(feature, layout.Extrusion) * BytesPerVertex(layout);
         var attributeBytes = 0L;
         foreach (var attribute in layout.Attributes)
         {
@@ -62,7 +63,7 @@ public static class SceneOutputProjection
         return bytes;
     }
 
-    public static long VertexCount(SceneFeature feature, bool extruded)
+    public static long VertexCount(SceneFeature feature, MetadataV2ExtrusionInfo? extrusion)
     {
         ArgumentNullException.ThrowIfNull(feature);
         var geometry = feature.Geometry;
@@ -71,7 +72,9 @@ public static class SceneOutputProjection
         {
             SceneGeometryKind.Point => geometry.Vertices.Count,
             SceneGeometryKind.LineString => parts.Sum(static part => LineVertexCount(part.Count)),
-            SceneGeometryKind.Polygon => parts.Sum(ring => RingVertexCount(ring, extruded)),
+            SceneGeometryKind.Polygon => extrusion is null
+                ? parts.Sum(static ring => FlatRingVertexCount(DistinctRingVertexCount(ring)))
+                : parts.Sum(static ring => ExtrudedRingVertexCount(DistinctRingVertexCount(ring))),
             _ => 0
         };
     }
@@ -111,25 +114,21 @@ public static class SceneOutputProjection
     private static long LineVertexCount(int pointCount)
         => pointCount < LineVerticesPerSegment ? 0 : (long)LineVerticesPerSegment * (pointCount - 1);
 
-    private static long RingVertexCount(IReadOnlyList<SceneVertex> ring, bool extruded)
+    private static int DistinctRingVertexCount(IReadOnlyList<SceneVertex> ring)
     {
         var count = ring.Count;
-        if (count >= VerticesPerTriangle && SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[count - 1]))
-        {
-            count--;
-        }
-
-        if (count < VerticesPerTriangle)
-        {
-            return 0;
-        }
-
-        // Extruded: top and bottom fans (3(n-2) each) plus two wall triangles per edge (6n) = 12n - 12.
-        return extruded
-            ? ((long)ExtrudedVerticesPerRingVertex * count) - ExtrudedVerticesPerRingVertex
-            : (long)VerticesPerTriangle * (count - FlatTriangleFanOffset);
+        return count >= VerticesPerTriangle && SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[count - 1])
+            ? count - 1
+            : count;
     }
 
-    private static int BytesPerVertex(bool withColors)
-        => PositionBytesPerVertex + FeatureIdBytesPerVertex + (withColors ? ColorBytesPerVertex : 0);
+    private static long FlatRingVertexCount(int count)
+        => count < VerticesPerTriangle ? 0 : (long)VerticesPerTriangle * (count - FlatTriangleFanOffset);
+
+    // Top and bottom fans (3(n-2) each) plus two wall triangles per edge (6n) = 12n - 12.
+    private static long ExtrudedRingVertexCount(int count)
+        => count < VerticesPerTriangle ? 0 : ((long)ExtrudedVerticesPerRingVertex * count) - ExtrudedVerticesPerRingVertex;
+
+    private static int BytesPerVertex(SceneTileLayout layout)
+        => PositionBytesPerVertex + FeatureIdBytesPerVertex + (layout.Symbology is null ? 0 : ColorBytesPerVertex);
 }

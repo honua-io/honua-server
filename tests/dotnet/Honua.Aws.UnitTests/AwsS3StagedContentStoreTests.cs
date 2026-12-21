@@ -330,7 +330,7 @@ public sealed class AwsS3StagedContentStoreTests
         for (var index = 0; index < contents.Length; index++)
         {
             var written = await WritePartAsync(index + 1, contents[index]);
-            parts.Add(new StagedUploadPart(index + 1, written.SizeBytes, written.Sha256, written.StorageKey));
+            parts.Add(new StagedUploadPart { Number = index + 1, SizeBytes = written.SizeBytes, Sha256 = written.Sha256, StorageKey = written.StorageKey });
         }
 
         return parts;

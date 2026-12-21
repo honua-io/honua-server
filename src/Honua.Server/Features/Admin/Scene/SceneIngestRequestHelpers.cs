@@ -114,7 +114,7 @@ internal static class SceneIngestRequestHelpers
         ErrorCode = snapshot.ErrorCode,
         ErrorMessage = snapshot.ErrorMessage,
         Limit = snapshot.Limit is { } limit
-            ? new SceneJobLimit(limit.Name, limit.Scope, limit.Maximum, limit.Requested)
+            ? new SceneJobLimit { Name = limit.Name, Scope = limit.Scope, Maximum = limit.Maximum, Requested = limit.Requested }
             : null,
         CreatedAt = snapshot.CreatedAt,
         StartedAt = snapshot.StartedAt,

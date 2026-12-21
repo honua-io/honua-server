@@ -43,7 +43,7 @@ public sealed class OgcBboxFilterTests
     {
         OgcBboxFilter.TryParse("-10,-9,5,10,9,20", out var filter, out _).Should().BeTrue();
 
-        filter.Should().Be(new OgcBboxFilter(-10, -9, 10, 9, MinZ: 5, MaxZ: 20));
+        filter.Should().Be(new OgcBboxFilter { MinX = -10, MinY = -9, MaxX = 10, MaxY = 9, MinZ = 5, MaxZ = 20 });
     }
 
     [UnitTest]
@@ -59,7 +59,7 @@ public sealed class OgcBboxFilterTests
     [UnitTest]
     public void Intersects_TouchingEdges_AreInside()
     {
-        var filter = new OgcBboxFilter(0, 0, 10, 10, MinZ: 0, MaxZ: 100);
+        var filter = new OgcBboxFilter { MinX = 0, MinY = 0, MaxX = 10, MaxY = 10, MinZ = 0, MaxZ = 100 };
 
         filter.IntersectsHorizontally(10, 10, 20, 20).Should().BeTrue();
         filter.IntersectsVertically(100, 200).Should().BeTrue();
@@ -68,5 +68,5 @@ public sealed class OgcBboxFilterTests
 
     [UnitTest]
     public void IntersectsVertically_BoxWithoutHeights_MatchesEveryHeight()
-        => new OgcBboxFilter(0, 0, 10, 10).IntersectsVertically(-500, -400).Should().BeTrue();
+        => new OgcBboxFilter { MinX = 0, MinY = 0, MaxX = 10, MaxY = 10 }.IntersectsVertically(-500, -400).Should().BeTrue();
 }

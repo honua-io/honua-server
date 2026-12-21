@@ -77,16 +77,11 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
         return Task.FromResult<Stream?>(content);
     }
 
-    public Task<Stream> ReadRangeStreamAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string expectedETag,
-        CancellationToken cancellationToken = default)
-        => bucket == Bucket
-            ? Task.FromResult<Stream>(OpenPinned(key, expectedETag, (offset, length)) ?? throw new FileNotFoundException())
-            : throw new InvalidOperationException($"Unexpected bucket '{bucket}'.");
+    public Task<Stream> ReadPinnedRangeStreamAsync(CloudObjectRange range, CancellationToken cancellationToken = default)
+        => range.Bucket == Bucket
+            ? Task.FromResult<Stream>(
+                OpenPinned(range.Key, range.ExpectedETag!, (range.Offset, range.Length)) ?? throw new FileNotFoundException())
+            : throw new InvalidOperationException($"Unexpected bucket '{range.Bucket}'.");
 
     public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
         => throw new InvalidOperationException("Scene content was read without pinning its revision.");

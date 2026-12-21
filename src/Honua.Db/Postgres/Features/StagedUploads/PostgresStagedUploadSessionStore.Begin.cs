@@ -18,16 +18,17 @@ internal sealed partial class PostgresStagedUploadSessionStore
         {
             var fingerprint = Fingerprint(request);
             var sessionId = Guid.NewGuid();
-            var created = await InsertSessionAsync(query, new NewSession(sessionId, request, terms, fingerprint)).ConfigureAwait(false);
+            var candidate = new NewSession { SessionId = sessionId, Request = request, Terms = terms, Fingerprint = fingerprint };
+            var created = await InsertSessionAsync(query, candidate).ConfigureAwait(false);
             if (!created)
             {
                 sessionId = await FindReplayedSessionAsync(query, request, fingerprint).ConfigureAwait(false);
             }
 
             var key = new StagedUploadSessionKey(request.OwnerId, sessionId);
-            var session = await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
+            var stored = await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
             var parts = created ? [] : await ReadPartsAsync(query, sessionId).ConfigureAwait(false);
-            return new StagedUploadBeginning(session with { Parts = parts }, IsReplay: !created);
+            return new StagedUploadBeginning { Session = stored with { Parts = parts }, IsReplay = !created };
         }, cancellationToken);
 
     private async Task<bool> InsertSessionAsync(PostgresCommandContext query, NewSession session)
@@ -88,5 +89,14 @@ internal sealed partial class PostgresStagedUploadSessionStore
         return SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length));
     }
 
-    private sealed record NewSession(Guid SessionId, StagedUploadRequest Request, StagedUploadTerms Terms, byte[] Fingerprint);
+    private sealed record NewSession
+    {
+        public required Guid SessionId { get; init; }
+
+        public required StagedUploadRequest Request { get; init; }
+
+        public required StagedUploadTerms Terms { get; init; }
+
+        public required byte[] Fingerprint { get; init; }
+    }
 }

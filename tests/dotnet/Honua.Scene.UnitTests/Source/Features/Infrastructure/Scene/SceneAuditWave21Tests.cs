@@ -152,7 +152,7 @@ public sealed class SceneAuditWave21Tests
         using var result = await reader.OpenReadAsync(scene, metadata!, range, CancellationToken.None);
 
         result.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
-        await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default!, default);
+        await rangeReader.DidNotReceiveWithAnyArgs().ReadPinnedRangeStreamAsync(default!, default);
     }
 
     private static I3sSceneLayerDocument BuildLayer(double? zmin, double? zmax) => new()

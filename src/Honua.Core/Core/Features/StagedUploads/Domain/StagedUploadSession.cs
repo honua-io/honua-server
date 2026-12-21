@@ -20,10 +20,25 @@ public readonly record struct StagedUploadTerms(int PartSizeBytes, TimeSpan Life
 
 public readonly record struct StagedUploadSessionKey(string OwnerId, Guid SessionId);
 
-public sealed record StagedUploadBeginning(StagedUploadSession Session, bool IsReplay);
+public sealed record StagedUploadBeginning
+{
+    public required StagedUploadSession Session { get; init; }
+
+    // True when the idempotency key named a session that already existed, so no session was created.
+    public required bool IsReplay { get; init; }
+}
 
 // The storage key names one write attempt relative to the session; it is never an absolute path or a URL.
-public sealed record StagedUploadPart(int Number, long SizeBytes, byte[] Sha256, string StorageKey);
+public sealed record StagedUploadPart
+{
+    public required int Number { get; init; }
+
+    public required long SizeBytes { get; init; }
+
+    public required byte[] Sha256 { get; init; }
+
+    public required string StorageKey { get; init; }
+}
 
 public sealed record StagedUploadSession
 {

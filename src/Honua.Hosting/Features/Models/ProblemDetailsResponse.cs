@@ -48,4 +48,13 @@ internal sealed record ProblemDetailsResponse
     public ProblemLimit? Limit { get; init; }
 }
 
-internal sealed record ProblemLimit(string Name, string Scope, long Maximum, long? Requested);
+internal sealed record ProblemLimit
+{
+    public required string Name { get; init; }
+
+    public required string Scope { get; init; }
+
+    public required long Maximum { get; init; }
+
+    public required long? Requested { get; init; }
+}

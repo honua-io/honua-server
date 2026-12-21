@@ -381,25 +381,27 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                     i3sUrl = string.Concat(BaseUrl, "/rest/services/", Uri.EscapeDataString(_sceneId), "/SceneServer");
                 }
 
-                return new SceneJobSnapshot(
-                    JobId: JobId,
-                    SourceKind: SourceKind,
-                    Status: _status,
-                    SceneId: _sceneId,
-                    DisplayName: DisplayName,
-                    StatusUrl: $"/api/v1/admin/scenes/jobs/{JobId}",
-                    TilesetUrl: tilesetUrl,
-                    I3sUrl: i3sUrl,
-                    TileCount: _tileCount,
-                    FileCount: _fileCount,
-                    ByteSize: _byteSize,
-                    Warnings: _warnings,
-                    ErrorCode: _errorCode,
-                    ErrorMessage: _errorMessage,
-                    Limit: _limit,
-                    CreatedAt: CreatedAt,
-                    StartedAt: _startedAt,
-                    CompletedAt: _completedAt);
+                return new SceneJobSnapshot
+                {
+                    JobId = JobId,
+                    SourceKind = SourceKind,
+                    Status = _status,
+                    SceneId = _sceneId,
+                    DisplayName = DisplayName,
+                    StatusUrl = $"/api/v1/admin/scenes/jobs/{JobId}",
+                    TilesetUrl = tilesetUrl,
+                    I3sUrl = i3sUrl,
+                    TileCount = _tileCount,
+                    FileCount = _fileCount,
+                    ByteSize = _byteSize,
+                    Warnings = _warnings,
+                    ErrorCode = _errorCode,
+                    ErrorMessage = _errorMessage,
+                    Limit = _limit,
+                    CreatedAt = CreatedAt,
+                    StartedAt = _startedAt,
+                    CompletedAt = _completedAt,
+                };
             }
         }
     }
@@ -436,11 +438,16 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     }
 }
 
-internal sealed record SceneJobSubmission(
-    SceneSourceKind SourceKind,
-    string? RequestedSceneId,
-    string? DisplayName,
-    string BaseUrl);
+internal sealed record SceneJobSubmission
+{
+    public required SceneSourceKind SourceKind { get; init; }
+
+    public required string? RequestedSceneId { get; init; }
+
+    public required string? DisplayName { get; init; }
+
+    public required string BaseUrl { get; init; }
+}
 
 internal sealed record SceneJobExecutionResult(
     string SceneId,
@@ -449,22 +456,41 @@ internal sealed record SceneJobExecutionResult(
     long? ByteSize,
     IReadOnlyList<string> Warnings);
 
-internal sealed record SceneJobSnapshot(
-    string JobId,
-    string SourceKind,
-    string Status,
-    string? SceneId,
-    string? DisplayName,
-    string StatusUrl,
-    string? TilesetUrl,
-    string? I3sUrl,
-    int? TileCount,
-    int? FileCount,
-    long? ByteSize,
-    string[] Warnings,
-    string? ErrorCode,
-    string? ErrorMessage,
-    SceneLimitDiagnostic? Limit,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset? StartedAt,
-    DateTimeOffset? CompletedAt);
+internal sealed record SceneJobSnapshot
+{
+    public required string JobId { get; init; }
+
+    public required string SourceKind { get; init; }
+
+    public required string Status { get; init; }
+
+    public required string? SceneId { get; init; }
+
+    public required string? DisplayName { get; init; }
+
+    public required string StatusUrl { get; init; }
+
+    public required string? TilesetUrl { get; init; }
+
+    public required string? I3sUrl { get; init; }
+
+    public required int? TileCount { get; init; }
+
+    public required int? FileCount { get; init; }
+
+    public required long? ByteSize { get; init; }
+
+    public required string[] Warnings { get; init; }
+
+    public required string? ErrorCode { get; init; }
+
+    public required string? ErrorMessage { get; init; }
+
+    public required SceneLimitDiagnostic? Limit { get; init; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public required DateTimeOffset? StartedAt { get; init; }
+
+    public required DateTimeOffset? CompletedAt { get; init; }
+}

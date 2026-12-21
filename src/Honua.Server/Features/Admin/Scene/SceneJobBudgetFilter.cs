@@ -46,7 +46,13 @@ internal sealed class SceneJobBudgetFilter : IEndpointFilter
         => exception is SceneLimitExceededException or ServiceUnavailableException;
 
     internal static ProblemLimit ToProblemLimit(SceneLimitDiagnostic diagnostic)
-        => new(diagnostic.Name, diagnostic.Scope, diagnostic.Maximum, diagnostic.Requested);
+        => new()
+        {
+            Name = diagnostic.Name,
+            Scope = diagnostic.Scope,
+            Maximum = diagnostic.Maximum,
+            Requested = diagnostic.Requested,
+        };
 
     private static IResult CreateLimitProblem(HttpContext context, SceneLimitDiagnostic diagnostic)
     {

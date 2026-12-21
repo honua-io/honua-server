@@ -116,7 +116,7 @@ public sealed class LocalStagedContentStoreTests : StagedContentStoreContractTes
         => Store.WritePartAsync(sessionId, new StagedPartContent(1, 4, new MemoryStream("abcd"u8.ToArray())));
 
     private static StagedUploadPart ToPart(int number, StagedContentWrite write)
-        => new(number, write.SizeBytes, write.Sha256, write.StorageKey);
+        => new() { Number = number, SizeBytes = write.SizeBytes, Sha256 = write.Sha256, StorageKey = write.StorageKey };
 
     private sealed class FailingStream(Exception failure) : Stream
     {

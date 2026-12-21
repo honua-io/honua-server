@@ -62,11 +62,7 @@ public static class PointCloudTilesetBuilder
         var rootGeometricError = ComputeRootGeometricError(boundsDegrees, cloud.MinHeight, cloud.MaxHeight);
 
         // 2. Partition by lon/lat into a quadtree of point indices.
-        var indices = new int[projected.Length];
-        for (var i = 0; i < indices.Length; i++)
-        {
-            indices[i] = i;
-        }
+        var indices = Enumerable.Range(0, projected.Length).ToArray();
 
         var root = BuildNode(
             new Partitioning(projected, options, cancellationToken),
@@ -99,8 +95,16 @@ public static class PointCloudTilesetBuilder
         var tileset = TilesetDocumentWriter.BuildTree(tree, content, generatorTag);
         var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
 
-        return new PointCloudTilesetResult(
-            tilesetBytes, tiles, boundsDegrees, cloud.MinHeight, cloud.MaxHeight, contentNodes.Count, points.Count);
+        return new PointCloudTilesetResult
+        {
+            TilesetJsonBytes = tilesetBytes,
+            Tiles = tiles,
+            BoundsDegrees = boundsDegrees,
+            MinHeightMeters = cloud.MinHeight,
+            MaxHeightMeters = cloud.MaxHeight,
+            TileCount = contentNodes.Count,
+            PointCount = points.Count,
+        };
     }
 
     private sealed class ProjectedCloud
@@ -267,7 +271,7 @@ public static class PointCloudTilesetBuilder
             var envelope = MemberEnvelope(projected, memberIndices);
             return envelope == (west, south, east, north)
                 ? MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError)
-                : BuildNode(projected, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError, options);
+                : BuildNode(partitioning, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError);
         }
 
         var childError = geometricError * 0.5;
@@ -491,11 +495,19 @@ public sealed record PointCloudTilingOptions
     public Action<int, long>? OnTileBuilt { get; init; }
 }
 
-public readonly record struct PointCloudTilesetResult(
-    byte[] TilesetJsonBytes,
-    IReadOnlyDictionary<string, byte[]> Tiles,
-    double[] BoundsDegrees,
-    double MinHeightMeters,
-    double MaxHeightMeters,
-    int TileCount,
-    int PointCount);
+public readonly record struct PointCloudTilesetResult
+{
+    public required byte[] TilesetJsonBytes { get; init; }
+
+    public required IReadOnlyDictionary<string, byte[]> Tiles { get; init; }
+
+    public required double[] BoundsDegrees { get; init; }
+
+    public required double MinHeightMeters { get; init; }
+
+    public required double MaxHeightMeters { get; init; }
+
+    public required int TileCount { get; init; }
+
+    public required int PointCount { get; init; }
+}

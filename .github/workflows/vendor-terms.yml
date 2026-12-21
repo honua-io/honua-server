@@ -21,6 +21,6 @@ concurrency:
 jobs:
   vendor-terms:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    uses: honua-io/honua-release/.github/workflows/gate-vendor-terms.yml@36320b18569e24fd9fc6309c4d50a4c5752c5123 # GSR vendor-term gate
+    uses: honua-io/honua-release/.github/workflows/gate-vendor-terms.yml@7aa995269d420c78555b50ca56f87a826331972f # GSR vendor-term gate
     with:
-      tools_ref: 36320b18569e24fd9fc6309c4d50a4c5752c5123
+      tools_ref: 7aa995269d420c78555b50ca56f87a826331972f

@@ -215,7 +215,7 @@ internal static partial class ScenePointCloudIngestEndpoints
             var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
             var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
                 context,
-                new SceneJobSubmission(SceneSourceKind.PointCloud, request.SceneId, request.DisplayName, asyncBaseUrl),
+                new SceneJobSubmission { SourceKind = SceneSourceKind.PointCloud, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = asyncBaseUrl },
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<PointCloudScenePublishExecutor>();

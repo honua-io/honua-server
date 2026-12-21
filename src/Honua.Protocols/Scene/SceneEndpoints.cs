@@ -405,17 +405,18 @@ internal static partial class SceneEndpoints
         activity?.SetTag(SceneTelemetry.AssetPathTag, resolvedAssetPath);
 
         var caching = new SceneResponseCaching(cacheMaxAge, tokenTransport);
+        var origin = new OriginAssetRequest { Context = context, Scene = scene, AssetPath = resolvedAssetPath, Caching = caching };
         if (context.RequestServices.GetRequiredService<ISceneObjectOriginReader>().IsObjectStoreAuthoritative(scene))
         {
             return SceneAssetResolver.IsSafeRelativePath(resolvedAssetPath)
-                ? await ServeFromObjectOriginAsync(context, scene, resolvedAssetPath, caching, cancellationToken).ConfigureAwait(false)
+                ? await ServeFromObjectOriginAsync(origin, cancellationToken).ConfigureAwait(false)
                 : MapResolutionError(context, scene, resolvedAssetPath, SceneAssetResolutionError.InvalidPath, activity, logger);
         }
 
         if (!SceneAssetResolver.TryResolve(scene, resolvedAssetPath, out var resolved, out var error))
         {
             return error == SceneAssetResolutionError.NotFound
-                ? await ServeFromObjectOriginAsync(context, scene, resolvedAssetPath, caching, cancellationToken).ConfigureAwait(false)
+                ? await ServeFromObjectOriginAsync(origin, cancellationToken).ConfigureAwait(false)
                 : MapResolutionError(context, scene, resolvedAssetPath, error, activity, logger);
         }
 

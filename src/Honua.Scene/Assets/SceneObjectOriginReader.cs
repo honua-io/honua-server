@@ -156,19 +156,12 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         try
         {
             var objectKey = SceneAssetHydration.BuildObjectKey(scene.AssetStoragePrefix!, metadata.RelativePath);
-            var content = await OpenPinnedStreamAsync(objectKey, metadata.StorageETag, slice, cancellationToken).ConfigureAwait(false);
-            if (content is null)
-            {
-                return SceneObjectAssetReadResult.NotFound();
-            }
-
+            var content = await OpenPinnedStreamAsync(new PinnedObjectRead(objectKey, metadata.StorageETag, slice), cancellationToken)
+                .ConfigureAwait(false);
             if (!await TrySeekDownloadAsync(content, slice, cancellationToken).ConfigureAwait(false))
             {
                 await content.DisposeAsync().ConfigureAwait(false);
-                return SceneObjectAssetReadResult.ByteBudgetExceeded(
-                    metadata,
-                    string.Create(CultureInfo.InvariantCulture,
-                        $"Without a range reader at most {_options.RangeReadCeilingBytes} bytes are read through to reach a range."));
+                return SeekCeilingExceeded(metadata);
             }
 
             Log.StreamingObject(_logger, scene.Id, metadata.RelativePath, slice?.Start ?? 0, slice?.Length ?? metadata.ContentLength);
@@ -184,21 +177,34 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         }
     }
 
-    private async Task<Stream?> OpenPinnedStreamAsync(
-        string objectKey,
-        string storageETag,
-        SceneByteRange? slice,
-        CancellationToken cancellationToken)
+    // The stored object a read is pinned to: its key, the revision it must still be, and the bytes wanted.
+    private sealed record PinnedObjectRead(string ObjectKey, string StorageETag, SceneByteRange? Slice);
+
+    // A missing object surfaces as FileNotFoundException, like a range read of one.
+    private async Task<Stream> OpenPinnedStreamAsync(PinnedObjectRead read, CancellationToken cancellationToken)
     {
-        if (slice is { } range && CanReadRanges)
+        if (read.Slice is { } range && CanReadRanges)
         {
-            return await _rangeReader
-                .ReadRangeStreamAsync(_bucket, objectKey, range.Start, (int)range.Length, storageETag, cancellationToken)
-                .ConfigureAwait(false);
+            var pinned = new CloudObjectRange
+            {
+                Bucket = _bucket,
+                Key = read.ObjectKey,
+                Offset = range.Start,
+                Length = (int)range.Length,
+                ExpectedETag = read.StorageETag,
+            };
+            return await _rangeReader.ReadPinnedRangeStreamAsync(pinned, cancellationToken).ConfigureAwait(false);
         }
 
-        return await _storage!.DownloadIfMatchAsync(objectKey, storageETag, cancellationToken).ConfigureAwait(false);
+        return await _storage!.DownloadIfMatchAsync(read.ObjectKey, read.StorageETag, cancellationToken).ConfigureAwait(false)
+            ?? throw new FileNotFoundException("The scene object is not in storage.", read.ObjectKey);
     }
+
+    private SceneObjectAssetReadResult SeekCeilingExceeded(SceneObjectAssetMetadata metadata)
+        => SceneObjectAssetReadResult.ByteBudgetExceeded(
+            metadata,
+            string.Create(CultureInfo.InvariantCulture,
+                $"Without a range reader at most {_options.RangeReadCeilingBytes} bytes are read through to reach a range."));
 
     // A download starts at byte zero, and a stream that cannot seek is read through only up to the range ceiling.
     private async Task<bool> TrySeekDownloadAsync(Stream content, SceneByteRange? slice, CancellationToken cancellationToken)

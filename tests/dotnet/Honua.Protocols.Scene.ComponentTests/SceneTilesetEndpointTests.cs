@@ -22,7 +22,8 @@ public sealed class SceneTilesetEndpointTests : IAsyncLifetime, IAsyncDisposable
     private ComponentTestHost _fixture = null!;
     private readonly string _fixtureRoot = SceneFixturePaths.ResolveFixtureRoot();
 
-    public async Task InitializeAsync() => _fixture = await SceneComponentTests.StartAsync(_fixtureRoot, SceneFixturePaths.FixtureSceneId);
+    public async Task InitializeAsync() => _fixture = await SceneComponentTests.StartAsync(
+        new SceneHostOptions { AssetRoot = _fixtureRoot, SceneId = SceneFixturePaths.FixtureSceneId });
 
     public Task DisposeAsync()
     {
@@ -154,7 +155,7 @@ public sealed class SceneTilesetEndpointTests : IAsyncLifetime, IAsyncDisposable
         var assetRoot = Directory.CreateTempSubdirectory("honua-scene-cache-").FullName;
         try
         {
-            await using var fixture = await SceneComponentTests.StartAsync(assetRoot, "arriving-scene");
+            await using var fixture = await SceneComponentTests.StartAsync(new SceneHostOptions { AssetRoot = assetRoot, SceneId = "arriving-scene" });
             var path = $"/scenes/arriving-scene/{assetPath}";
             using var missingHttp = await fixture.Client.GetAsync($"http://host.docker.internal:18443{path}");
             using var missingHttps = await fixture.Client.GetAsync($"https://host.docker.internal:18443{path}");

@@ -175,7 +175,7 @@ internal static partial class SceneWorkflowEndpoints
         {
             var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
                 context,
-                new SceneJobSubmission(SceneSourceKind.Archive, request.SceneId, request.DisplayName, baseUrl),
+                new SceneJobSubmission { SourceKind = SceneSourceKind.Archive, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = baseUrl },
                 work: async (services, ct) =>
                 {
                     var importer = services.GetRequiredService<SceneTilesetArchiveImporter>();
@@ -303,7 +303,7 @@ internal static partial class SceneWorkflowEndpoints
         {
             var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
                 context,
-                new SceneJobSubmission(SceneSourceKind.Model, request.SceneId, request.DisplayName, baseUrl),
+                new SceneJobSubmission { SourceKind = SceneSourceKind.Model, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = baseUrl },
                 work: async (services, ct) =>
                 {
                     var executor = services.GetRequiredService<ModelScenePublishExecutor>();

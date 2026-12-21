@@ -250,7 +250,7 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
         Task<SceneJobLease> admission,
         CancellationToken cancellationToken = default)
         => await SceneAssetStorageUploader.UploadTreeAsync(
-            new SceneAssetUpload(storage, _stagingDir, OutputDirectory: $"/scenes/{sceneId}", sceneId),
+            new SceneAssetUpload { Storage = storage, StagingDirectory = _stagingDir, OutputDirectory = $"/scenes/{sceneId}", SceneId = sceneId },
             await admission,
             cancellationToken);
 }

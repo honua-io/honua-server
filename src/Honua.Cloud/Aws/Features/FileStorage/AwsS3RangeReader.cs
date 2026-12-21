@@ -11,7 +11,7 @@ using Honua.Core.Features.Infrastructure.IO;
 
 namespace Honua.FileStorage;
 
-internal sealed class AwsS3RangeReader : ICloudRangeReader
+internal sealed class AwsS3RangeReader : BoundedCloudRangeReader
 {
     private readonly IAmazonS3 _client;
 
@@ -20,93 +20,28 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         _client = client ?? throw new ArgumentNullException(nameof(client));
     }
 
-    public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
+    public override CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
 
-    public Task<byte[]> ReadRangeAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        CancellationToken cancellationToken = default)
-        => ReadRangeCoreAsync(bucket, key, offset, length, expectedETag: null, cancellationToken);
-
-    public Task<byte[]> ReadRangeAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string expectedETag,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
-        return ReadRangeCoreAsync(bucket, key, offset, length, expectedETag, cancellationToken);
-    }
-
-    private async Task<byte[]> ReadRangeCoreAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string? expectedETag,
-        CancellationToken cancellationToken)
-    {
-        using var response = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
-            .ConfigureAwait(false);
-        var options = new BoundedRangeReadOptions(length, response.ContentLength, "S3");
-        using var ms = await CloudRangeReadHelper
-            .ReadBoundedAsync(response.ResponseStream, options, cancellationToken)
-            .ConfigureAwait(false);
-        return ms.ToArray();
-    }
-
-    public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-        => ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag: null, cancellationToken);
-
-    public Task<Stream> ReadRangeStreamAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string expectedETag,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
-        return ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag, cancellationToken);
-    }
+    protected override string ProviderLabel => "S3";
 
     [SuppressMessage(
         "Reliability",
         "CA2000:Dispose objects before losing scope",
-        Justification = "The returned stream owns the provider response and disposes it.")]
-    private async Task<Stream> ReadRangeStreamCoreAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string? expectedETag,
-        CancellationToken cancellationToken)
+        Justification = "The returned body owns the provider response and disposes it.")]
+    protected override async Task<OpenedCloudRange> OpenRangeAsync(CloudObjectRange range, CancellationToken cancellationToken)
     {
-        var response = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
-            .ConfigureAwait(false);
-        return CloudRangeReadHelper.LimitStream(
-            new ResponseDisposingStream(response.ResponseStream, response),
-            new BoundedRangeReadOptions(length, response.ContentLength, "S3"));
+        var response = await SendRangeRequestAsync(range, cancellationToken).ConfigureAwait(false);
+        return new OpenedCloudRange(new ResponseDisposingStream(response.ResponseStream, response), response.ContentLength);
     }
 
-    private async Task<GetObjectResponse> OpenRangeAsync(
-        string bucket,
-        string key,
-        long offset,
-        int length,
-        string? expectedETag,
-        CancellationToken cancellationToken)
+    private async Task<GetObjectResponse> SendRangeRequestAsync(CloudObjectRange range, CancellationToken cancellationToken)
     {
         var request = new GetObjectRequest
         {
-            BucketName = bucket,
-            Key = key,
-            ByteRange = new ByteRange(offset, CloudRangeReadHelper.ValidateRange(offset, length)),
-            EtagToMatch = expectedETag,
+            BucketName = range.Bucket,
+            Key = range.Key,
+            ByteRange = new ByteRange(range.Offset, CloudRangeReadHelper.ValidateRange(range.Offset, range.Length)),
+            EtagToMatch = range.ExpectedETag,
         };
 
         try
@@ -119,11 +54,11 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
         {
-            throw new FileNotFoundException($"S3 object '{key}' was not found in bucket '{bucket}'.", ex);
+            throw new FileNotFoundException($"S3 object '{range.Key}' was not found in bucket '{range.Bucket}'.", ex);
         }
     }
 
-    public async Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
+    public override async Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -136,7 +71,7 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         }
     }
 
-    public async Task<CloudObjectMetadata> GetObjectMetadataAsync(
+    public override async Task<CloudObjectMetadata> GetObjectMetadataAsync(
         string bucket,
         string key,
         CancellationToken cancellationToken = default)

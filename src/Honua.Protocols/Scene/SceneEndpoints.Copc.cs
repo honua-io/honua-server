@@ -75,12 +75,14 @@ internal static partial class SceneEndpoints
             return denied;
         }
 
-        var asset = await FindOriginAssetAsync(
-            context,
-            scene,
-            scene.TilesetFileName,
-            new SceneResponseCaching(cacheOptions.Value.SceneTileAsset, tokenTransport),
-            cancellationToken).ConfigureAwait(false);
+        var request = new OriginAssetRequest
+        {
+            Context = context,
+            Scene = scene,
+            AssetPath = scene.TilesetFileName,
+            Caching = new SceneResponseCaching(cacheOptions.Value.SceneTileAsset, tokenTransport),
+        };
+        var asset = await FindOriginAssetAsync(request, cancellationToken).ConfigureAwait(false);
         if (asset is null)
         {
             return StandardErrorHelpers.CreateNotFound(context, "COPC scene asset was not found.");

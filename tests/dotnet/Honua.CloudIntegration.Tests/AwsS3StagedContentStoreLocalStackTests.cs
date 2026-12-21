@@ -151,7 +151,7 @@ public sealed class AwsS3StagedContentStoreLocalStackTests
         {
             var written = await _store.WritePartAsync(
                 _sessionId, new StagedPartContent(index + 1, contents[index].Length, new MemoryStream(contents[index])));
-            parts.Add(new StagedUploadPart(index + 1, written.SizeBytes, written.Sha256, written.StorageKey));
+            parts.Add(new StagedUploadPart { Number = index + 1, SizeBytes = written.SizeBytes, Sha256 = written.Sha256, StorageKey = written.StorageKey });
         }
 
         return parts;

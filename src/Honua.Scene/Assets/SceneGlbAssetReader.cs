@@ -794,10 +794,7 @@ internal sealed class SceneGlbAssetReader
         foreach (var definition in schema.EnumerateObject())
         {
             RejectMetadataModifiers(definition.Value);
-            if (definition.Value.TryGetProperty("noData", out _) && definition.Value.GetProperty("type").GetString() != "SCALAR")
-            {
-                throw new InvalidDataException("Only scalar metadata may declare a noData value.");
-            }
+            RejectNonScalarNoData(definition.Value);
         }
 
         var propertyCount = 0;
@@ -820,10 +817,7 @@ internal sealed class SceneGlbAssetReader
             }
 
             RejectMetadataModifiers(property.Value);
-            if (property.Value.TryGetProperty("noData", out _))
-            {
-                throw new InvalidDataException("A noData value must be declared by the metadata class.");
-            }
+            RejectPropertyNoData(property.Value);
 
             var definition = schema.GetProperty(property.Name);
             if (definition.TryGetProperty("array", out var array) && array.GetBoolean())
@@ -899,6 +893,22 @@ internal sealed class SceneGlbAssetReader
         }
 
         return Features(rows);
+    }
+
+    private static void RejectNonScalarNoData(JsonElement definition)
+    {
+        if (definition.TryGetProperty("noData", out _) && definition.GetProperty("type").GetString() != "SCALAR")
+        {
+            throw new InvalidDataException("Only scalar metadata may declare a noData value.");
+        }
+    }
+
+    private static void RejectPropertyNoData(JsonElement property)
+    {
+        if (property.TryGetProperty("noData", out _))
+        {
+            throw new InvalidDataException("A noData value must be declared by the metadata class.");
+        }
     }
 
     private static void RejectMetadataModifiers(JsonElement declaration)

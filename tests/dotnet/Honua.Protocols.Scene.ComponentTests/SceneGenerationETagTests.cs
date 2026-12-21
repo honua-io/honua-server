@@ -22,7 +22,7 @@ public sealed class SceneGenerationETagTests
     public async Task GetAsset_GenerationChangesWithIdenticalContent_ReturnsNewValidator(string asset)
     {
         var source = new GenerationSource();
-        await using var host = await SceneComponentTests.StartAsync(generations: source);
+        await using var host = await SceneComponentTests.StartAsync(new SceneHostOptions { Generations = source });
         var path = $"/scenes/public/{asset}";
         using var first = await host.Client.GetAsync(path);
         first.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -46,7 +46,7 @@ public sealed class SceneGenerationETagTests
     [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
     public async Task GetAsset_GzipAcceptedForBinaryAsset_PreservesStrongIfRangeValidator()
     {
-        await using var host = await SceneComponentTests.StartAsync(responseCompression: true);
+        await using var host = await SceneComponentTests.StartAsync(new SceneHostOptions { ResponseCompression = true });
         const string path = "/scenes/public/tiles/0.b3dm";
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.AcceptEncoding.ParseAdd("gzip");

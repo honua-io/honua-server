@@ -5,14 +5,20 @@ using Honua.Core.Features.Validation;
 
 namespace Honua.Protocols.Ogc.Common;
 
-internal sealed record OgcBboxFilter(
-    double MinX,
-    double MinY,
-    double MaxX,
-    double MaxY,
-    double? MinZ = null,
-    double? MaxZ = null)
+internal sealed record OgcBboxFilter
 {
+    public required double MinX { get; init; }
+
+    public required double MinY { get; init; }
+
+    public required double MaxX { get; init; }
+
+    public required double MaxY { get; init; }
+
+    public double? MinZ { get; init; }
+
+    public double? MaxZ { get; init; }
+
     private const string MalformedError =
         "bbox must contain four (minx,miny,maxx,maxy) or six (minx,miny,minz,maxx,maxy,maxz) comma-separated finite numbers.";
     private const string OutOfRangeError =
@@ -36,8 +42,8 @@ internal sealed record OgcBboxFilter(
 
         var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
         var candidate = parsed.Ordinates.Length == 6
-            ? new OgcBboxFilter(minX, minY, maxX, maxY, parsed.Ordinates[2], parsed.Ordinates[5])
-            : new OgcBboxFilter(minX, minY, maxX, maxY);
+            ? new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY, MinZ = parsed.Ordinates[2], MaxZ = parsed.Ordinates[5] }
+            : new OgcBboxFilter { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY };
         if (!candidate.IsWithinCrs84Bounds)
         {
             error = OutOfRangeError;

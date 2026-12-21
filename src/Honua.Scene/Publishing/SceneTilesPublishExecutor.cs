@@ -169,12 +169,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             await PreflightSceneRegistrationConflictAsync(sceneId, cancellationToken).ConfigureAwait(false);
 
             var extrusion = generationOptions.ExtrusionOverride ?? resource.Extrusion;
-            var operandKinds = SymbologyOperandKinds(resource);
-            var symbology = KeepApplicableRules(resource.Symbology3D, operandKinds);
             var renderingFields = ResolveRenderingFields(resource, extrusion);
-            var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
-            var layout = new SceneTileLayout(extrusion, attributeSchemas, WithColors: symbology is not null);
-            var collected = await CollectFeaturesAsync(
+            var rendering = PlanRendering(resource, extrusion, includeAttributes);
+            var read = new SceneFeatureRead(
                 source,
                 generationOptions with
                 {
@@ -182,10 +179,10 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     ExtrusionOverride = extrusion,
                     IncludeAttributes = includeAttributes.Count == 0 ? [] : [.. includeAttributes, .. renderingFields]
                 },
-                new SceneOutputMeter(job, layout),
-                cancellationToken).ConfigureAwait(false);
+                new SceneOutputMeter(job, rendering.Layout));
+            var collected = await CollectFeaturesAsync(read, cancellationToken).ConfigureAwait(false);
 
-            collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
+            collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (rendering.Symbology?.Rules.Count ?? 0));
 
             var bounds = collected.Bounds;
             var minHeight = collected.MinHeight;
@@ -246,104 +243,20 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             try
             {
                 SceneOutputGuard.Run(() => Directory.CreateDirectory(stagingDirectory));
-
-                // Resolve attribute-driven 3D symbology per feature (when a
-                // layer declares it) so the GLB carries baked color/opacity and
-                // the tileset advertises the matching style-metadata contract.
-                // Resolution is parallel to collected.Features and is null when
-                // the layer has no symbology (legacy white-material output).
-                var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, collected.Features);
-
-                // Emit the style-metadata contract sidecar and advertise it from
-                // the tileset's extras so the JS client can apply the
-                // attribute-driven 3D Tiles Styling expressions at runtime. The
-                // sidecar is shared across all tiles in an LOD hierarchy.
-                TilesetStyleReference? styleReference = null;
-                var unpublishedRuleFields = FindUnpublishedRuleFields(symbology, attributeSchemas);
-                if (unpublishedRuleFields.Count > 0)
+                var output = new SceneTileOutput
                 {
-                    collected.Warnings.Add(
-                        $"Symbology uses field(s) left out of includeAttributes ({string.Join(", ", unpublishedRuleFields)}); " +
-                        "colors are baked into the tiles and no style sidecar is written.");
-                }
-                else if (symbology is not null)
-                {
-                    var styleSpec = TileStyleSpecWriter.Build(symbology, attributeSchemas);
-                    var styleBytes = TileStyleSpecWriter.Serialize(styleSpec);
-                    // Safe: TileStyleSpecDefaults.FileName is a compile-time constant
-                    // ("style.json"), never externally supplied, so it can never be rooted.
-                    await SceneOutputGuard.RunAsync(() => File.WriteAllBytesAsync(
-                        Path.Join(stagingDirectory, TileStyleSpecDefaults.FileName),
-                        styleBytes,
-                        cancellationToken)).ConfigureAwait(false);
-                    styleReference = new TilesetStyleReference
-                    {
-                        Encoding = TileStyleSpecDefaults.Encoding,
-                        Version = TileStyleSpecDefaults.Version,
-                        Uri = TileStyleSpecDefaults.FileName
-                    };
-                }
-
-                var geometricError = ComputeGeometricError(bounds, minHeight, maxHeight);
-
-                // Choose single-tile (byte-stable v1 layout) or quadtree LOD
-                // partitioning. The LOD path activates once the dataset
-                // crosses the configured threshold so existing small/medium
-                // datasets keep their deterministic single-tile output.
-                int tileCount;
-                if (collected.Features.Count >= serverOptions.LodFeatureThreshold)
-                {
-                    tileCount = await WriteLodTilesetAsync(
-                        collected.Features,
-                        attributeSchemas,
-                        extrusion,
-                        symbology,
-                        operandKinds,
-                        bounds,
-                        geometricError,
-                        serverOptions,
-                        styleReference,
-                        stagingDirectory,
-                        collected.Warnings,
-                        job,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    job.EnsureTileFits(
-                        SceneOutputProjection.TileBytes(collected.Features, layout),
-                        new SceneOutputSize(Bytes: 0, Objects: 0));
-                    var glb = GeometryTileBuilder.BuildGlb(
-                        collected.Features,
-                        attributeSchemas,
-                        extrusion,
-                        serverOptions.GeneratorTag,
-                        collected.Warnings,
-                        perFeatureSymbology);
-
-                    var tileFileName = "tile_0000.glb";
-                    // Safe: tileFileName and "tileset.json" below are hardcoded literals,
-                    // never externally supplied, so neither combine can be rooted.
-                    await SceneOutputGuard.RunAsync(() => File.WriteAllBytesAsync(
-                        Path.Join(stagingDirectory, tileFileName),
-                        glb,
-                        cancellationToken)).ConfigureAwait(false);
-
-                    var tileset = TilesetDocumentWriter.Build(
-                        bounds,
-                        minHeight,
-                        maxHeight,
-                        geometricError,
-                        tileContentUris: [tileFileName],
-                        serverOptions.GeneratorTag,
-                        styleReference);
-                    var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
-                    await SceneOutputGuard.RunAsync(() => File.WriteAllBytesAsync(
-                        Path.Join(stagingDirectory, "tileset.json"),
-                        tilesetBytes,
-                        cancellationToken)).ConfigureAwait(false);
-                    tileCount = 1;
-                }
+                    Features = collected.Features,
+                    Rendering = rendering,
+                    Bounds = bounds,
+                    MinHeight = minHeight,
+                    MaxHeight = maxHeight,
+                    ServerOptions = serverOptions,
+                    StagingDirectory = stagingDirectory,
+                    Warnings = collected.Warnings,
+                    Job = job,
+                };
+                output = output with { StyleReference = await WriteStyleSidecarAsync(output, cancellationToken).ConfigureAwait(false) };
+                var tileCount = await WriteTilesAsync(output, cancellationToken).ConfigureAwait(false);
 
                 // Replicate the fully-staged tileset tree to the shared object
                 // store BEFORE registering so the recorded storage prefix always
@@ -353,7 +266,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // is available the prefix is null and the scene stays node-local
                 // (legacy behaviour).
                 var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-                    new SceneAssetUpload(_storage, stagingDirectory, outputDirectory, sceneId), job, cancellationToken).ConfigureAwait(false);
+                    new SceneAssetUpload { Storage = _storage, StagingDirectory = stagingDirectory, OutputDirectory = outputDirectory, SceneId = sceneId }, job, cancellationToken).ConfigureAwait(false);
                 if (storagePrefix is not null)
                 {
                     await SceneOutputGuard.RunAsync(() => SceneAssetHydration.WriteMarkerAsync(
@@ -416,7 +329,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     FeatureCount = collected.Features.Count,
                     TileCount = tileCount,
                     BoundingRegionDegrees = bounds,
-                    GeometricError = geometricError,
+                    GeometricError = output.GeometricError,
                     Warnings = collected.Warnings.AsReadOnly()
                 };
 
@@ -472,86 +385,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Scene generation failed; see server logs for diagnostic detail.",
                 ex);
         }
-    }
-
-    private static async Task<int> WriteLodTilesetAsync(
-        IReadOnlyList<SceneFeature> features,
-        IReadOnlyList<SceneAttributeSchema> attributeSchemas,
-        MetadataV2ExtrusionInfo? extrusion,
-        Symbology3D? symbology,
-        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
-        double[] bounds,
-        double rootGeometricError,
-        SceneGenerationServerOptions serverOptions,
-        TilesetStyleReference? styleReference,
-        string stagingDirectory,
-        List<string> warnings,
-        SceneJobLease job,
-        CancellationToken cancellationToken)
-    {
-        var lodOptions = new SceneLodOptions
-        {
-            MaxFeaturesPerTile = serverOptions.MaxFeaturesPerTile,
-            MaxDepth = serverOptions.MaxLodDepth,
-            InteriorSampleCount = serverOptions.InteriorSampleCount
-        };
-
-        var tree = SceneQuadtreePartitioner.Partition(features, bounds, rootGeometricError, lodOptions);
-
-        // Pre-order walk: collect content-bearing nodes in a stable order so
-        // both the uri assignment and the GLB write order are deterministic.
-        var contentNodes = new List<SceneTileNode>(tree.ContentNodeCount);
-        CollectContentNodes(tree.Root, contentNodes);
-
-        var content = new Dictionary<SceneTileNode, SceneTileContent>(contentNodes.Count);
-        var layout = new SceneTileLayout(extrusion, attributeSchemas, WithColors: symbology is not null);
-        var stagedBytes = 0L;
-        for (var i = 0; i < contentNodes.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var node = contentNodes[i];
-            job.EnsureTileFits(
-                SceneOutputProjection.TileBytes(node.Features, layout),
-                new SceneOutputSize(stagedBytes, i));
-            var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, node.Features);
-            var glb = GeometryTileBuilder.BuildGlb(
-                node.Features,
-                attributeSchemas,
-                extrusion,
-                serverOptions.GeneratorTag,
-                warnings,
-                perFeatureSymbology);
-
-            stagedBytes += glb.LongLength;
-            job.EnsureOutputFits(new SceneOutputSize(stagedBytes, i + 1));
-
-            var uri = string.Create(
-                CultureInfo.InvariantCulture,
-                $"tile_{i:0000}.glb");
-            // Safe: uri is a deterministic "tile_NNNN.glb" name built from the loop
-            // index above, never from external/dataset-controlled content.
-            await SceneOutputGuard.RunAsync(() => File.WriteAllBytesAsync(
-                Path.Join(stagingDirectory, uri),
-                glb,
-                cancellationToken)).ConfigureAwait(false);
-
-            var (nodeMin, nodeMax) = ComputeNodeHeightExtent(node.Features, extrusion);
-            content[node] = new SceneTileContent(uri, nodeMin, nodeMax);
-        }
-
-        var tileset = TilesetDocumentWriter.BuildTree(
-            tree,
-            content,
-            serverOptions.GeneratorTag,
-            styleReference);
-        var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
-        // Safe: "tileset.json" is a hardcoded literal, never externally supplied.
-        await SceneOutputGuard.RunAsync(() => File.WriteAllBytesAsync(
-            Path.Join(stagingDirectory, "tileset.json"),
-            tilesetBytes,
-            cancellationToken)).ConfigureAwait(false);
-
-        return contentNodes.Count;
     }
 
     private static void CollectContentNodes(SceneTileNode node, List<SceneTileNode> sink)
@@ -628,12 +461,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         return (min, max);
     }
 
+    // The layer to read, the options it is read with, and the meter that refuses output past the job's budget.
+    private sealed record SceneFeatureRead(SceneSourceLayer Source, SceneGenerationOptions Options, SceneOutputMeter Meter);
+
     private async Task<CollectedFeatures> CollectFeaturesAsync(
-        SceneSourceLayer source,
-        SceneGenerationOptions options,
-        SceneOutputMeter outputMeter,
+        SceneFeatureRead read,
         CancellationToken cancellationToken)
     {
+        var (source, options, outputMeter) = read;
         var collected = new CollectedFeatures();
         SceneGeometryKind? expectedKind = null;
         var nonDegenerateCount = 0;
@@ -852,24 +687,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             CacheMaxAgeSeconds = cacheMaxAge,
             VerticalUnit = verticalUnit
         };
-    }
-
-    private static ResolvedSymbology[]? ResolvePerFeatureSymbology(
-        Symbology3D? symbology,
-        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
-        IReadOnlyList<SceneFeature> features)
-    {
-        if (symbology is null)
-        {
-            return null;
-        }
-
-        var resolved = new ResolvedSymbology[features.Count];
-        for (var i = 0; i < features.Count; i++)
-        {
-            resolved[i] = Symbology3DResolver.Resolve(symbology, features[i].Attributes, operandKinds);
-        }
-        return resolved;
     }
 
     private static List<SceneAttributeSchema> BuildAttributeSchemas(

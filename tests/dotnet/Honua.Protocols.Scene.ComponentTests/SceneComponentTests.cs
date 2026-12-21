@@ -66,16 +66,15 @@ public sealed class SceneComponentTests
         }
     }
 
-    internal static Task<ComponentTestHost> StartAsync(string? assetRoot = null, string sceneId = "public",
-        IConfigurationGenerationSource? generations = null, bool responseCompression = false,
-        Action<WebApplicationBuilder>? configure = null)
+    internal static Task<ComponentTestHost> StartAsync(SceneHostOptions? hostOptions = null)
     {
-        var root = assetRoot ?? FindFixture();
+        var host = hostOptions ?? new SceneHostOptions();
+        var root = host.AssetRoot ?? FindFixture();
         return ComponentTestHost.StartAsync(builder =>
         {
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Scenes:Datasets:0:Id"] = sceneId,
+                ["Scenes:Datasets:0:Id"] = host.SceneId,
                 ["Scenes:Datasets:0:Name"] = "Public fixture",
                 ["Scenes:Datasets:0:AssetRoot"] = root,
                 ["Scenes:Datasets:1:Id"] = "protected",
@@ -83,18 +82,18 @@ public sealed class SceneComponentTests
                 ["Scenes:Datasets:1:AssetRoot"] = root,
                 ["Scenes:Datasets:1:AccessPolicy:AllowAnonymous"] = "false"
             });
-            configure?.Invoke(builder);
+            host.Configure?.Invoke(builder);
             builder.Services.AddScene(builder.Configuration);
             // Scene asset revalidation calls IETagService directly. Production registers it with observability.
             builder.Services.AddETags();
-            if (responseCompression)
+            if (host.ResponseCompression)
             {
                 builder.Services.AddResponseCompression(options =>
                     options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>());
             }
-            if (generations is not null)
+            if (host.Generations is not null)
             {
-                builder.Services.AddSingleton(generations);
+                builder.Services.AddSingleton(host.Generations);
             }
             builder.Services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
             builder.Services.Configure<OutputCacheTtlOptions>(_ => { });
@@ -104,7 +103,7 @@ public sealed class SceneComponentTests
         {
             app.UseGlobalExceptionHandling();
             app.UseMiddleware<AuthenticationResponseCacheMiddleware>();
-            if (responseCompression)
+            if (host.ResponseCompression)
             {
                 app.UseResponseCompression();
             }
@@ -161,4 +160,18 @@ public sealed class SceneComponentTests
         }
         throw new DirectoryNotFoundException("Canonical scene fixture was not found.");
     }
+}
+
+// How a scene component test host is set up: its asset root and scene id, and the optional services it adds.
+internal sealed record SceneHostOptions
+{
+    public string? AssetRoot { get; init; }
+
+    public string SceneId { get; init; } = "public";
+
+    public IConfigurationGenerationSource? Generations { get; init; }
+
+    public bool ResponseCompression { get; init; }
+
+    public Action<WebApplicationBuilder>? Configure { get; init; }
 }

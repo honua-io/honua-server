@@ -7,69 +7,13 @@ using FluentAssertions;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
 
 namespace Honua.Core.Tests.Features.Capabilities;
 
 public sealed class CapabilityManifestRegistryProjectionTests
 {
     private static readonly CapabilityRegistry Registry = new CapabilityRegistry();
-
-    // The frozen manifest roster, in the exact order the manifest serializes it.
-    // Mirrors CapabilityManifestService's hand-curated list; the registry-derived path
-    // must reproduce this order and set.
-    private static readonly string[] ExpectedManifestCapabilityIds =
-    [
-        "package.metadata-v2",
-        "package.release-package",
-        "package.gitops-manifest",
-        "package.map",
-        "package.app",
-        "provider.redshift",
-        "provider.snowflake",
-        "provider.databricks",
-        "temporal.filtering",
-        "temporal.extent-discovery",
-        "temporal.histogram",
-        "temporal.time-series-tiles",
-        "temporal.animation-api",
-        "serve.3d-tiles-scene",
-        "serve.i3s-scene",
-        "serve.3d-geovolumes",
-        "serve.ogc-api-edr",
-        "scene.catalog",
-        "scene.bim-ingest",
-        "scene.pointcloud-ingest",
-        "sync.offline",
-        "admin.multi-tenancy",
-        "realtime.feature-streams",
-        "serve.sensorthings",
-        "serve.geoservices-imageserver",
-        "serve.wmts",
-        "serve.ogc-api-coverages",
-        "alerts.geofence",
-        "jobs.runner",
-        "ai.spec-apply",
-        "ai.grounding",
-        "gitops.release-manifest",
-        "transport.grpc",
-        "transport.grpc-web",
-        "transport.native-grpc",
-        "transport.mcp",
-        "transport.qgis",
-        "security.mtls",
-        "preview.file-import",
-        "query.features",
-        "analysis.spatial",
-        "publication.metadata-release",
-        "upload.file",
-        "edit.features",
-        "collaboration.feature-locks",
-        "collaboration.feature-locks.cross-node",
-        "console.content.persistent",
-        "edit.geoservices-version-tokens",
-        "versioning.branch",
-        "operate.status",
-    ];
 
     private static bool IsManifestCapability(CapabilityDescriptor descriptor)
         => !descriptor.Id.StartsWith(CapabilityRegistry.McpToolIdPrefix, StringComparison.Ordinal)
@@ -100,7 +44,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
             .Select(descriptor => descriptor.Id)
             .ToArray();
 
-        manifestIds.Should().Equal(ExpectedManifestCapabilityIds);
+        manifestIds.Should().Equal(ManifestCapabilityRoster.Ids);
     }
 
     // T10: the built-experimental manifest capabilities flipped to

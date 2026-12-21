@@ -31,16 +31,16 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
     public Task DisposeAsync() => _host.DisposeAsync().AsTask();
 
     [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(TokenCarrier.Header)]
+    [InlineData(TokenCarrier.Query)]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
-    public async Task GetSceneAsset_ValidEnvelope_IsProxiedAndNeverShared(bool byHeader)
+    public async Task GetSceneAsset_ValidEnvelope_IsProxiedAndNeverShared(TokenCarrier carrier)
     {
         var token = await IssueTokenAsync("vault");
 
-        using var full = await GetAssetAsync(token, byHeader);
-        using var range = await GetAssetAsync(token, byHeader, range: "bytes=0-1");
+        using var full = await GetAssetAsync(token, carrier);
+        using var range = await GetAssetAsync(token, carrier, range: "bytes=0-1");
 
         full.StatusCode.Should().Be(HttpStatusCode.OK);
         range.StatusCode.Should().Be(HttpStatusCode.PartialContent);
@@ -75,13 +75,13 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
     public async Task GetSceneAsset_ValidEnvelopeNotModifiedOrUnsatisfiable_IsNeverShared()
     {
         var token = await IssueTokenAsync("vault");
-        using var full = await GetAssetAsync(token, byHeader: true);
+        using var full = await GetAssetAsync(token, TokenCarrier.Header);
 
         using var conditional = new HttpRequestMessage(HttpMethod.Get, Asset);
         conditional.Headers.Add("X-Honua-Token", token);
         conditional.Headers.IfNoneMatch.Add(full.Headers.ETag!);
         using var notModified = await _host.Client.SendAsync(conditional);
-        using var unsatisfiable = await GetAssetAsync(token, byHeader: true, range: "bytes=10-20");
+        using var unsatisfiable = await GetAssetAsync(token, TokenCarrier.Header, range: "bytes=10-20");
 
         notModified.StatusCode.Should().Be(HttpStatusCode.NotModified);
         unsatisfiable.StatusCode.Should().Be(HttpStatusCode.RequestedRangeNotSatisfiable);
@@ -116,24 +116,24 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(TokenCarrier.Header)]
+    [InlineData(TokenCarrier.Query)]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
-    public async Task GetSceneAsset_UnusableEnvelope_NeverReachesTheStore(bool byHeader)
+    public async Task GetSceneAsset_UnusableEnvelope_NeverReachesTheStore(TokenCarrier carrier)
     {
         var expired = await IssueTokenAsync("vault");
         _host.Clock.Advance(TimeSpan.FromHours(1));
         var refreshed = await IssueTokenAsync("vault");
         var otherScene = await IssueTokenAsync("annex");
 
-        (await StatusOfAsync(token: null, byHeader)).Should().Be(HttpStatusCode.Unauthorized);
-        (await StatusOfAsync(expired, byHeader)).Should().Be(HttpStatusCode.Unauthorized);
-        (await StatusOfAsync(refreshed[..^1] + (refreshed[^1] == '0' ? '1' : '0'), byHeader)).Should().Be(HttpStatusCode.Unauthorized);
-        (await StatusOfAsync(otherScene, byHeader)).Should().Be(HttpStatusCode.Forbidden);
+        (await StatusOfAsync(token: null, carrier)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(expired, carrier)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(refreshed[..^1] + (refreshed[^1] == '0' ? '1' : '0'), carrier)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(otherScene, carrier)).Should().Be(HttpStatusCode.Forbidden);
         _host.Store.MetadataReads.Should().BeEmpty();
 
-        (await StatusOfAsync(refreshed, byHeader)).Should().Be(HttpStatusCode.OK);
+        (await StatusOfAsync(refreshed, carrier)).Should().Be(HttpStatusCode.OK);
     }
 
     [IntegrationTest]
@@ -141,7 +141,7 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
     [Endpoint("POST /scenes/{sceneId}/access-envelope")]
     public async Task IssueAccessEnvelope_SpoofedHostHeaders_KeepTheConfiguredScope()
     {
-        using var envelope = await IssueEnvelopeAsync("vault", spoofHost: true);
+        using var envelope = await IssueEnvelopeAsync("vault", SpoofHost);
 
         var scope = envelope.RootElement.GetProperty("assetScopes").EnumerateArray().Should().ContainSingle().Subject;
         scope.GetProperty("host").GetString().Should().Be("gis.example.test");
@@ -177,11 +177,11 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
     public async Task GetSceneAsset_SuccessMissingAndFailedReads_DiscloseNoCredentialOrBucket()
     {
         var token = await IssueTokenAsync("vault");
-        (await StatusOfAsync(token, byHeader: false)).Should().Be(HttpStatusCode.OK);
-        (await StatusOfAsync(token + "x", byHeader: false)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(token, TokenCarrier.Query)).Should().Be(HttpStatusCode.OK);
+        (await StatusOfAsync(token + "x", TokenCarrier.Query)).Should().Be(HttpStatusCode.Unauthorized);
         using var missing = await _host.Client.GetAsync($"/scenes/vault/none.b3dm?token={Uri.EscapeDataString(token)}");
         _host.Store.ReadFailure = new IOException("SlowDown");
-        using var failed = await GetAssetAsync(token, byHeader: false);
+        using var failed = await GetAssetAsync(token, TokenCarrier.Query);
 
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
         failed.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
@@ -234,17 +234,17 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
         request.Headers.Add("X-Forwarded-Host", "attacker.example.test");
     }
 
-    private async Task<HttpStatusCode> StatusOfAsync(string? token, bool byHeader)
+    private async Task<HttpStatusCode> StatusOfAsync(string? token, TokenCarrier carrier)
     {
-        using var response = await GetAssetAsync(token, byHeader);
+        using var response = await GetAssetAsync(token, carrier);
         return response.StatusCode;
     }
 
-    private async Task<HttpResponseMessage> GetAssetAsync(string? token, bool byHeader, string? range = null)
+    private async Task<HttpResponseMessage> GetAssetAsync(string? token, TokenCarrier carrier, string? range = null)
     {
-        var query = token is not null && !byHeader ? $"?token={Uri.EscapeDataString(token)}" : string.Empty;
+        var query = token is not null && carrier == TokenCarrier.Query ? $"?token={Uri.EscapeDataString(token)}" : string.Empty;
         using var request = new HttpRequestMessage(HttpMethod.Get, Asset + query);
-        if (token is not null && byHeader)
+        if (token is not null && carrier == TokenCarrier.Header)
         {
             request.Headers.Add("X-Honua-Token", token);
         }
@@ -263,18 +263,22 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
         return envelope.RootElement.GetProperty("token").GetString()!;
     }
 
-    private async Task<JsonDocument> IssueEnvelopeAsync(string sceneId, bool spoofHost = false)
+    private async Task<JsonDocument> IssueEnvelopeAsync(string sceneId, Action<HttpRequestMessage>? alterRequest = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/scenes/{sceneId}/access-envelope");
         request.Headers.Add("X-API-Key", SceneObjectOriginHost.AdminKey);
-        if (spoofHost)
-        {
-            SpoofHost(request);
-        }
+        alterRequest?.Invoke(request);
 
         using var response = await _host.Client.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return JsonDocument.Parse(body);
     }
+}
+
+// Where a request carries its scene access token.
+public enum TokenCarrier
+{
+    Header,
+    Query,
 }
