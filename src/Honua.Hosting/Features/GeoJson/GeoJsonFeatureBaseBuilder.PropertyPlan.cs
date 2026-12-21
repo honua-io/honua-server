@@ -13,7 +13,14 @@ internal static partial class GeoJsonFeatureBaseBuilder
         IReadOnlyDictionary<string, object?> Attributes,
         PreparedSchema Schema);
 
-    internal readonly record struct PropertyWriteField(string Name, JsonEncodedText JsonName);
+    internal enum PropertyWriteMode
+    {
+        Raw,
+        Timestamp,
+        Convert
+    }
+
+    internal readonly record struct PropertyWriteField(string Name, JsonEncodedText JsonName, PropertyWriteMode Mode);
 
     internal sealed class PropertyWritePlan
     {
@@ -26,16 +33,26 @@ internal static partial class GeoJsonFeatureBaseBuilder
             _options = options;
             Fields = schema.VisibleFields
                 .Where(field => IncludesProperty(field.Name, schema, options))
-                .Select(field => new PropertyWriteField(field.Name, JsonEncodedText.Encode(field.Name)))
+                .Select(field => PrepareField(field.Name, schema))
                 .ToArray();
             IdentifierFallback = options.IncludeObjectIdProperty &&
                 !Fields.Any(field => field.Name.Equals(schema.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
-                    ? new PropertyWriteField(schema.ObjectIdFieldName, JsonEncodedText.Encode(schema.ObjectIdFieldName))
+                    ? PrepareField(schema.ObjectIdFieldName, schema)
                     : null;
         }
 
         internal PropertyWriteField[] Fields { get; }
         internal PropertyWriteField? IdentifierFallback { get; }
+
+        private static PropertyWriteField PrepareField(string name, PreparedSchema schema)
+        {
+            // Keep identifier fallback and the same case-insensitive precedence as CoerceProperty.
+            var mode = name.Equals(schema.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase) ||
+                schema.DecimalFields.Contains(name) || schema.DateOnlyFields.Contains(name)
+                    ? PropertyWriteMode.Convert
+                    : schema.DateTimeFields.Contains(name) ? PropertyWriteMode.Timestamp : PropertyWriteMode.Raw;
+            return new(name, JsonEncodedText.Encode(name), mode);
+        }
 
         internal KeyValuePair<string, object?>? Read(Feature feature, PropertyWriteField field)
             => ReadProperty(field.Name, new PropertySource(feature.Id, feature.Attributes, _schema), _options);

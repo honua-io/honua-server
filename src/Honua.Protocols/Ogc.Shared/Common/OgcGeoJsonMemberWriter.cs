@@ -7,6 +7,7 @@ using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
+using Honua.Infrastructure.Helpers;
 
 namespace Honua.Protocols.Ogc.Common;
 
@@ -40,10 +41,18 @@ internal readonly struct OgcGeoJsonMemberWriter
         writer.WriteStartObject();
         foreach (var field in properties.Fields)
         {
-            if (properties.Read(feature, field) is { } property)
+            if (field.Mode == GeoJsonFeatureBaseBuilder.PropertyWriteMode.Convert)
+            {
+                if (properties.Read(feature, field) is { } property)
+                {
+                    writer.WritePropertyName(field.JsonName);
+                    WriteValue(writer, property.Value, ValueType);
+                }
+            }
+            else if (feature.Attributes.TryGetValue(field.Name, out var value))
             {
                 writer.WritePropertyName(field.JsonName);
-                WriteValue(writer, property.Value, ValueType);
+                WriteAttribute(writer, field.Mode, value);
             }
         }
 
@@ -53,6 +62,26 @@ internal readonly struct OgcGeoJsonMemberWriter
         }
 
         writer.WriteEndObject();
+    }
+
+    private void WriteAttribute(Utf8JsonWriter writer, GeoJsonFeatureBaseBuilder.PropertyWriteMode mode, object? value)
+    {
+        if (mode != GeoJsonFeatureBaseBuilder.PropertyWriteMode.Timestamp ||
+            value is null || StoredTemporalValues.ToUtcInstant(value) is not { } utc)
+        {
+            WriteValue(writer, value, ValueType);
+            return;
+        }
+
+        // Utf8JsonWriter trims fractional zeros. Preserve all seven digits for subsecond timestamps.
+        if (utc.Ticks % TimeSpan.TicksPerSecond == 0)
+        {
+            writer.WriteStringValue(utc.UtcDateTime);
+        }
+        else
+        {
+            writer.WriteStringValue(TemporalExtentHelpers.FormatOgcTemporalValue(utc));
+        }
     }
 
     internal static void WriteValue(Utf8JsonWriter writer, object? value, JsonTypeInfo<object> valueType)
