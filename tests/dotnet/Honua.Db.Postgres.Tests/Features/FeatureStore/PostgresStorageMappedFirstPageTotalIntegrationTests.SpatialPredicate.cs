@@ -53,6 +53,49 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertSessionRestoredAsync();
     }
 
+    [IntegrationTheory]
+    [InlineData(MetadataV2GeometryType.Polygon, 153)]
+    [InlineData(MetadataV2GeometryType.LineString, 101)]
+    public async Task QueryAsync_QueuedMixedSpatialPage_ChecksLiveTypesOnceAndPreservesMask(MetadataV2GeometryType type, int count)
+    {
+        var spatial = await CreateSpatialQueryAsync(type);
+        var query = spatial with { EnforcedMaskedFields = ["PRIVATE_LABEL"] };
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.shapes ADD COLUMN reading double precision DEFAULT 12.5,
+                ADD COLUMN private_label text DEFAULT 'hidden';
+            """);
+        SetAdmissionPressure(1);
+        MetadataV2Field[] fields =
+        [
+            new() { Name = "reading", Type = MetadataV2FieldType.Double },
+            new() { Name = "private_label", Type = MetadataV2FieldType.String }
+        ];
+        var shared = CreateReader("shapes", Reads.OnePass, fields);
+        var ordinary = CreateReader("shapes", Reads.PageThenCount, fields);
+
+        await AssertPageAsync(id => $"point {id}");
+        (await PreparedStatementsAsync()).Should().ContainSingle(sql =>
+            sql.Contains(OnePass, StringComparison.Ordinal) &&
+            sql.Contains("OPERATOR(pg_catalog.<@)", StringComparison.Ordinal) &&
+            !sql.Contains("private_label", StringComparison.Ordinal));
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.shapes ALTER COLUMN name TYPE double precision USING id::double precision + 0.5;
+            """);
+        await AssertPageAsync(id => id + 0.5);
+        await AssertPageAsync(id => id + 0.5); // Exercise the rebound one-pass statement after recovery.
+        await AssertSessionRestoredAsync();
+
+        async Task AssertPageAsync(Func<long, object> expectedName)
+        {
+            var result = await shared.QueryAsync(1, query);
+            AssertSameResult(result, await ordinary.QueryAsync(1, query));
+            result.TotalCount.Should().Be(count);
+            result.Items.Should().HaveCount(100).And.OnlyContain(row =>
+                !row.Attributes.ContainsKey("private_label") && Equals(row.Attributes["reading"], 12.5) &&
+                Equals(row.Attributes["name"], expectedName(row.Id)));
+        }
+    }
+
     [IntegrationTest]
     public async Task QueryAsync_QueuedSpatialPredicate_RespectsPlanRestrictions()
     {
