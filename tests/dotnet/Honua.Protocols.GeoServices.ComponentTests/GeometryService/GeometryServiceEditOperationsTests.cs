@@ -281,16 +281,34 @@ public sealed class GeometryServiceEditOperationsTests
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
     public async Task Offset_PostPolygon_ShrinksArea()
     {
-        var body = """
+        var ring = await OffsetSquareAsync(offsetDistance: 1, offsetHow: "esriGeometryOffsetMitered");
+
+        ShoelaceArea(ring).Should().BeApproximately(64, 1e-6);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_PostPolygonNegativeDistance_GrowsArea()
+    {
+        var ring = await OffsetSquareAsync(offsetDistance: -1, offsetHow: "esriGeometryOffsetRounded");
+
+        ShoelaceArea(ring).Should().BeApproximately(140 + Math.PI, 0.05);
+    }
+
+    private async Task<JsonElement> OffsetSquareAsync(double offsetDistance, string offsetHow)
+    {
+        var body = $$"""
         {
             "geometries": {
                 "geometryType": "esriGeometryPolygon",
                 "geometries": [
-                    {"rings": [[[0,0],[10,0],[10,10],[0,10],[0,0]]]}
+                    {"rings": [[[0,0],[0,10],[10,10],[10,0],[0,0]]]}
                 ]
             },
             "sr": "3857",
-            "offsetDistance": -1
+            "offsetDistance": {{offsetDistance.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+            "offsetHow": "{{offsetHow}}"
         }
         """;
 
@@ -304,7 +322,22 @@ public sealed class GeometryServiceEditOperationsTests
         var result = JsonSerializer.Deserialize(content, GeometryServiceJsonContext.Default.GeometryServiceResponse);
         result.Should().NotBeNull();
         result!.Geometries.Should().HaveCount(1);
-        result.Geometries![0].TryGetProperty("rings", out _).Should().BeTrue();
+        var rings = result.Geometries![0].GetProperty("rings");
+        rings.GetArrayLength().Should().Be(1);
+        return rings[0];
+    }
+
+    private static double ShoelaceArea(JsonElement ring)
+    {
+        var twiceArea = 0d;
+        for (var i = 1; i < ring.GetArrayLength(); i++)
+        {
+            var previous = ring[i - 1];
+            var current = ring[i];
+            twiceArea += (previous[0].GetDouble() * current[1].GetDouble()) - (current[0].GetDouble() * previous[1].GetDouble());
+        }
+
+        return Math.Abs(twiceArea) / 2;
     }
 
     [IntegrationTest]

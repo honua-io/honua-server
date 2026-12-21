@@ -2843,12 +2843,10 @@ internal sealed class GeometryServiceHandler(
         var writer = new WKBWriter();
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
-        // For polygons an offset is the buffer of the area by the (signed) distance.
-        // For polylines, OffsetCurve produces a line offset to one side of the input
-        // line(s), which is the polyline semantics GSR exposes for offset. NTS
-        // (like PostGIS ST_OffsetCurve) treats a positive distance as the LEFT side of
-        // the line direction; GSR treats a positive offsetDistance as the RIGHT side,
-        // so the distance is negated for polylines to match the GeoServices contract.
+        // GSR treats a positive offsetDistance as the RIGHT side of each curve. For polygons
+        // that is the inside, so the area is buffered by the negated distance. For polylines,
+        // OffsetCurve (like PostGIS ST_OffsetCurve) treats a positive distance as the LEFT side
+        // of the line direction, so the distance is negated there too.
         var results = parameters.GeometryJsonStrings
             .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceOffset.Draw(ReadGeometry(geomJson), joinStyle, parameters))))
             .ToList();
