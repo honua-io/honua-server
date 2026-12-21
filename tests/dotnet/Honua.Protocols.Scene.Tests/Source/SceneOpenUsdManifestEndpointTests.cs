@@ -48,11 +48,11 @@ public sealed class SceneOpenUsdManifestEndpointTests
             content.Should().Contain("defaultPrim = \"HonuaScene\"");
             content.Should().Contain("metersPerUnit = 1");
             content.Should().Contain("upAxis = \"Z\"");
-            content.Should().Contain("honua:exportSchemaVersion = \"1.0\"");
-            content.Should().Contain("honua:sourceFormat = \"OGC 3D Tiles\"");
-            content.Should().Contain("honua:nativeUsdGeometry = \"false\"");
-            content.Should().Contain("honua:projectId = \"nvidia-construction-demo-2026\"");
-            content.Should().Contain("honua:observationCount = 5");
+            content.Should().Contain("\"honua:exportSchemaVersion\" = \"1.0\"");
+            content.Should().Contain("\"honua:sourceFormat\" = \"OGC 3D Tiles\"");
+            content.Should().Contain("\"honua:nativeUsdGeometry\" = \"false\"");
+            content.Should().Contain("\"honua:projectId\" = \"nvidia-construction-demo-2026\"");
+            content.Should().Contain("\"honua:observationCount\" = 5");
             content.Should().Contain("Observation_obs_001");
             content.Should().Contain("/scenes/nvidia-construction/tileset.json");
             content.Should().Contain("/scenes/nvidia-construction/observations.json");
@@ -94,7 +94,7 @@ public sealed class SceneOpenUsdManifestEndpointTests
             response.Headers.Vary.Should().Contain("X-API-Key");
 
             var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            content.Should().Contain("honua:access = \"protected\"");
+            content.Should().Contain("\"honua:access\" = \"protected\"");
             content.Should().Contain("/scenes/nvidia-construction/access-envelope");
             content.Should().NotContain(AdminPassword);
             content.Should().NotContain("Bearer ");

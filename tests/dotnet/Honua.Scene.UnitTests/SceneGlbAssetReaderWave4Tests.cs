@@ -135,6 +135,40 @@ public sealed class SceneGlbAssetReaderWave4Tests
     }
 
     [UnitTest]
+    public void Read_GlbWithZeroAreaTriangle_SkipsItAndKeepsTheRestOfTheMesh()
+    {
+        var bin = new byte[72];
+        BuildUnitTrianglePositions().CopyTo(bin, 0);
+        float[] collinear = [0f, 0f, 0f, 1f, 0f, 0f, 2f, 0f, 0f];
+        for (var i = 0; i < collinear.Length; i++)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(36 + (i * 4), 4), collinear[i]);
+        }
+
+        var json = """
+            {
+              "asset": { "version": "2.0" },
+              "scene": 0,
+              "scenes": [{ "nodes": [0] }],
+              "nodes": [{ "mesh": 0 }],
+              "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3" }],
+              "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 72 }],
+              "buffers": [{ "byteLength": 72 }]
+            }
+            """;
+
+        var meshes = SceneGlbAssetReader.Read(
+            PackGlb(json, bin),
+            SceneAffineTransform.Identity,
+            upAxis: "Z",
+            _ => throw new InvalidDataException("No external assets."),
+            CancellationToken.None);
+
+        meshes.SelectMany(mesh => mesh.Triangles).Should().ContainSingle();
+    }
+
+    [UnitTest]
     public void Read_GlbRepeatedImageAcrossMaterialsAndSlots_DeduplicatesDecodedTexture()
     {
         var png = BuildValidPng(idatPayloadLength: 1024);
