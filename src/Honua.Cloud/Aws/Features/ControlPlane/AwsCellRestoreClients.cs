@@ -5,6 +5,7 @@ using System.Globalization;
 using Amazon;
 using Amazon.RDS;
 using Amazon.RDS.Model;
+using Amazon.Runtime;
 using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
 
@@ -13,6 +14,8 @@ namespace Honua.Cloud.Aws.Features.ControlPlane;
 internal sealed record AwsRdsSnapshotView(string SnapshotId, string Status, int? SchemaVersion, bool CellTagMatches);
 
 internal sealed record AwsRdsInstanceView(bool Available, string? Endpoint);
+
+internal sealed record AwsRdsRestoreStart(string? ResourceId, bool RefusedBeforeCreation);
 
 internal sealed record AwsRdsRestoreCommand(
     string SnapshotId,
@@ -144,7 +147,7 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         }
     }
 
-    public async Task<string?> BeginAsync(AwsRdsRestoreCommand command, CancellationToken cancellationToken)
+    public async Task<AwsRdsRestoreStart> BeginAsync(AwsRdsRestoreCommand command, CancellationToken cancellationToken)
     {
         try
         {
@@ -163,14 +166,26 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
                         new Amazon.RDS.Model.Tag { Key = "Cell", Value = command.CellPrefix },
                     ]
                 }, cancellationToken).ConfigureAwait(false);
-            return string.IsNullOrWhiteSpace(result.DBInstance?.DbiResourceId) ? null : result.DBInstance.DbiResourceId;
+            return new AwsRdsRestoreStart(
+                string.IsNullOrWhiteSpace(result.DBInstance?.DbiResourceId) ? null : result.DBInstance.DbiResourceId,
+                RefusedBeforeCreation: false);
+        }
+        catch (AmazonServiceException ex) when (IsRefusedBeforeCreation(ex))
+        {
+            return new AwsRdsRestoreStart(null, RefusedBeforeCreation: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A pre-existing or unconfirmed instance cannot prove approved provenance.
-            return null;
+            return new AwsRdsRestoreStart(null, RefusedBeforeCreation: false);
         }
     }
+
+    // RDS validates a restore request before creating anything, so a caller-side rejection proves no
+    // instance exists. An existing instance with the same name may be an earlier attempt and stays unconfirmed.
+    private static bool IsRefusedBeforeCreation(AmazonServiceException exception)
+        => exception.ErrorType == ErrorType.Sender &&
+           !string.Equals(exception.ErrorCode, "DBInstanceAlreadyExists", StringComparison.Ordinal);
 
     public async Task<(bool Known, bool Available, bool Failed, string? Endpoint)> ObserveAsync(
         string instanceId, string resourceId, CancellationToken cancellationToken)

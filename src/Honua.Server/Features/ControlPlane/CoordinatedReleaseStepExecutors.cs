@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 
@@ -12,6 +14,8 @@ internal sealed class CoordinatedContainerStepExecutor(
     IEnumerable<IWorkflowOperationStore> workflowStores) : ICoordinatedContainerStepExecutor
 {
     private readonly IWorkflowOperationStore? _workflowStore = workflowStores.FirstOrDefault();
+
+    internal TimeSpan AdmissionHoldLimit { get; init; } = TimeSpan.FromMinutes(30);
 
     public async Task<CoordinatedStepResult> StartAsync(
         CoordinatedReleaseContext context,
@@ -46,7 +50,7 @@ internal sealed class CoordinatedContainerStepExecutor(
         {
             Outcome = MapOutcome(deploy),
             ChildOperationId = deploy.OperationId,
-            Detail = deploy.CurrentPhase ?? "Container rollout submitted.",
+            Detail = DescribeUnsubmitted(deploy) ?? deploy.CurrentPhase ?? "Container rollout submitted.",
             ObservedRevision = deploy.ObservedState,
             ExpectedRevision = deploy.Deploy?.CurrentRevision
         };
@@ -70,11 +74,45 @@ internal sealed class CoordinatedContainerStepExecutor(
             };
         }
 
+        if (IsHeldByAdmission(deploy))
+        {
+            if (DateTimeOffset.UtcNow - deploy.CreatedAt >= AdmissionHoldLimit)
+            {
+                return new CoordinatedStepResult
+                {
+                    Outcome = CoordinatedStepOutcome.Failed,
+                    ChildOperationId = childOperationId,
+                    Detail = $"Container rollout was not admitted within {AdmissionHoldLimit.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} minutes: {DescribeAdmissionHold(deploy)}"
+                };
+            }
+
+            try
+            {
+                deploy = await deployService.SubmitAsync(
+                        childOperationId,
+                        deploy.Audit.RequestedBy,
+                        "Coordinated release retrying the container rollout held by deploy admission.",
+                        cancellationToken)
+                    .ConfigureAwait(false) ?? deploy;
+            }
+            // Admission can be busy with another deploy for a moment, so a refused retry waits for
+            // the hold limit instead of unwinding the release.
+            catch (Exception ex) when (ex is ResourceConflictException or HumanApprovalRequiredException)
+            {
+                return new CoordinatedStepResult
+                {
+                    Outcome = CoordinatedStepOutcome.Pending,
+                    ChildOperationId = childOperationId,
+                    Detail = $"Container rollout is held before submission and will be retried: {ex.Message}"
+                };
+            }
+        }
+
         return new CoordinatedStepResult
         {
             Outcome = MapOutcome(deploy),
             ChildOperationId = childOperationId,
-            Detail = deploy.CurrentPhase,
+            Detail = DescribeUnsubmitted(deploy) ?? deploy.CurrentPhase,
             ObservedRevision = deploy.ObservedState,
             ExpectedRevision = deploy.Deploy?.CurrentRevision
         };
@@ -111,12 +149,39 @@ internal sealed class CoordinatedContainerStepExecutor(
     private static CoordinatedStepOutcome MapOutcome(WorkflowOperationRecord deploy) => deploy.Status switch
     {
         WorkflowOperationStatus.Succeeded => CoordinatedStepOutcome.Succeeded,
-        // Reconciling with protection counts as success because the candidate is already active and coordinated rollback can still unwind it.
-        WorkflowOperationStatus.Reconciling when deploy.Deploy?.Protection != null => CoordinatedStepOutcome.Succeeded,
+        WorkflowOperationStatus.Reconciling when deploy.Deploy?.Protection != null => CoordinatedStepOutcome.Observing,
         WorkflowOperationStatus.RolledBack => CoordinatedStepOutcome.RolledBack,
         WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired => CoordinatedStepOutcome.Failed,
+        // Submission refuses a plan with blocking reasons, approved or not, so waiting on it would hold the
+        // release open indefinitely.
+        _ when IsBlockedPlan(deploy) => CoordinatedStepOutcome.Failed,
         _ => CoordinatedStepOutcome.Pending
     };
+
+    private static string? DescribeUnsubmitted(WorkflowOperationRecord deploy)
+    {
+        if (IsBlockedPlan(deploy))
+        {
+            return $"Container rollout cannot be submitted: {string.Join(" ", deploy.BlockingReasons)}";
+        }
+
+        return IsHeldByAdmission(deploy)
+            ? $"Container rollout is held before submission and will be retried: {DescribeAdmissionHold(deploy)}"
+            : null;
+    }
+
+    private static bool IsBlockedPlan(WorkflowOperationRecord deploy)
+        => deploy.Status is WorkflowOperationStatus.Planned or WorkflowOperationStatus.AwaitingApproval &&
+           deploy.BlockingReasons.Count > 0;
+
+    // The coordinated child is always created for immediate submission, so a planned child without
+    // blocking reasons was held by deploy admission, such as a firing deployment alarm, which can clear.
+    private static bool IsHeldByAdmission(WorkflowOperationRecord deploy)
+        => deploy.Status == WorkflowOperationStatus.Planned && deploy.BlockingReasons.Count == 0;
+
+    private static string DescribeAdmissionHold(WorkflowOperationRecord deploy)
+        => deploy.ErrorMessage
+           ?? (deploy.Warnings.Count > 0 ? string.Join(" ", deploy.Warnings) : "Deploy admission refused the rollout.");
 }
 
 internal sealed class CoordinatedMetadataStepExecutor(

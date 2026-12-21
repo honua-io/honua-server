@@ -165,15 +165,18 @@ internal sealed partial class DeployWorkflowReconciler(
         try
         {
             var token = reconciliationCancellation.Token;
-            var operation = await workflowStore.GetAsync(operationId, token).ConfigureAwait(false);
-            reconciledVersion = operation;
-            if (!IsReconcilableDeployOperation(operation))
+            var stored = await workflowStore.GetAsync(operationId, token).ConfigureAwait(false);
+            reconciledVersion = stored;
+            if (!IsReconcilableDeployOperation(stored))
             {
                 return;
             }
 
-            var updated = await EvaluateDeployOperationAsync(operation!, token).ConfigureAwait(false);
-            if (updated is not null && !Equals(updated, operation)
+            // A pass that gets through without a transient provider error ends the retry streak. Steps that
+            // write their own record start from the cleared copy, and a pass that writes nothing saves it.
+            var operation = WithoutTransientDeferral(stored!);
+            var updated = await EvaluateDeployOperationAsync(operation, token).ConfigureAwait(false) ?? operation;
+            if (!Equals(updated, stored)
                 && await workflowStore.TrySetAsync(updated, cancellationToken: token).ConfigureAwait(false))
             {
                 Log.WorkflowOperationReconciled(logger, operationId, updated.Status.ToString());
@@ -183,6 +186,10 @@ internal sealed partial class DeployWorkflowReconciler(
         {
             Log.DeployAdmissionRefused(logger, operationId, ex.Message);
             await RecordAdmissionRefusalAsync(reconciledVersion, ex, reconciliationCancellation.Token).ConfigureAwait(false);
+        }
+        catch (DeployProviderTransientException ex)
+        {
+            await RecordTransientDeferralAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!cancellationToken.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
@@ -306,6 +313,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 : null,
             Deploy = operation.Deploy! with
             {
+                Parameters = observation.UpdatedDeployParameters ?? operation.Deploy.Parameters,
                 CurrentRevision = string.IsNullOrWhiteSpace(operation.Deploy.CurrentRevision)
                     ? observation.ObservedRevision ?? operation.Deploy.CurrentRevision
                     : operation.Deploy.CurrentRevision,
@@ -335,24 +343,38 @@ internal sealed partial class DeployWorkflowReconciler(
 
         if (operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null } && !IsTerminal(operation.Status))
         {
-            var failedAt = DateTimeOffset.UtcNow;
-            var failedOperation = operation with
-            {
-                Status = WorkflowOperationStatus.ManualInterventionRequired,
-                UpdatedAt = failedAt,
-                CompletedAt = failedAt,
-                CurrentPhase = "Deploy reconciliation failed and requires manual intervention.",
-                ErrorMessage = $"Deploy reconciliation failed due to {ex.GetType().Name}."
-            };
+            await RequireManualInterventionAsync(
+                    operation,
+                    "Deploy reconciliation failed and requires manual intervention.",
+                    $"Deploy reconciliation failed due to {ex.GetType().Name}.",
+                    reconciliationCancellation)
+                .ConfigureAwait(false);
+        }
+    }
 
-            try
-            {
-                await workflowStore.TrySetAsync(failedOperation, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
-            {
-                // Lease or caller cancellation won the race; skip writing stale failure state.
-            }
+    private async Task RequireManualInterventionAsync(
+        WorkflowOperationRecord operation,
+        string phase,
+        string errorMessage,
+        CancellationTokenSource reconciliationCancellation)
+    {
+        var failedAt = DateTimeOffset.UtcNow;
+        var failedOperation = operation with
+        {
+            Status = WorkflowOperationStatus.ManualInterventionRequired,
+            UpdatedAt = failedAt,
+            CompletedAt = failedAt,
+            CurrentPhase = phase,
+            ErrorMessage = errorMessage
+        };
+
+        try
+        {
+            await workflowStore.TrySetAsync(failedOperation, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
+        {
+            // Lease or caller cancellation won the race; skip writing stale failure state.
         }
     }
 
@@ -401,9 +423,11 @@ internal sealed partial class DeployWorkflowReconciler(
         IDeployTelemetrySignalEvaluator telemetrySignalEvaluator,
         CancellationToken cancellationToken)
     {
+        // A rollback that already failed transiently was decided on earlier evidence, so it is
+        // re-driven even when this cycle's signals look healthy again.
         var rollbackReason = backendRollbackRecommended
             ? backendMessage ?? "Deploy backend recommended rollback."
-            : null;
+            : HasPendingRollbackRetry(previous) ? PendingRollbackRetryReason : null;
 
         if (current.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling or WorkflowOperationStatus.Succeeded)
         {
@@ -968,6 +992,11 @@ internal sealed partial class DeployWorkflowReconciler(
     internal static DeployOperationSpec WithoutProtection(DeployOperationSpec spec)
         => spec.Protection == null ? spec : spec with { Protection = null };
 
+    private const string PendingRollbackRetryReason = "Retrying the automatic rollback that a transient provider error interrupted.";
+
+    private static bool HasPendingRollbackRetry(WorkflowOperationRecord operation)
+        => operation.Deploy is { } spec && ReadRollbackAttempts(spec) > 0;
+
     private static int ReadRollbackAttempts(DeployOperationSpec spec)
         => spec.Parameters.TryGetValue(RollbackTransientAttemptsParameterKey, out var raw) &&
            int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var attempts) &&
@@ -1215,6 +1244,12 @@ internal sealed partial class DeployWorkflowReconciler(
 
         [LoggerMessage(9024, LogLevel.Warning, "Deploy workflow reconciliation poll loop failed")]
         public static partial void WorkflowOperationPollLoopFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(9029, LogLevel.Warning, "Deploy workflow operation {OperationId} will be retried next pass: {Reason}")]
+        public static partial void TransientProviderErrorDeferred(ILogger logger, string operationId, string reason);
+
+        [LoggerMessage(9028, LogLevel.Error, "Deploy workflow operation {OperationId} needs manual intervention after transient provider errors past the retry limit: {Reason}")]
+        public static partial void TransientProviderErrorEscalated(ILogger logger, string operationId, string reason);
 
         [LoggerMessage(9026, LogLevel.Debug, "Deploy workflow reconciliation lease was lost for operation {OperationId}; another node may continue processing.")]
         public static partial void WorkflowOperationLeaseLost(ILogger logger, string operationId);

@@ -127,6 +127,44 @@ public sealed class PreMigrationRestoreCoordinatorTests
         harness.Events.Should().NotContain("start");
     }
 
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(true, RestoreDeployAdmission.RdsRefusedPhase)]
+    [InlineData(false, "submitting-rds")]
+    public async Task DurableCloudRestore_UnconfirmedSubmission_CheckpointsRefusalOnlyWhenNothingWasCreated(
+        bool refusedBeforeCreation, string expectedPhase)
+    {
+        var harness = NewHarness();
+        harness.Submission = new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed)
+        {
+            RefusedBeforeCreation = refusedBeforeCreation
+        };
+        var saved = new WorkflowOperationRecord
+        {
+            OperationId = "restore-1",
+            Kind = WorkflowOperationKind.PreMigrationRestore,
+            Status = WorkflowOperationStatus.Reconciling,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            PreMigrationRestore = new PreMigrationRestoreContext { Phase = "acting", ApprovedBy = "approver", Payload = "{}" }
+        };
+        var store = Substitute.For<IWorkflowOperationStore>();
+        store.GetAsync(saved.OperationId, Arg.Any<CancellationToken>()).Returns(_ => saved);
+        store.TrySetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                saved = call.Arg<WorkflowOperationRecord>();
+                return true;
+            });
+        var starter = new DurableRestoreWorker.CheckpointStarter(store, null!, null!, saved);
+
+        var completion = await harness.Coordinator.ExecuteAsync(Payload(SnapshotId), Request(), starter, CancellationToken.None);
+
+        completion.Code.Should().Be(PreMigrationRestoreCodes.ProviderFailed);
+        harness.Events.Should().Contain("begin");
+        saved.PreMigrationRestore!.Phase.Should().Be(expectedPhase);
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task CloudRestore_PointsTheSecretAndReadsBackBeforeStarting()
@@ -590,6 +628,8 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
         public RdsNewInstance Restored { get; set; } = new(true, "db.internal", null);
 
+        public RdsRestoreSubmission Submission { get; set; } = new(false, null, PreMigrationRestoreCodes.ProviderFailed);
+
         public RdsRestoreRequest? RestoreRequest { get; set; }
 
         public bool CustomerOk { get; set; } = true;
@@ -653,7 +693,10 @@ public sealed class PreMigrationRestoreCoordinatorTests
         }
 
         public Task<RdsRestoreSubmission> BeginAsync(RdsRestoreRequest request, CancellationToken cancellationToken)
-            => Task.FromResult(new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed));
+        {
+            harness.Events.Add("begin");
+            return Task.FromResult(harness.Submission);
+        }
 
         public Task<RdsNewInstance> ObserveAsync(string instanceId, string resourceId, CancellationToken cancellationToken)
             => Task.FromResult(new RdsNewInstance(false, null, PreMigrationRestoreCodes.ProviderFailed));

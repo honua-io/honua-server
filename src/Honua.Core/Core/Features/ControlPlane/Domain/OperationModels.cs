@@ -699,6 +699,9 @@ public sealed record DeployObservation
     public bool PromotionRecommended { get; init; }
 
     public bool RollbackRecommended { get; init; }
+
+    // Provider bookkeeping carried to the next observation; null leaves the deploy parameters unchanged.
+    public IReadOnlyDictionary<string, string>? UpdatedDeployParameters { get; init; }
 }
 
 public sealed record BatchComputeBackendCapabilities

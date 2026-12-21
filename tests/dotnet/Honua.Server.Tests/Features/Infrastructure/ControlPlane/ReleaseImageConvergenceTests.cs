@@ -294,6 +294,98 @@ public sealed class ReleaseImageConvergenceTests
         observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_ExposedCandidateReplacingATarget_WaitsInsteadOfRollingBack(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+
+        var observation = await Backend(alb, ecs).ObserveAsync(exposed);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        observation.UpdatedDeployParameters.Should().ContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementOutlastingGracePeriod_RecommendsRollback(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+        var replacementStartedBeforeGrace = DateTimeOffset.UtcNow
+            - AwsEcsAlbDeployBackend.TargetReplacementGracePeriod - TimeSpan.FromSeconds(1);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(
+            WithTargetReplacementStartedAt(exposed, replacementStartedBeforeGrace));
+
+        observation.RollbackRecommended.Should().BeTrue();
+        observation.UpdatedDeployParameters.Should().NotContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementWithinGracePeriod_KeepsWaitingFromTheFirstReading(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+        var firstReading = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30);
+        var replacing = WithTargetReplacementStartedAt(exposed, firstReading);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(replacing);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.UpdatedDeployParameters.Should().Contain(
+            AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey,
+            replacing.Deploy!.Parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementCompleted_ClearsTheReplacementStart(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(
+            WithTargetReplacementStartedAt(exposed, DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30)));
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.UpdatedDeployParameters.Should().NotBeNull();
+        observation.UpdatedDeployParameters.Should().NotContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_ExposedCandidateWithAFailedTarget_RecommendsRollback(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "unhealthy"];
+
+        var observation = await Backend(alb, ecs).ObserveAsync(exposed);
+
+        observation.RollbackRecommended.Should().BeTrue();
+    }
+
     [Fact]
     public async Task EcsActivation_WaitsForHealthyTargetsBeforeTrafficShift()
     {
@@ -320,6 +412,38 @@ public sealed class ReleaseImageConvergenceTests
         var act = () => backend.ActivateCheckpointAsync(Checkpointed(operation, checkpoint), CancellationToken.None);
         await act.Should().ThrowAsync<AmazonECSException>();
         alb.UpdateCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EcsActivation_TransientServiceUpdateFailure_DefersTheStepForRetry()
+    {
+        var ecs = new DigestEcsClient { UpdateServiceException = TransientEcsError() };
+        var alb = new DigestAlbClient();
+        var backend = Backend(alb, ecs);
+        var operation = EcsOperation(Digest);
+        var checkpoint = await backend.PrepareCheckpointAsync(operation, CancellationToken.None);
+
+        var act = () => backend.ActivateCheckpointAsync(Checkpointed(operation, checkpoint), CancellationToken.None);
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        alb.UpdateCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EcsProtection_TransientStableUpdateFailure_DefersTheHandoffForRetry()
+    {
+        var ecs = new DigestEcsClient();
+        var backend = Backend(new DigestAlbClient(), ecs);
+        var operation = EcsOperation(Digest);
+        var persisted = Checkpointed(operation, await backend.PrepareCheckpointAsync(operation, CancellationToken.None));
+        await backend.ActivateCheckpointAsync(persisted, CancellationToken.None);
+        await backend.PromoteAsync(persisted);
+        ecs.UpdateServiceException = TransientEcsError();
+
+        var act = () => backend.CompleteProtectionAsync(persisted);
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        ecs.StableTaskDefinition.Should().Be(CurrentTaskDef);
     }
 
     [Fact]
@@ -509,6 +633,41 @@ public sealed class ReleaseImageConvergenceTests
         lambdaObserved.Status.Should().NotBe(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
+    private static AmazonECSException TransientEcsError()
+        => new("Rate exceeded") { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable, ErrorCode = "ThrottlingException" };
+
+    private static async Task<WorkflowOperationRecord> ExposedCandidateAsync(AwsEcsAlbDeployBackend backend, bool singleService)
+    {
+        var parameters = EcsParameters();
+        if (singleService)
+        {
+            parameters.Remove("aws.ecs.stable_service");
+        }
+
+        var operation = EcsOperation(Digest, parameters);
+        var persisted = Checkpointed(operation, await backend.PrepareCheckpointAsync(operation, CancellationToken.None));
+        await backend.ActivateCheckpointAsync(persisted, CancellationToken.None);
+        await backend.PromoteAsync(persisted);
+        return persisted with
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            Deploy = persisted.Deploy! with { TrafficExposedAt = DateTimeOffset.UtcNow }
+        };
+    }
+
+    private static WorkflowOperationRecord WithTargetReplacementStartedAt(WorkflowOperationRecord operation, DateTimeOffset startedAt)
+        => operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                Parameters = new Dictionary<string, string>(operation.Deploy.Parameters, StringComparer.Ordinal)
+                {
+                    [AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey] =
+                        startedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                }
+            }
+        };
+
     private static WorkflowOperationRecord Checkpointed(WorkflowOperationRecord operation, Honua.Core.Features.ControlPlane.Abstractions.DeployCheckpoint checkpoint)
         => operation with
         {
@@ -673,10 +832,15 @@ public sealed class ReleaseImageConvergenceTests
 
         public int HealthyTargets { get; set; } = 2;
 
+        public string[] OtherTargetStates { get; set; } = [];
+
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(string targetGroupArn, string? region, CancellationToken cancellationToken = default)
             => Task.FromResult(new AwsAlbTargetHealthState
             {
-                Targets = Enumerable.Range(0, HealthyTargets).Select(_ => new AwsAlbTargetHealth { TargetId = "target", State = "healthy" }).ToArray()
+                Targets = Enumerable.Repeat("healthy", HealthyTargets)
+                    .Concat(OtherTargetStates)
+                    .Select(state => new AwsAlbTargetHealth { TargetId = "target", State = state })
+                    .ToArray()
             });
     }
 
@@ -696,7 +860,7 @@ public sealed class ReleaseImageConvergenceTests
 
         public Exception? RegisterException { get; init; }
 
-        public Exception? UpdateServiceException { get; init; }
+        public Exception? UpdateServiceException { get; set; }
 
         public int MigrationExitCode { get; init; }
 
