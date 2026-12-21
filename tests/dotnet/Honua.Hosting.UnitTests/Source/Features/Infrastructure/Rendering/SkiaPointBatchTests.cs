@@ -14,6 +14,138 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 public class SkiaPointBatchTests
 {
     [UnitTest]
+    public void DrawCircles_ShortFillOnlyPage_SubmitsGroupsOfPoints()
+    {
+        using var recorder = new SKPictureRecorder();
+        var canvas = recorder.BeginRecording(new SKRect(0, 0, 256, 256));
+        using var batch = new PointDrawBatch(10_000, Transform);
+        for (var i = 0; i < 257; i++)
+        {
+            batch.AddPoint(i % 16 * 10, i / 16 * 10);
+        }
+
+        batch.DrawCircles(canvas, 257, new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Green });
+        using var picture = recorder.EndRecording();
+        picture.ApproximateOperationCount.Should().BeInRange(1, 16);
+    }
+
+    [UnitTheory]
+    [InlineData(16, 3f, 1f)]
+    [InlineData(64, 3f, 1f)]
+    [InlineData(65, 3f, 1f)]
+    [InlineData(93, 1f, 1f)]
+    [InlineData(127, 5.22f, 1f)]
+    [InlineData(574, 3f, 1f)]
+    [InlineData(130, 8f, 1f)]
+    [InlineData(64, 60f, 1f)]
+    [InlineData(125, 3f, 2f)]
+    [InlineData(1023, 5f, 1f)]
+    [InlineData(259, 0.25f, 1f)]
+    [InlineData(129, 5.22f, 2f)]
+    public void DrawCircles_OverlappingClippedPoints_MatchesIndividualFills(int count, float radius, float scale)
+    {
+        var style = new ResolvedCircleStyle { Radius = radius, FillColor = SKColors.Blue.WithAlpha(115) };
+        using var fill = new SKPaint { Color = style.FillColor, IsAntialias = true };
+        using var expected = new SKBitmap(256, 256);
+        using var actual = new SKBitmap(256, 256);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+        reference.Scale(scale);
+        canvas.Scale(scale);
+        using var batch = new PointDrawBatch(10_000, Transform);
+        var points = new SKPoint[count];
+        for (var i = 0; i < count; i++)
+        {
+            var point = i % 32 == 0
+                ? new SKPoint(10, 10)
+                : new SKPoint(i % 32 * 8.1937f - 0.732f, i / 32 * 7.75f + 0.12345f);
+            points[i] = point;
+            batch.AddPoint(point.X, point.Y);
+            reference.DrawCircle(point, radius, fill);
+        }
+
+        batch.DrawCircles(canvas, count, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+
+        canvas.Clear(SKColors.Transparent);
+        PointDrawBatch.DrawProjectedCircles(canvas, points, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [UnitTest]
+    public void DrawCircles_NonFiniteCoordinates_KeepVisibleNeighbors()
+    {
+        var style = new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Blue };
+        using var expected = new SKBitmap(128, 128);
+        using var actual = new SKBitmap(128, 128);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+        using var fill = new SKPaint { Color = style.FillColor, IsAntialias = true };
+        using var batch = new PointDrawBatch(64, Transform);
+        var points = new SKPoint[64];
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+        for (var i = 0; i < points.Length; i++)
+        {
+            var point = i switch
+            {
+                12 => new SKPoint(float.NaN, float.NaN),
+                35 => new SKPoint(90, float.PositiveInfinity),
+                _ => new SKPoint(i % 8 * 12, i / 8 * 12)
+            };
+            batch.AddPoint(point.X, point.Y);
+            points[i] = point;
+            reference.DrawCircle(point, style.Radius, fill);
+        }
+
+        batch.DrawCircles(canvas, points.Length, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+        canvas.Clear(SKColors.Transparent);
+        PointDrawBatch.DrawProjectedCircles(canvas, points, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [UnitTest]
+    public void DrawCircles_ReusedPage_KeepsOnlyCurrentPointsAndPreservesStrokeOrder()
+    {
+        var style = new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Blue, StrokeColor = SKColors.Red };
+        using var expected = new SKBitmap(128, 128);
+        using var actual = new SKBitmap(128, 128);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+        using var fill = new SKPaint { Color = style.FillColor, IsAntialias = true };
+        using var stroke = new SKPaint { Color = SKColors.Red, Style = SKPaintStyle.Stroke, StrokeWidth = style.StrokeWidth, IsAntialias = true };
+        using var batch = new PointDrawBatch(64, Transform);
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+        for (var i = 0; i < 64; i++)
+        {
+            batch.AddPoint(20 + i, 30);
+            reference.DrawCircle(20 + i, 30, style.Radius, fill);
+        }
+
+        for (var i = 0; i < 64; i++)
+        {
+            reference.DrawCircle(20 + i, 30, style.Radius, stroke);
+        }
+
+        batch.DrawCircles(canvas, 64, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+        for (var i = 0; i < 33; i++)
+        {
+            batch.AddPoint(20 + i, 70);
+            reference.DrawCircle(20 + i, 70, style.Radius, fill);
+        }
+
+        batch.DrawCircles(canvas, 33, new ResolvedCircleStyle { Radius = 3, FillColor = style.FillColor });
+        Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [UnitTest]
     public void RenderDefaultPoints_FullPage_AvoidsPerFeatureCellAllocations()
     {
         var features = Enumerable.Range(0, 10_000).Select(i => Point(i % 100 * 2, i / 100 * 2)).ToArray();

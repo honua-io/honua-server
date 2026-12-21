@@ -140,48 +140,7 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         started = draw.Trace.Record(RasterRenderTrace.Prepare, started);
-        DrawProjectedCircles(draw.Canvas, projectedPoints, circleStyle);
+        PointDrawBatch.DrawProjectedCircles(draw.Canvas, projectedPoints, circleStyle);
         draw.Trace.Record(RasterRenderTrace.Draw, started);
-    }
-
-    private static void DrawProjectedCircles(SKCanvas canvas, SKPoint[] projectedPoints, ResolvedCircleStyle circleStyle)
-    {
-        if (projectedPoints.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold)
-        {
-            if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-            {
-                using var strokePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                    circleStyle.StrokeColor.Value,
-                    Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
-                SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, projectedPoints.Length, strokePaint);
-            }
-
-            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                circleStyle.FillColor,
-                Math.Max(1f, circleStyle.Radius * 2f));
-            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, projectedPoints.Length, circlePaint);
-
-            return;
-        }
-
-        using var fillPaint = new SKPaint
-        {
-            Style = SKPaintStyle.Fill,
-            Color = circleStyle.FillColor,
-            IsAntialias = true
-        };
-        SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, projectedPoints.Length, circleStyle.Radius, fillPaint);
-
-        if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-        {
-            using var strokePaint = new SKPaint
-            {
-                Style = SKPaintStyle.Stroke,
-                Color = circleStyle.StrokeColor.Value,
-                StrokeWidth = circleStyle.StrokeWidth,
-                IsAntialias = true
-            };
-            SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, projectedPoints.Length, circleStyle.Radius, strokePaint);
-        }
     }
 }
