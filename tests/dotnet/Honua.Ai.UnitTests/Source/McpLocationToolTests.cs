@@ -12,6 +12,7 @@ using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Geoprocessing;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -110,7 +111,8 @@ public sealed class McpLocationToolTests
     {
         var routingProvider = Substitute.For<IRoutingProvider>();
         routingProvider.Name.Returns("test-routing");
-        routingProvider.Capabilities.Returns(new RoutingProviderCapabilities(SupportsRoute: true));
+        routingProvider.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(RouteCapabilities("driving", "walking"));
         routingProvider.SolveRouteAsync(
                 Arg.Is<RouteSolveRequest>(request =>
                     request.Stops.Count == 2 &&
@@ -166,6 +168,75 @@ public sealed class McpLocationToolTests
         await routingProvider.Received(1).SolveRouteAsync(
             Arg.Any<RouteSolveRequest>(),
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_solve_route")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_SolveRoute_UnsupportedTravelProfile_ReturnsInvalidArgumentListingProfiles()
+    {
+        var routingProvider = Substitute.For<IRoutingProvider>();
+        routingProvider.Name.Returns("pgrouting");
+        routingProvider.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(RouteCapabilities("driving"));
+
+        var result = await SolveRouteAsync(routingProvider, """
+            {"stops":[{"lon":0,"lat":0},{"lon":1,"lat":1}],"travelProfile":"walking"}
+            """);
+
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.InvalidArgument);
+        structured.GetProperty("message").GetString().Should().Contain("walking").And.Contain("driving");
+        await routingProvider.DidNotReceive().SolveRouteAsync(
+            Arg.Any<RouteSolveRequest>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_solve_route")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_SolveRoute_SolveCapacityExhausted_ReturnsRetryableUnavailable()
+    {
+        var routingProvider = Substitute.For<IRoutingProvider>();
+        routingProvider.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(RouteCapabilities("driving"));
+        routingProvider.SolveRouteAsync(Arg.Any<RouteSolveRequest>(), Arg.Any<CancellationToken>())
+            .Returns<RouteSolveResult>(_ => throw new RoutingSolveCapacityExceededException(
+                RoutingSolveCapacityLimiter.CapacityExceededMessage));
+
+        var result = await SolveRouteAsync(routingProvider, """
+            {"stops":[{"lon":0,"lat":0},{"lon":1,"lat":1}]}
+            """);
+
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.Unavailable);
+        structured.GetProperty("retryable").GetBoolean().Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_solve_route")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_SolveRoute_SolveBudgetExceeded_ReturnsInvalidArgument()
+    {
+        var routingProvider = Substitute.For<IRoutingProvider>();
+        routingProvider.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(RouteCapabilities("driving"));
+        routingProvider.SolveRouteAsync(Arg.Any<RouteSolveRequest>(), Arg.Any<CancellationToken>())
+            .Returns<RouteSolveResult>(_ => throw new RoutingSolveBudgetExceededException("Too many route legs."));
+
+        var result = await SolveRouteAsync(routingProvider, """
+            {"stops":[{"lon":0,"lat":0},{"lon":1,"lat":1}]}
+            """);
+
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.InvalidArgument);
+        structured.GetProperty("message").GetString().Should().Be("Too many route legs.");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -320,6 +391,29 @@ public sealed class McpLocationToolTests
         structured.GetProperty("status").GetString().Should().Be("error");
         structured.GetProperty("error").GetProperty("kind").GetString().Should().Be("ExecutionFailed");
         StructuredContentShouldMatchOutputSchema(result, McpToolOutputSchemas.GeocodeOutputSchema);
+    }
+
+    private static RoutingProviderCapabilities RouteCapabilities(params string[] travelModes)
+        => new(SupportsRoute: true) { SupportedTravelModes = travelModes };
+
+    private async Task<JsonElement> SolveRouteAsync(IRoutingProvider routingProvider, string argumentsJson)
+    {
+        var services = BuildServices(
+            ActiveLicense(RouteTool.EntitlementKey),
+            routingProvider: routingProvider);
+        var surface = new McpDataAccessSurface(
+            [new RouteTool(_jobService, NullLogger<RouteTool>.Instance)],
+            [],
+            NullLogger<McpDataAccessSurface>.Instance);
+
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(services),
+            ToolCall("route-error", RouteTool.ToolName, argumentsJson),
+            CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Error.Should().BeNull();
+        return response.Result!.Value;
     }
 
     private static ServiceProvider BuildServices(
