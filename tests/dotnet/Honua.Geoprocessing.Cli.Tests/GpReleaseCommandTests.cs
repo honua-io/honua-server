@@ -95,6 +95,23 @@ public sealed class GpReleaseCommandTests : IDisposable
     }
 
     [Fact]
+    public void Release_GitIgnoredFileInIncludedDirectory_IsLeftOutOfTheArtifact()
+    {
+        var project = CreateProject();
+        File.AppendAllText(Path.Join(project, ".gitignore"), ".env\n");
+        Git(project, "add", ".gitignore");
+        Git(project, "commit", "-qm", "ignore local environment files");
+        File.WriteAllText(Path.Join(project, "tools", "summary", "process", ".env"), "LOCAL_ONLY=1\n");
+        WriteReceipt(project);
+
+        var result = Run(project, "out");
+
+        result.Exit.Should().Be(0, result.Stderr);
+        ArtifactEntryNames(Path.Join(project, "out", "artifacts", "summary-tool-1.2.0.tar.gz"))
+            .Should().Equal("process/summary_tool.py", "requirements.lock", "schema/inputs.schema.json", "schema/outputs.schema.json");
+    }
+
+    [Fact]
     public void Release_RefusesADirtyCheckout()
     {
         var project = CreateProject();
@@ -304,6 +321,20 @@ public sealed class GpReleaseCommandTests : IDisposable
         };
         args.AddRange(extra);
         return Invoke(args.ToArray());
+    }
+
+    private static List<string> ArtifactEntryNames(string artifactPath)
+    {
+        using var file = File.OpenRead(artifactPath);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var reader = new TarReader(gzip);
+        var names = new List<string>();
+        while (reader.GetNextEntry() is { } entry)
+        {
+            names.Add(entry.Name);
+        }
+
+        return names;
     }
 
     private (int Exit, string Stdout, string Stderr) RunJson(string project, string output)

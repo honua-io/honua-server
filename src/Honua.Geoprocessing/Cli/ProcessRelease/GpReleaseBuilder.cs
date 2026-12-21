@@ -119,8 +119,9 @@ internal static class GpReleaseBuilder
             errors.Add("the output directory must not contain the project directory");
         }
 
-        var includes = ResolveIncludes(descriptor, projectDirectory, outputDirectory, errors);
-        var sourcePaths = includes.Select(p => p.Absolute).Append(descriptorPath).ToList();
+        var candidates = ResolveIncludes(descriptor, projectDirectory, outputDirectory, errors);
+        var includes = SelectCommittedFiles(candidates, GitFacts.TrackedFiles(projectDirectory), errors);
+        var sourcePaths = candidates.Select(p => p.Absolute).Append(descriptorPath).ToList();
         var dependencyLockPath = ResolveProjectFile(projectDirectory, descriptor.DependencyLock!, "dependencyLock", errors);
         var inputSchemaPath = ResolveProjectFile(projectDirectory, contract.InputSchema!, "process.contract.inputSchema", errors);
         var outputSchemaPath = ResolveProjectFile(projectDirectory, contract.OutputSchema!, "process.contract.outputSchema", errors);
@@ -153,7 +154,11 @@ internal static class GpReleaseBuilder
         }
 
         var dirty = git.DirtyPaths(sourcePaths);
-        if (dirty.Length > 0)
+        if (dirty is null)
+        {
+            errors.Add("git status failed for the release inputs; the checkout cannot be confirmed clean");
+        }
+        else if (dirty.Length > 0)
         {
             errors.Add("the checkout has uncommitted changes under the release inputs; commit them first: " + string.Join(", ", dirty.Take(8)));
         }
@@ -302,12 +307,25 @@ internal static class GpReleaseBuilder
             }
         }
 
-        if (files.Count == 0)
+        return files.Select(kv => (kv.Key, kv.Value)).ToList();
+    }
+
+    private static List<(string Relative, string Absolute)> SelectCommittedFiles(
+        List<(string Relative, string Absolute)> candidates, HashSet<string>? trackedFiles, List<string> errors)
+    {
+        if (trackedFiles is null)
+        {
+            errors.Add("git ls-files failed; the files the commit tracks cannot be listed");
+            return [];
+        }
+
+        var committed = candidates.Where(file => trackedFiles.Contains(file.Absolute)).ToList();
+        if (committed.Count == 0)
         {
             errors.Add("the release artifact would be empty; check artifacts.include");
         }
 
-        return files.Select(kv => (kv.Key, kv.Value)).ToList();
+        return committed;
     }
 
     private static IEnumerable<string> EnumerateFiles(string directory, string projectDirectory, string outputDirectory, List<string> errors)
@@ -465,12 +483,25 @@ internal static class GpReleaseBuilder
 
         public string RepositoryRelative(string path) => ToRelative(_root, Path.GetFullPath(path));
 
-        public string[] DirtyPaths(IEnumerable<string> paths)
+        public static HashSet<string>? TrackedFiles(string directory)
+        {
+            var output = Run(directory, "ls-files", "-z");
+            return output?.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(relative => Path.GetFullPath(Path.Join(directory, relative)))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        public string[]? DirtyPaths(IEnumerable<string> paths)
         {
             var arguments = new List<string> { "status", "--porcelain", "--untracked-files=all", "--" };
             arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
             var output = Run(_root, arguments.ToArray());
-            if (string.IsNullOrWhiteSpace(output))
+            if (output is null)
+            {
+                return null;
+            }
+
+            if (output.Length == 0)
             {
                 return [];
             }
