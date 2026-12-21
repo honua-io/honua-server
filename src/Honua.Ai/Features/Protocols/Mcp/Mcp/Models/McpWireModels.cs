@@ -62,6 +62,11 @@ internal sealed class McpErrorData
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DataTrust { get; set; }
 
+    // The reason a failure gave, which can quote stored text, so it travels as marked data and not as the message.
+    [JsonPropertyName("detail")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; set; }
+
     [JsonPropertyName("code")]
     public string Code { get; set; } = string.Empty;
 

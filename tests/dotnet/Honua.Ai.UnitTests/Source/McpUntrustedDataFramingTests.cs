@@ -4,6 +4,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -58,6 +59,34 @@ public sealed class McpUntrustedDataFramingTests
         var boundary = AssertEnclosed(await CallAsync(tool));
 
         imitation.Should().NotContain(boundary);
+    }
+
+    [UnitTheory]
+    [InlineData("[{\"name\":\"user-editable\"}]")]
+    [InlineData("\"user-editable\"")]
+    [InlineData("42")]
+    public async Task ToolsCall_LeadingJsonThatIsNotAnObject_KeepsItsOwnBlock(string json)
+    {
+        var tool = new StubTool(() => new McpToolsCallResult { Content = [new McpContentBlock { Type = "text", Text = json }] });
+
+        var result = await CallAsync(tool);
+
+        AssertEnclosed(result);
+        var texts = result.GetProperty("content").EnumerateArray().Select(block => block.GetProperty("text").GetString()).ToArray();
+        texts.Should().HaveCount(3);
+        texts[1].Should().Be(json);
+    }
+
+    [UnitTest]
+    public async Task ToolsCall_LeadingProseSummary_SharesTheNoticeBlock()
+    {
+        var tool = new StubTool(() => new McpToolsCallResult { Content = [new McpContentBlock { Type = "text", Text = "3 layers." }] });
+
+        var texts = (await CallAsync(tool)).GetProperty("content").EnumerateArray()
+            .Select(block => block.GetProperty("text").GetString()!).ToArray();
+
+        texts.Should().HaveCount(2);
+        texts[0].Should().StartWith(OpeningPrefix).And.EndWith("\n3 layers.");
     }
 
     [UnitTest]
@@ -143,6 +172,24 @@ public sealed class McpUntrustedDataFramingTests
 
         var error = JsonSerializer.SerializeToElement(response!, McpJsonContext.Default.McpJsonRpcResponse).GetProperty("error");
         error.GetProperty("data").GetProperty("dataTrust").GetString().Should().Be(UntrustedTrust);
+        error.GetProperty("data").GetProperty("detail").GetString().Should().Be("Stored name 'x' is not readable.");
+        error.GetProperty("message").GetString().Should().NotContain("Stored name").And.Contain("data.detail");
+    }
+
+    [UnitTest]
+    public async Task ResourcesRead_AccessRefused_KeepsTheServerMessage()
+    {
+        var resource = new StubResource { Failure = new ResourceAccessDeniedException() };
+        var surface = new McpDataAccessSurface([], [resource], NullLogger<McpDataAccessSurface>.Instance);
+
+        var response = await surface.DispatchAsync(
+            McpTestFactory.AuthenticatedHttpContext(),
+            Request("resources/read", """{"uri":"honua://stub/notes"}"""),
+            CancellationToken.None);
+
+        var expected = McpErrorMapper.Map(new ResourceAccessDeniedException());
+        response!.Error!.Message.Should().Be(expected.Message);
+        response.Error.Data?.Detail.Should().BeNull();
     }
 
     [UnitTest]

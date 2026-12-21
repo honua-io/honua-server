@@ -159,7 +159,7 @@ public sealed class McpTemporaryFileResourceTests
         else
         {
             response.Result.Should().BeNull();
-            response.Error!.Message.Should().Contain("smaller image");
+            response.Error!.Data!.Detail.Should().Contain("smaller image");
         }
     }
 

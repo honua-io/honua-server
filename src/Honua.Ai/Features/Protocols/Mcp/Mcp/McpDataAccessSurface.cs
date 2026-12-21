@@ -146,7 +146,7 @@ internal sealed partial class McpDataAccessSurface
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             McpLog.DispatchFailed(_logger, request.Method, ex);
-            return ErrorResponse(request.Id, McpErrorMapper.Map(ex));
+            return ErrorResponse(request.Id, McpUntrustedDataFrame.FailureError(ex));
         }
     }
 
@@ -897,7 +897,7 @@ internal sealed partial class McpDataAccessSurface
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var error = McpErrorMapper.Map(ex);
+            var error = McpUntrustedDataFrame.FailureError(ex);
             McpTelemetry.ResourceReadCount.Add(
                 1,
                 new KeyValuePair<string, object?>("resource_family", resourceFamily),
