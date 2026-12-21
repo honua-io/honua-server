@@ -15,6 +15,8 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
 
     private static readonly DateTimeOffset StoredAt = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
+    private int _openContentStreams;
+
     internal readonly record struct ObjectRead(string Key, long Offset, long Length);
 
     public override CloudStorageProvider Provider { get; }
@@ -30,6 +32,10 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
     public Exception? ReadFailure { get; set; }
 
     public bool OmitETags { get; set; }
+
+    public bool DownloadsCannotSeek { get; set; }
+
+    public int OpenContentStreams => Volatile.Read(ref _openContentStreams);
 
     public override Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
     {
@@ -58,7 +64,15 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
         => throw new InvalidOperationException("Scene content was read without pinning its revision.");
 
     public override Task<Stream?> DownloadIfMatchAsync(string fileId, string expectedETag, CancellationToken cancellationToken = default)
-        => Task.FromResult<Stream?>(OpenPinned(fileId, expectedETag, range: null));
+    {
+        var content = OpenPinned(fileId, expectedETag, range: null);
+        if (content is not null)
+        {
+            content.Seekable = !DownloadsCannotSeek;
+        }
+
+        return Task.FromResult<Stream?>(content);
+    }
 
     public Task<Stream> ReadRangeStreamAsync(
         string bucket,
@@ -82,7 +96,7 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
 
     private static string ETagOf(byte[] bytes) => $"\"{Convert.ToHexStringLower(SHA256.HashData(bytes))}\"";
 
-    private Honua.TestKit.CallerOwnedMemoryStream? OpenPinned(string key, string expectedETag, (long Offset, int Length)? range)
+    private TrackedContentStream? OpenPinned(string key, string expectedETag, (long Offset, int Length)? range)
     {
         if (ReadFailure is { } failure)
         {
@@ -101,6 +115,31 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
 
         var (offset, length) = range ?? (0, bytes.Length);
         ContentReads.Enqueue(new ObjectRead(key, offset, length));
-        return new Honua.TestKit.CallerOwnedMemoryStream(bytes, (int)offset, length);
+        Interlocked.Increment(ref _openContentStreams);
+        return new TrackedContentStream(this, bytes, (int)offset, length);
+    }
+
+    // Counts the content streams the caller has not yet disposed.
+    private sealed class TrackedContentStream(PinnedSceneObjectStore owner, byte[] bytes, int offset, int length)
+        : MemoryStream(bytes, offset, length, writable: false)
+    {
+        private int _disposed;
+
+        public bool Seekable { get; set; } = true;
+
+        public override bool CanSeek => Seekable && base.CanSeek;
+
+        public override long Seek(long offset, SeekOrigin loc)
+            => CanSeek ? base.Seek(offset, loc) : throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Interlocked.Decrement(ref owner._openContentStreams);
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }

@@ -17,6 +17,9 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
 {
     private const string Asset = "/scenes/vault/tiles/0.b3dm";
     private const string StoredKey = "scenes/vault/tiles/0.b3dm";
+    private const int LargeAssetBytes = 8 * 1024 * 1024;
+    private static readonly TimeSpan StreamReleaseTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StreamReleasePoll = TimeSpan.FromMilliseconds(50);
     private SceneObjectOriginHost _host = null!;
 
     public async Task InitializeAsync()
@@ -44,9 +47,72 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
         foreach (var response in new[] { full, range })
         {
             response.Headers.Location.Should().BeNull();
-            response.Headers.CacheControl!.Public.Should().BeFalse();
-            response.Headers.CacheControl.Private.Should().BeTrue();
+            AssertNeverShared(response);
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/copc")]
+    public async Task GetSceneCopc_ValidEnvelopeRange_Returns206AndIsNeverShared()
+    {
+        _host.Store.Put("scenes/vault-cloud/cloud.copc.laz", [1, 2, 3, 4, 5, 6, 7, 8]);
+        var token = await IssueTokenAsync("vault-cloud");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/scenes/vault-cloud/copc?token={Uri.EscapeDataString(token)}");
+        request.Headers.Add("Range", "bytes=2-5");
+        using var response = await _host.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        response.Content.Headers.ContentRange!.ToString().Should().Be("bytes 2-5/8");
+        (await response.Content.ReadAsByteArrayAsync()).Should().Equal(3, 4, 5, 6);
+        AssertNeverShared(response);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_ValidEnvelopeNotModifiedOrUnsatisfiable_IsNeverShared()
+    {
+        var token = await IssueTokenAsync("vault");
+        using var full = await GetAssetAsync(token, byHeader: true);
+
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, Asset);
+        conditional.Headers.Add("X-Honua-Token", token);
+        conditional.Headers.IfNoneMatch.Add(full.Headers.ETag!);
+        using var notModified = await _host.Client.SendAsync(conditional);
+        using var unsatisfiable = await GetAssetAsync(token, byHeader: true, range: "bytes=10-20");
+
+        notModified.StatusCode.Should().Be(HttpStatusCode.NotModified);
+        unsatisfiable.StatusCode.Should().Be(HttpStatusCode.RequestedRangeNotSatisfiable);
+        AssertNeverShared(notModified);
+        AssertNeverShared(unsatisfiable);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_ClientAbandonsTheBody_ReleasesTheProviderStream()
+    {
+        _host.Store.Put(StoredKey, new byte[LargeAssetBytes]);
+        var token = await IssueTokenAsync("vault");
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, Asset))
+        {
+            request.Headers.Add("X-Honua-Token", token);
+            using var response = await _host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await using var body = await response.Content.ReadAsStreamAsync();
+            await body.ReadExactlyAsync(new byte[1]);
+        }
+
+        var deadline = DateTime.UtcNow + StreamReleaseTimeout;
+        while (_host.Store.OpenContentStreams > 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(StreamReleasePoll);
+        }
+
+        _host.Store.OpenContentStreams.Should().Be(0);
     }
 
     [IntegrationTheory]
@@ -142,6 +208,13 @@ public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
             File.ReadAllText(file).Should()
                 .NotMatchRegex("(?i)x-amz-|AKIA[0-9A-Z]{16}|\\.s3[.-][a-z0-9.-]*amazonaws|[?&]sig=", file);
         }
+    }
+
+    private static void AssertNeverShared(HttpResponseMessage response)
+    {
+        response.Headers.CacheControl!.Public.Should().BeFalse();
+        response.Headers.CacheControl.Private.Should().BeTrue();
+        response.Headers.CacheControl.NoStore.Should().BeTrue();
     }
 
     // What a client must check before it attaches the token, for the first request and again for every redirect target.

@@ -162,6 +162,15 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
                 return SceneObjectAssetReadResult.NotFound();
             }
 
+            if (!await TrySeekDownloadAsync(content, slice, cancellationToken).ConfigureAwait(false))
+            {
+                await content.DisposeAsync().ConfigureAwait(false);
+                return SceneObjectAssetReadResult.ByteBudgetExceeded(
+                    metadata,
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Without a range reader at most {_options.RangeReadCeilingBytes} bytes are read through to reach a range."));
+            }
+
             Log.StreamingObject(_logger, scene.Id, metadata.RelativePath, slice?.Start ?? 0, slice?.Length ?? metadata.ContentLength);
             return CreateBoundedResult(metadata, content, slice);
         }
@@ -181,23 +190,39 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         SceneByteRange? slice,
         CancellationToken cancellationToken)
     {
-        if (slice is { } range && _rangeReader is not null && !string.IsNullOrWhiteSpace(_bucket))
+        if (slice is { } range && CanReadRanges)
         {
             return await _rangeReader
                 .ReadRangeStreamAsync(_bucket, objectKey, range.Start, (int)range.Length, storageETag, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        var content = await _storage!.DownloadIfMatchAsync(objectKey, storageETag, cancellationToken).ConfigureAwait(false);
-        if (content is null || slice is not { Start: > 0 } offset)
+        return await _storage!.DownloadIfMatchAsync(objectKey, storageETag, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A download starts at byte zero, and a stream that cannot seek is read through only up to the range ceiling.
+    private async Task<bool> TrySeekDownloadAsync(Stream content, SceneByteRange? slice, CancellationToken cancellationToken)
+    {
+        if (slice is not { Start: > 0 } range || CanReadRanges)
         {
-            return content;
+            return true;
+        }
+
+        if (content.CanSeek)
+        {
+            content.Seek(range.Start, SeekOrigin.Begin);
+            return true;
+        }
+
+        if (range.Start > _options.RangeReadCeilingBytes)
+        {
+            return false;
         }
 
         try
         {
-            await SkipAsync(content, offset.Start, cancellationToken).ConfigureAwait(false);
-            return content;
+            await SkipAsync(content, range.Start, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch
         {
@@ -208,12 +233,6 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
     private static async Task SkipAsync(Stream content, long bytesToSkip, CancellationToken cancellationToken)
     {
-        if (content.CanSeek)
-        {
-            content.Seek(bytesToSkip, SeekOrigin.Begin);
-            return;
-        }
-
         var buffer = new byte[(int)Math.Min(bytesToSkip, FileStreamBufferSize)];
         while (bytesToSkip > 0)
         {
@@ -257,6 +276,9 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
                 string.Create(CultureInfo.InvariantCulture,
                     $"Requested byte range ({effectiveLength} bytes) exceeds the {_options.RangeReadCeilingBytes}-byte range ceiling."));
     }
+
+    [MemberNotNullWhen(true, nameof(_rangeReader), nameof(_bucket))]
+    private bool CanReadRanges => _rangeReader is not null && !string.IsNullOrWhiteSpace(_bucket);
 
     [MemberNotNullWhen(true, nameof(_storage))]
     private bool HasStoredObjects(SceneDataset scene)

@@ -72,7 +72,8 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
         {
             "city" => Scene(id, CityPrefix),
             "vault" or "annex" => Scene(id, $"scenes/{id}") with { AccessPolicy = new AccessPolicy { AllowAnonymous = false } },
-            "cloud" => Scene(id, "scenes/cloud") with { ServingFormat = SceneServingFormat.Copc, TilesetFileName = "cloud.copc.laz" },
+            "cloud" => CopcScene(id),
+            "vault-cloud" => CopcScene(id) with { AccessPolicy = new AccessPolicy { AllowAnonymous = false } },
             _ => null
         });
 
@@ -101,6 +102,9 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
 
     private SceneDataset Scene(string id, string prefix)
         => new() { Id = id, Name = id, DatasetId = Guid.NewGuid(), AssetRoot = Path.Join(AssetRoot, id), AssetStoragePrefix = prefix };
+
+    private SceneDataset CopcScene(string id)
+        => Scene(id, $"scenes/{id}") with { ServingFormat = SceneServingFormat.Copc, TilesetFileName = "cloud.copc.laz" };
 
     private void Configure(WebApplicationBuilder builder)
     {

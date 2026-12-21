@@ -98,11 +98,10 @@ internal static partial class SceneEndpoints
         SceneObjectOriginOptions originOptions,
         CancellationToken cancellationToken)
     {
-        var headers = asset.Context.Request.Headers;
-        if (!string.IsNullOrWhiteSpace(headers[HeaderNames.Range])
-            && RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag)))
+        if (RangeHeaderApplies(asset))
         {
-            var requested = ReadRequestedRange(asset);
+            var requested = RequestedByteRange.Parse(
+                asset.Context.Request.Headers[HeaderNames.Range].ToString(), asset.Metadata.ContentLength);
             return requested.Outcome is ByteRangeOutcome.Satisfiable && requested.Length <= originOptions.RangeReadCeilingBytes
                 ? await StreamOriginAssetAsync(asset, new SceneByteRange(requested.Start, requested.Length), cancellationToken)
                     .ConfigureAwait(false)

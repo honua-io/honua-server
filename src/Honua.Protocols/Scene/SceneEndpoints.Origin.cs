@@ -114,13 +114,15 @@ internal static partial class SceneEndpoints
     }
 
     private static RequestedByteRange ReadRequestedRange(OriginAsset asset)
+        => RangeHeaderApplies(asset)
+            ? RequestedByteRange.Parse(asset.Context.Request.Headers[HeaderNames.Range].ToString(), asset.Metadata.ContentLength)
+            : RequestedByteRange.NotApplicable;
+
+    private static bool RangeHeaderApplies(OriginAsset asset)
     {
         var headers = asset.Context.Request.Headers;
-        var requested = headers[HeaderNames.Range].ToString();
-        return string.IsNullOrWhiteSpace(requested)
-            || !RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag))
-                ? RequestedByteRange.NotApplicable
-                : RequestedByteRange.Parse(requested, asset.Metadata.ContentLength);
+        return !string.IsNullOrWhiteSpace(headers[HeaderNames.Range])
+            && RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag));
     }
 
     private static IResult RangeNotSatisfiable(OriginAsset asset)

@@ -76,6 +76,27 @@ public sealed class SceneObjectOriginReaderTests : IDisposable
     }
 
     [UnitTheory]
+    [InlineData(100, SceneObjectAssetReadStatus.Found)]
+    [InlineData(300, SceneObjectAssetReadStatus.ByteBudgetExceeded)]
+    public async Task OpenReadAsync_NoRangeReaderAndDownloadCannotSeek_ReadsThroughOnlyUpToTheCeiling(
+        long start, SceneObjectAssetReadStatus expected)
+    {
+        var storage = StoreWith(Payload, CloudStorageProvider.Local);
+        storage.DownloadsCannotSeek = true;
+        var reader = Reader(storage, new SceneObjectOriginOptions { MaxRangeReadBytes = 256 });
+
+        var (_, read) = await OpenAsync(reader, StoredScene(), new SceneByteRange(start, 8));
+
+        read.Status.Should().Be(expected);
+        if (expected is SceneObjectAssetReadStatus.Found)
+        {
+            (await ReadAllAsync(read)).Should().Equal(Payload[(int)start..((int)start + 8)]);
+        }
+
+        storage.OpenContentStreams.Should().Be(0, "a refused or fully read download is released");
+    }
+
+    [UnitTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task OpenReadAsync_ObjectReplacedAfterMetadata_ReportsRevisionChanged(bool ranged)
