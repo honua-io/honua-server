@@ -86,8 +86,8 @@ public sealed class SceneAuditWave21Tests
 
         var tileset = I3sToTilesetConverter.Convert(layer);
 
-        tileset.Root.BoundingVolume.Region[4].Should().Be(120.0);
-        tileset.Root.BoundingVolume.Region[5].Should().Be(120.0);
+        tileset.Root.BoundingVolume.Region![4].Should().Be(120.0);
+        tileset.Root.BoundingVolume.Region![5].Should().Be(120.0);
     }
 
     [UnitTest]

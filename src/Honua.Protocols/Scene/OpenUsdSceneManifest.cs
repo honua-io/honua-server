@@ -505,15 +505,16 @@ internal static class OpenUsdSceneManifestWriter
         WriteString(builder, "honua:schemaVersion", observations.SchemaVersion, indent: 12);
         WriteString(builder, "honua:projectId", observations.ProjectId, indent: 12);
         WriteString(builder, "honua:generatedAt", observations.GeneratedAt, indent: 12);
-        WriteInt(builder, "honua:observationCount", observations.Observations?.Count ?? 0, indent: 12);
+        WriteInt(builder, ("honua:observationCount", observations.Observations?.Count ?? 0), indent: 12);
         builder.AppendLine("        }");
         builder.AppendLine("    )");
         builder.AppendLine("    {");
 
+        var usedPrimNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var observation in (observations.Observations ?? Enumerable.Empty<OpenUsdObservation>())
             .OrderBy(item => item.Id, StringComparer.Ordinal))
         {
-            var primName = UsdString(ToUsdIdentifier("Observation_" + observation.Id));
+            var primName = UsdString(UniquePrimName(ToUsdIdentifier("Observation_" + observation.Id), usedPrimNames));
             builder.AppendLine($"        def Scope {primName} (");
             builder.AppendLine("            customData = {");
             WriteString(builder, "honua:id", observation.Id, indent: 16);
@@ -526,7 +527,7 @@ internal static class OpenUsdSceneManifestWriter
             WriteDouble(builder, "honua:latitude", observation.Latitude, indent: 16);
             WriteDouble(builder, "honua:elevation", observation.Elevation, indent: 16);
             WriteString(builder, "honua:evidenceKind", observation.EvidenceKind, indent: 16);
-            WriteInt(builder, "honua:evidenceCount", observation.EvidenceCount, indent: 16);
+            WriteInt(builder, ("honua:evidenceCount", observation.EvidenceCount), indent: 16);
             builder.AppendLine("            }");
             builder.AppendLine("        )");
             builder.AppendLine("        {");
@@ -544,10 +545,7 @@ internal static class OpenUsdSceneManifestWriter
             return;
         }
 
-        builder.Append(' ', indent);
-        builder.Append("string ");
-        builder.Append(key);
-        builder.Append(" = ");
+        AppendEntryPrefix(builder, "string", key, indent);
         builder.AppendLine(UsdString(value));
     }
 
@@ -562,10 +560,8 @@ internal static class OpenUsdSceneManifestWriter
             return;
         }
 
-        builder.Append(' ', indent);
-        builder.Append("string[] ");
-        builder.Append(key);
-        builder.Append(" = [");
+        AppendEntryPrefix(builder, "string[]", key, indent);
+        builder.Append('[');
         builder.Append(string.Join(", ", filtered.Select(UsdString)));
         builder.AppendLine("]");
     }
@@ -577,20 +573,23 @@ internal static class OpenUsdSceneManifestWriter
             return;
         }
 
-        builder.Append(' ', indent);
-        builder.Append("double ");
-        builder.Append(key);
-        builder.Append(" = ");
+        AppendEntryPrefix(builder, "double", key, indent);
         builder.AppendLine(value.Value.ToString("G17", CultureInfo.InvariantCulture));
     }
 
-    private static void WriteInt(StringBuilder builder, string key, int value, int indent)
+    private static void WriteInt(StringBuilder builder, (string Key, int Value) entry, int indent)
+    {
+        AppendEntryPrefix(builder, "int", entry.Key, indent);
+        builder.AppendLine(entry.Value.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void AppendEntryPrefix(StringBuilder builder, string typeName, string key, int indent)
     {
         builder.Append(' ', indent);
-        builder.Append("int ");
-        builder.Append(key);
+        builder.Append(typeName);
+        builder.Append(' ');
+        builder.Append(UsdString(key));
         builder.Append(" = ");
-        builder.AppendLine(value.ToString(CultureInfo.InvariantCulture));
     }
 
     private static string UsdString(string value)
@@ -631,6 +630,17 @@ internal static class OpenUsdSceneManifestWriter
         }
 
         return builder.ToString();
+    }
+
+    private static string UniquePrimName(string identifier, HashSet<string> usedNames)
+    {
+        var candidate = identifier;
+        for (var suffix = 2; !usedNames.Add(candidate); suffix++)
+        {
+            candidate = string.Create(CultureInfo.InvariantCulture, $"{identifier}_{suffix}");
+        }
+
+        return candidate;
     }
 
     private static string ComputeETag(byte[] bytes)

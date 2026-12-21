@@ -15,6 +15,7 @@ internal sealed class SceneGlbAssetReader
     private const long MaxStructuralCells = 1_000_000;
     private const long MaxStructuralStringBytes = 4 * 1024 * 1024;
     private const int MaxTextureBytes = 8 * 1024 * 1024;
+    private const double MinFaceNormalLength = 1e-12;
     internal const long MaxTotalTextureBytes = 32 * 1024 * 1024;
     private static ReadOnlySpan<byte> PngSignature => [137, 80, 78, 71, 13, 10, 26, 10];
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -340,9 +341,14 @@ internal sealed class SceneGlbAssetReader
             var vb = ReadVertex(ib);
             var vc = ReadVertex(ic);
             var normal = SceneCartesian.Cross(vb.Position - va.Position, vc.Position - va.Position);
-            if (!normal.IsFinite || normal.Length < 1e-12)
+            if (!normal.IsFinite)
             {
-                throw new InvalidDataException("Degenerate mesh face.");
+                throw new InvalidDataException("Non-finite mesh face normal.");
+            }
+
+            if (normal.Length < MinFaceNormalLength)
+            {
+                continue;
             }
 
             _triangles.Add(new(feature, va, vb, vc, normal / normal.Length, material));

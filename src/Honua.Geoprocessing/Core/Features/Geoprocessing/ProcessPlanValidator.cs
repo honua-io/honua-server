@@ -947,37 +947,39 @@ internal static partial class ProcessPlanValidator
         });
     }
 
-    // Shared four-ordinate bbox syntax check for every process that takes a
-    // 'minX,minY,maxX,maxY' region or window. Deliberately mirrors the executor-side
-    // contract (the region readers and source.honua-layer's BuildSpatialFilter): four
-    // comma-separated numeric ordinates, nothing more. The raster-side
-    // RasterParsingHelpers.TryParseBoundingBox additionally rejects inverted, degenerate,
-    // and out-of-range extents, which the feature-source path normalizes through
-    // NetTopologySuite's Envelope rather than refusing — validating with it here would
-    // fail submissions the executor runs happily.
+    // Only the syntax is shared: the layer-source window accepts extents that a region bbox refuses.
     private static void ValidateBboxSyntax(
         AnalysisPlanStep step,
         string bbox,
         List<GeoprocessingValidationFailure> violations)
     {
-        // double.TryParse accepts "NaN", "Infinity", and "-Infinity", so a syntax-only check
-        // let bbox=NaN,0,1,1 clear submission and reach BuildSpatialFilter, which builds an
-        // envelope from those ordinates and then either fails deep in the provider path as a
-        // generic read error or produces a filter the caller never asked for. Every ordinate
-        // must be finite to be a coordinate at all.
-        // RemoveEmptyEntries would silently drop a MISSING ordinate, so `0,,1,2,3` collapsed to
-        // four values, passed, and the source parser then read it as `0,1,2,3` — a different
-        // window than the caller supplied. Split without it so a blank ordinate is a rejection.
-        var parts = bbox.Split(',', StringSplitOptions.TrimEntries);
-        var ok = parts.Length == 4
-            && parts.All(p => double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out var ordinate)
-                && double.IsFinite(ordinate));
-        if (!ok)
+        if (RegionBbox.TryParse(bbox) is null)
         {
-            AddRangeViolationIfNew(step, "bbox",
-                $"expected 'minX,minY,maxX,maxY' with four finite numeric values, got '{bbox}'", violations);
+            AddBboxSyntaxViolation(step, bbox, violations);
         }
     }
+
+    private static void ValidateRegionBbox(
+        AnalysisPlanStep step,
+        string bbox,
+        List<GeoprocessingValidationFailure> violations)
+    {
+        if (RegionBbox.TryParse(bbox) is not { } region)
+        {
+            AddBboxSyntaxViolation(step, bbox, violations);
+        }
+        else if (region.DescribeInvalidExtent() is { } problem)
+        {
+            AddRangeViolationIfNew(step, "bbox", $"{problem}, got '{bbox}'", violations);
+        }
+    }
+
+    private static void AddBboxSyntaxViolation(
+        AnalysisPlanStep step,
+        string bbox,
+        List<GeoprocessingValidationFailure> violations)
+        => AddRangeViolationIfNew(step, "bbox",
+            $"expected 'minX,minY,maxX,maxY' with four finite numeric values, got '{bbox}'", violations);
 
     // Managed analytics counterparts read an inline FeatureCollection
     // and reject bad values at the executor with TransformInputException. These
@@ -1093,7 +1095,7 @@ internal static partial class ProcessPlanValidator
         => RequireRegion(step, violations);
 
     // Both spatial-filter and clip require exactly a region — one of bbox/wkt —
-    // mirroring the executor's ReadRegion contract.
+    // mirroring the executor's FeatureRegion contract.
     private static void RequireRegion(
         AnalysisPlanStep step,
         List<GeoprocessingValidationFailure> violations)
@@ -1112,7 +1114,7 @@ internal static partial class ProcessPlanValidator
         }
         else if (hasBbox)
         {
-            ValidateBboxSyntax(step, bbox!, violations);
+            ValidateRegionBbox(step, bbox!, violations);
         }
     }
 

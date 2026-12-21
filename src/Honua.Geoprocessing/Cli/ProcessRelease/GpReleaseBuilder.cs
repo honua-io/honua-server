@@ -119,8 +119,9 @@ internal static class GpReleaseBuilder
             errors.Add("the output directory must not contain the project directory");
         }
 
-        var includes = ResolveIncludes(descriptor, projectDirectory, outputDirectory, errors);
-        var sourcePaths = includes.Select(p => p.Absolute).Append(descriptorPath).ToList();
+        var includeRoots = ResolveIncludes(descriptor, projectDirectory, outputDirectory, errors);
+        var includes = GpReleaseCommittedFiles.Select(includeRoots, GitFacts.ReadIndex(projectDirectory), errors);
+        var sourcePaths = includeRoots.SelectMany(root => root.Files).Select(file => file.Absolute).Append(descriptorPath).ToList();
         var dependencyLockPath = ResolveProjectFile(projectDirectory, descriptor.DependencyLock!, "dependencyLock", errors);
         var inputSchemaPath = ResolveProjectFile(projectDirectory, contract.InputSchema!, "process.contract.inputSchema", errors);
         var outputSchemaPath = ResolveProjectFile(projectDirectory, contract.OutputSchema!, "process.contract.outputSchema", errors);
@@ -152,8 +153,12 @@ internal static class GpReleaseBuilder
             }
         }
 
-        var dirty = git.DirtyPaths(sourcePaths);
-        if (dirty.Length > 0)
+        var dirty = git.DirtyPaths(sourcePaths, includeRoots.Select(root => root.Absolute));
+        if (dirty is null)
+        {
+            errors.Add("git status failed for the release inputs; the checkout cannot be confirmed clean");
+        }
+        else if (dirty.Length > 0)
         {
             errors.Add("the checkout has uncommitted changes under the release inputs; commit them first: " + string.Join(", ", dirty.Take(8)));
         }
@@ -268,14 +273,14 @@ internal static class GpReleaseBuilder
         return findings;
     }
 
-    private static List<(string Relative, string Absolute)> ResolveIncludes(GpProcessDescriptor descriptor, string projectDirectory, string outputDirectory, List<string> errors)
+    private static List<GpReleaseIncludeRoot> ResolveIncludes(GpProcessDescriptor descriptor, string projectDirectory, string outputDirectory, List<string> errors)
     {
-        var roots = descriptor.Artifacts?.Include is { Count: > 0 } include ? include : ["."];
-        var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var root in roots)
+        var entries = descriptor.Artifacts?.Include is { Count: > 0 } include ? include : ["."];
+        var roots = new List<GpReleaseIncludeRoot>();
+        foreach (var entry in entries)
         {
-            var absolute = Path.GetFullPath(Path.Join(projectDirectory, root));
-            if (!ValidateInputPath(projectDirectory, absolute, $"artifacts.include entry '{root}'", errors))
+            var absolute = Path.GetFullPath(Path.Join(projectDirectory, entry));
+            if (!ValidateInputPath(projectDirectory, absolute, $"artifacts.include entry '{entry}'", errors))
             {
                 continue;
             }
@@ -285,29 +290,20 @@ internal static class GpReleaseBuilder
                 continue;
             }
 
-            if (File.Exists(absolute))
+            if (!File.Exists(absolute) && !Directory.Exists(absolute))
             {
-                files[ToRelative(projectDirectory, absolute)] = absolute;
+                errors.Add($"artifacts.include entry '{entry}' does not exist");
+                continue;
             }
-            else if (Directory.Exists(absolute))
-            {
-                foreach (var file in EnumerateFiles(absolute, projectDirectory, outputDirectory, errors))
-                {
-                    files[ToRelative(projectDirectory, file)] = file;
-                }
-            }
-            else
-            {
-                errors.Add($"artifacts.include entry '{root}' does not exist");
-            }
+
+            IEnumerable<string> files = File.Exists(absolute) ? [absolute] : EnumerateFiles(absolute, projectDirectory, outputDirectory, errors);
+            roots.Add(new GpReleaseIncludeRoot(
+                entry,
+                absolute,
+                files.Select(file => new GpReleaseFile(ToRelative(projectDirectory, file), file)).ToList()));
         }
 
-        if (files.Count == 0)
-        {
-            errors.Add("the release artifact would be empty; check artifacts.include");
-        }
-
-        return files.Select(kv => (kv.Key, kv.Value)).ToList();
+        return roots;
     }
 
     private static IEnumerable<string> EnumerateFiles(string directory, string projectDirectory, string outputDirectory, List<string> errors)
@@ -343,7 +339,7 @@ internal static class GpReleaseBuilder
         }
     }
 
-    private static bool IsWithin(string root, string path)
+    internal static bool IsWithin(string root, string path)
     {
         var relative = Path.GetRelativePath(root, path);
         return !Path.IsPathRooted(relative) && relative != ".."
@@ -397,7 +393,7 @@ internal static class GpReleaseBuilder
     private static string ToRelative(string root, string path)
         => Path.GetRelativePath(root, path).Replace('\\', '/');
 
-    private static byte[] PackArtifact(List<(string Relative, string Absolute)> files, DateTimeOffset modificationTime)
+    private static byte[] PackArtifact(List<GpReleaseFile> files, DateTimeOffset modificationTime)
     {
         using var tarStream = new MemoryStream();
         using (var writer = new TarWriter(tarStream, TarEntryFormat.Ustar, leaveOpen: true))
@@ -431,6 +427,8 @@ internal static class GpReleaseBuilder
 
     private sealed class GitFacts
     {
+        private const string SubmoduleMode = "160000 ";
+
         private readonly string _root;
 
         private GitFacts(string root, string headSha, string commitTimeUtc)
@@ -465,19 +463,49 @@ internal static class GpReleaseBuilder
 
         public string RepositoryRelative(string path) => ToRelative(_root, Path.GetFullPath(path));
 
-        public string[] DirtyPaths(IEnumerable<string> paths)
+        public static GitIndex? ReadIndex(string directory)
         {
-            var arguments = new List<string> { "status", "--porcelain", "--untracked-files=all", "--" };
-            arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
-            var output = Run(_root, arguments.ToArray());
-            if (string.IsNullOrWhiteSpace(output))
+            var output = Run(directory, "ls-files", "--stage", "-z");
+            if (output is null)
             {
-                return [];
+                return null;
             }
 
-            return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Length > 3 ? line[3..].Trim() : line.Trim())
+            var entries = output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Split('\t', 2))
+                .Where(fields => fields.Length == 2)
+                .Select(fields => (IsSubmodule: fields[0].StartsWith(SubmoduleMode, StringComparison.Ordinal),
+                    Path: Path.GetFullPath(Path.Join(directory, fields[1]))))
+                .ToList();
+            return new GitIndex(
+                directory,
+                entries.Where(entry => !entry.IsSubmodule).Select(entry => entry.Path).ToHashSet(StringComparer.Ordinal),
+                entries.Where(entry => entry.IsSubmodule).Select(entry => entry.Path).ToList());
+        }
+
+        // A deleted tracked file is not on disk to be listed as a source path, so deletions
+        // are read under each include root as well, with a rename reported as its deletion.
+        public string[]? DirtyPaths(IEnumerable<string> paths, IEnumerable<string> includeRoots)
+        {
+            var changed = Status("--untracked-files=all", paths);
+            var underRoots = Status("--no-renames", includeRoots);
+            if (changed is null || underRoots is null)
+            {
+                return null;
+            }
+
+            return changed
+                .Concat(underRoots.Where(static line => line.Length > 3 && line.AsSpan(0, 2).Contains('D')))
+                .Select(static line => line.Length > 3 ? line[3..].Trim() : line.Trim())
+                .Distinct(StringComparer.Ordinal)
                 .ToArray();
+        }
+
+        private string[]? Status(string option, IEnumerable<string> paths)
+        {
+            var arguments = new List<string> { "status", "--porcelain", option, "--" };
+            arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
+            return Run(_root, arguments.ToArray())?.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static string? Run(string directory, params string[] arguments)
