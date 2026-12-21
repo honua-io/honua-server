@@ -223,8 +223,8 @@ GeoETL transform nodes: read a FeatureCollection data URI on `input`, emit a Fea
 | `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect; stddev is the sample standard deviation) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
 | `transform.pivot` | Reshape long → wide: `pivotField` values become columns sourced from `valueField`. | `groupBy`, `pivotField`, `valueField`, `prefix` | job, workflow |
 | `transform.unpivot` | Melt wide → long: one output feature per `fields` column. | `fields`, `keep`, `nameField`, `valueField`, `dropNulls` | job, workflow |
-| `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. | `bbox` or `wkt`, `predicate` | job, workflow |
-| `transform.clip` | Clip feature geometries to a region, dropping features outside it. | `bbox` or `wkt` | job, workflow |
+| `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt`, `predicate` | job, workflow |
+| `transform.clip` | Clip feature geometries to a region, dropping features outside it. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt` | job, workflow |
 | `transform.dedup` | Keep the first feature per distinct attribute and/or geometry key. | `keys`, `geometry` | job, workflow |
 | `transform.reproject` | Managed reprojection (4326 ↔ Web Mercator and aliases); datum-shift pairs are rejected — use `gdal.gdalwarp`. | `fromSrid`, `toSrid` | job, workflow |
 

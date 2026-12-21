@@ -1,12 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Geoprocessing.Execution;
@@ -24,7 +21,7 @@ internal sealed class SpatialFilterTransformExecutor(
         StepInputReader inputs,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var region = ReadRegion(inputs);
+        var region = FeatureRegion.Read(inputs);
         var predicate = ReadPredicate(inputs);
 
         await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -37,7 +34,7 @@ internal sealed class SpatialFilterTransformExecutor(
                 continue;
             }
 
-            if (Matches(geometry, region, predicate))
+            if (Matches(geometry, region.GeometryFor(geometry), predicate))
             {
                 yield return feature;
             }
@@ -72,40 +69,5 @@ internal sealed class SpatialFilterTransformExecutor(
         Intersects,
         Contains,
         Within,
-    }
-
-    internal static NtsGeometry ReadRegion(StepInputReader inputs)
-    {
-        if (inputs.TryGet("wkt", out var wkt) && !string.IsNullOrWhiteSpace(wkt))
-        {
-            try
-            {
-                return GeometryExecutorSupport.ReadBoundedWkt(wkt, "WKT region");
-            }
-            catch (Exception ex) when (ex is ParseException or ArgumentException)
-            {
-                throw new TransformInputException("'wkt' region could not be parsed.");
-            }
-        }
-
-        if (inputs.TryGet("bbox", out var bbox) && !string.IsNullOrWhiteSpace(bbox))
-        {
-            var parts = bbox!.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 4 &&
-                double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var minX) &&
-                double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var minY) &&
-                double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxX) &&
-                double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxY))
-            {
-                var factory = new GeometryFactory();
-                return factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
-            }
-
-            throw new TransformInputException(
-                "'bbox' must be 'minX,minY,maxX,maxY' with four numeric values.");
-        }
-
-        throw new TransformInputException(
-            "requires a 'bbox' (minX,minY,maxX,maxY) or a 'wkt' region option.");
     }
 }
