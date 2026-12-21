@@ -45,8 +45,9 @@ Have the client call `tools/list` and read `honua://catalog/processes` with
 allowed values, and output kinds before constructing inputs.
 
 Large catalog reads can span several text chunks. Follow `nextCursor` as
-`params.cursor`, concatenate the text for each resource URI, and parse the
-complete document only after the last chunk.
+`params.cursor`, concatenate the text of the items marked
+`"dataTrust": "untrusted_external_data"` in `_meta` (the notices around them
+carry the same URI), and parse the complete document only after the last chunk.
 
 The shipped execution tools are `honua_validate_plan`, `honua_dry_run_plan`,
 `honua_execute_plan`, `honua_list_jobs`, and `honua_cancel_job`. Use the live
@@ -58,10 +59,9 @@ views with `honua_list_capabilities`, then request `tools/list` with
 `params.view: "analyze"` when that view is advertised. Check that cancellation
 is available before starting a job that may need it.
 
-If using `honua_plan_analysis`, inspect its `engine` field. `engine: "fixture"`
-means a demonstration template, not a plan compiled from the user's request.
-In that case the client model must construct a plan from the catalog and validate
-it. A successful planning call is not evidence that GP has executed.
+The server does not compile a request into a plan: the client model constructs
+the plan from the catalog and validates it. A plan that validates is not evidence
+that GP has executed.
 
 ## 2. Validate a concrete plan
 
@@ -190,9 +190,9 @@ include `analysis` does not register them.
   The remaining consumer of any future `analysis`-profile verbs is an external
   MCP client on `/mcp`, while application-building agents use compile-gated SDK skills.
 - **Live MCP surface today:** Use the shipped `base` workflow tools
-  (`honua_plan_analysis`, `honua_validate_plan`, `honua_dry_run_plan`,
-  `honua_execute_plan`, `honua_list_jobs`, `honua_cancel_job`,
-  `honua_get_job_results`, `honua_publish_result`).
+  (`honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`,
+  `honua_list_jobs`, `honua_cancel_job`, `honua_get_job_results`,
+  `honua_publish_result`).
 
 Mapping from the deferred `geospatial-mcp` `analysis`-profile verbs to verified
 `BuiltInProcessCatalog` entries on `trunk`:

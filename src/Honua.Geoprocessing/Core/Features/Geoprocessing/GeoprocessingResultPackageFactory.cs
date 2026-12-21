@@ -9,6 +9,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Import.Domain;
 using Honua.ControlPlane;
+using Honua.Core.Features.Shared.Services;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.ProcessRelease;
 
@@ -635,9 +636,7 @@ internal static class GeoprocessingResultPackageFactory
                 out var serializedKinds))
         {
             var parsedKinds = SplitMetadataList(serializedKinds)
-                .Select(raw => Enum.TryParse<ArtifactKind>(raw, ignoreCase: true, out var parsed)
-                    ? (ArtifactKind?)parsed
-                    : null)
+                .Select(DefinedEnumParser.ParseOrNull<ArtifactKind>)
                 .Where(kind => kind.HasValue)
                 .Select(kind => kind!.Value)
                 .ToArray();

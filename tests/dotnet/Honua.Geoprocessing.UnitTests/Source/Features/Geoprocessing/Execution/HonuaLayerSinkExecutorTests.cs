@@ -389,7 +389,7 @@ public sealed class HonuaLayerSinkExecutorTests
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "etl", "parcels").Should().Be(42);
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().Be(42);
     }
 
     [UnitTest]
@@ -397,7 +397,7 @@ public sealed class HonuaLayerSinkExecutorTests
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "etl", "other_table")
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "other_table")
             .Should().BeNull("a different table name must never resolve to another layer's identity");
     }
 
@@ -406,7 +406,7 @@ public sealed class HonuaLayerSinkExecutorTests
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "other_schema", "parcels")
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "other_schema", "parcels")
             .Should().BeNull("a same-named table in a different schema must never resolve to another tenant's layer");
     }
 
@@ -417,7 +417,16 @@ public sealed class HonuaLayerSinkExecutorTests
         // case-mismatched request must not be treated as the same destination.
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "ETL", "Parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "ETL", "Parcels").Should().BeNull();
+    }
+
+    [UnitTest]
+    public void FindExistingLayerId_LayerReadThroughAView_DoesNotMatch()
+    {
+        var snapshot = CatalogSnapshot(new CatalogLayer(42, "etl.parcels", MetadataV2StorageType.SqlView));
+
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels")
+            .Should().BeNull("a load into a view-backed name stays admin-only, as for any destination without a table layer");
     }
 
     [UnitTest]
@@ -425,7 +434,7 @@ public sealed class HonuaLayerSinkExecutorTests
     {
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch);
 
-        HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "etl", "parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().BeNull();
     }
 
     [Theory]
@@ -550,29 +559,34 @@ public sealed class HonuaLayerSinkExecutorTests
     }
 
     private static MetadataV2GraphSnapshot CatalogSnapshotWithRelationalLayer(int layerId, string schema, string table)
+        => CatalogSnapshot(new CatalogLayer(layerId, $"{schema}.{table}", MetadataV2StorageType.RelationalTable));
+
+    internal static MetadataV2GraphSnapshot CatalogSnapshot(params CatalogLayer[] layers)
     {
-        var resource = new MetadataV2Object
+        var resources = layers.Select(static layer => new MetadataV2Object
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layerId}", Name = $"layer-{layerId}" },
+            Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layer.LayerId}", Name = $"layer-{layer.LayerId}" },
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-        };
-        var binding = new MetadataV2StorageBinding
+        }).ToList();
+        var bindings = layers.Select(static layer => new MetadataV2StorageBinding
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{layerId}", Name = $"binding-{layerId}" },
-            ResourceId = resource.Metadata.Id,
-            StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = $"{schema}.{table}",
-            StorageLayerId = layerId,
-        };
+            Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{layer.LayerId}", Name = $"binding-{layer.LayerId}" },
+            ResourceId = $"res-{layer.LayerId}",
+            StorageType = layer.StorageType,
+            Locator = layer.Locator,
+            StorageLayerId = layer.LayerId,
+        }).ToList();
 
         var graph = new MetadataV2Graph
         {
             Revision = 1,
-            Resources = [resource],
-            StorageBindings = [binding],
+            Resources = resources,
+            StorageBindings = bindings,
         };
         return new MetadataV2GraphSnapshot(graph, "\"sink-tests\"", DateTimeOffset.UnixEpoch);
     }
+
+    internal sealed record CatalogLayer(int LayerId, string Locator, MetadataV2StorageType StorageType);
 
     private sealed class CapturingLayerSink : IHonuaLayerSink
     {

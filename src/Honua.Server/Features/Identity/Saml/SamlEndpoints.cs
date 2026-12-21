@@ -135,10 +135,12 @@ internal static partial class SamlEndpoints
         var subject = result.Subject!;
 
         // Project the validated SAML subject into the same claim shape OIDC sessions use so the
-        // AdminAuthSession handler and downstream RBAC treat both identically.
+        // AdminAuthSession handler and downstream RBAC treat both identically. The issuer comes from
+        // configuration, never from the assertion.
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, subject.NameId),
+            new("iss", opts.SessionIssuer),
             new(ClaimTypes.Name, string.IsNullOrWhiteSpace(subject.DisplayName) ? subject.NameId : subject.DisplayName!),
         };
 

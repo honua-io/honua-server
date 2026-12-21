@@ -45,6 +45,9 @@ public sealed class OperateStatusDomains
 
     [JsonPropertyName("telemetryBackends")]
     public required OperateTelemetryBackendsView TelemetryBackends { get; init; }
+
+    [JsonPropertyName("agentUsage")]
+    public required OperateAgentUsageView AgentUsage { get; init; }
 }
 
 public sealed class OperateDeploysView

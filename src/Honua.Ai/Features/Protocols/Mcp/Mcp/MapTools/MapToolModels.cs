@@ -232,9 +232,6 @@ internal sealed class McpQueryFeaturesOutput
     [JsonPropertyName("maxPayloadBytes")]
     public int? MaxPayloadBytes { get; set; }
 
-    [JsonPropertyName("dataTrust")]
-    public string? DataTrust { get; set; }
-
     // Single canonical feature projection under structuredContent.features.
     [JsonPropertyName("features")]
     public IReadOnlyList<System.Text.Json.Nodes.JsonNode> Features { get; set; } = [];

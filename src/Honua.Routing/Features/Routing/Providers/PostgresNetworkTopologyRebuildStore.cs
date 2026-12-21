@@ -15,10 +15,6 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
         "shadow_edge_table, shadow_vertex_table, evidence_digest, failure_code, owner_id, fencing_token, " +
         "lease_expires_at, last_heartbeat_at, created_at, updated_at, completed_at";
 
-    private const string GenerationColumns =
-        "dataset_id, generation, source_revision, state, row_version, srid, created_at, updated_at, activated_at, failure_code, " +
-        "edge_table, vertex_table";
-
     private readonly IDatabaseSessionFactory _sessionFactory;
 
     public PostgresNetworkTopologyRebuildStore(IDatabaseSessionFactory sessionFactory)
@@ -41,7 +37,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
 
         var current = await transaction.QuerySingleOrDefaultAsync(
                 $"""
-                SELECT {GenerationColumns}
+                SELECT {PostgresNetworkTopologyGenerationStore.GenerationColumns}
                 FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND generation = @generation
                 FOR UPDATE;
@@ -573,7 +569,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
     {
         var current = await transaction.QuerySingleOrDefaultAsync(
                 $"""
-                SELECT {GenerationColumns} FROM honua.network_topology_generations
+                SELECT {PostgresNetworkTopologyGenerationStore.GenerationColumns} FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND generation = @generation FOR UPDATE;
                 """,
                 PostgresNetworkTopologyGenerationStore.MapGeneration,

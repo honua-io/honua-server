@@ -119,6 +119,8 @@ public sealed class TemporalRevisionResponse
     public required string ChangedAt { get; init; }
 
     public TemporalAttributionResponse? Attribution { get; init; }
+
+    public required bool CompactedBaseline { get; init; }
 }
 
 public sealed class TemporalTimelineResponse

@@ -72,13 +72,15 @@ public sealed class OpsHealthRollupSamplerTests
     [Operation(Operations.TestInfrastructure)]
     public void SamplerCapture_FromTelemetry_HasBoundedOverhead()
     {
-        // Warm the shared in-process aggregator with representative traffic.
+        // A private aggregator: every host a parallel test starts replaces the process-wide one,
+        // which emptied the snapshot mid-loop.
+        var aggregator = new ServingLatencyAggregator(TimeSpan.FromMinutes(5), samplesPerProtocol: 4096);
         for (var i = 0; i < 5000; i++)
         {
-            HonuaTelemetry.RecordServingLatencySample(
+            aggregator.Record(
                 HonuaTelemetry.Protocols.FeatureServer,
-                statusCode: i % 50 == 0 ? 500 : 200,
-                durationMs: 5 + (i % 40));
+                durationMs: 5 + (i % 40),
+                statusCode: i % 50 == 0 ? 500 : 200);
         }
 
         // The sampler's per-flush capture cost is dominated by snapshotting the aggregator and shaping the
@@ -87,7 +89,7 @@ public sealed class OpsHealthRollupSamplerTests
         var stopwatch = Stopwatch.StartNew();
         for (var i = 0; i < iterations; i++)
         {
-            var snapshot = HonuaTelemetry.GetServingLatencySnapshot();
+            var snapshot = aggregator.GetSnapshot();
             var latency = snapshot.Protocols
                 .Select(p => new OpsHealthLatencyPoint
                 {

@@ -152,7 +152,7 @@ internal static partial class FeatureServerEndpoints
                     [statsFieldError ?? "outStatistics references an unknown field."]);
             }
 
-            binDefinition = binDefinition with { OutStatistics = outStats };
+            binDefinition = binDefinition with { OutStatistics = BindToSchemaFields(resource, outStats) };
         }
 
         // Translate the where clause through the shared filter pipeline (matching
@@ -359,6 +359,14 @@ internal static partial class FeatureServerEndpoints
         error = null;
         return true;
     }
+
+    // Validation admits only visible schema fields and the object ID, which a schema need not list.
+    private static ImmutableArray<StatisticDefinition> BindToSchemaFields(
+        MetadataV2Object resource,
+        ImmutableArray<StatisticDefinition> validatedStatistics)
+        => [.. validatedStatistics.Select(statistic => resource.FindVisibleSchemaField(statistic.OnStatisticField) is { } field
+            ? statistic with { OnStatisticField = field.Name, FieldType = field.Type }
+            : statistic with { FieldType = MetadataV2FieldType.BigInteger })];
 
     private static bool TryBuildAnalyticsFeatureQuery(
         HttpContext context,

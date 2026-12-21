@@ -8,6 +8,9 @@ namespace Honua.Geocoding.Features.Geocoding.Domain;
 
 public sealed class GeocodingConfigurationValidator : ConfigurationValidator<GeocodingConfiguration>
 {
+    // CancellationTokenSource.CancelAfter accepts at most uint.MaxValue - 1 milliseconds.
+    private const int MaxProviderTimeoutSeconds = 4_294_967;
+
     protected override void PerformFeatureSpecificValidation(GeocodingConfiguration options, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -78,10 +81,7 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
             errors.Add("Geocoding:Providers:Nominatim:UserAgent is required when provider is enabled.");
         }
 
-        if (config.TimeoutSeconds <= 0)
-        {
-            errors.Add("Geocoding:Providers:Nominatim:TimeoutSeconds must be greater than 0.");
-        }
+        ValidateProviderTimeout(config, "Nominatim", errors);
 
         if (config.MaxResults <= 0)
         {
@@ -108,6 +108,8 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
         {
             errors.Add("Geocoding:Providers:AmazonLocation:PlaceIndexName is required when provider is enabled.");
         }
+
+        ValidateProviderTimeout(config, "AmazonLocation", errors);
 
         if (!config.UseIamRole)
         {
@@ -145,6 +147,16 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
         if (string.IsNullOrWhiteSpace(config.ApiVersion))
         {
             errors.Add("Geocoding:Providers:AzureMaps:ApiVersion is required when provider is enabled.");
+        }
+
+        ValidateProviderTimeout(config, "AzureMaps", errors);
+    }
+
+    private static void ValidateProviderTimeout(GeocodeProviderConfiguration config, string providerKey, List<string> errors)
+    {
+        if (config.TimeoutSeconds is <= 0 or > MaxProviderTimeoutSeconds)
+        {
+            errors.Add($"Geocoding:Providers:{providerKey}:TimeoutSeconds must be between 1 and {MaxProviderTimeoutSeconds}.");
         }
     }
 

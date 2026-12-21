@@ -166,6 +166,66 @@ public sealed class GeoservicesCredentialResolutionTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(null, new[] { "https://services.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com", "https://portal.example.com" })]
+    public async Task ResolveSecretReferencesAsync_WithBindingsForTheServiceAndTheTokenUrl_ResolvesTheSecret(
+        string? tokenUrl, string[] destinations)
+    {
+        using var variable = BoundPasswordVariable.Set();
+        using var services = CreateServices(BoundPasswordVariable.Name, destinations);
+
+        var resolved = (await ResolveGeneratedTokenRequestAsync(services, tokenUrl)).Credentials!;
+
+        resolved.Password.Should().Be(BoundPasswordVariable.Value);
+        resolved.ResolvedSecretOrigins.Should().Equal(destinations.Select(static origin => new Uri(origin)));
+    }
+
+    [UnitTheory]
+    [InlineData(null, new[] { "https://portal.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://portal.example.com" })]
+    public async Task ResolveSecretReferencesAsync_WithoutABindingForTheServiceOrTheTokenUrl_IsRefused(
+        string? tokenUrl, string[] destinations)
+    {
+        using var variable = BoundPasswordVariable.Set();
+        using var services = CreateServices(BoundPasswordVariable.Name, destinations);
+
+        var act = () => ResolveGeneratedTokenRequestAsync(services, tokenUrl);
+
+        (await act.Should().ThrowAsync<SecretNotFoundException>()).Which.Message.Should().NotContain(BoundPasswordVariable.Value);
+    }
+
+    private static Task<GeoservicesDiscoveryRequest> ResolveGeneratedTokenRequestAsync(IServiceProvider services, string? tokenUrl)
+        => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(
+            new GeoservicesDiscoveryRequest
+            {
+                ServiceUrl = "https://services.example.com/server/rest/services/Parcels/FeatureServer",
+                Credentials = new GeoservicesCredentialDescriptor
+                {
+                    Mode = GeoservicesAuthenticationModes.GeneratedToken,
+                    Username = "reader",
+                    PasswordSecretReference = $"env:{BoundPasswordVariable.Name}",
+                    TokenUrl = tokenUrl
+                }
+            },
+            services,
+            CancellationToken.None);
+
+    private sealed class BoundPasswordVariable : IDisposable
+    {
+        public const string Name = "HONUA_FIXTURE_BOUND_PASSWORD";
+        public const string Value = "bound-value";
+
+        private readonly string? _previous = Environment.GetEnvironmentVariable(Name);
+
+        private BoundPasswordVariable() => Environment.SetEnvironmentVariable(Name, Value);
+
+        public static BoundPasswordVariable Set() => new();
+
+        public void Dispose() => Environment.SetEnvironmentVariable(Name, _previous);
+    }
+
     [UnitTest]
     public void ValidateQueuedCredentialRequest_WithInlineTokenAndAvailableSecretStore_ReturnsSuccess()
     {
@@ -277,9 +337,12 @@ public sealed class GeoservicesCredentialResolutionTests
             .AddSingleton<IOperationSecretStore>(new VolatileOperationSecretStore())
             .BuildServiceProvider();
 
-    private static ServiceProvider CreateServices(string? allowedEnvironmentVariable)
+    private static ServiceProvider CreateServices(string? allowedEnvironmentVariable, params string[] destinations)
     {
-        var settings = new Dictionary<string, string?>();
+        var settings = destinations.Select(static (destination, index) => (destination, index)).ToDictionary(
+            static entry => $"Security:RequestSecretReferences:DestinationBindings:0:Destinations:{entry.index}",
+            static entry => (string?)entry.destination);
+        settings["Security:RequestSecretReferences:DestinationBindings:0:ReferencePrefix"] = "env:HONUA_FIXTURE_";
         if (allowedEnvironmentVariable is not null)
         {
             settings["Security:RequestSecretReferences:AllowedEnvironmentVariables:0"] = allowedEnvironmentVariable;

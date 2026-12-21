@@ -416,10 +416,11 @@ internal static partial class RedshiftFeatureQueryBuilder
         }
 
         var ids = query.ObjectIds.Value;
-        if (ids.Length > 30_000)
+        const int maxParameters = 30_000;
+        if (parameters.Count + ids.Length > maxParameters)
         {
             throw new NotSupportedException(
-                $"The object id list of {ids.Length.ToString(CultureInfo.InvariantCulture)} values exceeds this provider's parameter limit of 30000.");
+                $"The total parameter count ({(parameters.Count + ids.Length).ToString(CultureInfo.InvariantCulture)}) exceeds this provider's parameter limit of {maxParameters.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         var placeholders = new string[ids.Length];

@@ -65,7 +65,7 @@ public sealed class CrossProtocolIsolationTests
             ["GeoServices"] = new[] { ArchitectureTestHelpers.CombinePath("src", "Honua.Protocols", "GeoServices") },
             // MCP is the AI module's protocol surface (consolidated into Honua.Ai
             // rather than a standalone Honua.Protocols.Mcp, because Ai and Mcp are
-            // mutually dependent — MCP tools delegate to AiBuilder/Grounding).
+            // mutually dependent — MCP tools delegate to Grounding).
             ["Mcp"] = new[] { ArchitectureTestHelpers.CombinePath("src", "Honua.Ai", "Features", "Protocols", "Mcp") },
             // Ogc spans the extracted OgcApi + OgcClassic assemblies + the shared
             // Ogc.Shared foundation (the Server Ogc/ folder is now fully extracted).

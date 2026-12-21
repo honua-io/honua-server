@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Security.Cryptography;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.AspNetCore.DataProtection;
@@ -97,6 +98,7 @@ internal static class AttachmentDownloadEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapGet(AttachmentDownloadLinks.RoutePrefix + "{token}", HandleDownload)
             .WithName("DownloadSignedAttachment")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDisplayName("Signed Attachment Download")
             .WithSummary("Download an attachment through a signed link")
             .WithDescription("Serves the attachment named by a short-lived link that gRPC GetAttachmentUrl issues for local file storage")

@@ -16,7 +16,7 @@ internal sealed partial class FormSubmissionService
     // The feature is saved even when a photo is not, and a keyed resend replays this response rather
     // than storing the photo again, so the client is told to add each missing photo to the saved feature.
     private static FormSubmissionResponse BuildAppliedResponse(
-        AppliedSubmission submission,
+        ClaimedSubmission submission,
         FeatureEditResult editResult,
         AppliedAttachments attachments)
     {
@@ -71,7 +71,7 @@ internal sealed partial class FormSubmissionService
             };
     }
 
-    private readonly record struct AppliedSubmission(
+    private readonly record struct ClaimedSubmission(
         Guid SubmissionId,
         FormPackageVersion PackageVersion,
         FormSubmissionRequest Request);

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Server.Features.Admin.Exports;
 using System.Net;
 using System.Reflection;
@@ -1545,10 +1546,6 @@ app.UseWhen(ScopedJobAuthentication.HasFailure, invalidJobCapability =>
     invalidJobCapability.UseScopedJobAuthenticationRejection();
 });
 
-// Anonymous callers must not keep the multipart import ceiling that limits
-// enforcement granted before authentication could run.
-app.UseAnonymousImportPayloadClamp();
-
 // MCP bearer credentials must be fully validated before tenant context, schema
 // routing, or tenant status observes the request. The endpoint filter remains
 // defense-in-depth for non-standard hosting pipelines.
@@ -1558,6 +1555,10 @@ if (mcpSurfaceEnabled)
     Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions.UseMcpBearerAuthentication(app);
 }
 #endif
+
+// Anonymous callers must not keep the edit or import ceiling that limits enforcement granted before
+// authentication could run. MCP bearer callers have their identity by now, so they keep theirs.
+app.UseAnonymousImportPayloadClamp();
 
 // Audit enters after the bearer has been validated, so its actor context is the
 // canonical validated principal. Invalid bearer responses are deferred until the
@@ -1611,6 +1612,9 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+
+// Authorization may authenticate with a route's own scheme, so the caller is settled only here.
+app.UseMiddleware<WorkCallerMiddleware>();
 Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.UseHonuaLayerUsageSampling(app);
 Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
 

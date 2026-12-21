@@ -122,6 +122,8 @@ rehearsal in [CNG status](../../cng-status.md) is engineering evidence only.
 
 The Zarr reader (`ZarrMetadataExtractor`/`ZarrSubsetReader`) reads both **Zarr v2** (`.zgroup`/`.zarray`/`.zattrs`) and **Zarr v3** (`zarr.json`, `node_type` group/array). For v3 it normalizes the `data_type` name (e.g. `float32` → numpy `<f4`), reads the `c/`-prefixed default chunk-key encoding (or the `v2` dotted encoding), and gates the codec pipeline — uncompressed and `gzip`-coded little-endian chunks are supported; `blosc`, `zstd`, sharding, `crc32c`, and big-endian are rejected cleanly.
 
+CF packing is applied on read: an array with `scale_factor` and/or `add_offset` is served as `float64` physical values (`stored * scale_factor + add_offset`) by every read path, its stored fill value becomes NaN, and its schema, pixel type and statistics describe the physical values. A factor that is not a finite number, or a zero `scale_factor`, rejects the store.
+
 ### Zarr metadata, chunk integrity, and compatibility
 
 The [executable Zarr support contract](zarr-support.md) publishes supported dtype,

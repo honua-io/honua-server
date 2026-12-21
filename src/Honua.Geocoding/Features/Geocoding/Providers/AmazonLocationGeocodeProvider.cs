@@ -414,12 +414,12 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 });
 
             var score = CalculateSearchScore(result, i);
-            var structuredAddress = ConvertPlace(result.Place);
+            var (x, y) = ReadPoint(result.Place?.Geometry?.Point);
 
             candidates.Add(new GeocodeCandidate(
                 Address: result.Place?.Label ?? "Unknown Address",
-                X: result.Place?.Geometry?.Point?[0] ?? 0,
-                Y: result.Place?.Geometry?.Point?[1] ?? 0,
+                X: x,
+                Y: y,
                 Score: score,
                 Attributes: attributes,
                 ProviderId: result.PlaceId,
@@ -428,12 +428,15 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 MatchLevel = result.Place?.Interpolated == true ? "interpolated" : "exact",
                 AddressType = GetAddressType(result.Place?.Categories),
                 SpatialReferenceWkid = request.SpatialReferenceWkid,
-                StructuredAddress = structuredAddress
+                StructuredAddress = ConvertPlace(result.Place)
             });
         }
 
         return candidates;
     }
+
+    private static (double X, double Y) ReadPoint(List<double>? point)
+        => point is { Count: >= 2 } ? (point[0], point[1]) : (0, 0);
 
     private ReverseGeocodeMatch? ConvertReverseResult(
         SearchForPositionResult? result,
@@ -493,10 +496,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
         // Start with base score that decreases with position
         var baseScore = Math.Max(100 - (resultIndex * 5), 20);
 
-        // Adjust based on relevance if available
-        baseScore = (int)(baseScore * (result.Relevance ?? 1.0));
-
-        return Math.Clamp(baseScore, 0, 100);
+        return GeocodeSearchScore.Scale(baseScore, result.Relevance ?? 1.0);
     }
 
     private static string? GetAddressType(List<string>? categories)

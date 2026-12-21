@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -24,8 +25,7 @@ internal static class PublishedImportLayers
     private const int CatalogDefaultSrid = 4326;
 
     // The imported table and its geometry-family views: every relation a layer can be published from.
-    public static string[] BoundTables(string table)
-        => [.. GeometryFamilyViews.Families.Select(family => GeometryFamilyViews.ViewName(table, family)).Prepend(table)];
+    public static string[] BoundTables(string table) => GeometryFamilyViewNames.BoundRelations(table);
 
     public static async Task<List<Layer>> ReadAsync(
         NpgsqlTransaction transaction, Table table, CancellationToken cancellationToken)

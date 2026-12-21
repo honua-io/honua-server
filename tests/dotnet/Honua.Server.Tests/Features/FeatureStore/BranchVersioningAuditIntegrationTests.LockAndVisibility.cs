@@ -73,6 +73,61 @@ public sealed partial class BranchVersioningAuditIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task Reconcile_Clean_LeavesVersionActiveAndDeletable()
+    {
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+
+        var result = await manager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+
+        result.CanPost.Should().BeTrue();
+        (await ReadStateAsync(version.VersionId)).Should().Be(VersionState.Active);
+        (await manager.DeleteAsync(version.VersionId, CancellationToken.None)).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task Post_Succeeds_LeavesVersionActiveAndDeletable()
+    {
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+        await CreateFeatureStore().ApplyEditsAsync(
+            PointsLayerId,
+            FeatureEditBatch.Create(creates: [BuildFeature("Branch", (1, 1))], versionContext: VersionContext.ForVersion(version)),
+            CancellationToken.None);
+
+        var result = await manager.PostAsync(version.VersionId, CancellationToken.None);
+
+        result.Posted.Should().BeTrue();
+        (await ReadStateAsync(version.VersionId)).Should().Be(VersionState.Active);
+        (await manager.DeleteAsync(version.VersionId, CancellationToken.None)).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task Reconcile_WhenVersionAlteredMidOperation_LeavesVersionActive()
+    {
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+        var altered = false;
+        var provider = new InterceptingConnectionProvider(
+            new TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema),
+            async () =>
+            {
+                if (!altered && await ReadStateAsync(version.VersionId) == VersionState.Reconciling)
+                {
+                    altered = true;
+                    await manager.AlterAsync(
+                        new AlterVersionRequest(version.VersionId, Description: "altered"), CancellationToken.None);
+                }
+            });
+
+        await new PostgresVersionManager(provider, _schema)
+            .ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);
+
+        altered.Should().BeTrue();
+        (await ReadStateAsync(version.VersionId)).Should().Be(VersionState.Active);
+    }
+
+    [IntegrationTest]
     public async Task ResolveVisibleAsync_BareNameShadowedByOlderPrivateVersion_ReturnsVisiblePublicVersion()
     {
         var manager = CreateVersionManager();

@@ -127,4 +127,13 @@ public sealed record MultidimensionalChunkLayout(
 
 public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, long StepCount);
 
-public sealed record VerticalExtent(double Min, double Max, long StepCount, string Units);
+public sealed record VerticalExtent(double Min, double Max, long StepCount, string Units)
+{
+    public double[]? StoredLevels { get; init; }
+
+    public static VerticalExtent FromStoredLevels(double[] levels, string units)
+    {
+        ArgumentNullException.ThrowIfNull(levels);
+        return new VerticalExtent(levels.Min(), levels.Max(), levels.Length, units) { StoredLevels = levels };
+    }
+}

@@ -251,7 +251,7 @@ internal sealed partial class ZarrTileService : IZarrTileService
         // Preserve the source dtype until nodata comparison; widening int64/uint64
         // sentinels first can collapse an adjacent real sample onto the same double.
         var png = ZarrTileRenderer.RenderWithTypedFill(result, slice, ZarrTileRenderer.DefaultTileSize,
-            colormap: null, fillValue: slice.Plan.Array.FillValue);
+            colormap: null, fillValue: slice.Plan.Array.ServedFillValue);
         context.Response.Headers[ZarrTilePlanConstants.StoreIdHeader] = ZarrTilePlanBuilder.FormatStoreId(servable.Id);
         ZarrLog.DatacubeTileRendered(_logger, layerId, result.Variable, z, x, y, png.Length);
         return Results.Bytes(png, "image/png");

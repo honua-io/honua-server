@@ -293,6 +293,31 @@ public sealed partial class PostgresContentPublicationStoreTests(PostgresFixture
     }
 
     [IntegrationTest]
+    public async Task ContentPayload_IsReadBackExactlyPerVersionAndLeftOutOfLists()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("PublicationPayload");
+        try
+        {
+            await EnsureTablesAsync(schema);
+            var store = new PostgresContentPublicationStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            const string document = """{ "version": 8,  "name": "Bassins versants é", "layers": [] }""";
+            var publicationId = Guid.NewGuid().ToString("D");
+            var (version, route, audit) = BuildPublish(publicationId, "payload-map", "payload-hash");
+            await store.AppendVersionAndSetRouteAsync(version with { ContentPayload = document }, route, audit, expectedEtag: null);
+
+            (await store.GetVersionByIdAsync(publicationId, version.VersionId))!.ContentPayload.Should().Be(document);
+            (await store.GetVersionByRevisionAsync(publicationId, 1))!.ContentPayload.Should().Be(document);
+            (await store.ListVersionsAsync(publicationId, 10)).Should().ContainSingle().Which.ContentPayload.Should().BeNull();
+            (await store.ListVersionsByPublicationIdsAsync([publicationId], 10))[publicationId]
+                .Should().ContainSingle().Which.ContentPayload.Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task ReadMethods_MalformedPublicationId_ReturnStableEmptyResults()
     {
         var store = new PostgresContentPublicationStore(new ThrowingConnectionProvider(), schemaName: "unused");
@@ -469,6 +494,7 @@ public sealed partial class PostgresContentPublicationStoreTests(PostgresFixture
             );
             """;
         await command.ExecuteNonQueryAsync();
+        await ApplyMigrationAsync(schema, PayloadMigration);
     }
 
     private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schemaName) : IAdoNetDatabaseConnectionProvider

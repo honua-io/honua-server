@@ -16,7 +16,9 @@ internal sealed partial class DockerGdalCommandRunner(
     IOptions<AzureBlobOptions> azureOptions,
     ILogger<DockerGdalCommandRunner> logger) : IGdalCommandRunner
 {
-    public Task<GdalCommandResult> RunAsync(
+    private readonly GdalAmbientS3Credentials _ambientS3Credentials = new();
+
+    public async Task<GdalCommandResult> RunAsync(
         string tool,
         IReadOnlyList<string> arguments,
         string workingDirectory,
@@ -37,6 +39,7 @@ internal sealed partial class DockerGdalCommandRunner(
             azureOptions.Value,
             remoteInputs.S3,
             remoteInputs.Azure,
+            await _ambientS3Credentials.ResolveAsync(remoteInputs, s3Options.Value, cancellationToken).ConfigureAwait(false),
             allowVrtOutputProbe: allowVrtOutputProbe);
         var referencesRemoteVsi = remoteInputs.Remote;
         var network = referencesRemoteVsi ? opts.RemoteVsiNetwork : opts.Network;
@@ -57,7 +60,7 @@ internal sealed partial class DockerGdalCommandRunner(
             network);
 
         Log.DispatchingToContainer(logger, tool, opts.Image, workingDirectory);
-        return invoker.RunAsync(opts.DockerExecutable, dockerArgs, hardeningEnv, cancellationToken);
+        return await invoker.RunAsync(opts.DockerExecutable, dockerArgs, hardeningEnv, cancellationToken).ConfigureAwait(false);
     }
 
     public static IReadOnlyList<string> BuildDockerRunArguments(

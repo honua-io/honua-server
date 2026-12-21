@@ -50,6 +50,13 @@ Workflow: [`.github/workflows/coveragejson-conformance-nightly.yml`](../../../.g
   - `coveragejson-evidence.json`: `honua.certification-evidence-receipt/v2`
     receipt bound with `evidence_digest` (`sha256:<hex>`) and
     `raw_results_sha256`.
+- **Nightly dispatch identity**: the nightly certification orchestrator
+  dispatches the workflow with `nightly_dispatch_id`, which titles the run
+  `CoverageJSON 1.0 Conformance (Nightly) [<dispatch_id>]`. The lane admits the
+  id only for this workflow under `workflow_dispatch` in honua-io/honua-server
+  and records the exact five-field `producer_run` (repository, workflow, run id,
+  attempt, dispatch id) in the receipt identity before it is hashed. A bad id
+  stops the run before any request.
 - **Fail-closed verification** (`validate_coveragejson.py verify`): rejects
   missing/mismatched `evidence_digest`, missing/tampered raw results or raw
   response files, partial or duplicate execution, clock inversion, stale
@@ -86,8 +93,9 @@ a nightly observation gate before promotion to a required release gate.
 Before changing `required_tier` from `nightly` to a required release gate:
 
 1. Fix the live EDR CoverageJSON 1.0 schema mismatches above.
-2. Wire the shared nightly candidate orchestrator to call
-   `coveragejson-conformance-nightly.yml` with immutable `server_image`,
-   `source_sha`, `candidate_cut_at`, and seeded fixture coordinates.
+2. Have the nightly certification orchestrator dispatch
+   `coveragejson-conformance-nightly.yml` with `nightly_dispatch_id`, immutable
+   `server_image`, `source_sha`, `candidate_cut_at`, and seeded fixture
+   coordinates. The workflow side of this contract is in place.
 3. Confirm consecutive clean nightly runs with passing digest-bound evidence
    verification.

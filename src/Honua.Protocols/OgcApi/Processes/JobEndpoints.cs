@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -51,6 +52,7 @@ internal static class JobEndpoints
         endpoints.MapGet($"{BasePath}/jobs/{{jobId}}/results", GetJobResults)
             .WithTags(Tag)
             .WithName("OgcProcessesJobResults")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Get job results")
             .Produces<OgcResultsDocument>()
             .Produces<OgcProcessError>(StatusCodes.Status404NotFound)

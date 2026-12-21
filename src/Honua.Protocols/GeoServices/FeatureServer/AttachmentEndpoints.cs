@@ -108,6 +108,7 @@ internal static partial class AttachmentEndpoints
         endpoints.Map("/rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments/{attachmentId:long}", HandleDownloadAttachment)
             .WithDisplayName("Download Feature Attachment")
             .WithName("DownloadAttachment")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download attachment content")
             .WithDescription("Download the binary content of a specific attachment")
             .WithTags("FeatureServer", "Attachments")

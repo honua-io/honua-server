@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.ObjectModel;
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Domain;
 
@@ -22,7 +23,7 @@ internal static class GdalRuntimeHardening
         AzureBlobOptions? azureOptions = null,
         bool inputReferencesS3Vsi = false,
         bool inputReferencesAzureVsi = false,
-        Func<string, string?>? environmentVariableReader = null,
+        IReadOnlyDictionary<string, string>? ambientS3Credentials = null,
         bool allowVrtOutputProbe = false)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -75,7 +76,10 @@ internal static class GdalRuntimeHardening
             if (string.IsNullOrWhiteSpace(s3Options.AccessKeyId)
                 && string.IsNullOrWhiteSpace(s3Options.SecretAccessKey))
             {
-                AddAmbientS3Credentials(env, environmentVariableReader ?? Environment.GetEnvironmentVariable);
+                foreach (var (name, value) in ambientS3Credentials ?? ReadOnlyDictionary<string, string>.Empty)
+                {
+                    env[name] = value;
+                }
             }
         }
 
@@ -143,20 +147,6 @@ internal static class GdalRuntimeHardening
         }
 
         return intersection;
-    }
-
-    private static void AddAmbientS3Credentials(
-        Dictionary<string, string> env,
-        Func<string, string?> environmentVariableReader)
-    {
-        foreach (var name in new[] { "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN" })
-        {
-            var value = environmentVariableReader(name);
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                env[name] = value;
-            }
-        }
     }
 
     private static void AddS3Environment(Dictionary<string, string> env, AwsS3Options options)

@@ -15,6 +15,9 @@ services:
       HONUA_DEV_AUTH: "true"
       HONUA_DEV_AUTH_ALLOW_BYPASS: "true"
       HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
+      # The seed writes its coverages into the layer catalog; a default geoprocessing service
+      # would publish a snapshot that hides them.
+      HONUA_GEOPROCESSING_SEED_DEFAULT_SERVICE: "false"
       Licensing__DevGrantEdition: Pro
       Cache__Enabled: "false"
       DataSource__Provider: postgres
@@ -43,6 +46,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: cite_password
       POSTGRES_INITDB_ARGS: --encoding=UTF-8 --lc-collate=C --lc-ctype=C
+    volumes:
+      # The raster extension must exist before the server first boots.
+      - ../wcs20/init-extensions.sql:/docker-entrypoint-initdb.d/20-raster-extension.sql:ro
     networks:
       - cite-edr-network
     healthcheck:

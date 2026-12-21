@@ -142,7 +142,7 @@ internal sealed class DescribeLayerTool : IMcpTool
         }
 
         var output = BuildOutput(context with { Resource = visibleResource }, argument.ServiceLayerIndex!.Value, rowCount);
-        return McpToolHelpers.SuccessUntrustedResult(output, MapToolJsonContext.Default.McpDescribeLayerOutput);
+        return McpToolHelpers.SuccessResult(output, MapToolJsonContext.Default.McpDescribeLayerOutput);
     }
 
     private async Task<long?> TryCountRowsAsync(

@@ -126,6 +126,13 @@ public static class AuditEntryHasher
             AppendField(builder, "actor-agent:v1");
             AppendField(builder, entry.ActorAgent);
         }
+
+        if (entry.ChainSequence is { } sequence)
+        {
+            AppendField(builder, "chain-seq:v1");
+            AppendField(builder, sequence.ToString(CultureInfo.InvariantCulture));
+        }
+
         return builder.ToString();
     }
 
