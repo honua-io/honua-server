@@ -257,20 +257,18 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         var resolvedPassword = request.Password;
         if (!string.IsNullOrWhiteSpace(request.PasswordSecretReference))
         {
-            resolvedPassword = await RequestSecretReferenceValidation.ResolveRequiredAsync(
+            resolvedPassword = await ResolveSecretForAsync(
                 serviceProvider,
-                request.PasswordSecretReference,
-                "GeoServer password",
+                new RequiredRequestSecret(request.PasswordSecretReference, "GeoServer password", [new Uri(request.GeoServerRestUrl, UriKind.Absolute)]),
                 cancellationToken).ConfigureAwait(false);
         }
 
         var resolvedHonuaApiKey = request.HonuaApiKey;
         if (!string.IsNullOrWhiteSpace(request.HonuaApiKeySecretReference))
         {
-            resolvedHonuaApiKey = await RequestSecretReferenceValidation.ResolveRequiredAsync(
+            resolvedHonuaApiKey = await ResolveSecretForAsync(
                 serviceProvider,
-                request.HonuaApiKeySecretReference,
-                "Honua API key",
+                new RequiredRequestSecret(request.HonuaApiKeySecretReference, "Honua API key", [new Uri(request.TargetHonuaUrl, UriKind.Absolute)]),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -279,6 +277,16 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
             Password = resolvedPassword,
             HonuaApiKey = resolvedHonuaApiKey
         };
+    }
+
+    private static async Task<string> ResolveSecretForAsync(
+        IServiceProvider serviceProvider,
+        RequiredRequestSecret required,
+        CancellationToken cancellationToken)
+    {
+        var secret = await RequestSecretReferenceValidation.ResolveRequiredAsync(serviceProvider, required, cancellationToken)
+            .ConfigureAwait(false);
+        return secret.RevealFor(required.Destinations[0]);
     }
 
     private static partial class Log

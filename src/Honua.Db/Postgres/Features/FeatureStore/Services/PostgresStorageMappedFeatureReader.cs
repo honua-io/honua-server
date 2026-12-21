@@ -2007,7 +2007,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 var resolved = StoredSslModeApplier.Apply(
                     _connection,
-                    await _secretReferenceResolver.ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
+                    await _secretReferenceResolver.ResolveDataConnectionSecretAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
                 if (!string.IsNullOrWhiteSpace(resolved))
                 {
                     // The referenced value can change after registration, so it gets the same

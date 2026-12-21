@@ -105,9 +105,10 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
             // rather than interpolating them into the edges-SQL string.
             ValidateIdentifier(dataset.EdgeTable, nameof(NetworkDataset.EdgeTable));
             ValidateIdentifier(dataset.VertexTable, nameof(NetworkDataset.VertexTable));
-            var backedProfiles = await FilterBackedProfilesAsync(session, dataset, cancellationToken)
+            var numericCostColumns = await ReadNumericCostColumnsAsync(
+                    session, new CostColumnLookup(dataset.EdgeTable, dataset.TravelProfiles), cancellationToken)
                 .ConfigureAwait(false);
-            return dataset with { TravelProfiles = backedProfiles };
+            return dataset with { TravelProfiles = FilterProfilesByColumns(dataset.TravelProfiles, numericCostColumns) };
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
         {
@@ -175,15 +176,15 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
         }
     }
 
-    private static async Task<IReadOnlyList<RoutingTravelProfile>> FilterBackedProfilesAsync(
+    internal static async Task<IReadOnlySet<string>> ReadNumericCostColumnsAsync(
         IDatabaseSession session,
-        NetworkDataset dataset,
+        CostColumnLookup lookup,
         CancellationToken cancellationToken)
     {
-        var tableParts = dataset.EdgeTable.Split('.', 2);
+        var tableParts = lookup.EdgeTable.Split('.', 2);
         var schema = tableParts.Length == 2 ? tableParts[0] : "public";
         var table = tableParts.Length == 2 ? tableParts[1] : tableParts[0];
-        var requestedColumns = dataset.TravelProfiles
+        var requestedColumns = lookup.TravelProfiles
             .SelectMany(profile => new[] { profile.ForwardCostColumn, profile.ReverseCostColumn })
             .Distinct(StringComparer.Ordinal)
             .ToArray();
@@ -207,7 +208,7 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
             numericColumns.Add(column);
         }
 
-        return FilterProfilesByColumns(dataset.TravelProfiles, numericColumns);
+        return numericColumns;
     }
 
     internal static IReadOnlyList<RoutingTravelProfile> FilterProfilesByColumns(
@@ -256,3 +257,5 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
         public static partial void TransientRegistryFailure(ILogger logger, string datasetId, Exception exception);
     }
 }
+
+internal sealed record CostColumnLookup(string EdgeTable, IReadOnlyList<RoutingTravelProfile> TravelProfiles);

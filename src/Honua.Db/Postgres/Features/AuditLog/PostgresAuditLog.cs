@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -187,46 +188,47 @@ internal sealed class PostgresAuditLog : IAuditLog
             await lockCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var previousHash = await ReadChainTailAsync(writer, cancellationToken).ConfigureAwait(false);
+        var tail = await ReadChainTailAsync(writer, cancellationToken).ConfigureAwait(false);
+        var previousHash = tail?.EntryHash;
+        var sequence = tail is null ? 0 : tail.Value.ChainSequence ?? await ReadNewestSequenceAsync(writer, cancellationToken).ConfigureAwait(false);
         var auditIds = new string?[entries.Length];
         for (var i = 0; i < entries.Length; i++)
         {
-            (auditIds[i], previousHash) = await InsertAsync(
-                writer, entries[i] with { PreviousHash = previousHash }, cancellationToken).ConfigureAwait(false);
+            var linked = entries[i] with { PreviousHash = previousHash, ChainSequence = ++sequence };
+            (auditIds[i], previousHash) = await InsertAsync(writer, linked, cancellationToken).ConfigureAwait(false);
         }
 
         return auditIds;
     }
 
-    private async Task<string?> ReadChainTailAsync(ChainWriter writer, CancellationToken cancellationToken)
+    private async Task<AuditChainLink?> ReadChainTailAsync(ChainWriter writer, CancellationToken cancellationToken)
     {
-        if (AuditChainKeyMaterial.IsConfigured(_chainKey))
-        {
-            await using var tailCommand = writer.Command(
-                $"SELECT entry_hash FROM {_table} WHERE entry_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
-            var tail = await tailCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return tail is null or DBNull ? null : PostgresAuditLinkReader.Normalize((string)tail);
-        }
-
-        // Without an active chain key, inspect the tail row before appending so a missing key
-        // never silently downgrades a keyed chain to unkeyed SHA-256 digests.
-        await using var fullTailCommand = writer.Command(
+        await using var command = writer.Command(
             $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE entry_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
-        await using var reader = await fullTailCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
+        // Without an active chain key, a missing key must never silently downgrade a keyed chain to unkeyed SHA-256 digests.
         var link = PostgresAuditLinkReader.ReadLink(reader);
-        if (!PostgresAuditLinkReader.IsLegacyDigest(in link))
+        if (!AuditChainKeyMaterial.IsConfigured(_chainKey) && !PostgresAuditLinkReader.IsLegacyDigest(in link))
         {
             throw new InvalidOperationException(
                 $"Refusing to write an unkeyed audit row after keyed audit_id {link.AuditId}. " +
                 $"Configure {AuditChainKeyMaterial.DefaultSettingName}.");
         }
 
-        return link.EntryHash;
+        return link;
+    }
+
+    // Only reached when the newest row was written by a release that did not number rows.
+    private async Task<long> ReadNewestSequenceAsync(ChainWriter writer, CancellationToken cancellationToken)
+    {
+        await using var command = writer.Command(
+            $"SELECT chain_seq FROM {_table} WHERE chain_seq IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as long? ?? 0;
     }
 
     // Inserts one linked entry and returns its id and the hash the next entry links to.
@@ -241,12 +243,12 @@ internal sealed class PostgresAuditLog : IAuditLog
                 timestamp, event_type, actor, actor_type,
                 resource_type, resource_id, action, outcome,
                 correlation_id, remote_ip, user_agent, details,
-                prev_hash, entry_hash, actor_agent
+                prev_hash, entry_hash, actor_agent, chain_seq
             ) VALUES (
                 @timestamp, @event_type, @actor, @actor_type,
                 @resource_type, @resource_id, @action, @outcome,
                 @correlation_id, @remote_ip, @user_agent, @details,
-                @prev_hash, @entry_hash, @actor_agent
+                @prev_hash, @entry_hash, @actor_agent, @chain_seq
             )
             RETURNING audit_id
             """;
@@ -267,6 +269,7 @@ internal sealed class PostgresAuditLog : IAuditLog
         command.Parameters.AddWithValue("@details", entry.Details);
         command.Parameters.AddWithValue("@prev_hash", (object?)entry.PreviousHash ?? DBNull.Value);
         command.Parameters.AddWithValue("@entry_hash", entryHash);
+        command.Parameters.AddWithValue("@chain_seq", NpgsqlTypes.NpgsqlDbType.Bigint, entry.ChainSequence!.Value);
 
         var assignedAuditId = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return (Convert.ToString(assignedAuditId, CultureInfo.InvariantCulture), entryHash);

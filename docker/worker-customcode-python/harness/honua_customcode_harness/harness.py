@@ -42,7 +42,7 @@ from .context import (
     _StdLogger,
 )
 from .context import Artifact
-from .deps import DepsRestoreError, restore_requirements
+from .deps import DepsRestoreError, activate_dependencies, restore_requirements
 from .events import (
     EVENTS_FILE_NAME,
     EVENTS_PATH_ENV,
@@ -191,6 +191,7 @@ def _run_steps(
 
     # --- 2. Pinned source (git clone or immutable baked pack root) ---------
     effective_root = source_root
+    restored_packages: Path | None = None
     if spec.source_mode == SOURCE_MODE_BAKED:
         raw_baked = (os.environ if env is None else env).get("HONUA_BAKED_PACK_ROOT")
         effective_root = baked_pack_root or (Path(raw_baked) if raw_baked else DEFAULT_BAKED_PACK_ROOT)
@@ -211,9 +212,9 @@ def _run_steps(
         state["phase"] = "dependencies"
         journal.phase("dependencies")
         try:
-            manifest = restore_fn(source_root, spec.deps_manifest)
-            if manifest is not None:
-                log.info(f"restored extra deps from {manifest}")
+            restored_packages = restore_fn(source_root, spec.deps_manifest)
+            if restored_packages is not None:
+                log.info(f"restored extra deps from {spec.deps_manifest} into {restored_packages}")
         except DepsRestoreError as exc:
             log.warn(f"dependency restore failed: {exc}")
             return EXIT_HARNESS_ERROR
@@ -275,6 +276,8 @@ def _run_steps(
     )
 
     try:
+        if restored_packages is not None:
+            activate_dependencies(restored_packages)
         func = load_entrypoint(
             effective_root,
             spec.entrypoint,

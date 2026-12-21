@@ -35,6 +35,9 @@ public sealed record NetworkTopologyGeneration(
     public string? EdgeTable { get; init; }
 
     public string? VertexTable { get; init; }
+
+    // The active generation a draft was allocated from; null for generations that were not allocated as drafts.
+    public long? BaseGeneration { get; init; }
 }
 
 public enum NetworkTopologyTransitionFailure

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
@@ -12,6 +13,23 @@ namespace Honua.Core.Tests.Raster.Admission;
 
 public sealed class RasterAdmissionPolicyTests
 {
+    [UnitTest]
+    public void Admit_AnonymousCallersAtTheirShare_SignedInCallerIsStillAdmitted()
+    {
+        var policy = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions { MaxConcurrentPerTenant = 4 });
+        var estimate = new RasterWorkEstimate { Surface = RasterSurface.ImageServer, Operation = "tile" };
+        for (var source = 1; source <= 8; source++)
+        {
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
+            policy.Admit(estimate);
+        }
+
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
+        using var decision = policy.Admit(estimate);
+
+        decision.IsAdmitted.Should().BeTrue();
+    }
+
     [UnitTest]
     public void Admit_WithinBudgets_ReturnsAdmittedWithLease()
     {

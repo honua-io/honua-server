@@ -11,8 +11,6 @@ internal static class McpResourceHelpers
 {
     public const string JsonMimeType = "application/json";
 
-    public static readonly McpResourceContentMeta UntrustedDataMeta = new();
-
     public static McpResourcesReadResult SingleJsonContent<T>(
         string uri,
         T value,
@@ -27,8 +25,7 @@ internal static class McpResourceHelpers
                 {
                     Uri = uri,
                     MimeType = JsonMimeType,
-                    Text = json,
-                    Meta = UntrustedDataMeta
+                    Text = json
                 }
             ]
         };
@@ -42,8 +39,7 @@ internal static class McpResourceHelpers
             {
                 Uri = uri,
                 MimeType = JsonMimeType,
-                Text = value.GetRawText(),
-                Meta = UntrustedDataMeta
+                Text = value.GetRawText()
             }
         ]
     };

@@ -114,7 +114,7 @@ public sealed class McpAuthenticationGuidanceTests(McpAuthenticationGuidanceTest
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var result = document.RootElement.GetProperty("result");
             result.GetProperty("isError").GetBoolean().Should().BeTrue();
-            var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
+            var text = result.GetProperty("content")[1].GetProperty("text").GetString()!;
             text.Should().Contain("X-API-Key").And.Contain("administrator")
                 .And.Contain("Authorization: Bearer").And.Contain("identity provider");
             text.Should().NotContain(tool);

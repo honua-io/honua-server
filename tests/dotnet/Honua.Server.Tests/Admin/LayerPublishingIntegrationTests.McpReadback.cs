@@ -51,9 +51,9 @@ public sealed partial class LayerPublishingIntegrationTests
         var read = readDocument.RootElement;
         read.TryGetProperty("error", out _).Should().BeFalse("{0}{1}{2}", readBody, Environment.NewLine, errors.Diagnostics);
         var contents = read.GetProperty("result").GetProperty("contents");
-        contents.GetArrayLength().Should().Be(1);
-        contents[0].GetProperty("uri").GetString().Should().Be(resourceUri);
-        using var serviceDocument = JsonDocument.Parse(contents[0].GetProperty("text").GetString()!);
+        contents.GetArrayLength().Should().Be(3);
+        contents[1].GetProperty("uri").GetString().Should().Be(resourceUri);
+        using var serviceDocument = JsonDocument.Parse(contents[1].GetProperty("text").GetString()!);
         var service = serviceDocument.RootElement;
         service.GetProperty("resourceUri").GetString().Should().Be(resourceUri);
         service.GetProperty("status").GetString().Should().Be("Active");

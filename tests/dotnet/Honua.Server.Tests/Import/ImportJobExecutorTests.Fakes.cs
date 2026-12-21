@@ -8,6 +8,7 @@ using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Import;
 using Honua.Migration;
@@ -39,9 +40,15 @@ public sealed partial class ImportJobExecutorTests
         return services.BuildServiceProvider();
     }
 
-    private static ServiceProvider CreateGeoServerProvider(IGeoServerImportService service)
+    private static ServiceProvider CreateGeoServerProvider(
+        IGeoServerImportService service, IRequestSecretReferenceResolver? secrets = null)
     {
         var services = new ServiceCollection();
+        if (secrets is not null)
+        {
+            services.AddSingleton(secrets);
+        }
+
         if (service is ThrowingGeoServerImportService throwingService)
         {
             services.AddSingleton(throwingService);

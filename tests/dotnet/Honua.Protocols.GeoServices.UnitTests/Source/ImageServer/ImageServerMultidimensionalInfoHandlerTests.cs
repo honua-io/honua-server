@@ -6,6 +6,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Abstractions;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Services;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -146,6 +147,52 @@ public class ImageServerMultidimensionalInfoHandlerTests
         variable.Dimensions[0].DimensionSize.Should().Be(2);
     }
 
+    [Fact]
+    [Trait("Tier", "Fast")]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_EvenlySpacedDescendingLevels_AdvertisesRegularStoredValues()
+    {
+        var dimension = await ReadAdvertisedLevelDimensionAsync("1000,750,500");
+
+        dimension.Values.Should().Equal(1000, 750, 500);
+        dimension.HasRegularIntervals.Should().BeTrue();
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_UnevenlySpacedDescendingLevels_AdvertisesIrregularStoredValues()
+    {
+        var dimension = await ReadAdvertisedLevelDimensionAsync("1000,850,500");
+
+        dimension.Values.Should().Equal(1000, 850, 500);
+        dimension.HasRegularIntervals.Should().BeFalse();
+    }
+
+    private async Task<ImageServerMultidimensionalDimension> ReadAdvertisedLevelDimensionAsync(string levels)
+    {
+        var gdalInfo = """
+            {"metadata":{"":{"NETCDF_DIM_EXTRA":"{level}","level#units":"hPa","NETCDF_DIM_level_VALUES":"{LEVELS}"}}}
+            """.Replace("LEVELS", levels, StringComparison.Ordinal);
+        var variable = CreateTemperatureMetadata().Variables[0] with
+        {
+            Dimensions = [new MultidimensionalCoverageDimension("level", 3)],
+        };
+        var metadata = GdalInfoCoverageEnricher.Enrich(
+            CreateTemperatureMetadata() with { Vertical = null, Variables = [variable] }, gdalInfo);
+        _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateRegistration(metadata)]);
+
+        var result = await CreateHandler().GetMultidimensionalInfoAsync(CreateImageServerContext(), 1);
+
+        var dimension = result.Should().BeOfType<JsonHttpResult<MultidimensionalInfoResponse>>().Which
+            .Value!.MultidimensionalInfo.Variables.Should().ContainSingle().Which
+            .Dimensions.Should().ContainSingle().Subject;
+        dimension.Name.Should().Be("StdZ");
+        dimension.Extent.Should().Equal(500, 1000);
+        dimension.DimensionSize.Should().Be(3);
+        return dimension;
+    }
+
     private static MultidimensionalCoverageMetadata CreateSeaSurfaceMetadata() => new()
     {
         Format = MultidimensionalCoverageFormat.NetCdf4,
@@ -188,7 +235,7 @@ public class ImageServerMultidimensionalInfoHandlerTests
             DateTimeOffset.UnixEpoch,
             DateTimeOffset.UnixEpoch.AddDays(1),
             StepCount: 2),
-        Vertical = new VerticalExtent(1000.0, 50000.0, StepCount: 5, Units: "Pa"),
+        Vertical = VerticalExtent.FromStoredLevels([1000, 13250, 25500, 37750, 50000], "Pa"),
         Variables =
         [
             new MultidimensionalCoverageVariable(

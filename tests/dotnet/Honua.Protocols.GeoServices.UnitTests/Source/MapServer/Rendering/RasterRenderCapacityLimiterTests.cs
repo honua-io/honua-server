@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.Rendering;
@@ -12,7 +13,7 @@ public sealed class RasterRenderCapacityLimiterTests
     [Fact]
     public async Task TryAcquireAsync_WaitsForReleasedSlotWithinTimeout()
     {
-        using var limiter = new RasterRenderCapacityLimiter(
+        var limiter = new RasterRenderCapacityLimiter(
             maxConcurrentRenders: 1,
             maxReservedBytes: 1024,
             // Release, not the timeout, must wake the waiter; the generous bounds only absorb
@@ -34,7 +35,7 @@ public sealed class RasterRenderCapacityLimiterTests
     [Fact]
     public async Task TryAcquireAsync_WhenTimeoutExpires_ReturnsNull()
     {
-        using var limiter = new RasterRenderCapacityLimiter(
+        var limiter = new RasterRenderCapacityLimiter(
             maxConcurrentRenders: 1,
             maxReservedBytes: 1024,
             acquireTimeout: TimeSpan.FromMilliseconds(10));
@@ -46,5 +47,21 @@ public sealed class RasterRenderCapacityLimiterTests
 
         var secondLease = await limiter.TryAcquireAsync(1, 1, CancellationToken.None);
         secondLease.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TryAcquireAsync_AnonymousCallersRenderingLargeImages_LeaveCapacityForSignedInCallers()
+    {
+        var limiter = new RasterRenderCapacityLimiter();
+        for (var source = 1; source <= 8; source++)
+        {
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
+            await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
+        }
+
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
+        await using var lease = await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
+
+        lease.Should().NotBeNull();
     }
 }

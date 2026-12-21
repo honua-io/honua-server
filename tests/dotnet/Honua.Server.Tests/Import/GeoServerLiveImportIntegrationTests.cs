@@ -38,7 +38,10 @@ public sealed class GeoServerLiveImportIntegrationTests : IAsyncLifetime
             {
                 configurationBuilder.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    [GeoServerImportExecutionSettings.AllowUnsafeLocalUrlsInTestEnvironmentKey] = bool.TrueString
+                    [GeoServerImportExecutionSettings.AllowUnsafeLocalUrlsInTestEnvironmentKey] = bool.TrueString,
+                    ["Security:RequestSecretReferences:DestinationBindings:1:ReferencePrefix"] = "env:HONUA_TEST_",
+                    ["Security:RequestSecretReferences:DestinationBindings:1:Destinations:0"] =
+                        new Uri(_geoServer.RestUrl).GetLeftPart(UriPartial.Authority)
                 });
             }));
     }

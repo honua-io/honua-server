@@ -216,7 +216,7 @@ public sealed class McpModernProtocolTests
 
         using var response = ReadResponse(context);
         var result = response.RootElement.GetProperty("result");
-        Assert.Equal("complete content", result.GetProperty("contents")[0].GetProperty("text").GetString());
+        Assert.Equal("complete content", result.GetProperty("contents")[1].GetProperty("text").GetString());
         Assert.Equal("private", result.GetProperty("cacheScope").GetString());
         Assert.Equal(0, result.GetProperty("ttlMs").GetInt32());
     }

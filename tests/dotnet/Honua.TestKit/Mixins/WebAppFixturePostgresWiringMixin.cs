@@ -70,6 +70,8 @@ internal static class WebAppFixturePostgresWiringMixin
             // Request-supplied secret references are refused unless an operator permits them;
             // integration tests name variables under this prefix.
             ["Security:RequestSecretReferences:AllowedEnvironmentVariablePrefixes:0"] = "HONUA_TEST_",
+            ["Security:RequestSecretReferences:DestinationBindings:0:ReferencePrefix"] = "env:HONUA_TEST_",
+            ["Security:RequestSecretReferences:DestinationBindings:0:Destinations:0"] = "https://example.com",
             // The ops-health rollup sampler is a hosted background service that would
             // otherwise boot in EVERY integration-test host and add constant background
             // Postgres sampling/flush/downsample/prune load across the whole parallel

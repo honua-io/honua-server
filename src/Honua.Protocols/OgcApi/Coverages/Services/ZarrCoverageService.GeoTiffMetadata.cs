@@ -33,7 +33,7 @@ internal sealed partial class ZarrCoverageService
         var xIndex = Array.FindIndex(primary.DimensionNames, name => IsXDimension(metadata, name));
         var yIndex = Array.FindIndex(primary.DimensionNames, name => IsYDimension(metadata, name));
         var extent = metadata.Extent;
-        if (!ZarrGeoTiffRenderer.SupportsDataType(primary.DataType) || xIndex < 0 || yIndex < 0 || primary.Shape[xIndex] <= 0 || primary.Shape[yIndex] <= 0 ||
+        if (!ZarrGeoTiffRenderer.SupportsDataType(primary.ServedDataType) || xIndex < 0 || yIndex < 0 || primary.Shape[xIndex] <= 0 || primary.Shape[yIndex] <= 0 ||
             extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
         {
             return null;
@@ -64,7 +64,7 @@ internal sealed partial class ZarrCoverageService
     private static CoverageRangeType CreateGeoTiffRangeType(ZarrArrayMetadata primary)
     {
         // GDAL's OGC API driver knows no INT8 or 64-bit integer names: widen those to types it maps.
-        var definition = ZarrTileRenderer.Normalize(primary.DataType) switch
+        var definition = ZarrTileRenderer.Normalize(primary.ServedDataType) switch
         {
             "u1" or "b1" => "UINT8",
             "i1" or "i2" => "INT16",
