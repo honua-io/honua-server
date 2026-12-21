@@ -12,6 +12,18 @@ internal static partial class MapServerEndpoints
 {
     private readonly struct ExportEncoder(ExportParameters parameters, RasterRenderTrace trace)
     {
+        internal byte[]? EncodeBlank(int width, int height, SKColor clearColor)
+        {
+            using var blank = CreateRenderSurface(width, height);
+            if (blank is null)
+            {
+                return null;
+            }
+
+            blank.Canvas.Clear(clearColor);
+            return Encode(blank);
+        }
+
         internal byte[] Encode(SKSurface surface, RasterStylePlan? pointLayer = null)
         {
             var started = trace.Start();

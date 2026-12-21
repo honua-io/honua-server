@@ -447,6 +447,10 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         href!.Scheme.Should().BeOneOf(Uri.UriSchemeHttp, Uri.UriSchemeHttps);
         using var image = await Fixture.Client.GetAsync(href);
         image.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var bitmap = SkiaSharp.SKBitmap.Decode(await image.Content.ReadAsByteArrayAsync());
+        bitmap.Should().NotBeNull("the stored image must survive disposal of the render surface");
+        bitmap!.Width.Should().Be(export.Width);
+        bitmap.Height.Should().Be(export.Height);
     }
 
     [IntegrationTest]

@@ -297,16 +297,10 @@ internal static partial class MapServerEndpoints
             var encoder = new ExportEncoder(parameters, trace);
             if (renderLayers.Length == 0)
             {
-                byte[] emptyImage;
-                using (var blank = CreateRenderSurface(imageWidth, imageHeight))
+                var emptyImage = encoder.EncodeBlank(imageWidth, imageHeight, clearColor);
+                if (emptyImage is null)
                 {
-                    if (blank is null)
-                    {
-                        return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
-                    }
-
-                    blank.Canvas.Clear(clearColor);
-                    emptyImage = encoder.Encode(blank);
+                    return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
                 }
 
                 stopwatch.Stop();
@@ -352,149 +346,154 @@ internal static partial class MapServerEndpoints
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent, bboxSrid.Value);
 
-            using var surface = CreateRenderSurface(imageWidth, imageHeight);
-            if (surface is null)
+            // Release the native pixel buffer before JSON exports await temporary storage.
+            byte[] imageBytes;
+            using (var surface = CreateRenderSurface(imageWidth, imageHeight))
             {
-                return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
-            }
-
-            var canvas = surface.Canvas;
-            canvas.Clear(clearColor);
-            var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
-            RasterStylePlan? singlePointLayer = null;
-
-            foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var layer = renderLayer.Layer;
-                var resource = layer.Resource;
-                if (!IsLayerVisibleAtScale(layer, scaleDenominator))
+                if (surface is null)
                 {
-                    continue;
+                    return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
                 }
 
-                if (!HasMapServerGeometry(resource))
-                {
-                    continue;
-                }
+                var canvas = surface.Canvas;
+                canvas.Clear(clearColor);
+                var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
+                RasterStylePlan? singlePointLayer = null;
 
-                var boundLayer = layer.ToServiceLayer(service, snapshot);
-                var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
-                    context.RequestServices.GetService<FeatureProviderQueryRouter>());
-                started = trace.Start();
-                var filterResult = await ResolveCallerLayerFilterAsync(
-                    new CallerLayerFilterRequest
+                foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var layer = renderLayer.Layer;
+                    var resource = layer.Resource;
+                    if (!IsLayerVisibleAtScale(layer, scaleDenominator))
                     {
-                        Context = context,
-                        FilterExpressionService = filterExpressionService,
-                        Resource = resource,
-                        LayerDefs = layerOptions.Definitions,
-                        LayerId = renderLayer.Id,
-                        PublicLayerId = layer.PublicLayerId,
-                        DefinitionExpression = renderLayer.DefinitionExpression,
-                        TimeValue = timeValue,
-                        TimeRelationValue = timeRelationValue,
-                        DefaultStyle = renderLayer.DrawingInfoJson is null && layerOptions.DynamicLayers.Count == 0
-                            ? (sources, boundLayer) : null,
-                        LayerTimeOptions = layerOptions.TimeOptions
-                    },
-                    cancellationToken).ConfigureAwait(false);
-                // For a combined lookup, metadata time includes the default style and registration.
-                trace.Record(RasterRenderTrace.Metadata, started);
-                if (filterResult.Error is { } layerFilterError)
-                {
-                    return CreateExportBadRequest(context, responseFormat, layerFilterError);
-                }
-
-                var sqlFilter = filterResult.SqlFilter;
-
-                var geometryType = resource.ReadGeometryType();
-                FeatureProviderQueryRouter.StyledQuery? prepared = null;
-                RasterStylePlan stylePlan;
-                if (filterResult.PreparedStyle is { } resolved)
-                {
-                    (stylePlan, prepared) = resolved;
-                }
-                else if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
-                {
-                    var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(
-                        context, resource, cancellationToken).ConfigureAwait(false);
-                    if (!TryConvertDynamicLayerDrawingInfo(
-                            renderLayer.Id,
-                            dynamicDrawingInfoJson,
-                            layer.StorageLayerId,
-                            layer.Name,
-                            geometryType,
-                            geoServicesStyleConverter,
-                            out var dynamicMapLibreStyleJson,
-                            out var dynamicStyleError,
-                            withheldFields))
-                    {
-                        return CreateExportBadRequest(context, responseFormat,
-                            dynamicStyleError ?? "Invalid dynamicLayers drawingInfo renderer.");
+                        continue;
                     }
 
-                    stylePlan = BuildRasterStylePlanFromJson(dynamicMapLibreStyleJson);
-                    if (withheldFields.Count > 0 && stylePlan.ReferencedFields.Any(withheldFields.Contains))
+                    if (!HasMapServerGeometry(resource))
                     {
-                        return CreateExportBadRequest(context, responseFormat,
-                            $"dynamicLayers entry '{renderLayer.Id}' drawingInfo renderer references an unavailable field.");
+                        continue;
                     }
-                }
-                else
-                {
+
+                    var boundLayer = layer.ToServiceLayer(service, snapshot);
+                    var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
+                        context.RequestServices.GetService<FeatureProviderQueryRouter>());
                     started = trace.Start();
-                    (stylePlan, prepared) = await PrepareRasterStyleAsync(sources, boundLayer, cancellationToken)
-                        .ConfigureAwait(false);
-                    trace.Record(RasterRenderTrace.Style, started);
-                }
-                var stableOrderField = resource.FindPrimaryIdField();
-                var featureQuery = CreateRasterFeatureQuery(
-                    stylePlan,
-                    spatialFilter,
-                    serviceSrid,
-                    imageSrid,
-                    maxFeatures,
-                    sqlFilter,
-                    stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-                    stableOrderFieldType: stableOrderField?.Type);
-                started = trace.Start();
-                var layerReader = prepared is null
-                    ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)
-                    : await prepared.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
-                trace.Record(RasterRenderTrace.Metadata, started);
-                totalFeatureCount += await DrawAllLayerFeaturesAsync(
-                    new RasterLayerDraw
+                    var filterResult = await ResolveCallerLayerFilterAsync(
+                        new CallerLayerFilterRequest
+                        {
+                            Context = context,
+                            FilterExpressionService = filterExpressionService,
+                            Resource = resource,
+                            LayerDefs = layerOptions.Definitions,
+                            LayerId = renderLayer.Id,
+                            PublicLayerId = layer.PublicLayerId,
+                            DefinitionExpression = renderLayer.DefinitionExpression,
+                            TimeValue = timeValue,
+                            TimeRelationValue = timeRelationValue,
+                            DefaultStyle = renderLayer.DrawingInfoJson is null && layerOptions.DynamicLayers.Count == 0
+                                ? (sources, boundLayer) : null,
+                            LayerTimeOptions = layerOptions.TimeOptions
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    // For a combined lookup, metadata time includes the default style and registration.
+                    trace.Record(RasterRenderTrace.Metadata, started);
+                    if (filterResult.Error is { } layerFilterError)
                     {
-                        Canvas = canvas,
-                        Reader = layerReader,
-                        Trace = trace,
-                        RenderLease = renderScope?.RenderLease,
-                        LayerId = layer.StorageLayerId,
-                        GeometryType = geometryType,
-                        StylePlan = stylePlan,
-                        Query = featureQuery,
-                        Extent = renderExtent,
-                        ImageWidth = imageWidth,
-                        ImageHeight = imageHeight,
-                        Transform = transform,
-                        Zoom = renderZoom
-                    },
-                    cancellationToken).ConfigureAwait(false);
-                if (renderLayers.Length == 1 && geometryType == MetadataV2GeometryType.Point && totalFeatureCount > 0)
-                {
-                    singlePointLayer = stylePlan;
+                        return CreateExportBadRequest(context, responseFormat, layerFilterError);
+                    }
+
+                    var sqlFilter = filterResult.SqlFilter;
+
+                    var geometryType = resource.ReadGeometryType();
+                    FeatureProviderQueryRouter.StyledQuery? prepared = null;
+                    RasterStylePlan stylePlan;
+                    if (filterResult.PreparedStyle is { } resolved)
+                    {
+                        (stylePlan, prepared) = resolved;
+                    }
+                    else if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
+                    {
+                        var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(
+                            context, resource, cancellationToken).ConfigureAwait(false);
+                        if (!TryConvertDynamicLayerDrawingInfo(
+                                renderLayer.Id,
+                                dynamicDrawingInfoJson,
+                                layer.StorageLayerId,
+                                layer.Name,
+                                geometryType,
+                                geoServicesStyleConverter,
+                                out var dynamicMapLibreStyleJson,
+                                out var dynamicStyleError,
+                                withheldFields))
+                        {
+                            return CreateExportBadRequest(context, responseFormat,
+                                dynamicStyleError ?? "Invalid dynamicLayers drawingInfo renderer.");
+                        }
+
+                        stylePlan = BuildRasterStylePlanFromJson(dynamicMapLibreStyleJson);
+                        if (withheldFields.Count > 0 && stylePlan.ReferencedFields.Any(withheldFields.Contains))
+                        {
+                            return CreateExportBadRequest(context, responseFormat,
+                                $"dynamicLayers entry '{renderLayer.Id}' drawingInfo renderer references an unavailable field.");
+                        }
+                    }
+                    else
+                    {
+                        started = trace.Start();
+                        (stylePlan, prepared) = await PrepareRasterStyleAsync(sources, boundLayer, cancellationToken)
+                            .ConfigureAwait(false);
+                        trace.Record(RasterRenderTrace.Style, started);
+                    }
+                    var stableOrderField = resource.FindPrimaryIdField();
+                    var featureQuery = CreateRasterFeatureQuery(
+                        stylePlan,
+                        spatialFilter,
+                        serviceSrid,
+                        imageSrid,
+                        maxFeatures,
+                        sqlFilter,
+                        stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+                        stableOrderFieldType: stableOrderField?.Type);
+                    started = trace.Start();
+                    var layerReader = prepared is null
+                        ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)
+                        : await prepared.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
+                    trace.Record(RasterRenderTrace.Metadata, started);
+                    totalFeatureCount += await DrawAllLayerFeaturesAsync(
+                        new RasterLayerDraw
+                        {
+                            Canvas = canvas,
+                            Reader = layerReader,
+                            Trace = trace,
+                            RenderLease = renderScope?.RenderLease,
+                            LayerId = layer.StorageLayerId,
+                            GeometryType = geometryType,
+                            StylePlan = stylePlan,
+                            Query = featureQuery,
+                            Extent = renderExtent,
+                            ImageWidth = imageWidth,
+                            ImageHeight = imageHeight,
+                            Transform = transform,
+                            Zoom = renderZoom
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    if (renderLayers.Length == 1 && geometryType == MetadataV2GeometryType.Point && totalFeatureCount > 0)
+                    {
+                        singlePointLayer = stylePlan;
+                    }
                 }
+
+                stopwatch.Stop();
+                MapServerLog.ExportCompleted(logger, serviceId, totalFeatureCount, stopwatch.Elapsed.TotalMilliseconds);
+                HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
+                HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
+                activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
+
+                imageBytes = encoder.Encode(surface, singlePointLayer);
             }
 
-            stopwatch.Stop();
-            MapServerLog.ExportCompleted(logger, serviceId, totalFeatureCount, stopwatch.Elapsed.TotalMilliseconds);
-            HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
-            HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
-            activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
-
-            var imageBytes = encoder.Encode(surface, singlePointLayer);
             return await ReturnImageResultAsync(
                 imageBytes,
                 parameters,
