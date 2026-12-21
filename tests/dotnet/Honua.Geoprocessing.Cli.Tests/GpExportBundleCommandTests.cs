@@ -18,7 +18,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
           "schemaVersion": "1.0",
           "contentClassification": "internal",
           "consent": { "redactionAcknowledged": false, "shareWithSupport": false },
-          "envelopes": []
+          "envelopes": [ { "method": "GET", "normalizedPath": "/api/v1/jobs/{id}" } ]
         }
         """;
 
