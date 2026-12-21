@@ -212,10 +212,32 @@ internal sealed partial class OgcFeaturesGeometryServices
         return true;
     }
 
+    private static int FormatWholeOrdinate(double value, Span<byte> dst)
+    {
+        // Up to 13 digits leave room for the sign and .0 in the 16-byte ordinate.
+        // Test the sign separately to preserve negative zero.
+        var magnitude = Math.Abs(value);
+        var sign = double.IsNegative(value) ? 1 : 0;
+        dst[0] = (byte)'-';
+        if (magnitude >= 1e13 ||
+            !((ulong)magnitude).TryFormat(dst[sign..^2], out var digits, provider: CultureInfo.InvariantCulture))
+        {
+            return 0;
+        }
+
+        ".0"u8.CopyTo(dst[(sign + digits)..]);
+        return sign + digits + 2;
+    }
+
     private static int FormatDigits(double value, Span<byte> dst)
     {
+        if (double.IsInteger(value))
+        {
+            return FormatWholeOrdinate(value, dst);
+        }
+
         var magnitude = Math.Abs(value);
-        if (magnitude is < 0.0001 or >= 1_000_000 || double.IsInteger(value))
+        if (magnitude is < 0.0001 or >= 1_000_000)
         {
             return 0;
         }
@@ -231,7 +253,8 @@ internal sealed partial class OgcFeaturesGeometryServices
 
         dst[0] = (byte)'-';
         var start = value < 0 ? 1 : 0;
-        if (!scaled.TryFormat(dst[(start + 1)..], out var count, "D9", CultureInfo.InvariantCulture))
+        var format = scaled < 100_000_000 ? "D9" : null;
+        if (!scaled.TryFormat(dst[(start + 1)..], out var count, format, CultureInfo.InvariantCulture))
         {
             return 0;
         }

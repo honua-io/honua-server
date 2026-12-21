@@ -120,6 +120,23 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     }
 
     [UnitTest]
+    public void WriteGeometry_WholeOrdinates_PreserveSignSuffixAndPrecision()
+    {
+        var line = new LineString(
+        [
+            new Coordinate(-0d, -0d),
+            new Coordinate(0d, 1.25),
+            new Coordinate(-9_999_999_999_999, -9_999_999_999_999),
+            new Coordinate(10_000_000_000_000, -10_000_000_000_000),
+            new Coordinate(1.125, 20_000_000),
+            new Coordinate(179.99999999, -0.00000001)
+        ]);
+        var wkb = new WKBWriter().Write(line);
+        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits { MaxCoordinatePrecision = -1 });
+        VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits { MaxCoordinatePrecision = 0 });
+    }
+
+    [UnitTest]
     public void WriteGeometry_FiniteExtremes_PreservesMaterializedGeoJsonBytes()
     {
         var line = new LineString(
