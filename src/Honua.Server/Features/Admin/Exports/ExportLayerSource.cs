@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
@@ -22,12 +24,18 @@ internal sealed class ExportLayerSource
     private readonly IFeatureReader? _sourceReader;
     private readonly string? _initialSnapshotToken;
     private readonly bool _isSourceBacked;
+    private readonly ExportTarget _target;
+    private readonly string _definitionDigest;
+
+    private sealed record ExportTarget(string ServiceId, int LayerId);
 
     private sealed record OpenState
     {
         public required PMTilesPublishedSource Published { get; init; }
         public required int StorageLayerId { get; init; }
         public required long MetadataRevision { get; init; }
+        public required ExportTarget Target { get; init; }
+        public required string DefinitionDigest { get; init; }
         public long Generation { get; init; }
         public IChangeTracker? ChangeTracker { get; init; }
         public IFeatureReader? SourceReader { get; init; }
@@ -45,6 +53,8 @@ internal sealed class ExportLayerSource
         _sourceReader = state.SourceReader;
         _initialSnapshotToken = state.SnapshotToken;
         _isSourceBacked = state.IsSourceBacked;
+        _target = state.Target;
+        _definitionDigest = state.DefinitionDigest;
     }
 
     public PMTilesPublishedSource Published { get; }
@@ -120,14 +130,17 @@ internal sealed class ExportLayerSource
         var storageLayerId = snapshot.ResolveStorageLayerId(published.Publication)
             ?? snapshot.ResolveStorageLayerId(published.Resource)
             ?? layerId;
-        var target = (snapshot, published, storageLayerId);
+        var target = new OpenTarget(snapshot, published, storageLayerId, new ExportTarget(serviceId, layerId));
         return mode == ExportBindingMode.SourceBacked
             ? await OpenSourceBackedAsync(target, services, cancellationToken).ConfigureAwait(false)
             : await OpenManagedAsync(target, services, cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed record OpenTarget(
+        MetadataV2GraphSnapshot Snapshot, PMTilesPublishedSource Published, int StorageLayerId, ExportTarget Export);
+
     private static async Task<ExportLayerSource> OpenManagedAsync(
-        (MetadataV2GraphSnapshot Snapshot, PMTilesPublishedSource Published, int StorageLayerId) target,
+        OpenTarget target,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
@@ -143,6 +156,8 @@ internal sealed class ExportLayerSource
             Published = target.Published,
             StorageLayerId = target.StorageLayerId,
             MetadataRevision = target.Snapshot.Revision,
+            Target = target.Export,
+            DefinitionDigest = DefinitionDigest(target.Snapshot, target.Published),
             Generation = generation,
             ChangeTracker = changeTracker,
             IsSourceBacked = false
@@ -187,11 +202,12 @@ internal sealed class ExportLayerSource
         return reader;
     }
 
-    // Unchanged metadata and no committed edit to the layer since the fence opened.
+    // Unchanged layer definition and no committed edit to the layer since the fence opened.
     public async Task<bool> IsUnchangedAsync(IMetadataV2GraphProvider graphProvider, CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot.Revision != MetadataRevision)
+        if (PMTilesProxySourceResolver.ResolveForPublish(snapshot, _target.ServiceId, _target.LayerId) is not { } published
+            || !string.Equals(DefinitionDigest(snapshot, published), _definitionDigest, StringComparison.Ordinal))
         {
             return false;
         }
@@ -208,7 +224,7 @@ internal sealed class ExportLayerSource
     }
 
     private static async Task<ExportLayerSource> OpenSourceBackedAsync(
-        (MetadataV2GraphSnapshot Snapshot, PMTilesPublishedSource Published, int StorageLayerId) target,
+        OpenTarget target,
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
@@ -229,6 +245,8 @@ internal sealed class ExportLayerSource
             Published = target.Published,
             StorageLayerId = target.StorageLayerId,
             MetadataRevision = target.Snapshot.Revision,
+            Target = target.Export,
+            DefinitionDigest = DefinitionDigest(target.Snapshot, target.Published),
             SourceReader = reader,
             SnapshotToken = token,
             IsSourceBacked = true
@@ -253,6 +271,58 @@ internal sealed class ExportLayerSource
                 CultureInfo.InvariantCulture,
                 $"count:{count}:extent:{box.MinX:R},{box.MinY:R},{box.MaxX:R},{box.MaxY:R}");
     }
+
+    // Covers only the records this layer is read and published through. The server rewrites extents and
+    // edit dates after data edits, which the change or snapshot fence already covers, and any other
+    // catalog write leaves this layer's export valid.
+    private static string DefinitionDigest(MetadataV2GraphSnapshot snapshot, PMTilesPublishedSource published)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteDefinition(writer, snapshot, published);
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
+    }
+
+    private static void WriteDefinition(Utf8JsonWriter writer, MetadataV2GraphSnapshot snapshot, PMTilesPublishedSource published)
+    {
+        var context = MetadataV2JsonContext.Default;
+        writer.WriteStartArray();
+        JsonSerializer.Serialize(writer, WithoutServerMaintainedValues(published.Service), context.MetadataV2Service);
+        JsonSerializer.Serialize(writer, published.Publication with
+        {
+            Metadata = published.Publication.Metadata with { UpdatedAt = null }
+        }, context.MetadataV2Layer);
+        JsonSerializer.Serialize(writer, WithoutServerMaintainedValues(published.Resource), context.MetadataV2Object);
+        if (snapshot.ResolveStorageBinding(published.Publication) is { } binding)
+        {
+            JsonSerializer.Serialize(writer, binding, context.MetadataV2StorageBinding);
+        }
+        else
+        {
+            writer.WriteNullValue();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    // Publishing another layer to the service moves its layer list and index high-water mark.
+    private static MetadataV2Service WithoutServerMaintainedValues(MetadataV2Service service) => service with
+    {
+        Metadata = service.Metadata with { UpdatedAt = null },
+        PublicationIds = [],
+        LayerIndexHighWater = null
+    };
+
+    // An extent refresh creates the spatial and temporal records when the layer has none yet.
+    private static MetadataV2Object WithoutServerMaintainedValues(MetadataV2Object resource) => resource with
+    {
+        Metadata = resource.Metadata with { UpdatedAt = null },
+        Spatial = (resource.Spatial ?? new MetadataV2ObjectSpatial()) with { Bbox = null },
+        Temporal = (resource.Temporal ?? new MetadataV2ObjectTemporal()) with { Extent = null }
+    };
 
     private static string ShortDigest(string token)
     {

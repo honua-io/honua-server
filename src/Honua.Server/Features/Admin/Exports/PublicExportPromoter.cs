@@ -55,6 +55,7 @@ internal sealed class PublicExportPromoter(
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     internal const string NotConfiguredMessage = "public data is not configured";
+    internal const string RevocationPendingReason = "an earlier withdrawal of the public copy has not finished; publish again later";
 
     private sealed record ArtifactCopySpec
     {
@@ -78,6 +79,11 @@ internal sealed class PublicExportPromoter(
         if (await CheckPreCopyEligibilityAsync(input, cancellationToken).ConfigureAwait(false) is { } ineligible)
         {
             return ineligible;
+        }
+
+        if (!await deps.Revocation.TryCompletePendingAsync(input.Descriptor.ExportId, cancellationToken).ConfigureAwait(false))
+        {
+            return StaysSignedIn(RevocationPendingReason);
         }
 
         var provenance = new PublicPublicationProvenance(
@@ -185,33 +191,38 @@ internal sealed class PublicExportPromoter(
         };
         await deps.StateStore.SavePromotedAsync(verified, cancellationToken).ConfigureAwait(false);
 
-        if (canaryResult.IsReadable)
+        if (!canaryResult.IsReadable)
         {
-            return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted)
+            await deps.OpsNotifier.NotifyCanaryFailedAsync(
+                new PublicExportCanaryFailure
+                {
+                    PublicationId = record.PublicationId,
+                    Version = record.Version,
+                    PublicUrl = collectionUrl,
+                    Detail = CanaryFailureDetail(verified)
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return DeliveryOf(verified);
+    }
+
+    internal static PublicExportDeliveryStatus DeliveryOf(PromotedExportRecord record)
+        => record.CanaryState == PublicExportCanaryState.Unreadable
+            ? new PublicExportDeliveryStatus(PublicExportDeliveryStatus.PromotedUnreadable)
+            {
+                CollectionUrl = record.CollectionUrl,
+                CatalogUrl = record.CatalogUrl,
+                Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {CanaryFailureDetail(record)}"
+            }
+            : new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted)
             {
                 CollectionUrl = record.CollectionUrl,
                 CatalogUrl = record.CatalogUrl
             };
-        }
 
-        var detail = canaryResult.Detail ?? "Public canary request failed.";
-        await deps.OpsNotifier.NotifyCanaryFailedAsync(
-            new PublicExportCanaryFailure
-            {
-                PublicationId = record.PublicationId,
-                Version = record.Version,
-                PublicUrl = collectionUrl,
-                Detail = detail
-            },
-            cancellationToken).ConfigureAwait(false);
-
-        return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.PromotedUnreadable)
-        {
-            CollectionUrl = record.CollectionUrl,
-            CatalogUrl = record.CatalogUrl,
-            Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {detail}"
-        };
-    }
+    private static string CanaryFailureDetail(PromotedExportRecord record)
+        => record.CanaryDetail ?? "Public canary request failed.";
 
     private async Task CopyArtifactsAsync(
         PublicExportPromotionInput input,
