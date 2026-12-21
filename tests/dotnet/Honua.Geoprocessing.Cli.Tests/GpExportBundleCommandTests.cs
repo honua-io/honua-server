@@ -4,6 +4,7 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Geoprocessing.Diagnostics;
 using Xunit;
 
 namespace Honua.Geoprocessing.Cli.Tests;
@@ -78,8 +79,28 @@ public sealed class GpExportBundleCommandTests : IDisposable
         body.RootElement.GetProperty("includeInputData").GetBoolean().Should().BeTrue();
         body.RootElement.GetProperty("inputIds").EnumerateArray().Select(id => id.GetString())
             .Should().Equal("parcels", "zones");
-        result.Out.Should().Contain("input data   : parcels, zones");
     }
+
+    [Fact]
+    public void DescribeInputs_InputWithoutBytes_ReportsItUnavailableNotIncluded()
+    {
+        var export = new GpDiagnosticInputExport
+        {
+            Included =
+            [
+                new GpDiagnosticIncludedInput { Id = "parcels", ContentIncluded = true },
+                new GpDiagnosticIncludedInput { Id = "zones", UnavailableReason = "resource reference" },
+            ],
+        };
+
+        GpExportBundleCommand.DescribeInputs(export).Should().Equal(
+            "input data   : parcels",
+            "unavailable  : zones (resource reference)");
+    }
+
+    [Fact]
+    public void DescribeInputs_NoInputExport_ReportsNotIncluded()
+        => GpExportBundleCommand.DescribeInputs(null).Should().Equal("input data   : not included");
 
     [Theory]
     [InlineData("job-42")]

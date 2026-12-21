@@ -216,13 +216,30 @@ internal static class GpExportBundleCommand
         output.WriteLine($"bundle       : {options.OutputPath}");
         output.WriteLine($"schema       : {exported.Document.SchemaVersion}");
         output.WriteLine($"gp evidence  : {(exported.Document.Evidence is null ? "absent" : "present")}");
-        output.WriteLine($"input data   : {(options.InputIds.Count == 0 ? "not included" : string.Join(", ", options.InputIds))}");
+        foreach (var line in DescribeInputs(exported.Document.Evidence?.InputExport))
+        {
+            output.WriteLine(line);
+        }
+
         if (exported.CorrelationId is not null)
         {
             output.WriteLine($"correlation  : {exported.CorrelationId}");
         }
 
         output.WriteLine($"next         : honua-gp-devkit reproduce {options.OutputPath}");
+    }
+
+    // Reports what the bundle holds, not what was asked for: the server exports an input it
+    // cannot read as unavailable rather than refusing the whole bundle.
+    internal static IEnumerable<string> DescribeInputs(GpDiagnosticInputExport? export)
+    {
+        var included = export?.Included ?? [];
+        var present = included.Where(input => input.ContentIncluded).Select(input => input.Id).ToArray();
+        yield return $"input data   : {(present.Length == 0 ? "not included" : string.Join(", ", present))}";
+        foreach (var missing in included.Where(input => !input.ContentIncluded))
+        {
+            yield return $"unavailable  : {missing.Id} ({missing.UnavailableReason ?? "no reason given"})";
+        }
     }
 
     private static string DescribeProblem(string body)
