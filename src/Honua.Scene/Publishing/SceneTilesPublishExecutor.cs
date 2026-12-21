@@ -40,6 +40,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private readonly IHostEnvironment _environment;
     private readonly IOptions<SceneGenerationServerOptions> _options;
     private readonly ILogger<SceneTilesPublishExecutor> _logger;
+    private readonly IServiceProvider _services;
     private readonly ICloudFileStorage? _storage;
     private readonly SceneJobBudget _budget;
 
@@ -50,6 +51,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesPublishExecutor> logger,
         SceneJobBudget budget,
+        IServiceProvider services,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -58,6 +60,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _services = services ?? throw new ArgumentNullException(nameof(services));
         _registration = registration;
         _storage = storage;
         _budget = budget ?? throw new ArgumentNullException(nameof(budget));
@@ -137,6 +140,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var resource = source.Resource;
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, source.StorageLayerId);
 
+            await RefuseReaderSpecificPoliciesAsync(resource, cancellationToken).ConfigureAwait(false);
+
             if (resource.ReadSrid() is not > 0)
             {
                 throw new ValidationException(
@@ -164,11 +169,19 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             await PreflightSceneRegistrationConflictAsync(sceneId, cancellationToken).ConfigureAwait(false);
 
             var extrusion = generationOptions.ExtrusionOverride ?? resource.Extrusion;
+            var operandKinds = SymbologyOperandKinds(resource);
+            var symbology = KeepApplicableRules(resource.Symbology3D, operandKinds);
+            var renderingFields = ResolveRenderingFields(resource, extrusion);
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
-            var symbology = KeepRulesOnSceneAttributes(resource.Symbology3D, attributeSchemas);
             var collected = await CollectFeaturesAsync(
                 source,
-                generationOptions with { MaxFeatureCount = maxFeatures },
+                generationOptions with
+                {
+                    MaxFeatureCount = maxFeatures,
+                    ExtrusionOverride = extrusion,
+                    IncludeAttributes = includeAttributes.Count == 0 ? [] : [.. includeAttributes, .. renderingFields]
+                },
+                job,
                 cancellationToken).ConfigureAwait(false);
 
             collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
@@ -197,6 +210,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // tile prematurely.
                 var extrusionMaxZ = double.NegativeInfinity;
                 var extrusionMinZ = double.PositiveInfinity;
+                collected.WarnAboutUnusableHeights(extrusion!);
                 foreach (var feature in collected.Features)
                 {
                     var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion!);
@@ -237,14 +251,21 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // the tileset advertises the matching style-metadata contract.
                 // Resolution is parallel to collected.Features and is null when
                 // the layer has no symbology (legacy white-material output).
-                var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, collected.Features);
+                var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, collected.Features);
 
                 // Emit the style-metadata contract sidecar and advertise it from
                 // the tileset's extras so the JS client can apply the
                 // attribute-driven 3D Tiles Styling expressions at runtime. The
                 // sidecar is shared across all tiles in an LOD hierarchy.
                 TilesetStyleReference? styleReference = null;
-                if (symbology is not null)
+                var unpublishedRuleFields = FindUnpublishedRuleFields(symbology, attributeSchemas);
+                if (unpublishedRuleFields.Count > 0)
+                {
+                    collected.Warnings.Add(
+                        $"Symbology uses field(s) left out of includeAttributes ({string.Join(", ", unpublishedRuleFields)}); " +
+                        "colors are baked into the tiles and no style sidecar is written.");
+                }
+                else if (symbology is not null)
                 {
                     var styleSpec = TileStyleSpecWriter.Build(symbology, attributeSchemas);
                     var styleBytes = TileStyleSpecWriter.Serialize(styleSpec);
@@ -276,6 +297,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                         attributeSchemas,
                         extrusion,
                         symbology,
+                        operandKinds,
                         bounds,
                         geometricError,
                         serverOptions,
@@ -287,6 +309,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 }
                 else
                 {
+                    job.EnsureTileFits(
+                        SceneOutputProjection.TileBytes(collected.Features, extrusion, withColors: symbology is not null),
+                        new SceneOutputSize(Bytes: 0, Objects: 0));
                     var glb = GeometryTileBuilder.BuildGlb(
                         collected.Features,
                         attributeSchemas,
@@ -453,6 +478,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IReadOnlyList<SceneAttributeSchema> attributeSchemas,
         MetadataV2ExtrusionInfo? extrusion,
         Symbology3D? symbology,
+        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
         double[] bounds,
         double rootGeometricError,
         SceneGenerationServerOptions serverOptions,
@@ -482,7 +508,10 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             var node = contentNodes[i];
-            var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, node.Features);
+            job.EnsureTileFits(
+                SceneOutputProjection.TileBytes(node.Features, extrusion, withColors: symbology is not null),
+                new SceneOutputSize(stagedBytes, i));
+            var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, node.Features);
             var glb = GeometryTileBuilder.BuildGlb(
                 node.Features,
                 attributeSchemas,
@@ -600,6 +629,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private async Task<CollectedFeatures> CollectFeaturesAsync(
         SceneSourceLayer source,
         SceneGenerationOptions options,
+        SceneJobLease job,
         CancellationToken cancellationToken)
     {
         var collected = new CollectedFeatures();
@@ -607,17 +637,12 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var nonDegenerateCount = 0;
         var maxFeatures = options.MaxFeatureCount;
 
-        // Track raw vertex count to catch pathological high-vertex polygon layers
-        // before GeometryTileBuilder buffers them. The builder allocates positions
-        // as List<double> (3 doubles/vertex) then converts to float[]; the byte
-        // array is new byte[floatCount * 4], so int overflow occurs when the total
-        // emitted float component count exceeds int.MaxValue (≈ 178M vertices for
-        // positions alone). We cap substantially below that to give a clear,
-        // typed SCENE_FEATURE_LIMIT_EXCEEDED 400 instead of an opaque OOM / 503.
-        // Note: extrusion multiplies polygon vertices roughly 9x at write time;
-        // this cap is on input (pre-extrusion) vertices.
+        // Input vertices bound the memory the collected features hold. The output the builder will emit
+        // (an extruded ring of n vertices becomes 12n - 12) is projected separately and refused against the
+        // job's output budget before any tile buffer is allocated.
         var totalVertexCount = 0L;
         const long MaxTotalVertices = 50_000_000L;
+        var projectedOutputBytes = 0L;
 
         await foreach (var streamedFeature in _featureSource
             .StreamAsync(source, options.IncludeAttributes, cancellationToken)
@@ -666,6 +691,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "reduce feature count or simplify geometry before publishing.");
             }
 
+            projectedOutputBytes += SceneOutputProjection.FeatureBytes(feature, options.ExtrusionOverride);
+            job.EnsureOutputFits(new SceneOutputSize(projectedOutputBytes, Objects: 0));
             collected.Add(feature);
         }
 
@@ -829,6 +856,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
 
     private static ResolvedSymbology[]? ResolvePerFeatureSymbology(
         Symbology3D? symbology,
+        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
         IReadOnlyList<SceneFeature> features)
     {
         if (symbology is null)
@@ -839,24 +867,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var resolved = new ResolvedSymbology[features.Count];
         for (var i = 0; i < features.Count; i++)
         {
-            resolved[i] = Symbology3DResolver.Resolve(symbology, features[i].Attributes);
+            resolved[i] = Symbology3DResolver.Resolve(symbology, features[i].Attributes, operandKinds);
         }
         return resolved;
-    }
-
-    // A rule on an attribute the scene does not carry would be evaluated against a missing value, and the style
-    // sidecar would name a field the viewer must not see.
-    private static Symbology3D? KeepRulesOnSceneAttributes(
-        Symbology3D? symbology,
-        IReadOnlyList<SceneAttributeSchema> attributeSchemas)
-    {
-        if (symbology is null)
-        {
-            return null;
-        }
-
-        var carried = attributeSchemas.Select(static schema => schema.FieldName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return symbology with { Rules = [.. symbology.Rules.Where(rule => carried.Contains(rule.Attribute))] };
     }
 
     private static List<SceneAttributeSchema> BuildAttributeSchemas(
@@ -912,13 +925,13 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     {
         MetadataV2FieldType.Integer => ("SCALAR", "INT32"),
         MetadataV2FieldType.BigInteger => ("SCALAR", "INT64"),
-        MetadataV2FieldType.Double => ("SCALAR", "FLOAT32"),
+        MetadataV2FieldType.Double => ("SCALAR", "FLOAT64"),
         MetadataV2FieldType.Float => ("SCALAR", "FLOAT32"),
         MetadataV2FieldType.String => ("STRING", string.Empty),
         _ => throw new ArgumentOutOfRangeException(nameof(fieldType), fieldType, "Scenes do not carry this field type.")
     };
 
-    private async Task<(SceneSourceLayer Source, IReadOnlyList<AccessPolicy> ParentServicePolicies)> ResolveSourceLayerAsync(
+    private async Task<(SceneSourceLayer Source, IReadOnlyList<AccessPolicy?> ParentServicePolicies)> ResolveSourceLayerAsync(
         int layerId,
         CancellationToken cancellationToken)
     {
@@ -929,20 +942,22 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 $"{SceneGenerationErrorCodes.LayerNotFound}: Layer {layerId} not found.");
         }
 
-        List<AccessPolicy>? parentPolicies = null;
+        var parentPolicies = new List<AccessPolicy?>();
         foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
         {
-            if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service)
-                && service.AccessPolicy is { } servicePolicy)
+            if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
             {
-                parentPolicies ??= [];
-                parentPolicies.Add(servicePolicy);
+                parentPolicies.Add(service.AccessPolicy);
             }
         }
 
         var binding = snapshot.ResolveStorageBinding(resource);
-        var source = new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId) { StorageBinding = binding };
-        return (source, parentPolicies ?? (IReadOnlyList<AccessPolicy>)[]);
+        var source = new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId)
+        {
+            StorageBinding = binding,
+            Snapshot = snapshot
+        };
+        return (source, parentPolicies);
     }
 
     private static string SanitizePropertyId(string name)
@@ -1061,7 +1076,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         int cacheMaxAgeSeconds,
         string? editionGate,
         AccessPolicy? layerAccessPolicy,
-        IReadOnlyList<AccessPolicy> parentServicePolicies,
+        IReadOnlyList<AccessPolicy?> parentServicePolicies,
         string createdBy,
         CancellationToken cancellationToken)
     {
@@ -1121,13 +1136,13 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
 
     internal static (bool IsPublic, bool RequiresAuth, string[]? AllowedRoles) ResolveSceneAccess(
         AccessPolicy? layerAccessPolicy,
-        IReadOnlyList<AccessPolicy>? parentServicePolicies = null)
+        IReadOnlyList<AccessPolicy?> parentServicePolicies)
     {
-        // Evaluate layer policy and any publishing parent service policies conjunctively,
-        // matching AccessPolicyEvaluator: if either the resource or a parent service
-        // disallows anonymous reads, the materialized scene must require authentication
-        // and carry the effective role restrictions.
-        var requiresAuth = false;
+        if (AllowsAnonymousRead(layerAccessPolicy, parentServicePolicies))
+        {
+            return (IsPublic: true, RequiresAuth: false, AllowedRoles: null);
+        }
+
         HashSet<string>? effectiveRoles = null;
 
         void Accumulate(AccessPolicy? policy)
@@ -1137,7 +1152,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 return;
             }
 
-            requiresAuth = true;
             if (policy.AllowedRoles is { Length: > 0 } roles)
             {
                 if (effectiveRoles is null)
@@ -1152,17 +1166,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         Accumulate(layerAccessPolicy);
-        if (parentServicePolicies is { Count: > 0 })
+        foreach (var servicePolicy in parentServicePolicies)
         {
-            foreach (var servicePolicy in parentServicePolicies)
-            {
-                Accumulate(servicePolicy);
-            }
-        }
-
-        if (!requiresAuth)
-        {
-            return (IsPublic: true, RequiresAuth: false, AllowedRoles: null);
+            Accumulate(servicePolicy);
         }
 
         if (effectiveRoles is { Count: 0 })
@@ -1176,6 +1182,18 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             RequiresAuth: true,
             AllowedRoles: effectiveRoles is { Count: > 0 } ? effectiveRoles.ToArray() : null);
     }
+
+    // AccessPolicyEvaluator's rule, applied through every service that publishes the layer: a declared
+    // policy must allow anonymous reads, and where neither the layer nor the service declares one,
+    // authentication is required.
+    private static bool AllowsAnonymousRead(
+        AccessPolicy? layerAccessPolicy,
+        IReadOnlyList<AccessPolicy?> parentServicePolicies)
+        => layerAccessPolicy is null
+            ? parentServicePolicies.Count > 0
+                && parentServicePolicies.All(static policy => policy is { AllowAnonymous: true })
+            : layerAccessPolicy.AllowAnonymous
+                && parentServicePolicies.All(static policy => policy is null or { AllowAnonymous: true });
 
     private async Task CompensateRegistrationAsync(Guid datasetId, string sceneId)
     {
@@ -1243,8 +1261,21 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             {
                 Warnings.Add(string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} 3D symbology rule(s) were skipped because the scene does not carry their attribute.",
+                    "{0} 3D symbology rule(s) were skipped because an ordered comparison needs a numeric attribute and a finite number.",
                     skippedRules));
+            }
+        }
+
+        public void WarnAboutUnusableHeights(MetadataV2ExtrusionInfo extrusion)
+        {
+            var unusable = Features.Count(feature => SceneExtrusionResolver.HasUnusableHeight(feature, extrusion));
+            if (unusable > 0)
+            {
+                Warnings.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} feature(s) have a non-finite extrusion height or one beyond {1:N0} m; the default height, or zero for a base height, was used instead.",
+                    unusable,
+                    MetadataV2ExtrusionValidator.MaxAbsoluteHeightMeters));
             }
         }
 

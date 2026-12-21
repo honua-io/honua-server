@@ -301,4 +301,19 @@ public sealed class MetadataV2ExtrusionValidatorTests
         errors.Should().Contain(MetadataV2ExtrusionErrorCodes.NegativeDefaultHeight);
         errors.Should().Contain(MetadataV2ExtrusionErrorCodes.UnitUnrecognized);
     }
+
+    [UnitTheory]
+    [Operation(Operations.Metadata)]
+    [InlineData(double.NaN, null)]
+    [InlineData(double.PositiveInfinity, null)]
+    [InlineData(100_001.0, null)]
+    [InlineData(400_000.0, MetadataV2VerticalUnits.Feet)]
+    public void Validate_DefaultHeightNotFiniteOrOutOfRange_ReportsOutOfRange(double defaultHeight, string? unit)
+    {
+        var extrusion = new MetadataV2ExtrusionInfo { HeightField = "height_m", DefaultHeight = defaultHeight, Unit = unit };
+
+        var errors = MetadataV2ExtrusionValidator.Validate(extrusion, _resourceFields);
+
+        errors.Should().ContainSingle().Which.Should().Be(MetadataV2ExtrusionErrorCodes.DefaultHeightOutOfRange);
+    }
 }

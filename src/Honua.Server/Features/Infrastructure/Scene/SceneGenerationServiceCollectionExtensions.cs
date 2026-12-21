@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Scene.Abstractions;
@@ -92,7 +93,8 @@ internal static class SceneGenerationServiceCollectionExtensions
             serviceProvider.GetRequiredService<ILogger<PostgresSceneFeatureSource>>(),
             serviceProvider.GetService<IFilterExpressionService>())
         {
-            SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]
+            SchemaName = serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"],
+            Router = serviceProvider.GetService<FeatureProviderQueryRouter>()
         };
 
     private static bool UsesPostgresProvider(IConfiguration configuration)

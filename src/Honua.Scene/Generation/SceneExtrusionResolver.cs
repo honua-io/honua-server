@@ -10,10 +10,8 @@ namespace Honua.Core.Features.Scene.Generation;
 internal static class SceneExtrusionResolver
 {
     public static double ResolveTopHeightMeters(SceneFeature feature, MetadataV2ExtrusionInfo extrusion)
-    {
-        var raw = LookupNumericAttribute(feature, extrusion.HeightField) ?? extrusion.DefaultHeight ?? 0.0;
-        return ConvertVerticalToMeters(raw, extrusion.Unit);
-    }
+        => UsableAttributeMeters(feature, extrusion.HeightField, extrusion.Unit)
+            ?? DefaultHeightMeters(extrusion);
 
     public static double ResolveBaseHeightMeters(SceneFeature feature, MetadataV2ExtrusionInfo extrusion)
     {
@@ -22,8 +20,28 @@ internal static class SceneExtrusionResolver
             return LowestVertexHeight(feature.Geometry) ?? 0.0;
         }
 
-        var raw = LookupNumericAttribute(feature, extrusion.BaseHeightField) ?? 0.0;
-        return ConvertVerticalToMeters(raw, extrusion.Unit);
+        return UsableAttributeMeters(feature, extrusion.BaseHeightField, extrusion.Unit) ?? 0.0;
+    }
+
+    public static bool HasUnusableHeight(SceneFeature feature, MetadataV2ExtrusionInfo extrusion)
+        => IsUnusable(feature, extrusion.HeightField, extrusion.Unit)
+            || (!string.IsNullOrEmpty(extrusion.BaseHeightField) && IsUnusable(feature, extrusion.BaseHeightField, extrusion.Unit));
+
+    private static double? UsableAttributeMeters(SceneFeature feature, string fieldName, string? unit)
+        => LookupNumericAttribute(feature, fieldName) is { } raw
+            && ConvertVerticalToMeters(raw, unit) is var meters
+            && MetadataV2ExtrusionValidator.IsUsableHeightMeters(meters)
+                ? meters
+                : null;
+
+    private static bool IsUnusable(SceneFeature feature, string fieldName, string? unit)
+        => LookupNumericAttribute(feature, fieldName) is { } raw
+            && !MetadataV2ExtrusionValidator.IsUsableHeightMeters(ConvertVerticalToMeters(raw, unit));
+
+    private static double DefaultHeightMeters(MetadataV2ExtrusionInfo extrusion)
+    {
+        var meters = ConvertVerticalToMeters(extrusion.DefaultHeight ?? 0.0, extrusion.Unit);
+        return MetadataV2ExtrusionValidator.IsUsableHeightMeters(meters) ? meters : 0.0;
     }
 
     public static double? LookupNumericAttribute(SceneFeature feature, string fieldName)
@@ -47,15 +65,7 @@ internal static class SceneExtrusionResolver
     }
 
     public static double ConvertVerticalToMeters(double value, string? unit)
-    {
-        MetadataV2VerticalUnits.TryNormalize(unit, out var normalized);
-        return normalized switch
-        {
-            MetadataV2VerticalUnits.Feet => value * 0.3048,
-            MetadataV2VerticalUnits.UsSurveyFeet => value * (1200.0 / 3937.0),
-            _ => value
-        };
-    }
+        => MetadataV2VerticalUnits.ToMeters(value, unit);
 
     private static double? LowestVertexHeight(SceneFeatureGeometry geometry)
     {

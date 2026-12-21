@@ -19,18 +19,40 @@ internal static class LayerExtrusionAuthoring
             return null;
         }
 
-        var errors = MetadataV2ExtrusionValidator.Validate(extrusion, resource.SchemaFields);
-        return errors.Count == 0
+        string[] errors =
+        [
+            .. MetadataV2ExtrusionValidator.Validate(extrusion, resource.SchemaFields),
+            .. HiddenExtrusionFieldErrors(extrusion, resource.SchemaFields)
+        ];
+        return errors.Length == 0
             ? null
             : Refusal("Invalid extrusion", $"The extrusion block is invalid: {string.Join(", ", errors)}.", errors[0]);
     }
+
+    private static IEnumerable<string> HiddenExtrusionFieldErrors(MetadataV2ExtrusionInfo extrusion, IReadOnlyList<MetadataV2Field> fields)
+    {
+        if (IsHidden(fields, extrusion.HeightField))
+        {
+            yield return MetadataV2ExtrusionErrorCodes.HeightFieldHidden;
+        }
+
+        if (IsHidden(fields, extrusion.BaseHeightField))
+        {
+            yield return MetadataV2ExtrusionErrorCodes.BaseFieldHidden;
+        }
+    }
+
+    private static bool IsHidden(IReadOnlyList<MetadataV2Field> fields, string? fieldName)
+        => fieldName is not null
+            && fields.Any(field => field.Hidden && string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase));
 
     internal static ProblemHttpResult? RefuseInvalidSymbology(Symbology3D symbology, MetadataV2Object resource)
     {
         string[] errors =
         [
             .. MetadataV2Symbology3DValidator.Validate(symbology, resource.SchemaFields),
-            .. SceneAttributeErrors(symbology, resource.SchemaFields)
+            .. SceneAttributeErrors(symbology, resource.SchemaFields),
+            .. ComparisonTypeErrors(symbology, resource.SchemaFields)
         ];
         return errors.Length == 0 ? null : SymbologyRefusal(string.Join(" ", errors.Take(MaxReportedErrors)));
     }
@@ -41,6 +63,14 @@ internal static class LayerExtrusionAuthoring
             .OfType<MetadataV2Field>()
             .Where(static field => !field.IsSceneAttribute())
             .Select(static field => $"symbology3D.rules.attribute '{field.Name}' must be a visible integer, bigInteger, double, float or string field.");
+
+    private static IEnumerable<string> ComparisonTypeErrors(Symbology3D symbology, IReadOnlyList<MetadataV2Field> fields)
+        => from rule in symbology.Rules
+           let field = fields.FirstOrDefault(candidate => string.Equals(candidate.Name, rule.Attribute, StringComparison.OrdinalIgnoreCase))
+           where field is not null
+               && Symbology3DRuleOperands.KindOf(field.Type) is { } kind
+               && !Symbology3DRuleOperands.Applies(rule, kind)
+           select $"symbology3D.rules '{field.Name}': an ordered comparison needs a numeric field and a finite number value.";
 
     internal static ProblemHttpResult SymbologyRefusal(string detail)
         => Refusal("Invalid 3D symbology", detail, MetadataV2Symbology3DValidator.InvalidCode);

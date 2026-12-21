@@ -36,8 +36,6 @@ internal static partial class AdminLayerAuthoringEndpoints
             throw new LayerConfigurationValidationException("Send extrusion or clearExtrusion, not both.");
         if (request.ClearSymbology3D && request.Symbology3D is not null)
             throw new LayerConfigurationValidationException("Send symbology3D or clearSymbology3D, not both.");
-        if (request.Extrusion?.DefaultHeight is { } height && !double.IsFinite(height))
-            throw new LayerConfigurationValidationException("defaultHeight must be finite.");
         ThrowIfRefused(LayerExtrusionAuthoring.RefuseInvalidExtrusion(request.Extrusion, resource));
 
         ThrowIfOverSymbologyLimits(request.Symbology3D?.Rules ?? []);

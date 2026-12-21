@@ -776,11 +776,13 @@ internal sealed partial class SceneTilesetArchiveImporter
         var minH = double.PositiveInfinity;
         var maxH = double.NegativeInfinity;
 
-        for (var sx = -1; sx <= 1; sx += 2)
+        // Corners alone overstate the lowest height of a box laid on the curved surface: its bottom-face
+        // centre sits lower than the corners. Sample the face and edge centres too.
+        for (var sx = -1; sx <= 1; sx++)
         {
-            for (var sy = -1; sy <= 1; sy += 2)
+            for (var sy = -1; sy <= 1; sy++)
             {
-                for (var sz = -1; sz <= 1; sz += 2)
+                for (var sz = -1; sz <= 1; sz++)
                 {
                     var local = new SceneCartesian(
                         center.X + sx * xAxis.X + sy * yAxis.X + sz * zAxis.X,

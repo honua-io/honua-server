@@ -515,4 +515,42 @@ public sealed class TileStyleSpecWriterTests
             _ => false
         };
     }
+
+    [UnitTest]
+    public void Build_NumericLookingValueOnTextProperty_EmitsAQuotedLiteral()
+    {
+        var symbology = new Symbology3D
+        {
+            Rules = [new Symbology3DRule { Attribute = "code", Value = "7", Color = new Symbology3DColor(0, 0, 0) }]
+        };
+        SceneAttributeSchema[] schemas = [new() { PropertyId = "code", FieldName = "code", SchemaType = "STRING" }];
+
+        var spec = TileStyleSpecWriter.Build(symbology, schemas);
+
+        spec.Style.Color!.Conditions[0][0].Should().Be("${code} === '7'");
+    }
+
+    [UnitTest]
+    public void Build_NonFiniteOrderedValue_NeverMatches()
+    {
+        var symbology = new Symbology3D
+        {
+            Rules =
+            [
+                new Symbology3DRule
+                {
+                    Attribute = "height",
+                    Comparison = Symbology3DComparison.GreaterThan,
+                    Value = "Infinity",
+                    Color = new Symbology3DColor(0, 0, 0)
+                }
+            ]
+        };
+        SceneAttributeSchema[] schemas =
+            [new() { PropertyId = "height", FieldName = "height", SchemaType = "SCALAR", SchemaComponentType = "FLOAT64" }];
+
+        var spec = TileStyleSpecWriter.Build(symbology, schemas);
+
+        spec.Style.Color!.Conditions[0][0].Should().Be("false");
+    }
 }
