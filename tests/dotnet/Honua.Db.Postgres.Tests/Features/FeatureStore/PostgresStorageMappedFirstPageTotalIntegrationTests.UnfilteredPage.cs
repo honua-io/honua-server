@@ -44,6 +44,83 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task QueryAsync_DeepPointPages_SeekAndCountInOneStatement()
+    {
+        await SeedDeepPageAsync();
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery
+        {
+            Offset = 10_000,
+            Limit = 100,
+            OrderBy = [new OrderByClause { Field = "id", Ascending = true }]
+        };
+
+        var middle = await reader.QueryAsync(1, query);
+        middle.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(9749, 100).Select(n => 10000L + 2 * n));
+        middle.TotalCount.Should().Be(10_252);
+        middle.HasMoreResults.Should().BeTrue();
+        var last = await reader.QueryAsync(1, query with { Offset = 10_251 });
+        last.Items.Should().ContainSingle().Which.Id.Should().Be(30000);
+        last.TotalCount.Should().Be(10_252);
+        last.HasMoreResults.Should().BeFalse();
+
+        var statements = await PreparedStatementsAsync();
+        statements.Should().Contain(sql => sql.Contains("key_seek", StringComparison.Ordinal) &&
+            sql.Contains("__honua_matched_total", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+
+        var past = await reader.QueryAsync(1, query with { Offset = 10_252 });
+        past.Items.Should().BeEmpty();
+        past.TotalCount.Should().Be(10_252);
+        past.HasMoreResults.Should().BeFalse();
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains("key_seek", StringComparison.Ordinal) &&
+            !sql.Contains("__honua_matched_total", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_DeepPointPagesAfterPrimaryKeyDrop_KeepDuplicateBoundaryAndTotal()
+    {
+        await SeedDeepPageAsync();
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery { Offset = 10_249, Limit = 2 };
+        var before = await reader.QueryAsync(1, query);
+        before.Items.Select(row => row.Id).Should().Equal(29996L, 29998L);
+
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.points DROP CONSTRAINT points_pkey;
+            INSERT INTO {_schema}.points SELECT * FROM {_schema}.points WHERE id = 29994;
+            """);
+        var after = await reader.QueryAsync(1, query);
+        after.Items.Select(row => row.Id).Should().Equal(29994L, 29996L);
+        after.TotalCount.Should().Be(10_253);
+        after.HasMoreResults.Should().BeTrue();
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_DeepPointPages_RespectEnforcedPredicateAndDescendingOrder()
+    {
+        await SeedDeepPageAsync();
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery { Offset = 10_000, Limit = 2 };
+        var filtered = await reader.QueryAsync(1, query with
+        {
+            EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [10000L])
+        });
+        filtered.Items.Should().BeEmpty();
+        filtered.TotalCount.Should().Be(10_000);
+        var descending = await reader.QueryAsync(1, query with
+        {
+            OrderBy = [new OrderByClause { Field = "id", Ascending = false }]
+        });
+        descending.Items.Select(row => row.Id).Should().Equal(901L, 900L);
+        descending.TotalCount.Should().Be(10_252);
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_UnfilteredShortAndEmptyFirstPages_ReturnTheirOwnExactTotals()
     {
         var reader = CreateReader("points", Reads.OnePass);

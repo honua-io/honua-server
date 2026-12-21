@@ -100,7 +100,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanReadUnfilteredPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null && System.Transactions.Transaction.Current is null &&
         query.SpatialFilter is null && HasOnlySpatialPredicate(query) && _layerDiscriminatorColumn is null &&
-        query.Limit is > 0 and <= MaxKeySeekPageSize && query.Offset.GetValueOrDefault() is > 0 and < MinKeySeekOffset &&
+        query.Limit is > 0 and <= MaxKeySeekPageSize && query.Offset is > 0 &&
         !query.Distinct && query.StatementBudget is null && !query.IncludeReadStateToken &&
         query.VersionContext is not { IsDefault: false } && HasDefaultPlannerOrder(query) &&
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
@@ -162,7 +162,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
-            return QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), offset + rows.Count < total);
+            return QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
         }
         catch (PostgresException exception) when (
             !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))

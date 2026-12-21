@@ -231,7 +231,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var offset = query.Offset.GetValueOrDefault();
-        if ((CanReadFirstPageWithTotal(query, connection) || CanReadUnfilteredPageWithTotal(query, connection)) &&
+        var countWithLaterPage = CanReadUnfilteredPageWithTotal(query, connection);
+        if ((countWithLaterPage || CanReadFirstPageWithTotal(query, connection)) &&
             await TryReadPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
         {
             return counted;
@@ -260,9 +261,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             totalCount = Math.Max(totalCount, items.Length);
         }
 
-        if (totalCount == 0)
+        // An empty later page carries no scalar count. Once the fallback count proves
+        // the offset is past the end, avoid walking the index a second time.
+        if (totalCount == 0 || (countWithLaterPage && totalCount <= offset))
         {
-            return QueryResult<Feature>.Empty();
+            return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, hasMoreResults: false);
         }
 
         if (items.IsDefault)
@@ -270,7 +273,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
         }
 
-        var hasMoreResults = offset + items.Length < totalCount;
+        var hasMoreResults = (long)offset + items.Length < totalCount;
         return QueryResult<Feature>.Create(totalCount, items, hasMoreResults);
     }
 
