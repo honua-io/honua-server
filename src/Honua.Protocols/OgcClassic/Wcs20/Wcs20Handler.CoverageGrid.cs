@@ -5,13 +5,13 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.DependencyInjection;
-using NetTopologySuite.Geometries;
+using NtsEnvelope = NetTopologySuite.Geometries.Envelope;
 
 namespace Honua.Protocols.Ogc.Classic.Wcs20;
 
 internal sealed partial class Wcs20Handler
 {
-    private readonly record struct CoverageTrim(Envelope Envelope, CrsDefinition Crs);
+    private readonly record struct CoverageTrim(NtsEnvelope Envelope, CrsDefinition Crs);
 
     private readonly record struct CoverageGridSource(RasterInfo Raster, CoverageTrim? Trim);
 
@@ -36,7 +36,7 @@ internal sealed partial class Wcs20Handler
 
     // A trim in another CRS is projected to the coverage's native CRS so the trimmed pixel
     // count can be measured; when no projection is available the full grid stays the base.
-    private static async Task<Envelope?> ResolveNativeTrimAsync(
+    private static async Task<NtsEnvelope?> ResolveNativeTrimAsync(
         HttpContext context,
         CoverageGridSource source,
         CancellationToken cancellationToken)
@@ -64,14 +64,14 @@ internal sealed partial class Wcs20Handler
                 envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
                 requested.Crs.Srid, nativeSrid.Value, cancellationToken)
             .ConfigureAwait(false);
-        return projected is { } bounds ? new Envelope(bounds.MinX, bounds.MaxX, bounds.MinY, bounds.MaxY) : null;
+        return projected is { } bounds ? new NtsEnvelope(bounds.MinX, bounds.MaxX, bounds.MinY, bounds.MaxY) : null;
     }
 
     // The base grid for the Scaling extension is the source grid after any SUBSET/BBOX trim.
     private static (CoverageGrid Grid, WcsParameterError? Error) ResolveCoverageGrid(
         IQueryCollection query,
         RasterInfo raster,
-        Envelope? nativeTrim)
+        NtsEnvelope? nativeTrim)
     {
         var baseGrid = ResolveBaseGrid(raster, nativeTrim);
         if (!TryResolveScaling(query, baseGrid.Width, baseGrid.Height, out var width, out var height, out var error))

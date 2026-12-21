@@ -241,7 +241,7 @@ public sealed class LayoutTemplateRegistryTests
         srid.Should().Be(4326);
     }
 
-    [Fact]
+    [UnitTest]
     public void ResolveExtentSrid_WebMercatorWkidOnly_ResolvesToEpsg3857()
     {
         var sr = new WebMapSpatialReference { Wkid = 102100 };

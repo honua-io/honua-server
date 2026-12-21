@@ -145,7 +145,7 @@ public sealed class TileOperationProviderRoutingTests
         fallback.ReceivedCalls().Should().BeEmpty();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("purge")]
     [InlineData("invalidate")]
     public async Task Execute_UnscopedInvalidation_EvictsVectorTiles(string operation)
