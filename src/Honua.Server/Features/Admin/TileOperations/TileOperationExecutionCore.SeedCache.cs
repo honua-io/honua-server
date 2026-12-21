@@ -18,7 +18,6 @@ namespace Honua.Server.Features.Admin.TileOperations;
 internal sealed partial class TileOperationExecutionCore
 {
     private const string MvtContentType = "application/vnd.mapbox-vector-tile";
-    private const int MvtSeedDrawingRevision = 1;
 
     private sealed record SeedOrWarmExecutionInput
     {
@@ -200,24 +199,21 @@ internal sealed partial class TileOperationExecutionCore
         });
 
     internal static string BuildSeededMvtObjectKey(CloudStorageOptions? storageOptions, SeededMvtTileKeyParts parts)
-    {
-        var behaviorHash = CloudTileCache.Hash(string.Join(
-            '|',
-            parts.MetadataEtag,
-            parts.ServiceKey,
-            parts.LayerId.ToString(CultureInfo.InvariantCulture),
-            parts.StorageLayerId.ToString(CultureInfo.InvariantCulture),
-            parts.MatrixSetId.ToLowerInvariant(),
-            parts.Generation.ToString(CultureInfo.InvariantCulture),
-            MvtSeedDrawingRevision.ToString(CultureInfo.InvariantCulture),
-            parts.ScopeKey));
-
-        return CloudTileCache.BuildObjectKey(
-            storageOptions, "mvt", "tiles", parts.ServiceKey, behaviorHash, parts.MatrixSetId,
-            parts.Z.ToString(CultureInfo.InvariantCulture),
-            parts.X.ToString(CultureInfo.InvariantCulture),
-            $"{parts.Y.ToString(CultureInfo.InvariantCulture)}.mvt");
-    }
+        => MvtTileCache.BuildObjectKey(
+            storageOptions,
+            new MvtTileCacheKeyParts
+            {
+                ServiceKey = parts.ServiceKey,
+                MatrixSetId = parts.MatrixSetId,
+                MetadataEtag = parts.MetadataEtag,
+                Generation = parts.Generation,
+                ScopeKey = parts.ScopeKey,
+                LayerKey = parts.LayerId.ToString(CultureInfo.InvariantCulture),
+                StorageLayerId = parts.StorageLayerId,
+                Z = parts.Z,
+                X = parts.X,
+                Y = parts.Y
+            });
 
     private static ImmutableDictionary<string, string> BuildSeededTileMetadata(
         TileSeedCacheContext cache,
