@@ -517,13 +517,17 @@ internal sealed partial class FeatureServerQueryHandler
         return rows.ToImmutable();
     }
 
-    private static double[] BuildEqualIntervalBreaks(double min, double max, int breakCount)
+    internal static double[] BuildEqualIntervalBreaks(double min, double max, int breakCount)
     {
         var breaks = new double[breakCount];
         var step = (max - min) / breakCount;
         for (var i = 0; i < breakCount; i++)
         {
-            breaks[i] = i == breakCount - 1 ? max : min + (step * (i + 1));
+            // A range too wide for max - min interpolates between the bounds, which cannot overflow.
+            var fraction = (double)(i + 1) / breakCount;
+            breaks[i] = i == breakCount - 1 ? max
+                : double.IsFinite(step) ? min + (step * (i + 1))
+                : (min * (1 - fraction)) + (max * fraction);
         }
 
         return breaks;
@@ -591,7 +595,7 @@ internal sealed partial class FeatureServerQueryHandler
         return [.. breaks];
     }
 
-    private static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
+    internal static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
     {
         if (sortedValues.Length > MaxNaturalBreaksInputCount)
         {
@@ -606,6 +610,11 @@ internal sealed partial class FeatureServerQueryHandler
             // Each distinct value becomes its own class boundary.
             return [.. sortedValues.Distinct()];
         }
+
+        // Variance only ranks candidate classes, so dividing every value by one scale keeps the breaks
+        // while the squared sums of very large values stay finite.
+        var magnitude = Math.Max(Math.Abs(sortedValues[0]), Math.Abs(sortedValues[n - 1]));
+        var scale = double.IsFinite(magnitude * magnitude * n) ? 1d : magnitude;
 
         // Jenks natural breaks (Fisher-Jenks dynamic programming).
         var mat1 = new int[n + 1, breakCount + 1];
@@ -629,7 +638,7 @@ internal sealed partial class FeatureServerQueryHandler
             for (var m = 1; m <= l; m++)
             {
                 var lowerClassLimit = l - m + 1;
-                var value = sortedValues[lowerClassLimit - 1];
+                var value = sortedValues[lowerClassLimit - 1] / scale;
                 count++;
                 sum += value;
                 sumSquares += value * value;
@@ -787,32 +796,18 @@ internal sealed partial class FeatureServerQueryHandler
     private static object? GetStat(IReadOnlyDictionary<string, object?> stats, string alias)
         => stats.TryGetValue(alias, out var value) ? value : null;
 
-    private static double? ToDouble(object? value)
+    internal static double? ToDouble(object? value) => value switch
     {
-        switch (value)
-        {
-            case null:
-                return null;
-            case double d:
-                return d;
-            case float f:
-                return f;
-            case decimal m:
-                return (double)m;
-            case long l:
-                return l;
-            case int i:
-                return i;
-            case short s:
-                return s;
-            case byte b:
-                return b;
-            case string str when double.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed):
-                return parsed;
-            default:
-                return null;
-        }
-    }
+        double d when double.IsFinite(d) => d,
+        float f when float.IsFinite(f) => f,
+        decimal m => (double)m,
+        long l => l,
+        int i => i,
+        short s => s,
+        byte b => b,
+        string str when double.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed) => parsed,
+        _ => null
+    };
 
     private static string? FormatValue(object? value) => value switch
     {
