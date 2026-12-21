@@ -59,13 +59,15 @@ public sealed class LayerValidationHelpersStorageCollisionTests
     }
 
     [Theory]
-    [InlineData("svc-open", "pub-exact")]
-    [InlineData("svc-restricted", "pub-open")]
+    [InlineData("svc-open", null, "pub-exact")]
+    [InlineData("svc-restricted", null, "pub-open")]
+    [InlineData("svc-open", ServiceProtocols.OData, "pub-open")]
+    [InlineData("svc-open", ServiceProtocols.Wms, "pub-exact")]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
     [Operation(Operations.Metadata)]
     public async Task ValidateLayerWithAccessV2_OneResourceAcrossPublications_PrefersReadableExactIndex(
-        string exactServiceId, string expectedPublication)
+        string exactServiceId, string? disabledProtocol, string expectedPublication)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-open", "open", protocols: [ServiceProtocols.OData])
@@ -81,6 +83,10 @@ public sealed class LayerValidationHelpersStorageCollisionTests
             {
                 AccessPolicy = new AccessPolicy { AllowAnonymous = service.Metadata.Id == "svc-open" },
             }).ToArray(),
+            Publications = graph.Publications.Select(publication =>
+                publication.Metadata.Id == "pub-exact" && disabledProtocol is not null
+                    ? publication with { DisabledProtocols = [disabledProtocol] }
+                    : publication).ToArray(),
         });
 
         var result = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
