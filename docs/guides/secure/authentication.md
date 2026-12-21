@@ -251,10 +251,11 @@ credentials omitted. The request must have an explicitly allowed Origin. The
 response contains an operator bearer and its expiry without setting cookies.
 Keep the bearer in memory and send it in the Authorization header; its lifetime
 is bounded by the configured operator bearer maximum and 30 minutes. Sign in again
-after expiry. Rotating the administrator password ends every bearer minted from the
-old password on its next request, the same way it ends portal tokens minted from it.
-While the administrator password's secret store cannot be read, those bearers are
-refused too. Credentialed CORS never expands wildcard origins. Cookies remain
+after expiry. Rotating the administrator password ends every browser session opened with
+the old password, and every bearer minted from that session or password, on its next
+request, the same way it ends portal tokens minted from it. While the administrator
+password's secret store cannot be read, those sessions and bearers are refused too; the
+sessions resume once it can be read. Credentialed CORS never expands wildcard origins. Cookies remain
 same-origin; CORS does not authorize cross-origin cookie writes.
 
 The operator bearer carries the administrator session's claims and reaches the

@@ -11,6 +11,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Portal.Sharing;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
@@ -120,6 +121,55 @@ public sealed partial class LayerPublishingIntegrationTests
         deleted.DeletedStorageLayerIds.Should().Equal(layer.StorageLayerId);
         await AssertNoStorageBindingsForConnectionAsync(_connectionId);
         (await PublishLayerAsync(BuildDeleteGuardPublishRequest("Republished"))).ServiceName.Should().Be(_serviceName);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create, Operations.Delete)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    public async Task DeleteService_SharedWithAGroup_RepublishedUnderTheSameNameStartsUnshared()
+    {
+        _layerId = (await PublishLayerAsync(BuildDeleteGuardPublishRequest("Shared"))).StorageLayerId;
+        var serviceId = PublishedServiceId();
+        var member = $"member_{Guid.NewGuid():N}";
+        var otherServiceId = $"other_{Guid.NewGuid():N}";
+        await ShareServicesWithMemberAsync(member, serviceId, otherServiceId);
+        (await ReadSharedServiceIdsAsync(member)).Should().BeEquivalentTo([serviceId, otherServiceId]);
+
+        using var response = await _client.DeleteAsync(
+            $"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _layerId = (await PublishLayerAsync(BuildDeleteGuardPublishRequest("Republished"))).StorageLayerId;
+
+        PublishedServiceId().Should().Be(serviceId);
+        (await ReadSharedServiceIdsAsync(member)).Should().Equal(otherServiceId);
+    }
+
+    private string PublishedServiceId()
+        => _fixture.GetCurrentV2GraphSnapshot().Graph.Services
+            .Single(service => service.Metadata.Name == _serviceName).Metadata.Id;
+
+    private async Task ShareServicesWithMemberAsync(string member, params string[] serviceIds)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(_fixture.Postgres.ConnectionString);
+        await connection.OpenAsync();
+        await using var share = new Npgsql.NpgsqlCommand("""
+            INSERT INTO honua.portal_community_groups (group_id, title, owner_name, access_level, members, created_at, modified_at)
+            VALUES (@group, 'Readers', 'owner', 'private', ARRAY[@member], now(), now());
+            INSERT INTO honua.portal_item_shares (item_id, owner_name, group_ids)
+            SELECT service_id, 'owner', ARRAY[@group] FROM unnest(@services) AS service_id;
+            """, connection);
+        share.Parameters.AddWithValue("group", Guid.NewGuid().ToString("N"));
+        share.Parameters.AddWithValue("member", member);
+        share.Parameters.AddWithValue("services", serviceIds);
+        await share.ExecuteNonQueryAsync();
+    }
+
+    private async Task<IReadOnlySet<string>> ReadSharedServiceIdsAsync(string member)
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create(_fixture.Postgres.ConnectionString);
+        return await new PostgresPortalAudienceSnapshotProvider(dataSource)
+            .GetServiceIdsAsync(member, tenantId: null, CancellationToken.None);
     }
 
     [IntegrationTest]

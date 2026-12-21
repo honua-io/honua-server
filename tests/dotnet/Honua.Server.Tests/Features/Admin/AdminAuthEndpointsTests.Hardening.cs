@@ -271,9 +271,44 @@ public sealed partial class AdminAuthEndpointsTests
             stubFactory.LastTokenFormValues["grant_type"].Should().Be("refresh_token");
 
             await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
-            stubFactory.RejectRefreshGrant = true;
+            stubFactory.RefreshGrantRefusal = HttpStatusCode.BadRequest;
             var disabledSession = await FetchAdminSessionAsync(oidcClient);
             disabledSession.IsAuthenticated.Should().BeFalse();
+        }
+        finally
+        {
+            stubFactory.Reset();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/auth/session")]
+    [Endpoint("GET /api/v1/admin/config")]
+    [Endpoint("GET /api/v1/admin/auth/config")]
+    public async Task AdminOidcSession_WhenTheIdpIsUnavailable_IsKeptAndResumesOnRecovery()
+    {
+        var host = await _baseHost.GetGenericOidcHostAsync();
+        var stubFactory = host.Stub!;
+
+        try
+        {
+            using var oidcClient = host.CreateBrowser();
+            var sessionCookie = await SignInAndGetSessionCookieAsync(oidcClient, stubFactory);
+            await ExpireAdminSessionCredentialAsync(host.Fixture.Services, sessionCookie);
+            stubFactory.RefreshGrantRefusal = HttpStatusCode.BadGateway;
+
+            using var session = await oidcClient.GetAsync("/api/v1/admin/auth/session");
+            session.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            session.Headers.RetryAfter.Should().NotBeNull();
+            session.Headers.Contains("Set-Cookie").Should().BeFalse("the session cookie is still valid");
+            using var admin = await oidcClient.GetAsync("/api/v1/admin/config");
+            admin.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            using var anonymous = await oidcClient.GetAsync("/api/v1/admin/auth/config");
+            anonymous.StatusCode.Should().Be(HttpStatusCode.OK, "signing in another way must stay possible");
+
+            stubFactory.RefreshGrantRefusal = null;
+            stubFactory.RefreshIdTokenOverride = CreateIdToken(new IdTokenSpec { Expires = DateTimeOffset.UtcNow.AddMinutes(60) });
+            (await FetchAdminSessionAsync(oidcClient)).IsAuthenticated.Should().BeTrue();
         }
         finally
         {

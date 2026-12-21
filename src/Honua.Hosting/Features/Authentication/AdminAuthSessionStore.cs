@@ -108,6 +108,7 @@ internal sealed partial class AdminAuthSessionStore(
                 RefreshToken = session.RefreshToken,
                 CredentialExpiresAt = session.CredentialExpiresAt,
                 IssuedAt = _timeProvider.GetUtcNow(),
+                AdminPasswordVersion = session.AdminPasswordVersion,
                 Claims = session.Claims,
                 ExpiresAt = session.ExpiresAt,
             }
@@ -357,6 +358,9 @@ internal sealed class AdminAuthAuthenticatedSession : AdminAuthSessionState
     public DateTimeOffset? CredentialExpiresAt { get; init; }
 
     public DateTimeOffset? IssuedAt { get; init; }
+
+    // Set on a Builtin session: the version of the administrator password that opened it.
+    public string? AdminPasswordVersion { get; init; }
 
     public required AdminAuthSessionClaim[] Claims { get; init; }
 

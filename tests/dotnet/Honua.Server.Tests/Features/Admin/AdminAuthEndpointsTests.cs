@@ -1079,7 +1079,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string? IdTokenOverride { get; set; }
         public string? NonceOverride { get; set; }
         public string? IssuerOverride { get; set; }
-        public bool RejectRefreshGrant { get; set; }
+        public HttpStatusCode? RefreshGrantRefusal { get; set; }
         public string? RefreshIdTokenOverride { get; set; }
 
         public HttpClient CreateClient(string name) =>
@@ -1094,7 +1094,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
             IdTokenOverride = null;
             NonceOverride = null;
             IssuerOverride = null;
-            RejectRefreshGrant = false;
+            RefreshGrantRefusal = null;
             RefreshIdTokenOverride = null;
         }
 
@@ -1163,11 +1163,11 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
 
                 var isRefreshGrant = owner.LastTokenFormValues.TryGetValue("grant_type", out var grantType)
                     && string.Equals(grantType, "refresh_token", StringComparison.Ordinal);
-                if (isRefreshGrant && owner.RejectRefreshGrant)
+                if (isRefreshGrant && owner.RefreshGrantRefusal is { } refusal)
                 {
-                    return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                    return new HttpResponseMessage(refusal)
                     {
-                        Content = new StringContent("""{"error":"invalid_grant"}""", Encoding.UTF8, "application/json")
+                        Content = new StringContent(refusal == HttpStatusCode.BadRequest ? """{"error":"invalid_grant"}""" : "{}", Encoding.UTF8, "application/json")
                     };
                 }
 
