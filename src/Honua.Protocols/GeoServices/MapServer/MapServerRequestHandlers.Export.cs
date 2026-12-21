@@ -359,6 +359,8 @@ internal static partial class MapServerEndpoints
                 canvas.Clear(clearColor);
                 var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
                 RasterStylePlan? singlePointLayer = null;
+                var useValidatedSnapshot = layerOptions.DynamicLayers.Count == 0 &&
+                    HttpMethods.IsGet(context.Request.Method) && ReferenceEquals(validation.Snapshot, snapshot);
 
                 foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
                 {
@@ -366,14 +368,15 @@ internal static partial class MapServerEndpoints
 
                     var layer = renderLayer.Layer;
                     var resource = layer.Resource;
-                    if (!IsLayerVisibleAtScale(layer, scaleDenominator))
+                    if (!IsLayerVisibleAtScale(layer, scaleDenominator) || !HasMapServerGeometry(resource))
                     {
                         continue;
                     }
 
-                    if (!HasMapServerGeometry(resource))
+                    // Resolve policy scope against the same resource we authorized for this GET.
+                    if (useValidatedSnapshot)
                     {
-                        continue;
+                        ValidatedMetadataSnapshot.Remember(context, resource, snapshot);
                     }
 
                     var boundLayer = layer.ToServiceLayer(service, snapshot);
