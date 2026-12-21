@@ -214,7 +214,7 @@ public sealed partial class McpScopeAuthorizationTests(McpScopeAuthorizationTest
             if (allowed)
             {
                 document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
-                var content = document.RootElement.GetProperty("result").GetProperty("contents")[0];
+                var content = document.RootElement.GetProperty("result").GetProperty("contents")[1];
                 Convert.FromBase64String(content.GetProperty("blob").GetString()!).Should().Equal(bytes);
             }
             else

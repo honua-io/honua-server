@@ -39,6 +39,10 @@ internal sealed partial class MySqlConnectionDriver : IConnectionDriver, ISecure
     public string BuildConnectionString(ConnectionTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (target.Port is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(target), target.Port, "MySQL port must be between 1 and 65535.");
+        }
 
         return new MySqlConnectionStringBuilder
         {

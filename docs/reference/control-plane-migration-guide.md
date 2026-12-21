@@ -196,6 +196,14 @@ the current identity. Coordinate this server update with the Console client.
 See [browser sign-in](../guides/secure/authentication.md) for the session and
 separate-origin bearer flows.
 
+## Audit verification anchor status
+
+`GET /api/v1/admin/observability/audit/verify` now always returns `anchorStatus` in
+`ObservabilityAuditIntegrity`: `Checked`, `NotPublished`, `NotConfigured`, `Unavailable`
+or `Rejected`. Clients generated from an earlier contract must be regenerated, because
+the property is required. A strict client that rejects unknown properties must accept it.
+See [Verify the audit trail](../guides/secure/compliance.md#verify-the-audit-trail) for what each value means.
+
 ## Migration Baseline
 
 Before regenerating or upgrading SDK artifacts:

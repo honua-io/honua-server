@@ -164,7 +164,7 @@ jobs:
           python3 scripts/ci/select-certified-nightly-sha.py \
             --repository "${GITHUB_REPOSITORY}" \
             --branch trunk \
-            --limit 100 \
+            --limit 300 \
             --workflow .github/workflows/ci.yml \
             --sha "${REQUESTED_SHA:-}"
 

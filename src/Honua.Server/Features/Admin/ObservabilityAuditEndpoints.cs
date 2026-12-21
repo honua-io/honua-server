@@ -193,6 +193,7 @@ internal static class ObservabilityAuditEndpoints
             AttestedGapRows = report.AttestedGapRows,
             FirstBrokenAuditId = report.FirstBrokenAuditId,
             FailureReason = report.FailureReason,
+            AnchorStatus = report.AnchorStatus.ToString(),
         };
 
     internal static bool TryParseExportFilter(

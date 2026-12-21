@@ -1008,6 +1008,8 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
 
         public ConcurrentQueue<string> MetadataRequests { get; } = new();
 
+        public int MetadataListings { get; private set; }
+
         public void SeedObject(string fileId, byte[] content, string contentType)
         {
             _files[fileId] = new CloudFile
@@ -1130,10 +1132,15 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
                 throw _listFilesException;
             }
 
+            MetadataListings += includeMetadata ? 1 : 0;
+
+            // A flat S3 listing carries neither the stored expiry nor the user metadata.
+            var flatListing = Provider == CloudStorageProvider.AwsS3 && !includeMetadata;
             IReadOnlyList<CloudFile> files = _files.Values
                 .Where(file => string.IsNullOrWhiteSpace(folder) || file.StoragePath.StartsWith(folder, StringComparison.Ordinal))
                 .OrderBy(file => file.UploadedAt)
                 .Take(maxResults)
+                .Select(file => flatListing ? file with { ExpiresAt = null, Metadata = ImmutableDictionary<string, string>.Empty } : file)
                 .ToArray();
 
             return Task.FromResult(files);

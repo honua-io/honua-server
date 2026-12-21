@@ -392,7 +392,11 @@ public sealed class SecureConnectionResolverSslModeTests
         public RequestSecretReferenceDecision Evaluate(string? reference)
             => RequestSecretReferenceDecision.Refused("not supported");
 
-        public Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default)
+        public Task<DestinationBoundSecret> ResolveForDestinationsAsync(
+            string reference, IReadOnlyList<Uri> destinations, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<string> ResolveDataConnectionSecretAsync(string reference, CancellationToken cancellationToken = default)
             => Task.FromException<string>(new NotSupportedException());
     }
 
@@ -403,7 +407,11 @@ public sealed class SecureConnectionResolverSslModeTests
         public RequestSecretReferenceDecision Evaluate(string? reference)
             => RequestSecretReferenceDecision.Permitted();
 
-        public Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default)
+        public Task<DestinationBoundSecret> ResolveForDestinationsAsync(
+            string reference, IReadOnlyList<Uri> destinations, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<string> ResolveDataConnectionSecretAsync(string reference, CancellationToken cancellationToken = default)
             => Task.FromResult(_resolvedConnectionString);
     }
 }

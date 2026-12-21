@@ -36,7 +36,7 @@ Usage:
 `--sha` images one named trunk sha instead of walking, and still requires it to be certified.
 Prints the chosen sha and its certifying run, and writes `sha`, `sha7`, `run_id` and `run_url`
 to $GITHUB_OUTPUT when set. Exits 1 naming the missing lanes of the newest candidates when no
-sha in the newest `--limit` trunk commits qualifies.
+sha in the newest `--limit` first-parent trunk commits qualifies.
 """
 
 from __future__ import annotations
@@ -145,10 +145,30 @@ class GitHub:
         return gh_api.Listing(self.fetch, SelectionError).pages(path, key)
 
     def trunk(self, branch: str, limit: int) -> Iterator[str]:
-        for index, row in enumerate(self.pages(f"repos/{self.repository}/commits?sha={branch}")):
-            if index >= limit:
+        """The newest `limit` commits `branch` itself pointed at: its first-parent chain.
+
+        The listing also returns every commit merged in from a pull-request branch. No trunk run has
+        one of those as its head, so counting them spends the window on shas that cannot certify.
+        """
+        if limit <= 0:
+            return
+        first_parents: dict[str, str | None] = {}
+        expected: str | None = None
+        yielded = 0
+        for row in self.pages(f"repos/{self.repository}/commits?sha={branch}"):
+            sha = str(row.get("sha") or "")
+            parents = row.get("parents") or []
+            if not first_parents:
+                expected = sha
+            first_parents[sha] = str(parents[0].get("sha") or "") if parents else None
+            while expected is not None and expected in first_parents:
+                yield expected
+                yielded += 1
+                if yielded >= limit:
+                    return
+                expected = first_parents[expected]
+            if expected is None:
                 return
-            yield str(row.get("sha") or "")
 
     def contains(self, branch: str, sha: str) -> bool:
         result = self.fetch(f"repos/{self.repository}/compare/{sha}...{branch}")

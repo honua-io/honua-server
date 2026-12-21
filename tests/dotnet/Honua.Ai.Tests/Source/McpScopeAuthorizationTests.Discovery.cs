@@ -155,7 +155,7 @@ public sealed partial class McpScopeAuthorizationTests
     private static void AssertDenialChannels(JsonElement result, string code)
     {
         result.GetProperty("structuredContent").GetProperty("code").GetString().Should().Be(code);
-        using var text = JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+        using var text = JsonDocument.Parse(result.GetProperty("content")[1].GetProperty("text").GetString()!);
         text.RootElement.GetProperty("code").GetString().Should().Be(code);
     }
 }

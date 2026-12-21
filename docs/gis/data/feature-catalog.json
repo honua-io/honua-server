@@ -1197,6 +1197,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.DeleteUser_RevokesAccess"
       ],
       "security_tests": [],
@@ -15768,6 +15769,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_UnsupportedFormat_ReturnsInvalidFormat",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_WidthAndHeightSizeTheSwatch",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_WithScale_ReturnsPngLegend",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_AnonymousCallersAtTheirShare_ShedsAnonymousRequestsAndServesSignedInOnes",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_HeavyWorkSlotOccupied_DefaultWaitsButExplicitZeroSheds",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_OneActiveAndOneWaiting_HonorsConfiguredQueueLimit",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapParameterValidationTests.GetMap111_InvalidSrs_ReturnsInvalidSrsCode",
@@ -20077,6 +20079,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.PatchUser_SetActiveFalse_DeprovisionsUser"
       ],
       "security_tests": [],
@@ -21498,6 +21501,7 @@
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.CreateExport_WithoutCredentials_IsRefused",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.ExportVersion_CopiesAsSelfContainedFileTree",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_DefaultIdHeldBySameNamedLayerOfAnotherService_TakesTheServiceQualifiedId",
+        "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_DensePointTileAtDeepestZoom_KeepsEveryPointAndAttribute",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_ExportIdOfAnotherLayer_IsRefusedUpFrontAndKeepsItsSource",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_FailedRun_LeavesThePreviousVersionActive",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_Layer_WritesBothArtifactsFromOneCaptureWithoutHiddenFields",
@@ -23193,6 +23197,7 @@
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_SridMismatch_Returns400",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_StaleRowVersion_Returns409",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_Success_EmitsSanitizedAuditLogAndTelemetrySpan",
+        "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_UpdateAndDeleteActiveEdgesInFreshDraft_Succeeds",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_ValidRestriction_ThenDeleteReferencedEdge_Returns400WithoutDeleting"
       ],
       "security_tests": [],
@@ -23229,10 +23234,18 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_CandidateNotReady_Returns409",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_CandidateWithoutRecordedBase_Returns409",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ConcurrentCandidates_OnlyOneWins",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_DraftAllocatedBeforeAnotherPromotion_Returns409AndKeepsTheOtherDraftsEdges",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_EdgesAddedBesideOffsetVertex_MovesNoExistingVertexAndEndsAtTheLastPart",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ExistingEdgesDeletedAddedAndDeletedAgain_KeepOnlyTheLastEdit",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_MissingIdempotencyKey_Returns400",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ReadyCandidate_ActivatesAndRetiresOld",
-        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SameIdempotencyKeyReplayed_ReturnsSameResultWithoutDoublePromoting"
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SameIdempotencyKeyReplayed_ReturnsSameResultWithoutDoublePromoting",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_StagedEdgeWithoutReverseCost_KeepsTheReverseDirectionClosed",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SuccessiveEditedGenerations_KeepEveryUneditedEdge",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SuccessiveEditedGenerations_KeepEveryUneditedTurnRestriction",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_UneditedEdgesWithNullCosts_KeepThoseDirectionsClosed"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -30115,6 +30128,9 @@
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_UnsupportedSigningProfile_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_ValidSignedAssertion_EstablishesSession",
         "Honua.Server.Tests.Features.Identity.SamlIdpInitiatedLogoutTests.Slo_WithoutTheSessionCookie_EndsTheSessionNamedBySessionIndex",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.SignIn_TakesManagedRolesOnlyFromTheUserWithTheSameIssuerAndSubject",
         "Honua.Server.Tests.Features.Identity.SamlSessionStoreOutageTests.Acs_WhenTheSessionIndexCannotBeRecorded_IssuesNoSession",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_InResponseToForAnotherRequest_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_MatchingInResponseToWithoutCookie_IsRejected",
@@ -32161,6 +32177,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.AgentAdministrator_CannotRegisterOrWidenSceneAccess",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootOutsideSceneDirectories_Returns400Problem",
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootToAnotherDirectory_DetachesStoredAssets",
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootToTheSameDirectory_KeepsStoredAssets",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_ChangesFieldsAndBumpsRevision"
       ],
       "security_tests": [],

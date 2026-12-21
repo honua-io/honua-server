@@ -222,7 +222,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
             SecretType = "AwsSecretsManager",
         };
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
-        secrets.ResolveAsync("aws:secretsmanager:demo-rds", Arg.Any<CancellationToken>())
+        secrets.ResolveDataConnectionSecretAsync("aws:secretsmanager:demo-rds", Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(secretConnectionString));
 
         var validator = Substitute.For<IResolvedConnectionStringValidator>();
@@ -244,7 +244,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
             SecretRef = "aws:secretsmanager:not-allowed",
         };
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
-        secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+        secrets.ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns<Task<string>>(_ => throw new RequestSecretReferenceException("refused"));
 
         var act = () => ResolveBoundConnectionStringAsync(connection, null, secrets, Substitute.For<IResolvedConnectionStringValidator>());
@@ -258,7 +258,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
     {
         var connection = new DataConnection { Id = "demo-rds", SecretRef = "aws:secretsmanager:demo-rds" };
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
-        secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+        secrets.ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult("Host=evil;SSL Mode=Disable"));
         var validator = Substitute.For<IResolvedConnectionStringValidator>();
         validator.ValidateConnectionStringAsync(Arg.Any<DataConnection>(), Arg.Any<string>(), Arg.Any<CancellationToken>())

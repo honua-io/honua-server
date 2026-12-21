@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Licensing.Abstractions;
 using System.Threading.Channels;
@@ -55,8 +56,12 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var job in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        var pending = new List<PrintJob>();
+        while (await HasPendingAsync(pending, stoppingToken).ConfigureAwait(false))
         {
+            var job = PrintJobOrder.TakeNext(pending);
+            using var queueSlot = job.QueueSlot;
+            using var submitter = WorkCaller.Begin(job.Submitter);
             try
             {
                 await ProcessJobAsync(job, stoppingToken).ConfigureAwait(false);
@@ -71,6 +76,27 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 PrintingToolsLog.JobFailed(_logger, job.JobId, ex.Message, ex);
+            }
+        }
+    }
+
+    private async ValueTask<bool> HasPendingAsync(List<PrintJob> pending, CancellationToken stoppingToken)
+    {
+        while (true)
+        {
+            while (_channel.Reader.TryRead(out var queued))
+            {
+                pending.Add(queued);
+            }
+
+            if (pending.Count > 0)
+            {
+                return true;
+            }
+
+            if (!await _channel.Reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
+            {
+                return false;
             }
         }
     }

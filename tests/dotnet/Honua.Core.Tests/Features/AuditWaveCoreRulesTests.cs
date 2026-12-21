@@ -263,11 +263,11 @@ public sealed class AuditWaveCoreRulesTests
         allStrippedReport.Verified.Should().BeFalse();
         allStrippedReport.FirstBrokenAuditId.Should().Be(1);
 
-        // Authorized head-prefix retention pruning removes leading expired rows without leaving
-        // unhashed placeholders; the first surviving hashed row remains verifiable.
-        var prunedCursor = new AuditChainVerificationCursor();
-        prunedCursor.Observe(row3, ChainKey).Should().BeNull();
-        prunedCursor.Complete(ChainKey).Verified.Should().BeTrue();
+        // A chain that starts after its first row verifies only under a retention record.
+        var shortenedReport = new AuditChainVerificationCursor().Observe(row3, ChainKey);
+
+        shortenedReport!.Verified.Should().BeFalse();
+        shortenedReport.FirstBrokenAuditId.Should().Be(3);
     }
 
     [UnitTest]

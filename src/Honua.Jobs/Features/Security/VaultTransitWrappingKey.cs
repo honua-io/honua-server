@@ -61,9 +61,12 @@ internal sealed class VaultTransitSettings
     }
 }
 
-internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, string keyName) : IManagedWrappingKey, IDisposable
+internal sealed class VaultTransitWrappingKey(
+    VaultTransitSettings settings,
+    string keyName,
+    HttpMessageHandler? handler = null) : IManagedWrappingKey, IDisposable
 {
-    private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false })
+    private readonly HttpClient _http = new(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false })
     {
         BaseAddress = settings.Address,
         MaxResponseContentBufferSize = 64 * 1024,
@@ -135,7 +138,7 @@ internal sealed class VaultTransitWrappingKey(VaultTransitSettings settings, str
             var auth = body.RootElement.GetProperty("auth");
             var leaseSeconds = auth.GetProperty("lease_duration").GetInt32();
             _token = RequireString(auth, "client_token");
-            _renewAfter = DateTimeOffset.UtcNow.AddSeconds(Math.Max(0, leaseSeconds - 30));
+            _renewAfter = DateTimeOffset.UtcNow.AddSeconds(leaseSeconds > 30 ? leaseSeconds - 30 : 0);
             return _token;
         }
         finally

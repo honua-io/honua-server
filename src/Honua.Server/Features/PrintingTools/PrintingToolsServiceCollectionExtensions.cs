@@ -16,13 +16,14 @@ internal static class PrintingToolsServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         // Bounded channel for async print job queuing
-        var channel = Channel.CreateBounded<PrintJob>(new BoundedChannelOptions(32)
+        var channel = Channel.CreateBounded<PrintJob>(new BoundedChannelOptions(PrintQueueSlots.Capacity)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait
         });
         services.AddSingleton(channel);
         services.AddSingleton<PrintRenderConcurrencyGate>();
+        services.AddSingleton<PrintQueueSlots>();
         services.TryAddSingleton<RasterRenderCapacityLimiter>();
         services.AddSingleton<PrintJobCancellationTokens>();
         services.AddSingleton<IJobCancellationNotifier>(

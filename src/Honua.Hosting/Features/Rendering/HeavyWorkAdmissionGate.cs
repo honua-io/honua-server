@@ -3,6 +3,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Admission;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -60,13 +61,15 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
     private const int MinAutoConcurrency = 2;
     private const int MaxAutoConcurrency = 16;
     private const long BytesPerAutoRenderSlot = 512L * 1024L * 1024L;
+    private const int WaitersPerSlot = 4;
+    private const int CallerAcquireTimeoutMs = 2_000;
 
     private readonly IOptionsMonitor<HeavyWorkAdmissionOptions>? _optionsMonitor;
     private readonly HeavyWorkAdmissionOptions _staticOptions;
     private readonly IMemoryPressureProbe _memoryProbe;
     private readonly HeavyWorkAdmissionTelemetry _telemetry;
     private readonly bool _ownsTelemetry;
-    private readonly SemaphoreSlim _concurrencyGate;
+    private readonly FairShareGate _slots;
     private readonly int _maxConcurrency;
     private int _activeOperations;
     private int _waitingOperations;
@@ -86,7 +89,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             _staticOptions.MaxConcurrentOperations,
             _memoryProbe.Sample().TotalAvailableMemoryBytes,
             Environment.ProcessorCount);
-        _concurrencyGate = new SemaphoreSlim(_maxConcurrency, _maxConcurrency);
+        _slots = new FairShareGate(_maxConcurrency);
     }
 
     internal HeavyWorkAdmissionGate(
@@ -105,7 +108,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             _staticOptions.MaxConcurrentOperations,
             _memoryProbe.Sample().TotalAvailableMemoryBytes,
             Environment.ProcessorCount);
-        _concurrencyGate = new SemaphoreSlim(_maxConcurrency, _maxConcurrency);
+        _slots = new FairShareGate(_maxConcurrency);
     }
 
     internal int MaxConcurrency => _maxConcurrency;
@@ -163,15 +166,15 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ValueTask.FromResult(ShedMemoryPressure(operation, memory, options));
         }
 
-        var timeoutMs = options.ResolveAcquireTimeoutMs(work.DefaultAcquireTimeoutMs);
+        var timeoutMs = options.ResolveAcquireTimeoutMs(DefaultAcquireTimeoutMs(work));
         if (timeoutMs > 0 && cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<HeavyWorkAdmissionDecision>(cancellationToken);
         }
 
-        if (_concurrencyGate.Wait(0, CancellationToken.None))
+        if (_slots.TryEnter() is { } slot)
         {
-            return ValueTask.FromResult(AdmitAcquiredSlot(operation, memory));
+            return ValueTask.FromResult(AdmitAcquiredSlot(operation, memory, slot));
         }
 
         return timeoutMs == 0
@@ -181,12 +184,18 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
 
     public void Dispose()
     {
-        _concurrencyGate.Dispose();
         if (_ownsTelemetry)
         {
             _telemetry.Dispose();
         }
     }
+
+    // A caller limited to its share gets its burst served in turn instead of refused; server work keeps
+    // the operation's own default.
+    private static int DefaultAcquireTimeoutMs(HeavyWorkOperation work)
+        => WorkCaller.Current is null
+            ? work.DefaultAcquireTimeoutMs
+            : Math.Max(work.DefaultAcquireTimeoutMs, CallerAcquireTimeoutMs);
 
     private static bool IsMemoryPressured(MemoryPressureSnapshot memory, HeavyWorkAdmissionOptions options)
         => memory.HasMemoryLimit && memory.LoadRatio >= options.MemoryHighWaterMarkRatio;
@@ -197,20 +206,22 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         CancellationToken cancellationToken)
     {
         var (operation, timeoutMs) = work;
-        var queueLimit = options.MaxQueuedOperations > 0 ? options.MaxQueuedOperations : _maxConcurrency;
-        bool acquired;
-        var waiting = Interlocked.Increment(ref _waitingOperations);
+        var queueLimit = options.MaxQueuedOperations > 0 ? options.MaxQueuedOperations : _maxConcurrency * WaitersPerSlot;
+        FairShareLease? slot;
+        Interlocked.Increment(ref _waitingOperations);
         try
         {
-            acquired = waiting <= queueLimit &&
-                await _concurrencyGate.WaitAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
+            slot = await _slots.EnterAsync(
+                0,
+                new FairShareWait(TimeSpan.FromMilliseconds(timeoutMs), queueLimit),
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             Interlocked.Decrement(ref _waitingOperations);
         }
 
-        if (!acquired)
+        if (slot is null)
         {
             return ShedConcurrency(operation, options);
         }
@@ -218,19 +229,19 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         var memory = _memoryProbe.Sample();
         if (IsMemoryPressured(memory, options))
         {
-            _concurrencyGate.Release();
+            slot.Dispose();
             return ShedMemoryPressure(operation, memory, options);
         }
 
-        return AdmitAcquiredSlot(operation, memory);
+        return AdmitAcquiredSlot(operation, memory, slot);
     }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Lease ownership is transferred to the returned decision and disposed by the caller.")]
-    private HeavyWorkAdmissionDecision AdmitAcquiredSlot(string operation, MemoryPressureSnapshot memory)
+    private HeavyWorkAdmissionDecision AdmitAcquiredSlot(string operation, MemoryPressureSnapshot memory, FairShareLease slot)
     {
         var active = Interlocked.Increment(ref _activeOperations);
         _telemetry.RecordAdmitted(operation, memory, active);
-        return HeavyWorkAdmissionDecision.Admitted(new Lease(this, operation));
+        return HeavyWorkAdmissionDecision.Admitted(new Lease(this, operation, slot));
     }
 
     private HeavyWorkAdmissionDecision ShedMemoryPressure(
@@ -258,21 +269,23 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             options.RetryAfterSeconds);
     }
 
-    private void Release(string operation)
+    private void Release(string operation, FairShareLease slot)
     {
         Interlocked.Decrement(ref _activeOperations);
         _telemetry.RecordCompleted(operation);
-        _concurrencyGate.Release();
+        slot.Dispose();
     }
 
     private sealed class Lease : IDisposable
     {
         private readonly HeavyWorkAdmissionGate _owner;
         private readonly string _operation;
+        private readonly FairShareLease _slot;
         private int _disposed;
 
-        public Lease(HeavyWorkAdmissionGate owner, string operation)
+        public Lease(HeavyWorkAdmissionGate owner, string operation, FairShareLease slot)
         {
+            _slot = slot;
             _owner = owner;
             _operation = operation;
         }
@@ -284,7 +297,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
                 return;
             }
 
-            _owner.Release(_operation);
+            _owner.Release(_operation, _slot);
         }
     }
 }

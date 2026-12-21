@@ -72,8 +72,8 @@ public sealed class OpsHealthRollupSamplerTests
     [Operation(Operations.TestInfrastructure)]
     public void SamplerCapture_FromTelemetry_HasBoundedOverhead()
     {
-        // A private aggregator sized like the process-wide one: a host started by a parallel test replaces
-        // the shared aggregator, which would empty it mid-measurement.
+        // A private aggregator: every host a parallel test starts replaces the process-wide one,
+        // which emptied the snapshot mid-loop.
         var aggregator = new ServingLatencyAggregator(TimeSpan.FromMinutes(5), samplesPerProtocol: 4096);
         for (var i = 0; i < 5000; i++)
         {

@@ -18,7 +18,7 @@ public sealed class RasterAdmissionOptions
     public const int DefaultMaxRanges = 256;
     public const int DefaultMaxDurationMs = 30_000;
     public const int DefaultMaxConcurrentGlobal = 32;
-    public const int DefaultMaxConcurrentPerTenant = 8;
+    public const int DefaultMaxConcurrentPerTenant = 16;
     public const int DefaultConcurrencyRetryAfterSeconds = 2;
 
     [Range(1, 268_435_456)]

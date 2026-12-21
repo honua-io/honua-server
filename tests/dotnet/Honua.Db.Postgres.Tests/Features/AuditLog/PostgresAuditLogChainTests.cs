@@ -156,9 +156,8 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
     // was activated.
     private async Task WriteDowngradeHistoryAsync(string schema)
     {
-        var legacySink = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
-        await legacySink.RecordAsync(Event("corr-1", "auth.success"));
-        await legacySink.RecordAsync(Event("corr-2", "auth.success"));
+        var first = await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-1", new DateTimeOffset(2026, 7, 5, 22, 0, 0, TimeSpan.Zero), Previous: null));
+        await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-2", new DateTimeOffset(2026, 7, 5, 22, 1, 0, TimeSpan.Zero), first));
 
         // The pre-hash-chain writer's INSERT names no hash columns.
         for (var i = 3; i <= 4; i++)
@@ -174,20 +173,31 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         }
 
         // The returning legacy writer read the unhashed tail and started a new chain.
-        var resumedAt = new DateTimeOffset(2026, 7, 5, 23, 1, 0, TimeSpan.Zero);
-        var genesis = AuditEntryHasher.ComputeEntryHash(
-            null, resumedAt, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
-            "/api/v1/admin/x", "auth.success", AuditOutcome.Success, "corr-5", "10.0.0.1", "agent/1.0", "{}");
+        await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-5", new DateTimeOffset(2026, 7, 5, 23, 1, 0, TimeSpan.Zero), Previous: null));
+
+        await KeyedSink(schema).RecordAsync(Event("corr-6", "auth.success"));
+    }
+
+    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous);
+
+    // Rows from a release that hashed rows but did not number them.
+    private async Task<string> InsertUnnumberedRowAsync(string schema, UnnumberedRow row)
+    {
+        var (correlationId, at, previous) = row;
+        var hash = AuditEntryHasher.ComputeEntryHash(
+            previous, at, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
+            "/api/v1/admin/x", "auth.success", AuditOutcome.Success, correlationId, "10.0.0.1", "agent/1.0", "{}");
+        var previousLiteral = previous is null ? "NULL" : $"'{previous}'";
+        var timestamp = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         await ExecuteAsync(schema, $$"""
             INSERT INTO "{{schema}}".audit_log (
                 timestamp, event_type, actor, actor_type, resource_type, resource_id,
                 action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash)
             VALUES (
-                '2026-07-05T23:01:00Z', 'Authentication', 'user-1', 'UserId', 'http', '/api/v1/admin/x',
-                'auth.success', 'Success', 'corr-5', '10.0.0.1', 'agent/1.0', '{}', NULL, '{{genesis}}');
+                '{{timestamp}}', 'Authentication', 'user-1', 'UserId', 'http', '/api/v1/admin/x',
+                'auth.success', 'Success', '{{correlationId}}', '10.0.0.1', 'agent/1.0', '{}', {{previousLiteral}}, '{{hash}}');
             """);
-
-        await KeyedSink(schema).RecordAsync(Event("corr-6", "auth.success"));
+        return hash;
     }
 
     private PostgresAuditChainGapAttestor Attestor(string schema, byte[] key)
