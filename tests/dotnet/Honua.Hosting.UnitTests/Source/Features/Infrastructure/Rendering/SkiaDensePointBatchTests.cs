@@ -20,16 +20,15 @@ public class SkiaDensePointBatchTests
     {
         var style = new ResolvedCircleStyle
         {
-            Radius = 2.75f, FillColor = SKColors.Blue.WithAlpha(138),
-            StrokeColor = strokeColor is null ? null : SKColor.Parse(strokeColor), StrokeWidth = 2
+            Radius = 2.75f,
+            FillColor = SKColors.Blue.WithAlpha(138),
+            StrokeColor = strokeColor is null ? null : SKColor.Parse(strokeColor),
+            StrokeWidth = 2
         };
         using var expected = new SKBitmap((int)(190 * scale), (int)(130 * scale));
         using var actual = new SKBitmap(expected.Info);
         using var reference = new SKCanvas(expected);
         using var canvas = new SKCanvas(actual);
-        var diameter = style.Radius * 2;
-        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, diameter);
-        using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.StrokeColor.GetValueOrDefault(), diameter + style.StrokeWidth);
         reference.Scale(scale);
         canvas.Scale(scale);
         using var batch = new PointDrawBatch(2048, static (x, y) => new SKPoint((float)x, (float)y));
@@ -37,14 +36,8 @@ public class SkiaDensePointBatchTests
         {
             var points = Enumerable.Range(0, length)
                 .Select(i => new SKPoint(i % 48 * 4 - 0.25f, i / 48 * 4 + 0.5f)).ToArray();
-            reference.Clear(SKColors.Transparent);
+            DrawReference(reference, points, style);
             canvas.Clear(SKColors.Transparent);
-            if (style.StrokeColor.HasValue)
-            {
-                reference.DrawPoints(SKPointMode.Points, points, stroke);
-            }
-
-            reference.DrawPoints(SKPointMode.Points, points, fill);
             for (var i = 0; i < 2048; i++)
             {
                 var point = points[i % length];
@@ -56,6 +49,20 @@ public class SkiaDensePointBatchTests
         }
     }
 
+    private static void DrawReference(SKCanvas canvas, SKPoint[] points, ResolvedCircleStyle style)
+    {
+        canvas.Clear(SKColors.Transparent);
+        var diameter = style.Radius * 2;
+        if (style.StrokeColor is { } color)
+        {
+            using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(color, diameter + style.StrokeWidth);
+            canvas.DrawPoints(SKPointMode.Points, points, stroke);
+        }
+
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, diameter);
+        canvas.DrawPoints(SKPointMode.Points, points, fill);
+    }
+
     [UnitTheory]
     [InlineData(null)]
     [InlineData("#FF0000")]
@@ -63,8 +70,10 @@ public class SkiaDensePointBatchTests
     {
         var style = new ResolvedCircleStyle
         {
-            Radius = 2, FillColor = SKColors.Blue,
-            StrokeColor = strokeColor is null ? null : SKColor.Parse(strokeColor), StrokeWidth = 1
+            Radius = 2,
+            FillColor = SKColors.Blue,
+            StrokeColor = strokeColor is null ? null : SKColor.Parse(strokeColor),
+            StrokeWidth = 1
         };
         using var bitmap = new SKBitmap(256, 256);
         using var canvas = new SKCanvas(bitmap);
