@@ -141,19 +141,16 @@ public static class GdalInfoCoverageEnricher
                 continue;
             }
 
-            var min = values.Min();
-            var max = values.Max();
-
             if (units is not null && units.Contains(" since ", StringComparison.OrdinalIgnoreCase))
             {
-                if (temporal is null && TryDecodeCfTime(units, min, max, out var start, out var end))
+                if (temporal is null && TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end))
                 {
                     temporal = new TemporalExtent(start, end, values.Count);
                 }
             }
             else if (vertical is null)
             {
-                vertical = new VerticalExtent(min, max, values.Count, units ?? string.Empty);
+                vertical = VerticalExtent.FromStoredLevels([.. values], units ?? string.Empty);
             }
         }
 
@@ -199,7 +196,7 @@ public static class GdalInfoCoverageEnricher
                 samples.Numeric.Count > 0 &&
                 !IsGeographicUnit(samples.Unit))
             {
-                vertical = new VerticalExtent(samples.Numeric.Min(), samples.Numeric.Max(), samples.Numeric.Count, samples.Unit ?? string.Empty);
+                vertical = VerticalExtent.FromStoredLevels([.. samples.Numeric], samples.Unit ?? string.Empty);
             }
         }
 
@@ -252,7 +249,7 @@ public static class GdalInfoCoverageEnricher
 
             if (TryReadDouble(property.Value, out var number))
             {
-                samples.Numeric.Add(number);
+                samples.AddNumeric(number);
             }
             else if (property.Value.ValueKind == JsonValueKind.String &&
                      DateTimeOffset.TryParse(
@@ -286,25 +283,27 @@ public static class GdalInfoCoverageEnricher
                 continue;
             }
 
-            if (ReadBandStat(band, "minimum", "STATISTICS_MINIMUM") is double bandMin)
+            // gdalinfo computes statistics over stored values and reports the band's packing beside them.
+            var scale = ReadBandNumber(band, "scale") ?? 1;
+            var offset = ReadBandNumber(band, "offset") ?? 0;
+            if (ReadBandStat(band, "minimum", "STATISTICS_MINIMUM") is double storedMin &&
+                ReadBandStat(band, "maximum", "STATISTICS_MAXIMUM") is double storedMax)
             {
+                var bandMin = Math.Min(storedMin * scale, storedMax * scale) + offset;
+                var bandMax = Math.Max(storedMin * scale, storedMax * scale) + offset;
                 minimum = minimum is null ? bandMin : Math.Min(minimum.Value, bandMin);
-            }
-
-            if (ReadBandStat(band, "maximum", "STATISTICS_MAXIMUM") is double bandMax)
-            {
                 maximum = maximum is null ? bandMax : Math.Max(maximum.Value, bandMax);
             }
 
-            if (ReadBandStat(band, "mean", "STATISTICS_MEAN") is double bandMean)
+            if (ReadBandStat(band, "mean", "STATISTICS_MEAN") is double storedMean)
             {
-                meanSum += bandMean;
+                meanSum += (storedMean * scale) + offset;
                 meanCount++;
             }
 
-            if (ReadBandStat(band, "stdDev", "STATISTICS_STDDEV") is double bandStd)
+            if (ReadBandStat(band, "stdDev", "STATISTICS_STDDEV") is double storedStandardDeviation)
             {
-                onlyStandardDeviation = bandStd;
+                onlyStandardDeviation = storedStandardDeviation * Math.Abs(scale);
                 standardDeviationCount++;
             }
         }
@@ -320,6 +319,9 @@ public static class GdalInfoCoverageEnricher
             meanCount > 0 ? meanSum / meanCount : null,
             standardDeviationCount == 1 ? onlyStandardDeviation : null);
     }
+
+    private static double? ReadBandNumber(JsonElement band, string property)
+        => band.TryGetProperty(property, out var value) && TryReadDouble(value, out var number) ? number : null;
 
     private static double? ReadBandStat(JsonElement band, string property, string metadataKey)
     {
@@ -363,11 +365,22 @@ public static class GdalInfoCoverageEnricher
 
     private sealed class AxisSamples
     {
-        public HashSet<double> Numeric { get; } = [];
+        private readonly HashSet<double> _seenNumeric = [];
+
+        // Bands follow storage order, so first occurrences keep the axis order.
+        public List<double> Numeric { get; } = [];
 
         public HashSet<DateTimeOffset> Dates { get; } = [];
 
         public string? Unit { get; set; }
+
+        public void AddNumeric(double value)
+        {
+            if (_seenNumeric.Add(value))
+            {
+                Numeric.Add(value);
+            }
+        }
     }
 
     internal static bool TryDecodeCfTime(string units, double min, double max, out DateTimeOffset start, out DateTimeOffset end)

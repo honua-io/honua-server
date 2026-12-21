@@ -114,7 +114,7 @@ public sealed class HeavyWorkAdmissionHttpResultsTests
     {
         var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
         using var gate = new HeavyWorkAdmissionGate(
-            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, RetryAfterSeconds = 3 },
+            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, MaxQueuedOperations = 1, RetryAfterSeconds = 3 },
             probe);
         var work = new HeavyWorkOperation("wms.getmap", DefaultAcquireTimeoutMs: 250);
         var context = CreateHttpContext("/rest/services/default/MapServer/WMS", gate);

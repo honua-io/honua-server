@@ -16,6 +16,8 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Operation(Operations.Security)]
 public sealed class ManagedMembershipRevalidationTests
 {
+    private const string Issuer = "https://issuer.example.com";
+
     [UnitTest]
     public async Task OidcTransformation_ReplacesRolesAndRejectsDeprovisionedUsers()
     {
@@ -25,6 +27,7 @@ public sealed class ManagedMembershipRevalidationTests
             {
                 UserName = "ada",
                 ExternalId = "ada-sub",
+                ExternalIssuer = Issuer,
                 DisplayName = "Ada",
                 Roles = ["admin"],
             },
@@ -72,11 +75,32 @@ public sealed class ManagedMembershipRevalidationTests
         Assert.False(result.IsInRole("admin"));
     }
 
+    [UnitTheory]
+    [InlineData("oidc")]
+    [InlineData("saml")]
+    public async Task ApplyAsync_IdentityProviderPrincipalWithoutIssuer_IsNotMatchedByUserId(string authType)
+    {
+        var users = new InMemoryUserStore();
+        await users.CreateUserAsync(
+            new ScimUserProvisioning { UserName = "ada", ExternalId = "other-sub", ExternalIssuer = Issuer, Roles = ["admin"] },
+            CancellationToken.None);
+        var identity = new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "ada"), new Claim("auth_type", authType)],
+            authenticationType: "AdminSession");
+
+        var result = await ManagedMembershipRevalidation.ApplyAsync(
+            new ClaimsPrincipal(identity), new ManagedUserPrincipalMembershipSource(users));
+
+        Assert.False(result.Identity!.IsAuthenticated);
+        Assert.False(result.IsInRole("admin"));
+    }
+
     private static ClaimsPrincipal Principal()
     {
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, "ada-sub"),
+                new Claim("iss", Issuer),
                 new Claim(ClaimTypes.Role, "admin"),
             ],
             authenticationType: "oidc");

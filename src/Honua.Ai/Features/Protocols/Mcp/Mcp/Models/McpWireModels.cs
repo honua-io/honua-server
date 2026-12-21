@@ -58,6 +58,15 @@ internal sealed class McpErrorData
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Requested { get; set; }
 
+    [JsonPropertyName("dataTrust")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DataTrust { get; set; }
+
+    // The reason a failure gave, which can quote stored text, so it travels as marked data and not as the message.
+    [JsonPropertyName("detail")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; set; }
+
     [JsonPropertyName("code")]
     public string Code { get; set; } = string.Empty;
 
@@ -343,6 +352,10 @@ internal sealed class McpToolsCallResult
     [JsonPropertyName("structuredContent")]
     public JsonElement? StructuredContent { get; set; }
 
+    [JsonPropertyName("_meta")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public McpDataTrustMeta? Meta { get; init; }
+
     // Set only by McpRequestContinuation; the dispatcher writes it as an input_required result.
     [JsonIgnore]
     public Mrtr.McpInputRequired? InputRequired { get; init; }
@@ -456,16 +469,16 @@ internal sealed class McpResourceContent
 
     [JsonPropertyName("_meta")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public McpResourceContentMeta? Meta { get; set; }
+    public McpDataTrustMeta? Meta { get; set; }
 }
 
-internal sealed class McpResourceContentMeta
+internal sealed class McpDataTrustMeta
 {
     [JsonPropertyName("dataTrust")]
-    public string DataTrust { get; init; } = Tools.McpToolHelpers.UntrustedDataTrust;
+    public required string DataTrust { get; init; }
 
-    [JsonPropertyName("untrustedDataNotice")]
-    public string UntrustedDataNotice { get; init; } = Tools.McpToolHelpers.UntrustedDataNotice;
+    [JsonPropertyName("boundary")]
+    public required string Boundary { get; init; }
 }
 
 // -----------------------------------------------------------------------

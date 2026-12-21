@@ -402,6 +402,63 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    public async Task Update_AssetRootToAnotherDirectory_DetachesStoredAssets()
+    {
+        var published = await RegisterPublishedSceneAsync("upd-moved");
+
+        var storagePrefix = await UpdateAssetRootAsync(published, SharedAssetRoot + "/replacement");
+
+        Assert.Null(storagePrefix);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    public async Task Update_AssetRootToTheSameDirectory_KeepsStoredAssets()
+    {
+        var published = await RegisterPublishedSceneAsync("upd-same");
+
+        var storagePrefix = await UpdateAssetRootAsync(published, SharedAssetRoot + "/");
+
+        Assert.Equal(published.AssetStoragePrefix, storagePrefix);
+    }
+
+    private async Task<SceneDatasetRecord> RegisterPublishedSceneAsync(string suffix)
+    {
+        var sceneId = NewSceneId(suffix);
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().RegisterAsync(
+            new SceneDatasetRecord
+            {
+                Id = sceneId,
+                Name = sceneId,
+                AssetRoot = SharedAssetRoot,
+                AssetStoragePrefix = $"scenes/{sceneId}",
+                TilesetFileName = "tileset.json",
+                DatasetType = SceneDatasetType.HostedTiles,
+                IsPublic = true,
+                Status = SceneDatasetStatus.Active,
+                CreatedBy = "test"
+            });
+    }
+
+    private async Task<string?> UpdateAssetRootAsync(SceneDatasetRecord scene, string assetRoot)
+    {
+        using var response = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/scenes/{scene.DatasetId}",
+            new UpdateSceneDatasetRequest { AssetRoot = assetRoot },
+            _jsonOptions);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>()
+            .GetAsync(scene.DatasetId);
+        Assert.NotNull(saved);
+        Assert.Equal(assetRoot, saved.AssetRoot);
+        return saved.AssetStoragePrefix;
+    }
+
+    [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/scenes/{id}")]
     public async Task Deactivate_SetsStatusInactive_Returns204()
     {

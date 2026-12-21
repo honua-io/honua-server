@@ -57,6 +57,12 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
             return;
         }
 
+        if (SceneAssetHydration.IsDirectoryWithoutMarker(localAssetRoot))
+        {
+            SceneAssetHydratorLog.UnmanagedDirectoryKept(_logger, scene.Id);
+            return;
+        }
+
         await DownloadAndInstallAsync(scene.Id, prefix, localAssetRoot, token, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -199,6 +205,14 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
             await SceneAssetHydration.WriteMarkerAsync(tempDirectory, token, cancellationToken)
                 .ConfigureAwait(false);
 
+            // The directory may have been created while the download was running.
+            if (SceneAssetHydration.IsDirectoryWithoutMarker(localAssetRoot))
+            {
+                SceneAssetHydratorLog.UnmanagedDirectoryKept(_logger, sceneId);
+                TryDeleteDirectory(tempDirectory);
+                return;
+            }
+
             InstallAtomically(tempDirectory, localAssetRoot);
             SceneAssetHydratorLog.Hydrated(_logger, sceneId, relativePaths.Count);
         }
@@ -317,5 +331,9 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
         [LoggerMessage(EventId = 8463, Level = LogLevel.Error,
             Message = "Scene '{SceneId}' manifest contains an unsafe (rooted or traversing) asset path; hydration aborted and nothing was written outside the cache directory.")]
         public static partial void UnsafeManifestPath(ILogger logger, string sceneId);
+
+        [LoggerMessage(EventId = 8466, Level = LogLevel.Warning,
+            Message = "Scene '{SceneId}' asset root is an existing directory that the server did not create; hydration skipped and the directory is served as it is.")]
+        public static partial void UnmanagedDirectoryKept(ILogger logger, string sceneId);
     }
 }

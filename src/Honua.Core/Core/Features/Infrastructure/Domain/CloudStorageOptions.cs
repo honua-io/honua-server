@@ -31,6 +31,10 @@ public sealed record CloudStorageOptions
 
     public PublicDataStorageOptions PublicData { get; set; } = new();
 
+    // Folders whose objects no delete through the storage layer removes, whatever key the caller passes: some callers
+    // delete keys read from stored rows. The audit chain anchor folder is added here when the anchor is enabled.
+    public IList<string> DeleteProtectedFolders { get; } = new List<string>();
+
     // The key prefix the selected provider puts in front of the keys it generates, exactly as configured.
     // Callers that build their own object keys apply their own normalisation to it.
     public string? ProviderKeyPrefix() => Provider switch

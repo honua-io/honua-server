@@ -20,6 +20,8 @@ public sealed record ZarrChunkKeyEncoding(string Separator, string Prefix, strin
     public static ZarrChunkKeyEncoding V3Default { get; } = new("/", "c", "c/0");
 }
 
+public sealed record ZarrPacking(double ScaleFactor, double AddOffset);
+
 public sealed record ZarrArrayMetadata(
     string Name,
     ZarrFormatVersion ZarrFormat,
@@ -33,6 +35,15 @@ public sealed record ZarrArrayMetadata(
     string[] DimensionNames,
     ZarrChunkKeyEncoding ChunkKeyEncoding)
 {
+    private const string UnpackedDataType = "<f8";
+
+    public ZarrPacking? Packing { get; init; }
+
+    // Subset reads return physical values, so a packed array is served as floating point with NaN nodata.
+    public string ServedDataType => Packing is null ? DataType : UnpackedDataType;
+
+    public object? ServedFillValue => Packing is null ? FillValue : double.NaN;
+
     public ZarrArrayMetadata(
         string Name,
         ZarrFormatVersion ZarrFormat,

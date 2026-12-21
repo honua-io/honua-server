@@ -135,7 +135,7 @@ All routes require admin authorization and return `application/problem+json` err
 | GET | `/api/v1/admin/scenes` | List active datasets (`?includeInactive=true` for all). |
 | POST | `/api/v1/admin/scenes` | Register a dataset; returns `201` with the full record. |
 | GET | `/api/v1/admin/scenes/{id}` | Get by `datasetId` (Guid primary key). |
-| PUT | `/api/v1/admin/scenes/{id}` | Partial update; omitted/null fields keep current values, `clear*` sentinels clear nullable fields; `revision` increments. |
+| PUT | `/api/v1/admin/scenes/{id}` | Partial update; omitted/null fields keep current values, `clear*` sentinels clear nullable fields; `revision` increments. Changing `assetRoot` to another directory serves that directory as it is and detaches the published copy in object storage, so every node must be able to read the new directory. |
 | DELETE | `/api/v1/admin/scenes/{id}` | Soft-deactivate (status `inactive`); returns `204`. No physical delete. |
 | GET | `/api/v1/admin/scenes/{id}/resolve` | Serving metadata plus CesiumJS / `<honua-scene>` embed snippets. |
 | POST | `/api/v1/admin/scenes/generate` | Run the 3D Tiles generation pipeline; auto-registers the produced tileset. |

@@ -110,7 +110,7 @@ Run `POST /api/v1/admin/import/scan` with `{"sourceKind":"geoservices","sourceUr
 | GET | `/api/v1/admin/import/geoserver/jobs/{jobId}` | Get GeoServer import job status |
 | POST | `/api/v1/admin/import/geoserver/jobs/{jobId}/cancel` | Cancel a GeoServer import job |
 
-Queued jobs persist request state before a worker runs, so credentials must use secret references (for example `"passwordSecretReference": "env:GEOSERVER_PASSWORD"`); plaintext passwords are rejected. Secret references are refused unless the operator has permitted them under `Security__RequestSecretReferences__*` ([References supplied in a request](../../guides/deploy/configuration.md#references-supplied-in-a-request)); nothing is permitted by default.
+Queued jobs persist request state before a worker runs, so credentials must use secret references (for example `"passwordSecretReference": "env:GEOSERVER_PASSWORD"`); plaintext passwords are rejected. Secret references are refused unless the operator has permitted them under `Security__RequestSecretReferences__*` ([References supplied in a request](../../guides/deploy/configuration.md#references-supplied-in-a-request)) and bound them to the source's origin; nothing is permitted by default.
 
 ## GeoServices (GSR) migration import
 

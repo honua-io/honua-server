@@ -31,7 +31,7 @@ services:
       - postgres_scale_data:/var/lib/postgresql/data
       - ../init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U honua_user -d honua_scale_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U honua_user -d honua_scale_test"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -82,6 +82,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,size=512m
     volumes:
+      - honua_storage:/var/lib/honua/storage
       - honua_logs:/tmp/honua-logs
       - honua_cache:/tmp/honua-cache
       - dotnet_diagnostics:/tmp/dotnet-diagnostics
@@ -129,6 +130,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,size=512m
     volumes:
+      - honua_storage:/var/lib/honua/storage
       - honua_logs:/tmp/honua-logs
       - honua_cache:/tmp/honua-cache
       - dotnet_diagnostics:/tmp/dotnet-diagnostics
@@ -225,6 +227,7 @@ services:
 
 volumes:
   postgres_scale_data:
+  honua_storage:
   honua_logs:
   honua_cache:
   dotnet_diagnostics:

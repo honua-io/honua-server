@@ -7,7 +7,7 @@ using Honua.Db.Postgres.Features.Raster;
 namespace Honua.TestKit;
 
 // Test schemas declare their own raster_data table. The production block-storage migration
-// (table, write trigger and NoData restore function) installs beside it.
+// (table, write trigger and NoData restore function) and the fourth-band alpha migration install beside it.
 public static class RasterBlockStorage
 {
     public const string RasterDataTableDdl = """
@@ -38,10 +38,14 @@ public static class RasterBlockStorage
         """;
 
     public static string Ddl(string schemaName)
+        => ReadMigration(RasterBlockSql.DropPayloadMigrationResourceName, schemaName)
+            + ReadMigration(RasterBlockSql.FourthBandAlphaMigrationResourceName, schemaName);
+
+    private static string ReadMigration(string resourceName, string schemaName)
     {
         var quotedSchema = SchemaSearchPath.ValidateAndQuote(schemaName);
-        using var stream = typeof(RasterBlockSql).Assembly.GetManifestResourceStream(RasterBlockSql.DropPayloadMigrationResourceName)
-            ?? throw new InvalidOperationException($"The raster migration {RasterBlockSql.DropPayloadMigrationResourceName} was not embedded.");
+        using var stream = typeof(RasterBlockSql).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"The raster migration {resourceName} was not embedded.");
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd().Replace("$HonuaSchema$", quotedSchema, StringComparison.Ordinal);
     }

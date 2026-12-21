@@ -50,4 +50,6 @@ internal readonly struct AuditChainLink
     public string? PreviousHash { get; init; }
 
     public string? EntryHash { get; init; }
+
+    public long? ChainSequence { get; init; }
 }

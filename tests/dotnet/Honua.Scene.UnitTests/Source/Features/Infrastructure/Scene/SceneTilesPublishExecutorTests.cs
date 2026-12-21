@@ -822,13 +822,10 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
     [UnitTest]
     public async Task Execute_OverwritesStaleFinalDir_WhenRegistryHasNoRecord()
     {
-        // A previous partial run can leave detritus at the final path even
-        // though the registry has no record (e.g. crash between move and a
-        // hypothetical post-promote step). The staging promotion path must
-        // overwrite the stale directory so the registry record and disk
-        // contents agree.
+        // The hydration marker identifies the leftover directory as a server-written cache.
         var finalDir = Path.Join(_outputRoot, "stale-overwrite");
         Directory.CreateDirectory(finalDir);
+        await SceneAssetHydration.WriteMarkerAsync(finalDir, "earlier-publication", CancellationToken.None);
         await File.WriteAllBytesAsync(Path.Join(finalDir, "leftover.txt"),
             Encoding.UTF8.GetBytes("orphaned"));
 
@@ -843,6 +840,25 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             "stale detritus must be removed during staging promotion.");
         File.Exists(Path.Join(finalDir, "tile_0000.glb")).Should().BeTrue();
         File.Exists(Path.Join(finalDir, "tileset.json")).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task Execute_FinalDirWithoutMarker_PreservesItAndDeactivatesRegistration()
+    {
+        var finalDir = Path.Join(_outputRoot, "operator-owned");
+        Directory.CreateDirectory(finalDir);
+        var operatorTileset = Path.Join(finalDir, "tileset.json");
+        await File.WriteAllTextAsync(operatorTileset, "operator tileset");
+        BuildLayer();
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(
+            BuildIntent(sceneId: "operator-owned"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<SceneOutputUnwritableException>();
+        (await File.ReadAllTextAsync(operatorTileset)).Should().Be("operator tileset");
+        _registration.Records.Single(r => r.Id == "operator-owned")
+            .Status.Should().Be(SceneDatasetStatus.Inactive);
     }
 
     [UnitTest]

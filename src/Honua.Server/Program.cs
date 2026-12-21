@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Server.Features.Admin.Exports;
 using System.Net;
 using System.Reflection;
@@ -1613,6 +1614,9 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+
+// Authorization may authenticate with a route's own scheme, so the caller is settled only here.
+app.UseMiddleware<WorkCallerMiddleware>();
 Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.UseHonuaLayerUsageSampling(app);
 Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
 

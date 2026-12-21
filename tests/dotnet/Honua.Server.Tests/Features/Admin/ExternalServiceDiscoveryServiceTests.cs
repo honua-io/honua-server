@@ -321,7 +321,7 @@ public sealed class ExternalServiceDiscoveryServiceTests
     }
 
     [UnitTest]
-    public async Task DiscoverAsync_AccessTokenResponseOverCap_IsRejected()
+    public async Task DiscoverAsync_ClientCredentialsTokenResponseOverCap_IsRejected()
     {
         var oversized = "{\"access_token\":\"" + new string('a', (int)ExternalServiceDiscoveryService.MaxJsonResponseBytes + 1024) + "\"}";
         using var factory = new StubHttpClientFactory(new Dictionary<string, string>(StringComparer.Ordinal)

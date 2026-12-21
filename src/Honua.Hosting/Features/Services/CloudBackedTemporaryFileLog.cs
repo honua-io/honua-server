@@ -28,21 +28,11 @@ internal static partial class CloudBackedTemporaryFileLog
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Temporary file storage file-count limit reached in shared {Provider} storage: {CurrentFileCount} >= {MaxFileCount}")]
-    public static partial void SharedStorageFileCountLimitReached(
+        Message = "Temporary file storage refused a write in shared {Provider} storage: {Reason}")]
+    public static partial void SharedStorageWriteRefused(
         ILogger logger,
         CloudStorageProvider provider,
-        int currentFileCount,
-        int maxFileCount);
-
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "Temporary file storage capacity exceeded in shared {Provider} storage: {ProjectedBytes} > {MaxBytes}")]
-    public static partial void SharedStorageCapacityExceeded(
-        ILogger logger,
-        CloudStorageProvider provider,
-        long projectedBytes,
-        long maxBytes);
+        string reason);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

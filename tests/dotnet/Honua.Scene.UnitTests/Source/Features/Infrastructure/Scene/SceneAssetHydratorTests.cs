@@ -268,6 +268,43 @@ public sealed class SceneAssetHydratorTests : IDisposable
             .Should().NotContain(d => d.Contains(".replaced-", StringComparison.Ordinal));
     }
 
+    [UnitTest]
+    public async Task EnsureLocalAsync_DirectoryWithoutMarker_IsLeftUntouched()
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var (prefix, _) = await SeedSceneAsync(storage, "operator-scene");
+        var localRoot = Path.Join(_workRoot, "operator", "operator-scene");
+        Directory.CreateDirectory(localRoot);
+        var operatorTileset = Path.Join(localRoot, "tileset.json");
+        await File.WriteAllTextAsync(operatorTileset, "operator tileset");
+
+        var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
+        await hydrator.EnsureLocalAsync(
+            BuildScene("operator-scene", Guid.NewGuid(), prefix, localRoot), CancellationToken.None);
+
+        (await File.ReadAllTextAsync(operatorTileset)).Should().Be("operator tileset");
+        storage.DownloadCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task EnsureLocalAsync_DirectoryCreatedDuringDownload_IsLeftUntouched()
+    {
+        var storage = new InMemoryCloudFileStorage(downloadDelay: TimeSpan.FromMilliseconds(500));
+        var (prefix, _) = await SeedSceneAsync(storage, "late-operator-scene");
+        var localRoot = Path.Join(_workRoot, "late-operator", "late-operator-scene");
+        var operatorTileset = Path.Join(localRoot, "tileset.json");
+
+        var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
+        var hydration = hydrator.EnsureLocalAsync(
+            BuildScene("late-operator-scene", Guid.NewGuid(), prefix, localRoot), CancellationToken.None);
+        Directory.CreateDirectory(localRoot);
+        await File.WriteAllTextAsync(operatorTileset, "operator tileset");
+        await hydration;
+
+        (await File.ReadAllTextAsync(operatorTileset)).Should().Be("operator tileset");
+        Directory.GetDirectories(Path.Join(_workRoot, "late-operator")).Should().Equal(localRoot);
+    }
+
     private async Task<(string Prefix, IReadOnlyList<(string Relative, byte[] Bytes)> Files)> SeedSceneAsync(
         InMemoryCloudFileStorage storage,
         string sceneId)

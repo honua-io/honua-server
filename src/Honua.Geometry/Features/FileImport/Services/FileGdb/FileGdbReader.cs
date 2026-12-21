@@ -18,7 +18,7 @@ namespace Honua.Core.Features.FileImport.Services.FileGdb;
 
 internal static class FileGdbReader
 {
-    private const int MaxListedLayers = 20;
+    private const int MaxListedNames = 20;
     private const int MaxQuotedLayerNameLength = 80;
     internal const int MaxDiscoveredLayers = 1_024;
     internal const int MaxCatalogIndexEntries = 65_536;
@@ -182,23 +182,29 @@ internal static class FileGdbReader
                 ? named
                 : throw new InvalidDataException(
                     $"File Geodatabase has no feature class named '{ImportMessageText.Excerpt(sourceLayer, MaxQuotedLayerNameLength)}'. "
-                    + $"Its feature classes are: {ListLayerNames(layers)}. Choose one with sourceLayer.");
+                    + $"Its feature classes are: {ListNames(layers.Select(static layer => layer.Name))}. Choose one with sourceLayer.");
         }
 
         return layers.Count == 1 ? layers[0] : throw new InvalidDataException(BuildMultiLayerImportMessage(layers));
     }
 
     internal static string BuildMultiLayerImportMessage(IReadOnlyList<FileGdbLayerInfo> layers)
-        => $"File Geodatabase contains multiple feature classes ({ListLayerNames(layers)}); choose one with sourceLayer.";
+        => $"File Geodatabase contains multiple feature classes ({ListNames(layers.Select(static layer => layer.Name))}); choose one with sourceLayer.";
 
-    private static string ListLayerNames(IReadOnlyList<FileGdbLayerInfo> layers)
-        => string.Join(", ", layers.Take(MaxListedLayers).Select(layer => ImportMessageText.Excerpt(layer.Name, MaxQuotedLayerNameLength)))
-            + (layers.Count > MaxListedLayers ? $" and {layers.Count - MaxListedLayers} more" : string.Empty);
+    private static string ListNames(IEnumerable<string> names)
+    {
+        var all = names.ToArray();
+        var listed = string.Join(", ", all.Take(MaxListedNames).Select(name => ImportMessageText.Excerpt(name, MaxQuotedLayerNameLength)));
+        return all.Length > MaxListedNames ? $"{listed} and {all.Length - MaxListedNames} more" : listed;
+    }
 
     internal static string BuildUnsupportedGeometryMessage(string layerName, string geometryDescription)
         => $"File Geodatabase feature class '{layerName}' contains {geometryDescription}, which cannot be imported without altering it. Densify curves or convert multipatches to simple features before import.";
 
     internal static FileGdbLayerInfo[] DiscoverLayers(string gdbPath, CancellationToken cancellationToken = default)
+        => Discover(gdbPath, cancellationToken).Layers;
+
+    internal static FileGdbDiscovery Discover(string gdbPath, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -207,18 +213,18 @@ internal static class FileGdbReader
         var catalogPath = Path.Join(gdbPath, "a00000001.gdbtable");
         if (File.Exists(catalogPath))
         {
-            var layers = DiscoverLayersFromCatalog(gdbPath, catalogPath, cancellationToken);
-            if (layers.Length > 0)
+            var catalogued = DiscoverFromCatalog(gdbPath, catalogPath, cancellationToken);
+            if (catalogued.Layers.Length > 0 || catalogued.UnreadableTables.Length > 0)
             {
-                return layers;
+                return catalogued;
             }
         }
 
         // Fallback: scan .gdbtable files directly when catalog is unavailable.
-        return DiscoverLayersByScan(gdbPath, cancellationToken);
+        return DiscoverByScan(gdbPath, cancellationToken);
     }
 
-    private static FileGdbLayerInfo[] DiscoverLayersFromCatalog(
+    private static FileGdbDiscovery DiscoverFromCatalog(
         string gdbPath,
         string catalogPath,
         CancellationToken cancellationToken)
@@ -226,22 +232,22 @@ internal static class FileGdbReader
         GdbTableReader? catalogReader = null;
         try
         {
+            var probe = new TableProbe();
             try
             {
                 catalogReader = GdbTableReader.Open(catalogPath);
             }
             catch (InvalidDataException)
             {
-                return [];
+                return probe.ToDiscovery();
             }
 
-            var layers = new List<FileGdbLayerInfo>();
             var nameField = catalogReader.Fields.FirstOrDefault(
                 field => string.Equals(field.Name, "Name", StringComparison.OrdinalIgnoreCase));
             var objectIdField = catalogReader.Fields.FirstOrDefault(field => field.FieldType == GdbFieldType.ObjectId);
             if (nameField is null || objectIdField is null)
             {
-                return [];
+                return probe.ToDiscovery();
             }
 
             // A catalog row's ObjectID names its data file a{objectId:x8}.gdbtable. Deleted rows leave
@@ -253,7 +259,7 @@ internal static class FileGdbReader
                 if (!row.TryGetValue(nameField.Name, out var nameObj) ||
                     nameObj is not string tableName ||
                     !row.TryGetValue(objectIdField.Name, out var objectIdObj) ||
-                    objectIdObj is not int objectId)
+                    objectIdObj is not int fileNumber)
                 {
                     continue;
                 }
@@ -264,30 +270,16 @@ internal static class FileGdbReader
                     continue;
                 }
 
-                // Probe the table file to check if it has a geometry field.
-                var fileNumber = objectId;
                 // fileNumber is an int formatted as 8 hex digits, so this segment can never be
                 // rooted/absolute — Path.Combine cannot silently drop gdbPath here.
-                var probeTablePath = Path.Join(gdbPath, $"a{fileNumber:x8}.gdbtable");
-                if (!File.Exists(probeTablePath))
+                var tablePath = Path.Join(gdbPath, $"a{fileNumber:x8}.gdbtable");
+                if (File.Exists(tablePath))
                 {
-                    continue;
-                }
-
-                var layerInfo = ProbeTable(probeTablePath, tableName, fileNumber);
-                if (layerInfo != null)
-                {
-                    if (layers.Count >= MaxDiscoveredLayers)
-                    {
-                        throw new InvalidDataException(
-                            $"File Geodatabase exceeds the maximum supported layer count ({MaxDiscoveredLayers}).");
-                    }
-
-                    layers.Add(layerInfo.Value);
+                    probe.Add(tablePath, tableName, fileNumber);
                 }
             }
 
-            return layers.ToArray();
+            return probe.ToDiscovery();
         }
         finally
         {
@@ -295,9 +287,9 @@ internal static class FileGdbReader
         }
     }
 
-    private static FileGdbLayerInfo[] DiscoverLayersByScan(string gdbPath, CancellationToken cancellationToken)
+    private static FileGdbDiscovery DiscoverByScan(string gdbPath, CancellationToken cancellationToken)
     {
-        var layers = new List<FileGdbLayerInfo>();
+        var probe = new TableProbe();
 
         foreach (var tablePath in Directory.GetFiles(gdbPath, "a*.gdbtable"))
         {
@@ -316,52 +308,55 @@ internal static class FileGdbReader
                 continue;
             }
 
-            var layerInfo = ProbeTable(tablePath, fileName, fileNumber);
-            if (layerInfo != null)
-            {
-                if (layers.Count >= MaxDiscoveredLayers)
-                {
-                    throw new InvalidDataException(
-                        $"File Geodatabase exceeds the maximum supported layer count ({MaxDiscoveredLayers}).");
-                }
-
-                layers.Add(layerInfo.Value);
-            }
+            probe.Add(tablePath, fileName, fileNumber);
         }
 
-        return layers.ToArray();
+        return probe.ToDiscovery();
     }
 
-    private static FileGdbLayerInfo? ProbeTable(string tablePath, string tableName, int fileNumber)
+    private sealed class TableProbe
     {
-        GdbTableReader tableReader;
-        try
-        {
-            tableReader = GdbTableReader.Open(tablePath);
-        }
-        catch (InvalidDataException)
-        {
-            return null;
-        }
-        catch (EndOfStreamException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
+        private readonly List<FileGdbLayerInfo> _layers = [];
+        private readonly List<string> _unreadableTables = [];
 
-        using (tableReader)
+        public void Add(string tablePath, string tableName, int fileNumber)
         {
-            var geomDef = tableReader.GetGeometryDef();
-            if (geomDef == null)
+            FileGdbLayerInfo? layer;
+            try
             {
-                return null;
+                layer = ReadLayer(tablePath, tableName, fileNumber);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException)
+            {
+                _unreadableTables.Add(tableName);
+                return;
             }
 
-            return new FileGdbLayerInfo(tableName, tableReader.RowCount, geomDef.Srid, fileNumber, geomDef.WktSpatialReference);
+            if (layer is not { } spatialLayer)
+            {
+                return;
+            }
+
+            if (_layers.Count >= MaxDiscoveredLayers)
+            {
+                throw new InvalidDataException(
+                    $"File Geodatabase exceeds the maximum supported layer count ({MaxDiscoveredLayers}).");
+            }
+
+            _layers.Add(spatialLayer);
         }
+
+        // A readable table without a geometry column yields no layer.
+        private static FileGdbLayerInfo? ReadLayer(string tablePath, string tableName, int fileNumber)
+        {
+            using var tableReader = GdbTableReader.Open(tablePath);
+            return tableReader.GetGeometryDef() is { } geometryDef
+                ? new FileGdbLayerInfo(
+                    tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference)
+                : null;
+        }
+
+        public FileGdbDiscovery ToDiscovery() => new([.. _layers], [.. _unreadableTables]);
     }
 
     private static Feature ConvertRowToFeature(
@@ -404,6 +399,13 @@ internal static class FileGdbReader
         }
 
         return geomObj is byte[] geomBlob ? geomReader.ReadGeometry(geomBlob) : null;
+    }
+
+    internal sealed record FileGdbDiscovery(FileGdbLayerInfo[] Layers, string[] UnreadableTables)
+    {
+        public string[] Warnings => UnreadableTables.Length == 0
+            ? []
+            : [$"File Geodatabase tables that could not be read are left out: {ListNames(UnreadableTables)}."];
     }
 
     internal readonly record struct FileGdbLayerInfo(

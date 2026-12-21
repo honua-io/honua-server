@@ -60,6 +60,14 @@ def rpc(base, key, session, method, params, ident):
     return result["result"], new_session
 
 
+# A resource read opens and closes with server notices; the data sits between them.
+def resource_data(resource):
+    data = [item for item in resource["contents"]
+            if item.get("_meta", {}).get("dataTrust") == "untrusted_external_data"]
+    assert len(data) == 1, "the resource read must carry exactly one data item"
+    return json.loads(data[0]["text"])
+
+
 def wait_for_proposal(base, key, proposal, expected, proposer_key, session, timeout=1500):
     deadline = time.monotonic() + timeout
     status = resource_status = "not observed"
@@ -68,7 +76,7 @@ def wait_for_proposal(base, key, proposal, expected, proposer_key, session, time
         status = detail["status"].lower()
         resource, _ = rpc(base, proposer_key, session, "resources/read",
                           {"uri": f"honua://proposals/{proposal}"}, 99)
-        proposal_resource = json.loads(resource["contents"][0]["text"])
+        proposal_resource = resource_data(resource)
         resource_status = proposal_resource["status"].lower()
         if status in ("completed", "succeeded", "failed", "rejected", "cancelled") and status == resource_status:
             actual = "succeeded" if status in ("completed", "succeeded") else "failed"

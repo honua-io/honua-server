@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Identity.Saml;
 using Honua.Server.Features.Identity.Scim;
 using Microsoft.Extensions.Configuration;
@@ -24,11 +25,12 @@ public static class IdentityServiceCollectionExtensions
                     || (!string.IsNullOrWhiteSpace(options.BearerToken)
                         && options.BearerToken.Length >= ScimProvisioningOptions.MinimumBearerTokenLength),
                 "Scim:BearerToken must contain at least 32 characters when provisioning is enabled.")
-            .Validate(
-                static options => string.IsNullOrWhiteSpace(options.BearerToken)
-                    || IsValidOidcIssuer(options.OidcIssuer),
+            .Validate<IOptions<SamlAuthenticationOptions>, IOptions<OidcAuthenticationOptions>>(
+                static (options, saml, oidc) => string.IsNullOrWhiteSpace(options.BearerToken)
+                    || IsSignInIssuer(options.OidcIssuer, saml.Value, oidc.Value),
                 "Scim:OidcIssuer must be an absolute HTTP(S) URI of at most 2048 characters "
-                    + "when Scim:BearerToken enables provisioning.")
+                    + "when Scim:BearerToken enables provisioning, or 'saml:' followed by Saml:IdpEntityId "
+                    + "when users sign in through SAML.")
             .ValidateOnStart();
 
         services.AddOptions<SamlAuthenticationOptions>()
@@ -45,6 +47,11 @@ public static class IdentityServiceCollectionExtensions
 
         return services;
     }
+
+    // Deactivating a provisioned user ends only sessions with the same issuer, so a SAML-only install must name the SAML issuer.
+    private static bool IsSignInIssuer(string? issuer, SamlAuthenticationOptions saml, OidcAuthenticationOptions oidc)
+        => saml.Enabled && string.Equals(issuer?.Trim(), saml.SessionIssuer, StringComparison.Ordinal)
+            || (IsValidOidcIssuer(issuer) && (!saml.Enabled || oidc.Enabled));
 
     private static bool IsValidOidcIssuer(string? issuer)
         => !string.IsNullOrWhiteSpace(issuer)

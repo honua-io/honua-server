@@ -121,6 +121,15 @@ issuer-plus-subject key, so identical `sub` values from different configured iss
 never share role membership. User creation therefore requires the IdP to send its OIDC
 subject in the SCIM `externalId` field.
 
+When the same IdP signs users in through SAML, set `Scim:OidcIssuer` to `saml:` followed by
+the exact `Saml:IdpEntityId` value (for example `saml:https://idp.example.com/metadata`) and
+send the user's SAML NameID as the SCIM `externalId`; use a persistent NameID. SAML sessions
+carry that issuer, so roles follow the provisioned user and deactivating the user ends the
+session. A NameID is never matched to a managed user by user name. With SAML as the only
+sign-in method, the server does not start unless `Scim:OidcIssuer` names the SAML issuer.
+With both OIDC and SAML enabled, SCIM provisions the one issuer named here; users of the
+other sign-in method keep the roles their IdP asserts.
+
 | Capability | Okta | Entra ID | Auth0 | PingFederate |
 |---|---|---|---|---|
 | User create / replace (PUT) | Supported | Supported | Supported | Supported |

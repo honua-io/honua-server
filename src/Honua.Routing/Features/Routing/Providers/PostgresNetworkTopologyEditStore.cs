@@ -14,10 +14,6 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditStore
 {
-    private const string GenerationColumns =
-        "dataset_id, generation, source_revision, state, row_version, srid, " +
-        "created_at, updated_at, activated_at, failure_code, edge_table, vertex_table";
-
     private readonly IDatabaseSessionFactory _sessionFactory;
 
     public PostgresNetworkTopologyEditStore(IDatabaseSessionFactory sessionFactory)
@@ -51,7 +47,7 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
 
         var current = await transaction.QuerySingleOrDefaultAsync(
                 $"""
-                SELECT {GenerationColumns}
+                SELECT {PostgresNetworkTopologyGenerationStore.GenerationColumns}
                 FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND generation = @generation
                 FOR UPDATE;
@@ -100,7 +96,7 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
             };
         }
 
-        var counts = await ApplyContentAsync(transaction, datasetId, generation, batch, actor, cancellationToken)
+        var counts = await ApplyContentAsync(transaction, current, batch, actor, cancellationToken)
             .ConfigureAwait(false);
 
         var applied = await transaction.QuerySingleOrDefaultAsync(
@@ -111,7 +107,7 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
                     row_version = @row_version,
                     updated_at = @updated_at
                 WHERE dataset_id = @dataset_id AND generation = @generation AND row_version = @expected_row_version
-                RETURNING {GenerationColumns};
+                RETURNING {PostgresNetworkTopologyGenerationStore.GenerationColumns};
                 """,
                 PostgresNetworkTopologyGenerationStore.MapGeneration,
                 new Dictionary<string, object?>
@@ -263,23 +259,27 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
 
     private static async Task<ContentCounts> ApplyContentAsync(
         IDatabaseSession transaction,
-        string datasetId,
-        long generation,
+        NetworkTopologyGeneration draft,
         NetworkTopologyEditBatch batch,
         string actor,
         CancellationToken cancellationToken)
     {
+        var (datasetId, generation) = (draft.DatasetId, draft.Generation);
+        var edges = new NetworkTopologyDraftEdges(transaction, draft);
+
         // Ordering matters: restrictions are deleted before the edges they may reference,
         // edges are mutated before restrictions that may reference newly added edges, and
         // deleted edges are pre-checked against every *remaining* staged restriction so a
         // dangling reference is rejected deterministically instead of silently orphaned.
         var restrictionsDeleted = await DeleteRestrictionsAsync(transaction, datasetId, generation, batch.DeleteRestrictionIds, cancellationToken)
             .ConfigureAwait(false);
-        var edgesDeleted = await DeleteEdgesAsync(transaction, datasetId, generation, batch.DeleteEdgeIds, cancellationToken)
+        var edgesDeleted = await edges.DeleteAsync(batch.DeleteEdgeIds, cancellationToken)
             .ConfigureAwait(false);
-        var edgesAdded = await UpsertEdgesAsync(transaction, datasetId, generation, batch.AddEdges, actor, isUpdate: false, cancellationToken)
+        var edgesAdded = await edges.AddAsync(batch.AddEdges, actor, cancellationToken)
             .ConfigureAwait(false);
-        var edgesUpdated = await UpsertEdgesAsync(transaction, datasetId, generation, batch.UpdateEdges, actor, isUpdate: true, cancellationToken)
+        var edgesUpdated = await edges.UpdateAsync(batch.UpdateEdges, actor, cancellationToken)
+            .ConfigureAwait(false);
+        await RequireRestrictedEdgesAsync(edges, [.. batch.AddRestrictions, .. batch.UpdateRestrictions], cancellationToken)
             .ConfigureAwait(false);
         var restrictionsAdded = await UpsertRestrictionsAsync(transaction, datasetId, generation, batch.AddRestrictions, actor, isUpdate: false, cancellationToken)
             .ConfigureAwait(false);
@@ -289,167 +289,16 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
         return new ContentCounts(edgesAdded, edgesUpdated, edgesDeleted, restrictionsAdded, restrictionsUpdated, restrictionsDeleted);
     }
 
-    private static async Task<int> UpsertEdgesAsync(
-        IDatabaseSession transaction,
-        string datasetId,
-        long generation,
-        IReadOnlyList<NetworkEdgeEdit> edges,
-        string actor,
-        bool isUpdate,
-        CancellationToken cancellationToken)
-    {
-        if (edges.Count == 0)
-        {
-            return 0;
-        }
-
-        var sql = isUpdate
-            ? """
-              UPDATE honua.network_topology_edge_edits
-              SET source_vertex_id = @source_vertex_id,
-                  target_vertex_id = @target_vertex_id,
-                  geometry = ST_SetSRID(ST_GeomFromGeoJSON(@geometry_geojson), @srid),
-                  srid = @srid,
-                  attributes = @attributes::jsonb,
-                  updated_at = now(),
-                  updated_by = @actor
-              WHERE dataset_id = @dataset_id AND generation = @generation AND edge_id = @edge_id;
-              """
-            : """
-              INSERT INTO honua.network_topology_edge_edits
-                  (dataset_id, generation, edge_id, source_vertex_id, target_vertex_id,
-                   geometry, srid, attributes, created_by, updated_by)
-              VALUES
-                  (@dataset_id, @generation, @edge_id, @source_vertex_id, @target_vertex_id,
-                   ST_SetSRID(ST_GeomFromGeoJSON(@geometry_geojson), @srid), @srid, @attributes::jsonb, @actor, @actor)
-              ON CONFLICT (dataset_id, generation, edge_id) DO NOTHING;
-              """;
-
-        foreach (var edge in edges)
-        {
-            var affected = await transaction.ExecuteAsync(
-                    sql,
-                    new Dictionary<string, object?>
-                    {
-                        ["dataset_id"] = datasetId,
-                        ["generation"] = generation,
-                        ["edge_id"] = edge.EdgeId,
-                        ["source_vertex_id"] = edge.SourceVertexId,
-                        ["target_vertex_id"] = edge.TargetVertexId,
-                        ["geometry_geojson"] = edge.GeometryGeoJson,
-                        ["srid"] = edge.Srid,
-                        ["attributes"] = SerializeAttributes(edge.Attributes),
-                        ["actor"] = actor,
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (affected == 0)
-            {
-                throw new NetworkTopologyEditValidationException(
-                    isUpdate
-                        ? $"Edge '{edge.EdgeId}' does not exist in this generation and cannot be updated."
-                        : $"Edge '{edge.EdgeId}' already exists in this generation.");
-            }
-        }
-
-        return edges.Count;
-    }
-
-    private static async Task<int> DeleteEdgesAsync(
-        IDatabaseSession transaction,
-        string datasetId,
-        long generation,
-        IReadOnlyList<string> edgeIds,
-        CancellationToken cancellationToken)
-    {
-        if (edgeIds.Count == 0)
-        {
-            return 0;
-        }
-
-        var blocking = await transaction.QuerySingleOrDefaultAsync<string>(
-                """
-                SELECT COALESCE(
-                    (SELECT from_edge_id FROM honua.network_topology_restriction_edits
-                     WHERE dataset_id = @dataset_id AND generation = @generation AND from_edge_id = ANY(@edge_ids)
-                     LIMIT 1),
-                    (SELECT to_edge_id FROM honua.network_topology_restriction_edits
-                     WHERE dataset_id = @dataset_id AND generation = @generation AND to_edge_id = ANY(@edge_ids)
-                     LIMIT 1));
-                """,
-                new Dictionary<string, object?>
-                {
-                    ["dataset_id"] = datasetId,
-                    ["generation"] = generation,
-                    ["edge_ids"] = edgeIds.ToArray(),
-                },
-                cancellationToken)
-            .ConfigureAwait(false);
-
-        if (blocking is not null)
-        {
-            throw new NetworkTopologyEditValidationException(
-                $"Edge '{blocking}' cannot be deleted because it is still referenced by a turn restriction in this generation.");
-        }
-
-        foreach (var edgeId in edgeIds)
-        {
-            var affected = await transaction.ExecuteAsync(
-                    """
-                    DELETE FROM honua.network_topology_edge_edits
-                    WHERE dataset_id = @dataset_id AND generation = @generation AND edge_id = @edge_id;
-                    """,
-                    new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation, ["edge_id"] = edgeId },
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (affected == 0)
-            {
-                throw new NetworkTopologyEditValidationException($"Edge '{edgeId}' does not exist in this generation and cannot be deleted.");
-            }
-        }
-
-        return edgeIds.Count;
-    }
-
-    private static async Task<int> UpsertRestrictionsAsync(
-        IDatabaseSession transaction,
-        string datasetId,
-        long generation,
+    private static async Task RequireRestrictedEdgesAsync(
+        NetworkTopologyDraftEdges edges,
         IReadOnlyList<NetworkTurnRestrictionEdit> restrictions,
-        string actor,
-        bool isUpdate,
         CancellationToken cancellationToken)
     {
-        if (restrictions.Count == 0)
-        {
-            return 0;
-        }
-
         var referencedEdgeIds = restrictions
             .SelectMany(static r => new[] { r.FromEdgeId, r.ToEdgeId })
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-
-        var existingEdgeIds = new HashSet<string>(StringComparer.Ordinal);
-        await foreach (var edgeId in transaction.QueryAsync(
-                """
-                SELECT edge_id FROM honua.network_topology_edge_edits
-                WHERE dataset_id = @dataset_id AND generation = @generation AND edge_id = ANY(@edge_ids);
-                """,
-                static row => row.GetFieldValue<string>(0),
-                new Dictionary<string, object?>
-                {
-                    ["dataset_id"] = datasetId,
-                    ["generation"] = generation,
-                    ["edge_ids"] = referencedEdgeIds,
-                },
-                cancellationToken)
-            .ConfigureAwait(false))
-        {
-            existingEdgeIds.Add(edgeId);
-        }
+        var existingEdgeIds = await edges.FindAsync(referencedEdgeIds, cancellationToken).ConfigureAwait(false);
 
         foreach (var restriction in restrictions)
         {
@@ -464,6 +313,21 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
                 throw new NetworkTopologyEditValidationException(
                     $"Turn restriction '{restriction.RestrictionId}' references to-edge '{restriction.ToEdgeId}', which does not exist in this generation.");
             }
+        }
+    }
+
+    private static async Task<int> UpsertRestrictionsAsync(
+        IDatabaseSession transaction,
+        string datasetId,
+        long generation,
+        IReadOnlyList<NetworkTurnRestrictionEdit> restrictions,
+        string actor,
+        bool isUpdate,
+        CancellationToken cancellationToken)
+    {
+        if (restrictions.Count == 0)
+        {
+            return 0;
         }
 
         var sql = isUpdate

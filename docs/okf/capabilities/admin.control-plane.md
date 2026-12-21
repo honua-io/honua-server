@@ -19,7 +19,7 @@ General administrative CRUD surfaces (connections, metadata, services, users, ro
 | Status | ga |
 | Surface maturity | 2 experimental, 435 implemented |
 | Registry entries | 437 |
-| Proving tests | 2314 |
+| Proving tests | 2315 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

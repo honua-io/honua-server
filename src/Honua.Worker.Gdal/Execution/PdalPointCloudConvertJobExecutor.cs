@@ -21,6 +21,10 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
 
     private const string UncompressedLasContentType = "application/vnd.las";
 
+    private const byte ColorlessPointFormat = 6;
+    private const byte ColorPointFormat = 7;
+    private const byte InfraredPointFormat = 8;
+
     private static readonly IReadOnlySet<string> NativeProfileSet =
         new HashSet<string>(StringComparer.Ordinal) { RuntimeProfiles.Native };
 
@@ -116,11 +120,8 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
                 reproject ? "Running pdal translate (decompress + reproject)" : "Running pdal translate (decompress)",
                 cancellationToken).ConfigureAwait(false);
 
-            var preserveInfrared = LasPublicHeader.TryRead(sourceBytes, out var header)
-                && header.VersionMajor == 1 && header.VersionMinor == 4
-                && header.HeaderSize >= 375 && header.HeaderSize <= sourceBytes.Length
-                && header.PointFormat == 8;
-            var args = BuildTranslateArguments(inputPath, outputPath, reproject ? sourceSrs : null, preserveInfrared);
+            var args = BuildTranslateArguments(
+                inputPath, outputPath, reproject ? sourceSrs : null, ResolveOutputPointFormat(sourceBytes));
 
             await GdalCommandLog.LogCommandAsync(context, "pdal", args, workspace, cancellationToken).ConfigureAwait(false);
 
@@ -196,7 +197,27 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
         }
     }
 
-    internal static List<string> BuildTranslateArguments(string inputPath, string outputPath, string? sourceSrs, bool preserveInfrared = false)
+    // PDAL writes zeros for a channel the source lacks and omits a channel the output format lacks, so the
+    // output format must carry exactly the source's colour and infrared channels.
+    private static byte ResolveOutputPointFormat(ReadOnlySpan<byte> source)
+    {
+        if (!LasPublicHeader.TryRead(source, out var header))
+        {
+            return ColorPointFormat;
+        }
+
+        var hasExtendedHeader = header.VersionMajor == 1 && header.VersionMinor == 4
+            && header.HeaderSize >= 375 && header.HeaderSize <= source.Length;
+        return header.PointFormat switch
+        {
+            0 or 1 or 6 => ColorlessPointFormat,
+            InfraredPointFormat when hasExtendedHeader => InfraredPointFormat,
+            _ => ColorPointFormat
+        };
+    }
+
+    internal static List<string> BuildTranslateArguments(
+        string inputPath, string outputPath, string? sourceSrs, byte outputPointFormat = ColorPointFormat)
     {
         var args = new List<string>
         {
@@ -235,13 +256,8 @@ internal sealed partial class PdalPointCloudConvertJobExecutor(
             args.Add("--writers.las.forward=scale,offset");
         }
 
-        if (preserveInfrared)
-        {
-            // PDAL defaults to format 7, which has no NIR field. Keep source format 8
-            // representable in both decompression-only and reprojection paths.
-            args.Add("--writers.las.dataformat_id=8");
-            args.Add("--writers.las.minor_version=4");
-        }
+        args.Add(string.Create(CultureInfo.InvariantCulture, $"--writers.las.dataformat_id={outputPointFormat}"));
+        args.Add("--writers.las.minor_version=4");
 
         // Force an uncompressed LAS writer regardless of the output extension so
         // the managed LasPointCloudReader can parse the artifact directly.
