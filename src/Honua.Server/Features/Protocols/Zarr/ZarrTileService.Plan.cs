@@ -70,6 +70,7 @@ internal sealed partial class ZarrTileService
             VerticalIndex = filters.VerticalIndex,
             RequestedSrid = geometry.Srid,
             MaxOutputBytes = MaxTileSliceBytes,
+            SubsetLimits = TileSubsetLimits,
         });
     }
 
@@ -123,6 +124,7 @@ internal sealed partial class ZarrTileService
             VerticalIndex = filters.VerticalIndex,
             RequestedSrid = srid.Value,
             MaxOutputBytes = ZarrTilePlanConstants.MaxDecodedBytes,
+            SubsetLimits = new ZarrSubsetReadLimits(MaxOutputBytes: ZarrTilePlanConstants.MaxDecodedBytes),
         });
     }
 

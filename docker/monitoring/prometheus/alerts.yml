@@ -63,42 +63,22 @@ groups:
 
   - name: honua.raster.alerts
     rules:
-      - alert: HonuaRasterQueueStale
-        expr: max(raster_execution_queue_age_seconds) by (placement, backend_family) > 900
+      - alert: HonuaRasterExecutionPhaseLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(raster_execution_phase_duration_seconds_bucket[15m])) by (le, placement, phase, outcome)) > 300
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Raster execution queue age exceeds 15 minutes"
-          description: "Oldest queued raster job for {{ $labels.placement }}/{{ $labels.backend_family }} has waited > 900s."
-          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"
-
-      - alert: HonuaRasterArtifactBytesAbnormal
-        expr: histogram_quantile(0.95, sum(rate(raster_artifact_size_bytes_bucket[15m])) by (le, placement)) > 10737418240
-        for: 15m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Raster output artifact size p95 exceeds 10 GiB"
-          description: "P95 raster artifact size for {{ $labels.placement }} exceeds abnormal threshold (10 GiB)."
-          runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/"
-
-      - alert: HonuaRasterScratchExhaustionRisk
-        expr: histogram_quantile(0.95, sum(rate(raster_worker_peak_scratch_bytes_bucket[15m])) by (le, placement, backend_family)) > 42949672960
-        for: 10m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Raster worker peak scratch usage exceeds 40 GiB"
-          description: "Worker scratch usage for {{ $labels.placement }}/{{ $labels.backend_family }} risks disk exhaustion."
+          summary: "Raster execution phase latency p95 exceeds 5 minutes"
+          description: "P95 raster execution phase duration for {{ $labels.placement }}/{{ $labels.phase }} ({{ $labels.outcome }}) exceeded 300s."
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#memory-and-performance"
 
-      - alert: HonuaRasterBatchSpendHigh
-        expr: sum(increase(raster_batch_estimated_cost_total[24h])) > 250
-        for: 15m
+      - alert: HonuaRasterAdmissionRejectionsHigh
+        expr: sum(rate(raster_execution_admission_rejections_total[10m])) by (placement, admission, outcome) > 0.1
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Estimated daily Batch raster spend exceeds budget threshold"
-          description: "24h approximate Batch raster cost estimate exceeded $250 threshold."
+          summary: "Elevated raster execution admission rejections"
+          description: "Raster execution admission rejections for {{ $labels.placement }}/{{ $labels.admission }} exceeded 0.1/s for 10 minutes."
           runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/"

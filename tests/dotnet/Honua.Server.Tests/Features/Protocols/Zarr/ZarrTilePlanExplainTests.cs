@@ -120,6 +120,48 @@ public sealed class ZarrTilePlanExplainTests
         missingVar.Decision.RefusalReasons.Should().ContainSingle(r => r.Code == "variable_not_found");
     }
 
+    [UnitTest]
+    public void BuildPlan_TileChunkExceedsTileSubsetLimit_RefusesUsingCanonicalValidation()
+    {
+        var baseReg = NewRegistration(id: 7, ZarrFormatVersion.V2);
+        var oversizedChunk = new ZarrArrayMetadata(
+            Name: "temperature",
+            ZarrFormat: ZarrFormatVersion.V2,
+            RelativePath: "temperature",
+            Shape: [4096, 4096],
+            Chunks: [2048, 4096],
+            DataType: "<f4",
+            Order: "C",
+            Compressor: null,
+            FillValue: null,
+            DimensionNames: ["y", "x"],
+            ChunkKeyEncoding: ZarrChunkKeyEncoding.V2);
+        var registration = baseReg with { Metadata = baseReg.Metadata! with { Arrays = [oversizedChunk] } };
+        var resolution = ZarrTilePlanBuilder.SelectStore([registration], explicitStoreId: null);
+        var request = new ZarrPlanRequestDescriptor
+        {
+            LayerId = "42",
+            RequestKind = "tile",
+            Tile = new ZarrPlanTileTarget { TileMatrixSetId = "WorldCRS84Quad", Z = 10, X = 0, Y = 0 },
+            Variable = "temperature",
+        };
+
+        var plan = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = request,
+            StoreResolution = resolution,
+            Bounds = new ZarrTileBounds(-180, -90, -179.9, -89.9),
+            RequestedSrid = 4326,
+            MaxOutputBytes = 4L * 1024 * 1024,
+            SubsetLimits = ZarrTileService.TileSubsetLimits,
+        });
+
+        plan.Decision.Outcome.Should().Be("refuse");
+        plan.Decision.RefusalReasons.Should().ContainSingle(r =>
+            r.Code == "decoded_byte_limit_exceeded" && r.Message.Contains("per-chunk cap", StringComparison.OrdinalIgnoreCase));
+        plan.Reads.Should().BeEmpty();
+    }
+
     private static ZarrRegistration NewRegistration(long id, ZarrFormatVersion format)
         => new()
         {

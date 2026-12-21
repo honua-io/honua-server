@@ -98,48 +98,26 @@ internal static class ImageServerTileCacheKey
         int row,
         int col,
         RasterTileWindow? window = null)
-    {
-        var rasterKey = string.Join(
-            ',',
-            selectedRasters.Select(static raster => raster.Id.ToString(CultureInfo.InvariantCulture)));
-
-        // The behavior hash folds every render-affecting dimension into a stable digest. The
-        // matrix set, style, and tenant/auth identity are included alongside the pre-existing
-        // layer/raster/merge/time/format inputs so a change in any of them yields a distinct key.
-        var behaviorHash = GeoServicesCloudTileCache.Hash(string.Join(
-            '|',
-            // Sampling directly from target centers changes edge pixels. Preserve old objects,
-            // but never admit them under the corrected renderer's behavior key.
-            rasterFormat == RasterFormat.PNG ? "target-centers-nearest-png-opacity-v2" : "target-centers-nearest-v1",
-            metadataEtag,
-            publicationId,
-            layerId.ToString(CultureInfo.InvariantCulture),
-            tileMatrixSetId,
-            styleId,
-            tenantAuthKey,
-            rasterKey,
-            mergeStrategy.ToString(),
-            BuildTimeKey(timestamp, timeStart),
-            mosaicRule,
-            rasterFormat.ToString(),
-            BuildWindowKey(window)));
-
-        // Publication scope, matrix set, and style are also explicit path segments (not only
-        // behavior-hashed) so lifecycle operations can target one service publication safely.
-        return GeoServicesCloudTileCache.BuildObjectKey(
-            storageOptions,
-            "imageserver",
-            "tiles",
-            "v2",
-            TileCachePublicationScope.Create(publicationId),
-            layerId.ToString(CultureInfo.InvariantCulture),
-            tileMatrixSetId,
-            styleId,
-            behaviorHash,
-            level.ToString(CultureInfo.InvariantCulture),
-            col.ToString(CultureInfo.InvariantCulture),
-            $"{row.ToString(CultureInfo.InvariantCulture)}.{GetTileFileExtension(rasterFormat)}");
-    }
+        => Build(new ImageServerTileCacheKeyRequest
+        {
+            StorageOptions = storageOptions,
+            MetadataEtag = metadataEtag,
+            PublicationId = publicationId,
+            LayerId = layerId,
+            TileMatrixSetId = tileMatrixSetId,
+            StyleId = styleId,
+            TenantAuthKey = tenantAuthKey,
+            SelectedRasters = selectedRasters,
+            MergeStrategy = mergeStrategy,
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+            MosaicRule = mosaicRule,
+            RasterFormat = rasterFormat,
+            Level = level,
+            Row = row,
+            Col = col,
+            Window = window,
+        });
 
     internal static string GetTileFileExtension(RasterFormat rasterFormat)
         => rasterFormat switch

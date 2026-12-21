@@ -22,6 +22,7 @@ internal sealed record ZarrPlanSliceInput
     public int? VerticalIndex { get; init; }
     public required int RequestedSrid { get; init; }
     public required long MaxOutputBytes { get; init; }
+    public ZarrSubsetReadLimits? SubsetLimits { get; init; }
 }
 
 internal sealed record ZarrPlanRefusalInput
@@ -115,7 +116,30 @@ internal static class ZarrTilePlanBuilder
             return RefuseFor(input, code, message);
         }
 
+        if (ValidateSubsetLimits(slice!, input.SubsetLimits) is { } limitError)
+        {
+            var (code, message) = ClassifyPlanError(limitError);
+            return RefuseFor(input, code, message);
+        }
+
         return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice!);
+    }
+
+    private static string? ValidateSubsetLimits(ZarrTileSlicePlan slice, ZarrSubsetReadLimits? limits)
+    {
+        try
+        {
+            ZarrSubsetReader.ValidateSubsetLimits(slice.Plan.Array, slice.Plan.Request, limits);
+            return null;
+        }
+        catch (ZarrSubsetValidationException ex)
+        {
+            return ex.Message;
+        }
+        catch (ArgumentException ex)
+        {
+            return ex.Message;
+        }
     }
 
     private static ZarrTilePlanResponse RefuseFor(ZarrPlanSliceInput input, string code, string message)

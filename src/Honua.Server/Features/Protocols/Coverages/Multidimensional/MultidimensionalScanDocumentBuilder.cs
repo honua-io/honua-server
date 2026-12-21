@@ -88,7 +88,7 @@ internal static class MultidimensionalScanDocumentBuilder
             PrimaryVariable = derivedZarr.Metadata?.PrimaryVariable,
             ZarrTilesTemplate = $"/api/v1/datacubes/{layerId}/tiles/{{tileMatrixSetId}}/{{z}}/{{x}}/{{y}}?storeId={storeId}",
             ZarrPlanUrl = $"/api/v1/datacubes/{layerId}/plan?storeId={storeId}",
-            OgcCoveragesUrl = encodedService is null ? null : $"/ogc/coverages/collections/{encodedService}/coverage",
+            OgcCoveragesUrl = $"/ogc/coverages/collections/{layerId}/coverage",
             WcsUrl = encodedService is null ? null : $"/ogc/wcs/{encodedService}",
             ImageServerUrl = encodedService is null ? null : $"/rest/services/{encodedService}/ImageServer",
         };

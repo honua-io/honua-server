@@ -103,7 +103,7 @@ public sealed class MultidimensionalScanDocumentTests
         links!.ZarrStoreId.Should().Be(99);
         links.ZarrTilesTemplate.Should().Contain("storeId=99");
         links.ZarrPlanUrl.Should().Be("/api/v1/datacubes/42/plan?storeId=99");
-        links.OgcCoveragesUrl.Should().BeNull();
+        links.OgcCoveragesUrl.Should().Be("/ogc/coverages/collections/42/coverage");
         links.WcsUrl.Should().BeNull();
         links.ImageServerUrl.Should().BeNull();
     }
@@ -114,7 +114,7 @@ public sealed class MultidimensionalScanDocumentTests
         var (registration, derived) = CreateDerivedPair();
 
         var links = MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId: "climate-svc");
-        links!.OgcCoveragesUrl.Should().Be("/ogc/coverages/collections/climate-svc/coverage");
+        links!.OgcCoveragesUrl.Should().Be("/ogc/coverages/collections/42/coverage");
         links.WcsUrl.Should().Be("/ogc/wcs/climate-svc");
         links.ImageServerUrl.Should().Be("/rest/services/climate-svc/ImageServer");
     }
