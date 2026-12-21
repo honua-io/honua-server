@@ -485,6 +485,54 @@ public sealed class GpCliEndToEndTests
     }
 
     [Fact]
+    public async Task RunAsync_Run_GeoJsonInputFile_FeedsAFeatureCollectionTransform()
+    {
+        const string parcels = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[0,0]}},
+              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,1]}},
+              {"type":"Feature","properties":{"id":2},"geometry":{"type":"Point","coordinates":[2,2]}}]}
+            """;
+
+        var features = await RunWithInputFileAsync("transform.dedup", ".geojson", parcels, "--param", "keys=id");
+
+        features.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_Run_CsvInputFile_FeedsTheInlineCsvSource()
+    {
+        const string csv = "name,lon,lat\nfirst,0,0\nsecond,1,1\n";
+
+        var features = await RunWithInputFileAsync("source.csv", ".csv", csv);
+
+        features.Should().Be(2);
+    }
+
+    private static async Task<int> RunWithInputFileAsync(string processId, string extension, string content, params string[] extraArgs)
+    {
+        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}{extension}");
+        var outPath = Path.Join(Path.GetTempPath(), $"gp-cli-out-{Guid.NewGuid():N}.geojson");
+        try
+        {
+            await File.WriteAllTextAsync(inputPath, content);
+
+            var (exit, stdout, stderr) = await InvokeAsync(
+                new[] { "run", processId, "--in-process", "--no-receipt", "--input", inputPath, "--out", outPath }
+                    .Concat(extraArgs).ToArray());
+
+            exit.Should().Be(0, stdout + stderr);
+            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outPath));
+            return output.RootElement.GetProperty("features").GetArrayLength();
+        }
+        finally
+        {
+            File.Delete(inputPath);
+            File.Delete(outPath);
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_Run_UnknownProcess_ReturnsUsageExit()
     {
         var (exit, _, stderr) = await InvokeAsync("run", "geometry.nope", "--in-process", "--param", "x=1");

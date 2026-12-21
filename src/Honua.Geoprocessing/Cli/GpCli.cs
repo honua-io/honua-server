@@ -22,6 +22,9 @@ namespace Honua.Geoprocessing.Cli;
 
 public static class GpCli
 {
+    private const string GeoJsonDataUriPrefix = "data:application/geo+json;base64,";
+    private const string InlineDocumentParameterName = "inline";
+
     public static async Task<int> RunAsync(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -868,18 +871,15 @@ public static class GpCli
             throw new GpCliUsageException($"--input file not found: {inputPath}");
         }
 
-        var inputKey = ResolveFileInputKey(catalog?.GetProcess(processId));
-        if (inputKey is null)
+        var inputParameter = ResolveFileInputParameter(catalog?.GetProcess(processId));
+        if (inputParameter is null)
         {
             throw new GpCliUsageException(
                 $"Process '{processId}' has no file-like input to bind --input to; supply inputs with --param instead.");
         }
 
         var bytes = await File.ReadAllBytesAsync(inputPath).ConfigureAwait(false);
-        if (!inputs.ContainsKey(inputKey))
-        {
-            inputs[inputKey] = Convert.ToBase64String(bytes);
-        }
+        inputs.TryAdd(inputParameter.Name, EncodeFileInput(inputParameter, bytes));
 
         return bytes.LongLength;
     }
@@ -1434,19 +1434,23 @@ public static class GpCli
         string? ReceiptDir = null,
         bool NoReceipt = false);
 
-    private static string? ResolveFileInputKey(ProcessDefinition? definition)
-    {
-        if (definition is null)
-        {
-            return null;
-        }
-
-        return definition.Parameters
+    private static ProcessParameterSpec? ResolveFileInputParameter(ProcessDefinition? definition)
+        => definition?.Parameters
             .FirstOrDefault(parameter => parameter.Required
                 && parameter.ValueType is ProcessParameterValueType.Wkb
                     or ProcessParameterValueType.WkbArray
-                    or ProcessParameterValueType.Text)
-            ?.Name;
+                    or ProcessParameterValueType.Text);
+
+    private static string EncodeFileInput(ProcessParameterSpec parameter, byte[] bytes)
+    {
+        if (parameter.AcceptsGeoJsonDataUri)
+        {
+            return GeoJsonDataUriPrefix + Convert.ToBase64String(bytes);
+        }
+
+        return string.Equals(parameter.Name, InlineDocumentParameterName, StringComparison.Ordinal)
+            ? System.Text.Encoding.UTF8.GetString(bytes)
+            : Convert.ToBase64String(bytes);
     }
 
     private static byte[] DecodeArtifact(string artifact)
