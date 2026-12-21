@@ -502,7 +502,7 @@ public static class CurveGeometryConverter
             throw new ArgumentException("True-curve vertex must contain two to four finite numeric ordinates.");
         }
 
-        var length = element.GetArrayLength();
+        var length = LengthWithoutTrailingNullOrdinates(element);
         var coords = new double[length];
         for (var i = 0; i < length; i++)
         {
@@ -514,6 +514,19 @@ public static class CurveGeometryConverter
         }
 
         return coords;
+    }
+
+    // GeoServices JSON writes an unset Z or M as null; a trailing null ordinate is absent, as in linear parts.
+    private static int LengthWithoutTrailingNullOrdinates(JsonElement vertex)
+    {
+        const int planarOrdinateCount = 2;
+        var length = vertex.GetArrayLength();
+        while (length > planarOrdinateCount && vertex[length - 1].ValueKind == JsonValueKind.Null)
+        {
+            length--;
+        }
+
+        return length;
     }
 
     private sealed class VertexBuffer(

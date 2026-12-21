@@ -584,7 +584,7 @@ public sealed class NAServerTranslationUnitTests
         var line = barriers.Should().ContainSingle(b => b.Kind == RouteBarrierKind.Line).Subject;
         line.GeometryGeoJson.Should().Contain("\"type\":\"MultiLineString\"");
         var polygon = barriers.Should().ContainSingle(b => b.Kind == RouteBarrierKind.Polygon).Subject;
-        polygon.GeometryGeoJson.Should().Contain("\"type\":\"Polygon\"");
+        polygon.GeometryGeoJson.Should().Contain("\"type\":\"MultiPolygon\"");
     }
 
     [UnitTest]

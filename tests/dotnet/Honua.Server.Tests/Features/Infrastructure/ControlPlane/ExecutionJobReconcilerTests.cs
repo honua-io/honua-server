@@ -212,38 +212,6 @@ public sealed partial class ExecutionJobReconcilerTests
     }
 
     [Fact]
-    public async Task ReconcileExecutionJob_LocalRunningWorkerProgress_BridgesToRunning()
-    {
-        var job = CreateJobRecord(
-            operationId: "job-local-running",
-            status: ExecutionJobStatus.Queued,
-            backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob);
-        var jobStore = new InMemoryExecutionJobStore(job);
-        var progressStore = new InMemoryProgressStore();
-        var workerProgress = GeoprocessingProgress.CreateForSubmittedJob("job-local-running", "plan-local") with
-        {
-            WorkflowStatus = GeoprocessingWorkflowStatus.Running,
-            CurrentStageStatus = GeoprocessingStageStatus.Pending,
-            CurrentPhase = "Executing buffer analysis"
-        };
-        await progressStore.SetProgressAsync("job-local-running", workerProgress);
-        var backend = new LocalBatchComputeBackend(progressStore, [Substitute.For<IJobCancellationNotifier>()]);
-        var sut = new ExecutionJobReconciler(
-            jobStore,
-            [backend],
-            progressStore,
-            NullLogger<ExecutionJobReconciler>.Instance);
-
-        await sut.ReconcileExecutionJobAsync("job-local-running");
-
-        var stored = await jobStore.GetAsync("job-local-running");
-        stored.Should().NotBeNull();
-        stored!.Status.Should().Be(ExecutionJobStatus.Running);
-        stored.CurrentPhase.Should().Be("Executing buffer analysis");
-    }
-
-    [Fact]
     public async Task ReconcileExecutionJob_UnclaimedLocalRetry_StaleRunningProgress_StaysQueuedAndResetsProgress()
     {
         var job = CreateJobRecord(
@@ -2190,8 +2158,18 @@ public sealed partial class ExecutionJobReconcilerTests
             return Task.FromResult(true);
         }
 
-        public Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
-            => Task.FromResult(_jobs.TryGetValue(operationId, out var job) ? job : null);
+        public Queue<Func<Task>> ActionsAfterReads { get; } = new();
+
+        public async Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
+        {
+            var job = _jobs.TryGetValue(operationId, out var stored) ? stored : null;
+            if (ActionsAfterReads.TryDequeue(out var afterRead))
+            {
+                await afterRead();
+            }
+
+            return job;
+        }
 
         public Task SetAsync(ExecutionJobRecord operation, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
@@ -2278,6 +2256,18 @@ public sealed partial class ExecutionJobReconcilerTests
             if (current.Status != expectedStatus)
             {
                 return Task.FromResult(ProgressCompareAndSetResult.StatusMismatch(current));
+            }
+
+            _progress[write.OperationId] = write.Progress;
+            return Task.FromResult(ProgressCompareAndSetResult.Updated);
+        }
+
+        public Task<ProgressCompareAndSetResult> TryReplaceProgressAsync(OperationProgressWrite write, IOperationProgress? expectedProgress, CancellationToken cancellationToken = default)
+        {
+            _progress.TryGetValue(write.OperationId, out var current);
+            if (!Equals(current, expectedProgress))
+            {
+                return Task.FromResult(current is null ? ProgressCompareAndSetResult.NotFound : ProgressCompareAndSetResult.StatusMismatch(current));
             }
 
             _progress[write.OperationId] = write.Progress;

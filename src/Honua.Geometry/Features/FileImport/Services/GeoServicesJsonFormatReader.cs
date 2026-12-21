@@ -17,6 +17,8 @@ namespace Honua.Core.Features.FileImport.Services;
 internal static class GeoServicesJsonFormatReader
 {
     private const int CopyBufferSize = 64 * 1024;
+    private static readonly HashSet<string> _geometryMetadataNames = ["spatialReference", "hasZ", "hasM"];
+
     private readonly record struct GeometryParseContext(
         GeometryFactory Factory,
         int MaxVertices,
@@ -58,7 +60,7 @@ internal static class GeoServicesJsonFormatReader
         foreach (var element in features.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return ParseFeature(element, context);
+            yield return UnreadableSourceFeature.AtIndex(ParseFeature(element, context), recordIndex);
 
             if (++recordIndex % 256 == 0)
             {
@@ -111,13 +113,20 @@ internal static class GeoServicesJsonFormatReader
         return buffer;
     }
 
-    private static Feature ParseFeature(JsonElement element, GeometryParseContext context)
+    private static IFeature ParseFeature(JsonElement element, GeometryParseContext context)
     {
         NtsGeometry? geometry = null;
         if (element.TryGetProperty("geometry", out var geometryElement) &&
             geometryElement.ValueKind == JsonValueKind.Object)
         {
-            geometry = ParseGeometry(geometryElement, context);
+            try
+            {
+                geometry = ParseGeometry(geometryElement, context);
+            }
+            catch (UnreadableGeometryException ex)
+            {
+                return UnreadableSourceFeature.Unplaced(ex.Message);
+            }
         }
 
         var attributes = new AttributesTable();
@@ -213,7 +222,7 @@ internal static class GeoServicesJsonFormatReader
             return coordinates.Length == 0 ? null : context.Factory.CreateMultiPointFromCoords(coordinates);
         }
 
-        if (geometry.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array)
+        if (FindPartArray(geometry, "paths", "curvePaths") is { } paths)
         {
             var lines = ReadPartsAsLineStrings(paths, context.Factory, context.MaxVertices, hasZ, hasM);
             return lines.Length switch
@@ -224,14 +233,31 @@ internal static class GeoServicesJsonFormatReader
             };
         }
 
-        if (geometry.TryGetProperty("rings", out var rings) && rings.ValueKind == JsonValueKind.Array)
+        if (FindPartArray(geometry, "rings", "curveRings") is { } rings)
         {
             var ringContext = context with { HasZ = hasZ, HasM = hasM };
             return ParsePolygon(rings, ringContext);
         }
 
-        return null;
+        return IsEmptyGeometry(geometry)
+            ? null
+            : throw new UnreadableGeometryException("the geometry has no readable point, points, paths or rings");
     }
+
+    // An empty GeoServices geometry is {} or a point whose x is null or "NaN".
+    private static bool IsEmptyGeometry(JsonElement geometry)
+        => geometry.EnumerateObject().All(static property => _geometryMetadataNames.Contains(property.Name))
+            || (geometry.TryGetProperty("x", out var x) && IsEmptyOrdinate(x));
+
+    private static bool IsEmptyOrdinate(JsonElement ordinate)
+        => ordinate.ValueKind == JsonValueKind.Null
+            || (ordinate.ValueKind == JsonValueKind.String && ordinate.GetString() == "NaN");
+
+    private static JsonElement? FindPartArray(JsonElement geometry, string linearName, string trueCurveName)
+        => FindArray(geometry, linearName) ?? FindArray(geometry, trueCurveName);
+
+    private static JsonElement? FindArray(JsonElement geometry, string name)
+        => geometry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array ? value : null;
 
     private static NtsGeometry? ParsePolygon(JsonElement rings, GeometryParseContext context)
     {
@@ -452,6 +478,11 @@ internal static class GeoServicesJsonFormatReader
 
     private static Coordinate[] ReadCoordinates(JsonElement coordinateArray, int maxVertices, bool? hasZ, bool? hasM)
     {
+        if (coordinateArray.EnumerateArray().Any(static element => element.ValueKind == JsonValueKind.Object))
+        {
+            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, new OrdinateLayout { HasZ = hasZ, HasM = hasM });
+        }
+
         var coordinates = new List<Coordinate>();
         foreach (var pair in coordinateArray.EnumerateArray())
         {
@@ -491,7 +522,7 @@ internal static class GeoServicesJsonFormatReader
                 }
                 else if (TryGetDouble(thirdElement, out var v3))
                 {
-                    if (hasM == true && hasZ != true)
+                    if (new OrdinateLayout { HasZ = hasZ, HasM = hasM }.ThirdIsMeasure)
                     {
                         m = v3;
                     }
@@ -511,6 +542,39 @@ internal static class GeoServicesJsonFormatReader
         }
 
         return coordinates.ToArray();
+    }
+
+    private static Coordinate[] ReadTrueCurveCoordinates(JsonElement part, int maxVertices, OrdinateLayout layout)
+    {
+        double[][] densified;
+        try
+        {
+            densified = CurveGeometryConverter.Densify(part.EnumerateArray().ToArray(), Math.Max(0, maxVertices));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new UnreadableGeometryException($"the true curve cannot be densified: {ex.Message}");
+        }
+
+        return densified.Select(vertex => CreateCoordinate(vertex, layout)).ToArray();
+    }
+
+    private static Coordinate CreateCoordinate(double[] ordinates, OrdinateLayout layout)
+        => ordinates.Length switch
+        {
+            2 => new Coordinate(ordinates[0], ordinates[1]),
+            3 when layout.ThirdIsMeasure => CreateCoordinate(ordinates[0], ordinates[1], null, ordinates[2]),
+            3 => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], null),
+            _ => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], ordinates[3])
+        };
+
+    private readonly record struct OrdinateLayout
+    {
+        public bool? HasZ { get; init; }
+
+        public bool? HasM { get; init; }
+
+        public bool ThirdIsMeasure => HasM == true && HasZ != true;
     }
 
     private static Coordinate CreateCoordinate(double x, double y, double? z, double? m)
