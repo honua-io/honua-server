@@ -3,6 +3,7 @@
 
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
+using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -595,6 +596,141 @@ public sealed class GmlFormatReaderTests
         await act.Should().ThrowAsync<InvalidDataException>()
             .WithMessage("*depth*");
     }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_LineStringOfPosElements_ReadsEveryPosition()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:LineString srsName="EPSG:3857"><gml:pos>0 0</gml:pos><gml:pos>1 0</gml:pos><gml:pos>1 1</gml:pos></gml:LineString>
+            """));
+
+        var line = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(static c => (c.X, c.Y)).Should().Equal((0d, 0d), (1d, 0d), (1d, 1d));
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_InteriorRingOfPosElements_KeepsTheHole()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Polygon srsName="EPSG:3857">
+              <gml:exterior><gml:LinearRing><gml:posList>0 0 10 0 10 10 0 10 0 0</gml:posList></gml:LinearRing></gml:exterior>
+              <gml:interior><gml:LinearRing>
+                <gml:pos>2 2</gml:pos><gml:pos>2 4</gml:pos><gml:pos>4 4</gml:pos><gml:pos>4 2</gml:pos><gml:pos>2 2</gml:pos>
+              </gml:LinearRing></gml:interior>
+            </gml:Polygon>
+            """));
+
+        var polygon = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Polygon>().Subject;
+        polygon.NumInteriorRings.Should().Be(1);
+        polygon.Area.Should().BeApproximately(96, 1e-9);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_CurveWithSeveralSegments_KeepsEveryLineStringSegment()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:LineStringSegment><gml:posList>0 0 1 0</gml:posList></gml:LineStringSegment>
+              <gml:LineStringSegment><gml:posList>1 0 1 1</gml:posList></gml:LineStringSegment>
+            </gml:segments></gml:Curve>
+            """));
+
+        var line = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(static c => (c.X, c.Y)).Should().Equal((0d, 0d), (1d, 0d), (1d, 1d));
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_CurveWithArcSegment_IsUnreadableNotStraightened()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:Arc><gml:posList>0 0 1 1 2 0</gml:posList></gml:Arc>
+            </gml:segments></gml:Curve>
+            """));
+
+        features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>()
+            .Which.Reason.Should().Contain("Arc");
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_SurfaceWithSeveralPatches_KeepsEveryPolygonPatch()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Surface srsName="EPSG:3857"><gml:patches>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 1 0 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>3 0 4 0 4 1 3 1 3 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+            </gml:patches></gml:Surface>
+            """));
+
+        var surface = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<MultiPolygon>().Subject;
+        surface.NumGeometries.Should().Be(2);
+        surface.Area.Should().BeApproximately(2, 1e-9);
+        surface.SRID.Should().Be(3857);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_SurfaceWithSelfIntersectingPatch_LeavesThePatchToTheValidityGate()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Surface srsName="EPSG:3857"><gml:patches>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 1 0 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>3 0 4 1 4 0 3 1 3 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+            </gml:patches></gml:Surface>
+            """));
+
+        var surface = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<MultiPolygon>().Subject;
+        surface.NumGeometries.Should().Be(2);
+        surface.IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_CurveWithPosSegments_JoinsSegmentsEndToStart()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:LineStringSegment><gml:pos>0 0</gml:pos><gml:pos>1 0</gml:pos></gml:LineStringSegment>
+              <gml:LineStringSegment><gml:pos>1 0</gml:pos><gml:pos>1 1</gml:pos></gml:LineStringSegment>
+            </gml:segments></gml:Curve>
+            """));
+
+        var line = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(static c => (c.X, c.Y)).Should().Equal((0d, 0d), (1d, 0d), (1d, 1d));
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_LineStringWithoutPositions_IsUnreadableNotStoredWithoutGeometry()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:LineString srsName="EPSG:3857"><gml:pointProperty/></gml:LineString>
+            """));
+
+        features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_PolygonWithoutExterior_IsUnreadableNotStoredWithoutGeometry()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Polygon srsName="EPSG:3857"><gml:exterior><gml:Ring/></gml:exterior></gml:Polygon>
+            """));
+
+        features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>();
+    }
+
+    private static string SingleGeometryFeature(string geometry) => $"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:sf="http://example.com/sf">
+          <wfs:member><sf:Parcel><sf:name>A</sf:name><sf:geometry>{geometry}</sf:geometry></sf:Parcel></wfs:member>
+        </wfs:FeatureCollection>
+        """;
 
     private static async Task<List<NetTopologySuite.Features.IFeature>> CollectAsync(string gml)
     {

@@ -50,6 +50,28 @@ public sealed class CurveGeometryConverterTests
     }
 
     [UnitTest]
+    public void Densify_TrailingNullOrdinates_TreatsThemAsAbsent()
+    {
+        var part = ParseCurve("""{"curvePaths":[[[0,0,null],{"c":[[2,0,null],[1,1]]}]]}""");
+
+        var densified = CurveGeometryConverter.Densify(part, 100);
+
+        densified.Should().OnlyContain(vertex => vertex.Length == 2);
+        densified[^1].Should().Equal(2, 0);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("[0,null]")]
+    [InlineData("[0,1,null,5]")]
+    public void Densify_NullPlanarOrInnerOrdinate_Rejects(string vertex)
+    {
+        var part = ParseCurve($"{{\"curvePaths\":[[{vertex}]]}}");
+        var action = () => CurveGeometryConverter.Densify(part, 10);
+        action.Should().Throw<ArgumentException>().WithMessage("*finite numeric ordinates*");
+    }
+
+    [UnitTest]
     public void Densify_CancelledExpansion_DoesNotProduceGeometry()
     {
         using var cancelled = new CancellationTokenSource();
