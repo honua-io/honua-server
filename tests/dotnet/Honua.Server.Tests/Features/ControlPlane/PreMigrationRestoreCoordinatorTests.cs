@@ -492,7 +492,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
         var directory = Directory.CreateTempSubdirectory("honua-audit-").FullName;
         try
         {
-            var path = Path.Combine(directory, "audit.jsonl");
+            var path = Path.Join(directory, "audit.jsonl");
             var audit = new FilePreMigrationRestoreAudit(Options.Create(new RestoreCellOptions { AuditPath = path }));
             var line = new PreMigrationRestoreAuditLine
             {
