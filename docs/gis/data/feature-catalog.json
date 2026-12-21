@@ -16033,6 +16033,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithValidBbox_AsImage_ReturnsImage",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithWideDatelineCrossingBbox_In3857_PreservesWrappedExtent",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithoutSpatialReference_UsesAdvertisedWebMercator",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportValidationTests.Export_Get_ResolvesLayersFromSingleValidationWhenSnapshotAvailable",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerMaskedFieldFilterTests.Export_DynamicLayersDefinitionExpressionNamingMaskedField_ReadsAsUnknownField",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerMaskedFieldFilterTests.Export_LayerDefsNamingMaskedField_ReadsAsUnknownField",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerMaskedFieldFilterTests.Export_RefusedLayer_ReturnsForbidden",
@@ -29274,7 +29275,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_Post_WithUnsupportedContentType_ReturnsUnsupportedMediaType",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithDesktopClientJsonEnvelope_MatchesCommaEnvelope",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithInvalidJsonEnvelope_RetainsValidation",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithPaddedGeographicEnvelope_ReturnsRequestedImage"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithPaddedGeographicEnvelope_ReturnsRequestedImage",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportValidationTests.Export_Post_RevalidatesServiceLimitsAfterReadingForm"
       ],
       "security_tests": [],
       "proof_ledger_surface": "map-server",
