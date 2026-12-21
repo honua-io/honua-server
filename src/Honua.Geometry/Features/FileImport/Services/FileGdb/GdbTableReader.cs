@@ -18,6 +18,8 @@ namespace Honua.Core.Features.FileImport.Services.FileGdb;
 internal sealed class GdbTableReader : IDisposable
 {
     private const uint DeadBeefSentinel = 0xEFBEADDE; // little-endian 0xDEADBEEF
+    private const byte GeometryHasMDomainFlag = 1 << 1;
+    private const byte GeometryHasZDomainFlag = 1 << 2;
 
     private readonly BinaryReader _reader;
     private readonly string _tablePath;
@@ -663,10 +665,10 @@ internal sealed class GdbTableReader : IDisposable
             wkt = Encoding.Unicode.GetString(wktBytes);
         }
 
-        // Geometry dimension flags.
+        // Bit 0 is set for every geometry field, whatever its dimensions. M precedes Z throughout the descriptor.
         var geomFlags = _reader.ReadByte();
-        var hasZ = (geomFlags & 1) != 0;
-        var hasM = (geomFlags & 2) != 0;
+        var hasM = (geomFlags & GeometryHasMDomainFlag) != 0;
+        var hasZ = (geomFlags & GeometryHasZDomainFlag) != 0;
 
         // XY origin and scale.
         var xOrigin = _reader.ReadDouble();
@@ -675,16 +677,6 @@ internal sealed class GdbTableReader : IDisposable
         GdbGeometryReader.ValidateOriginAndScale(xOrigin, xyScale, "X");
         GdbGeometryReader.ValidateOriginAndScale(yOrigin, xyScale, "Y");
 
-        // Z origin and scale (if hasZ).
-        double zOrigin = 0, zScale = 1;
-        if (hasZ)
-        {
-            zOrigin = _reader.ReadDouble();
-            zScale = _reader.ReadDouble();
-            GdbGeometryReader.ValidateOriginAndScale(zOrigin, zScale, "Z");
-        }
-
-        // M origin and scale (if hasM).
         double mOrigin = 0, mScale = 1;
         if (hasM)
         {
@@ -693,13 +685,21 @@ internal sealed class GdbTableReader : IDisposable
             GdbGeometryReader.ValidateOriginAndScale(mOrigin, mScale, "M");
         }
 
+        double zOrigin = 0, zScale = 1;
+        if (hasZ)
+        {
+            zOrigin = _reader.ReadDouble();
+            zScale = _reader.ReadDouble();
+            GdbGeometryReader.ValidateOriginAndScale(zOrigin, zScale, "Z");
+        }
+
         // Tolerances (field desc version >= 3).
         double xyTolerance = 0;
         if (FieldDescVersion >= 3)
         {
             xyTolerance = _reader.ReadDouble();
-            if (hasZ) _reader.ReadDouble(); // Z tolerance.
             if (hasM) _reader.ReadDouble(); // M tolerance.
+            if (hasZ) _reader.ReadDouble(); // Z tolerance.
         }
 
         // Extent: xmin, ymin, xmax, ymax.

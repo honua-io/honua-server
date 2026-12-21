@@ -358,7 +358,7 @@ public sealed class GdalUntrustedInputHardeningTests
             inputReferencesRemoteVsi: true,
             new AwsS3Options { Region = "us-east-1" },
             inputReferencesS3Vsi: true,
-            environmentVariableReader: name => ambient.GetValueOrDefault(name));
+            ambientS3Credentials: ambient);
 
         env["AWS_ACCESS_KEY_ID"].Should().Be("ambient-access");
         env["AWS_SECRET_ACCESS_KEY"].Should().Be("ambient-secret");
@@ -374,7 +374,7 @@ public sealed class GdalUntrustedInputHardeningTests
             inputReferencesRemoteVsi: false,
             new AwsS3Options(),
             inputReferencesS3Vsi: false,
-            environmentVariableReader: _ => "must-not-leak");
+            ambientS3Credentials: new Dictionary<string, string> { ["AWS_ACCESS_KEY_ID"] = "must-not-leak" });
 
         env.Should().NotContainKey("AWS_ACCESS_KEY_ID");
         env.Should().NotContainKey("AWS_SECRET_ACCESS_KEY");

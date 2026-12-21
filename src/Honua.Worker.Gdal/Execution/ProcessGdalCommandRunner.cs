@@ -18,6 +18,8 @@ internal sealed partial class ProcessGdalCommandRunner(
     ILogger<ProcessGdalCommandRunner> logger,
     IConfiguration? configuration = null) : IGdalCommandRunner
 {
+    private readonly GdalAmbientS3Credentials _ambientS3Credentials = new();
+
     internal int MaxOutputChars { get; set; } = BoundedProcessOutputBuffer.DefaultStandardOutputMaxChars;
 
     public async Task<GdalCommandResult> RunAsync(
@@ -58,6 +60,7 @@ internal sealed partial class ProcessGdalCommandRunner(
             azureOptions.Value,
             remoteInputs.S3,
             remoteInputs.Azure,
+            await _ambientS3Credentials.ResolveAsync(remoteInputs, s3Options.Value, cancellationToken).ConfigureAwait(false),
             allowVrtOutputProbe: allowVrtOutputProbe);
         ApplyHardenedEnvironment(
             startInfo.Environment,

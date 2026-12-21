@@ -414,7 +414,7 @@ public sealed partial class McpMapToolTests
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
-        result.GetProperty("content")[0].GetProperty("text").GetString().Should().Contain("serviceLayerIndex");
+        result.GetProperty("content")[1].GetProperty("text").GetString().Should().Contain("serviceLayerIndex");
         await reader.DidNotReceiveWithAnyArgs().CountAsync(default, default!, default);
     }
 
@@ -1037,7 +1037,7 @@ public sealed partial class McpMapToolTests
             "the default render must not inline a base64 image into the model context");
 
         var textBlocks = content.Where(block => block.GetProperty("type").GetString() == "text").ToArray();
-        textBlocks.Should().HaveCount(2, "a caption plus the serialized structured result");
+        textBlocks.Should().HaveCount(3, "a caption, the serialized structured result and the closing marker");
         textBlocks[0].GetProperty("text").GetString().Should().Contain(href,
             "the caption must carry the fetchable artifact href");
         JsonNode.DeepEquals(
@@ -1060,7 +1060,7 @@ public sealed partial class McpMapToolTests
                 Params = Json($$"""{"uri":"{{href}}"}""")
             }, CancellationToken.None) ?? throw new InvalidOperationException("Resource requests must produce a response.");
         read.Error.Should().BeNull();
-        var image = read.Result!.Value.GetProperty("contents")[0];
+        var image = read.Result!.Value.GetProperty("contents")[1];
         image.GetProperty("uri").GetString().Should().Be(href);
         image.GetProperty("mimeType").GetString().Should().Be("image/png");
         Convert.FromBase64String(image.GetProperty("blob").GetString()!).Should().Equal(pngBytes);
@@ -1121,7 +1121,7 @@ public sealed partial class McpMapToolTests
 
         var content = result.GetProperty("content").EnumerateArray().ToArray();
         var textBlocks = content.Where(block => block.GetProperty("type").GetString() == "text").ToArray();
-        textBlocks.Should().HaveCount(2, "a caption plus the serialized structured result");
+        textBlocks.Should().HaveCount(3, "a caption, the serialized structured result and the closing marker");
         JsonNode.DeepEquals(
                 JsonNode.Parse(textBlocks[1].GetProperty("text").GetString()!),
                 JsonNode.Parse(structured.GetRawText()))

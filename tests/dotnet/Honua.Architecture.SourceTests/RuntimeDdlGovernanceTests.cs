@@ -66,7 +66,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Io/Features/Export/Writers/GeoPackageExportWriter.cs"] =
                 new(RuntimeDdlCategory.ExportArtifact, 4, "GeoPackageExportWriter owns and disposes the standalone export artifact."),
             ["src/Honua.Routing/Features/Routing/Providers/NetworkTopologyShadowTopologyBuilder.cs"] =
-                new(RuntimeDdlCategory.RoutingShadow, 10, "NetworkTopologyShadowTopologyBuilder owns attempt-scoped shadow tables and failure cleanup."),
+                new(RuntimeDdlCategory.RoutingShadow, 11, "NetworkTopologyShadowTopologyBuilder owns attempt-scoped shadow tables and failure cleanup."),
             ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyRebuildStore.cs"] =
                 new(RuntimeDdlCategory.RoutingShadow, 2, "PostgresNetworkTopologyRebuildStore owns terminal cleanup of attempt-scoped shadow tables."),
             ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyPromotionStore.cs"] =

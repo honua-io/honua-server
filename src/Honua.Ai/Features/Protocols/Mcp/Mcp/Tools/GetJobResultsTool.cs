@@ -129,7 +129,7 @@ internal sealed class GetJobResultsTool : IMcpTool
             EnforceInlineUriLimit(artifact, argument);
         }
 
-        return McpToolHelpers.SuccessUntrustedResult(
+        return McpToolHelpers.SuccessResult(
             output,
             McpJsonContext.Default.McpJobResultsResource,
             Summarize);

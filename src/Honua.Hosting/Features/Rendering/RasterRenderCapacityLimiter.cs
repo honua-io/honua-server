@@ -1,21 +1,24 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
+
 namespace Honua.Infrastructure.Rendering;
 
-internal class RasterRenderCapacityLimiter : IDisposable
+internal sealed class RasterRenderCapacityLimiter
 {
     internal const string CapacityExceededMessage = "Raster rendering capacity is currently exhausted. Retry later.";
     internal const int RetryAfterSeconds = 1;
     private const int BytesPerPixel = 4;
-    private const int DefaultMaxConcurrentRenders = 4;
+
+    // HeavyWorkAdmissionGate sizes concurrency to the host; this limiter bounds the image memory behind it.
+    private const int DefaultMaxConcurrentRenders = 16;
     private const long DefaultMaxReservedBytes = 256L * 1024L * 1024L;
+    private const int MaxWaitingRenders = 256;
     private static readonly TimeSpan DefaultAcquireTimeout = TimeSpan.FromSeconds(1);
 
-    private readonly SemaphoreSlim _concurrencyGate;
-    private readonly long _maxReservedBytes;
-    private readonly TimeSpan _acquireTimeout;
-    private long _reservedBytes;
+    private readonly FairShareGate _gate;
+    private readonly FairShareWait _wait;
 
     public RasterRenderCapacityLimiter()
         : this(DefaultMaxConcurrentRenders, DefaultMaxReservedBytes, DefaultAcquireTimeout)
@@ -34,91 +37,15 @@ internal class RasterRenderCapacityLimiter : IDisposable
             throw new ArgumentOutOfRangeException(nameof(acquireTimeout));
         }
 
-        _concurrencyGate = new SemaphoreSlim(maxConcurrentRenders, maxConcurrentRenders);
-        _maxReservedBytes = maxReservedBytes;
-        _acquireTimeout = acquireTimeout ?? DefaultAcquireTimeout;
+        _gate = new FairShareGate(maxConcurrentRenders, maxReservedBytes);
+        _wait = new FairShareWait(acquireTimeout ?? DefaultAcquireTimeout, MaxWaitingRenders);
     }
 
-    public async ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
+    public ValueTask<FairShareLease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
-        var estimatedBytes = checked((long)width * height * BytesPerPixel);
-        if (estimatedBytes > _maxReservedBytes)
-        {
-            return null;
-        }
-
-        if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        if (!TryReserve(estimatedBytes))
-        {
-            _concurrencyGate.Release();
-            return null;
-        }
-
-        return new Lease(this, estimatedBytes);
-    }
-
-    private bool TryReserve(long estimatedBytes)
-    {
-        while (true)
-        {
-            var currentReservedBytes = Volatile.Read(ref _reservedBytes);
-            var nextReservedBytes = currentReservedBytes + estimatedBytes;
-            if (nextReservedBytes > _maxReservedBytes)
-            {
-                return false;
-            }
-
-            if (Interlocked.CompareExchange(ref _reservedBytes, nextReservedBytes, currentReservedBytes) == currentReservedBytes)
-            {
-                return true;
-            }
-        }
-    }
-
-    private void Release(long estimatedBytes)
-    {
-        Interlocked.Add(ref _reservedBytes, -estimatedBytes);
-        _concurrencyGate.Release();
-    }
-
-    public void Dispose()
-    {
-        _concurrencyGate.Dispose();
-    }
-
-    internal sealed class Lease : IDisposable, IAsyncDisposable
-    {
-        private readonly RasterRenderCapacityLimiter _owner;
-        private readonly long _estimatedBytes;
-        private int _disposed;
-
-        public Lease(RasterRenderCapacityLimiter owner, long estimatedBytes)
-        {
-            _owner = owner;
-            _estimatedBytes = estimatedBytes;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            _owner.Release(_estimatedBytes);
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            Dispose();
-            return ValueTask.CompletedTask;
-        }
+        return _gate.EnterAsync(checked((long)width * height * BytesPerPixel), _wait, cancellationToken);
     }
 }

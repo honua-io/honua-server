@@ -234,7 +234,7 @@ public class PrintingToolsRequestHandlerTests
             .Returns(call => { persisted = call.Arg<IOperationProgress>(); return Task.CompletedTask; });
         store.GetProgressAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => persisted);
         await using var services = new ServiceCollection()
-            .AddSingleton(store).AddSingleton(Channel.CreateUnbounded<PrintJob>())
+            .AddSingleton(store).AddSingleton(Channel.CreateUnbounded<PrintJob>()).AddSingleton<PrintQueueSlots>()
             .AddLogging().BuildServiceProvider();
         var submitter = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user-1")], "test"));
         var submitContext = new DefaultHttpContext { RequestServices = services, User = submitter };
@@ -274,7 +274,7 @@ public class PrintingToolsRequestHandlerTests
             .Returns(call => { persisted = call.Arg<IOperationProgress>(); return Task.CompletedTask; });
         store.GetProgressAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => persisted);
         await using var services = new ServiceCollection()
-            .AddSingleton(store).AddSingleton(Channel.CreateUnbounded<PrintJob>()).AddLogging().BuildServiceProvider();
+            .AddSingleton(store).AddSingleton(Channel.CreateUnbounded<PrintJob>()).AddSingleton<PrintQueueSlots>().AddLogging().BuildServiceProvider();
         var submitClaims = new List<Claim> { new("tenant_id", "tenant-a") };
         if (!anonymousSubmission) submitClaims.Add(new Claim(ClaimTypes.NameIdentifier, "user-1"));
         var submitContext = new DefaultHttpContext

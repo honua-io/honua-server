@@ -126,6 +126,10 @@ internal sealed class ClarificationContinuation
             writer.WriteString("message", elicitation.Message);
             writer.WritePropertyName("requestedSchema");
             JsonSerializer.Serialize(writer, elicitation.RequestedSchema, GroundingJsonContext.Default.McpElicitationSchema);
+            // Option labels and question text can quote catalog names and titles.
+            writer.WriteStartObject("_meta");
+            writer.WriteString("dataTrust", McpUntrustedDataFrame.DataTrust);
+            writer.WriteEndObject();
             writer.WriteEndObject();
         }
 

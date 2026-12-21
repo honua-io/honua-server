@@ -70,6 +70,28 @@ AuditLog__Policy__RecordSuccessfulReads=true       # successful reads by signed-
 
 Reads add one audit row per authenticated request, tile requests included, so size audit storage and export for that volume. Anonymous reads are not recorded.
 
+## Verify the audit trail
+
+Audit rows form a numbered chain. Set `AuditLog__ChainVerification__Key` to sign it, then check it at `GET /api/v1/admin/observability/audit/verify`; the server also checks it every `AuditLog__ChainVerification__Interval`. Retention pruning records the row the chain resumes at, so a pruned log still verifies. When a signed chain does not verify, pruning removes nothing and logs a warning.
+
+After each check that passes, a server with a chain key and S3 or Azure Blob file storage publishes the signed chain head to `audit-chain/head.json` in that storage, and the next check compares the log with it. `anchorStatus` in the response says what happened:
+
+| `anchorStatus` | Meaning |
+|---|---|
+| `Checked` | The log was compared with the published head. |
+| `NotPublished` | No head is stored yet. Expect this only before the first check. |
+| `NotConfigured` | No external anchor: the check covers only the rows in the database, so it cannot tell when the newest rows or the whole log are gone. The server warns about this at startup. |
+| `Unavailable` | Storage could not be read, so only the rows were checked. |
+| `Rejected` | The stored head is not signed with the current or previous chain key. The check fails. |
+
+```bash
+AuditLog__ChainVerification__AnchorEnabled=true        # default
+AuditLog__ChainVerification__AnchorFolder=audit-chain  # default
+AuditLog__ChainVerification__Interval=06:00:00         # default
+```
+
+The published head covers the rows up to the last check that passed. Rows written since then are covered only after the next check passes and publishes a new head, so a shorter interval narrows that window. The server never replaces the head with one from earlier in the chain and never deletes objects in the anchor folder, but it writes `head.json` with its own storage credentials and publishes a new one when the file is missing, so the head is only as durable as that storage: keep the anchor folder on storage with versioning or object lock, and compare it with a copy kept in an account the server cannot write. Local file storage is not used as an anchor.
+
 ## Limitations (current release)
 
 - The control catalog is curated to controls with automated server evidence; process controls (training, change management) belong in your system security plan.

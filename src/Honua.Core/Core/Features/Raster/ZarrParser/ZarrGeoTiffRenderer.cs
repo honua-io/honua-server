@@ -17,7 +17,7 @@ public sealed record ZarrGeoTiffOutput
 }
 
 // Encodes one planned 2D Zarr slice as a single-band GeoTIFF on a caller-chosen north-up grid.
-// Samples keep the source dtype (nearest neighbour, no value conversion); output pixels whose
+// Samples keep the served dtype (nearest neighbour, no resampling arithmetic); output pixels whose
 // centre falls outside the read window carry the array fill value, advertised as GDAL nodata.
 public static class ZarrGeoTiffRenderer
 {
@@ -39,7 +39,7 @@ public static class ZarrGeoTiffRenderer
             throw new InvalidDataException("The Zarr slice buffer does not match its planned spatial window.");
         }
 
-        var fillValue = ResolveFillValue(dtype, slice.Plan.Array.FillValue);
+        var fillValue = ResolveFillValue(dtype, slice.Plan.Array.ServedFillValue);
         var samples = new byte[checked(output.Width * output.Height * elementSize)];
         ZarrFillValueCodec.Fill(samples, dtype, elementSize, fillValue, CancellationToken.None);
         CopyNearestSamples(result, slice, (output, samples));
@@ -65,7 +65,7 @@ public static class ZarrGeoTiffRenderer
     public static long MeasureOutputBytes(ZarrTileSlicePlan slice, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(slice);
-        var dataType = slice.Plan.Array.DataType;
+        var dataType = slice.Plan.Array.ServedDataType;
         var (bits, _) = ResolveSampleLayout(ZarrTileRenderer.Normalize(dataType), dataType);
         return (long)width * height * (bits / 8);
     }

@@ -34,6 +34,7 @@ internal sealed class AuditChainIntegrityHealthCheck : IHealthCheck
         {
             data["rows_checked"] = report.RowsChecked;
             data["unhashed_rows"] = report.UnhashedRows;
+            data["anchor_status"] = report.AnchorStatus.ToString();
         }
 
         if (_signal.IsChainBroken)
@@ -50,6 +51,14 @@ internal sealed class AuditChainIntegrityHealthCheck : IHealthCheck
                 data: data));
         }
 
-        return Task.FromResult(HealthCheckResult.Healthy("Audit hash-chain verified intact.", data));
+        return Task.FromResult(HealthCheckResult.Healthy(DescribeVerified(report), data));
     }
+
+    private static string DescribeVerified(AuditIntegrityReport? report) => report?.AnchorStatus switch
+    {
+        AuditChainAnchorStatus.Checked => "Audit hash-chain verified intact against the published head.",
+        AuditChainAnchorStatus.NotPublished => "Audit hash-chain verified intact; no head was published before this pass.",
+        AuditChainAnchorStatus.Unavailable => "Audit hash-chain verified intact in the database; the published head could not be read.",
+        _ => "Audit hash-chain verified intact in the database; no external anchor is configured.",
+    };
 }

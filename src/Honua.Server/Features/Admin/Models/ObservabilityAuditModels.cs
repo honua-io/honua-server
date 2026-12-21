@@ -51,6 +51,8 @@ internal sealed class ObservabilityAuditIntegrityResponse
 
     public long AttestedGapRows { get; init; }
 
+    public required string AnchorStatus { get; init; }
+
     public long? FirstBrokenAuditId { get; init; }
 
     public string? FailureReason { get; init; }

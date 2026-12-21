@@ -22,4 +22,7 @@ public sealed record AuditEntryHashInput
 
     // Null when no agent acted, which keeps legacy digests unchanged.
     public string? ActorAgent { get; init; }
+
+    // Null on rows written before rows were numbered, which keeps their digests unchanged.
+    public long? ChainSequence { get; init; }
 }

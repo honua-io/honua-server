@@ -27,7 +27,7 @@ public sealed class IdentityEntitlementGateTests
                 builder.UseSetting("Saml:IdpEntityId", "https://idp.example.com/metadata");
                 builder.UseSetting("Saml:AssertionConsumerServiceUrl", "https://honua.example.com/sp/saml/acs");
                 builder.UseSetting("Scim:BearerToken", ScimToken);
-                builder.UseSetting("Scim:OidcIssuer", "https://issuer.example.com");
+                builder.UseSetting("Scim:OidcIssuer", "saml:https://idp.example.com/metadata");
                 if (devGrantEdition is not null)
                 {
                     builder.UseSetting("Licensing:DevGrantEdition", devGrantEdition);

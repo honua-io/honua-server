@@ -12,6 +12,9 @@ public interface IDatabaseSession : IAsyncDisposable
 
     bool IsTransactional { get; }
 
+    // Null keeps the connection's own command timeout.
+    TimeSpan? CommandTimeout { get; set; }
+
     Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default);
 
     Task<T?> QuerySingleOrDefaultAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default);

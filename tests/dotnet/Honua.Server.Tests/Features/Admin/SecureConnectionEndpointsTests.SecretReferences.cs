@@ -30,7 +30,7 @@ public partial class SecureConnectionEndpointsTests
     {
         var driver = new CapturingConnectionDriver();
         var localFixture = SecretFixture(driver, secrets => secrets
-            .ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(AwsFormatSecretConnectionString));
         await localFixture.InitializeAsync();
         try
@@ -58,7 +58,7 @@ public partial class SecureConnectionEndpointsTests
     {
         var driver = new CapturingConnectionDriver();
         var localFixture = SecretFixture(driver, secrets => secrets
-            .ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new RequestSecretReferenceException("lookup failed for a private secret name")));
         await localFixture.InitializeAsync();
         try

@@ -164,4 +164,15 @@ public sealed class GdalInfoCoverageEnricherTests
         enriched.Statistics.Mean.Should().Be(23);
         enriched.Statistics.StandardDeviation.Should().BeNull("two bands do not yield one standard deviation");
     }
+
+    [UnitTest]
+    public void Enrich_PackedBand_ReportsStatisticsInPhysicalUnits()
+    {
+        const string packedInfo =
+            """{"bands":[{"scale":-0.5,"offset":270,"minimum":10,"maximum":40,"mean":20,"stdDev":4}]}""";
+
+        var statistics = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), packedInfo).Statistics;
+
+        statistics.Should().Be(new CoverageSampleStatistics(Minimum: 250, Maximum: 265, Mean: 260, StandardDeviation: 2));
+    }
 }

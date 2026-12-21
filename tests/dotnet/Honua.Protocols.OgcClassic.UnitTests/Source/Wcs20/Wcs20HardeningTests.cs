@@ -68,7 +68,7 @@ public sealed class Wcs20HardeningTests
     [UnitTest]
     public async Task GetCoverage_WhenRenderCapacityExhausted_Returns503WithRetryAfter()
     {
-        using var limiter = new RasterRenderCapacityLimiter(maxConcurrentRenders: 1, maxReservedBytes: 1024 * 1024, acquireTimeout: TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(maxConcurrentRenders: 1, maxReservedBytes: 1024 * 1024, acquireTimeout: TimeSpan.Zero);
         await using var held = await limiter.TryAcquireAsync(4, 4, CancellationToken.None);
         held.Should().NotBeNull();
 
