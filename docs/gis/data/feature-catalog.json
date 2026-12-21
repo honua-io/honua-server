@@ -25313,6 +25313,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.RollbackExecution_ResolvesFromTheApplicationServices",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_Approved_SubmitsJobThroughRunner",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ForLayerPublishedOverASourceTable_IsRefusedAndNotAdvertised",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ToCheckpointOlderThanRetainedHistory_ReturnsBadRequest",

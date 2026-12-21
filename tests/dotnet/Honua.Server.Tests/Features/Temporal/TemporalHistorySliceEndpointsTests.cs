@@ -399,6 +399,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
     public void RollbackExecution_ResolvesFromTheApplicationServices()
     {
         using var scope = _fixture.Services.CreateScope();

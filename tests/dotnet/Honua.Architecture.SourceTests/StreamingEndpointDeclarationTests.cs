@@ -41,6 +41,7 @@ public sealed partial class StreamingEndpointDeclarationTests
         ["Wcs10Responder.cs"] = KnownLengthResult,
         ["Wcs20Handler.cs"] = KnownLengthResult,
         ["Wcs20Handler.Resolution.cs"] = KnownLengthResult,
+        ["Wfs20Handler.BinaryFormats.cs"] = KnownLengthResult,
     };
 
     [ArchitectureTest]
