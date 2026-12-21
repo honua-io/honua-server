@@ -65,7 +65,7 @@ public sealed class ProcessPlanValidatorWave3Tests
     public void Validate_InvertedRegionBboxAwayFromTheAntimeridian_IsRejected(string processId, string bbox)
         => RegionBboxViolations(processId, bbox).Should().NotBeEmpty();
 
-    private static List<string> RegionBboxViolations(string processId, string bbox)
+    private static List<string?> RegionBboxViolations(string processId, string bbox)
     {
         var plan = new AnalysisPlan
         {
