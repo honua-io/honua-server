@@ -683,8 +683,8 @@ internal sealed partial class SpecGroundingService
             return PlanExplicitFilter(targetId, stringFields, explicitFilter);
         }
 
-        var fieldCandidates = ResolveFieldCandidates(stringFields, tail);
-        string[] targetWords = [targetId, .. WordPattern().Matches(layer.Name).Select(static match => match.Value)];
+        HashSet<string> targetWords = [.. FoldWords(targetId), .. FoldWords(layer.Name)];
+        var fieldCandidates = ResolveFieldCandidates(stringFields, WithoutWords(tail, targetWords));
         var parts = tail.Split(" or ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var valueCandidates = parts
             .Select(part => ExtractFilterValue(part, targetWords))
@@ -749,7 +749,7 @@ internal sealed partial class SpecGroundingService
 
         var filterText = resolvedValue.IsQuoted
             ? resolvedValue.Text
-            : ExtractFilterValue(resolvedValue.Text, [field.Name]).Text;
+            : ExtractFilterValue(resolvedValue.Text, FoldWords(field.Name).ToHashSet(StringComparer.Ordinal)).Text;
         return PlanEqualsFilter(targetId, field, filterText);
     }
 
@@ -785,8 +785,9 @@ internal sealed partial class SpecGroundingService
     }
 
     // Drops words that name the filtered source, its layer or the column (singular or plural), keeping the value words.
+    // When every word names one of those, the words are the value ("only private" on Public and Private Schools).
     // A quoted value is kept verbatim.
-    private static FilterValue ExtractFilterValue(string candidate, IReadOnlyCollection<string> nonValueWords)
+    private static FilterValue ExtractFilterValue(string candidate, IReadOnlySet<string> nonValueWords)
     {
         var trimmed = candidate.Trim();
         if (IsQuoted(trimmed))
@@ -794,12 +795,15 @@ internal sealed partial class SpecGroundingService
             return new FilterValue(Unquote(trimmed), IsQuoted: true);
         }
 
-        var valueWords = trimmed
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Where(word => !nonValueWords.Any(nonValueWord =>
-                string.Equals(Singularize(word), Singularize(nonValueWord), StringComparison.OrdinalIgnoreCase)));
-        return new FilterValue(Unquote(string.Join(' ', valueWords)), IsQuoted: false);
+        var valueText = WithoutWords(trimmed, nonValueWords);
+        return new FilterValue(Unquote(valueText.Length > 0 ? valueText : trimmed), IsQuoted: false);
     }
+
+    private static string WithoutWords(string text, IReadOnlySet<string> nonValueWords)
+        => string.Join(
+            ' ',
+            text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(word => !nonValueWords.Contains(Singularize(word.ToLowerInvariant()))));
 
     private static bool IsQuoted(string text)
         => text.Length >= 2 && text[0] is '\'' or '"' && text[^1] == text[0];
@@ -870,9 +874,10 @@ internal sealed partial class SpecGroundingService
 
     private static SourceResolution AddCatalogSource(
         SpecDocument document,
-        string? explicitSourceId,
+        string? typedSourceId,
         GroundingCatalogLayer layer)
     {
+        var explicitSourceId = typedSourceId?.ToLowerInvariant();
         if (explicitSourceId is not null && HasLocal(document, explicitSourceId))
         {
             return SourceResolution.Error(
@@ -1968,9 +1973,6 @@ internal sealed partial class SpecGroundingService
 
     [GeneratedRegex(@"(?<=[A-Za-z0-9""])\.\s+|[\r\n;]+", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceBreakPattern();
-
-    [GeneratedRegex(@"[A-Za-z0-9_]+", RegexOptions.CultureInvariant)]
-    private static partial Regex WordPattern();
 
     [GeneratedRegex(@"[A-Za-z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex IdentifierWordPattern();

@@ -63,7 +63,7 @@ public sealed class SpecGroundingEndpointTests(SpecGroundingEndpointTests.Ground
             .Should().Contain("sources");
 
         var nextSpec = mutation.GetProperty("next_spec");
-        nextSpec.GetProperty("sources")[0].GetProperty("id").GetString().Should().Be("river");
+        nextSpec.GetProperty("sources")[0].GetProperty("id").GetString().Should().Be("rivers");
         nextSpec.GetProperty("sources")[0].GetProperty("ref").GetString().Should().Be("catalog:layer:1");
         root.GetProperty("warnings").GetArrayLength().Should().Be(0);
     }

@@ -24,7 +24,7 @@ public sealed class SpecGroundingSourceMatchTests
             source parks { type = "layer", ref = "catalog:layer:2" }
             """);
 
-        var result = await MutateAsync(harness, currentSpec, "railroads within 500 m of parks in epsg:3857");
+        var result = await harness.MutateAsync(currentSpec, "railroads within 500 m of parks in epsg:3857");
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         var nextSpec = result.Mutation!.NextSpec;
@@ -47,7 +47,7 @@ public sealed class SpecGroundingSourceMatchTests
             source er { type = "layer", ref = "catalog:layer:1" }
             """);
 
-        var result = await MutateAsync(harness, currentSpec, "use rivers");
+        var result = await harness.MutateAsync(currentSpec, "use rivers");
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         result.Mutation!.NextSpec.Sources.Should().Contain(source => SourceRef(source) == "catalog:layer:2");
@@ -70,7 +70,7 @@ public sealed class SpecGroundingSourceMatchTests
             source hospitals { type = "layer", ref = "catalog:layer:4", title = "Hospitals" }
             """);
 
-        var result = await MutateAsync(harness, currentSpec, turn);
+        var result = await harness.MutateAsync(currentSpec, turn);
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         var nextSpec = result.Mutation!.NextSpec;
@@ -84,9 +84,9 @@ public sealed class SpecGroundingSourceMatchTests
     public async Task Mutate_UseSingularOfGeneratedSource_ReusesSourceForLaterBuffer()
     {
         using var harness = CreateFourLayerHarness();
-        var first = await MutateAsync(harness, harness.Parse("grammar \"v1.0\""), "use hospitals");
+        var first = await harness.MutateAsync(harness.Parse("grammar \"v1.0\""), "use hospitals");
 
-        var second = await MutateAsync(harness, first.Mutation!.NextSpec, "use hospital. buffer hospitals by 1 km in epsg:3857");
+        var second = await harness.MutateAsync(first.Mutation!.NextSpec, "use hospital. buffer hospitals by 1 km in epsg:3857");
 
         second.ErrorKind.Should().BeNull(second.ErrorMessage);
         second.Mutation!.NextSpec.Sources.Should().ContainSingle()
@@ -107,7 +107,7 @@ public sealed class SpecGroundingSourceMatchTests
             source parks { type = "layer", ref = "catalog:layer:2" }
             """);
 
-        var result = await MutateAsync(harness, currentSpec, "main roads within 500 m of parks in epsg:3857");
+        var result = await harness.MutateAsync(currentSpec, "main roads within 500 m of parks in epsg:3857");
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         var nextSpec = result.Mutation!.NextSpec;
@@ -130,7 +130,7 @@ public sealed class SpecGroundingSourceMatchTests
             source parks { type = "layer", ref = "catalog:layer:2" }
             """);
 
-        var result = await MutateAsync(harness, currentSpec, "main roads within 500 m of parks in epsg:3857");
+        var result = await harness.MutateAsync(currentSpec, "main roads within 500 m of parks in epsg:3857");
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         var nextSpec = result.Mutation!.NextSpec;
@@ -149,7 +149,4 @@ public sealed class SpecGroundingSourceMatchTests
 
     private static string? SourceRef(SourceBinding source)
         => (source.Properties.Fields.Single(field => field.Key == "ref").Value as LiteralNode)?.String;
-
-    private static Task<SpecGroundingResult> MutateAsync(SpecGroundingHarness harness, SpecDocument spec, string turn)
-        => harness.Service.MutateAsync(spec, turn, context: null, clarificationAnswer: null, principal: null, CancellationToken.None);
 }

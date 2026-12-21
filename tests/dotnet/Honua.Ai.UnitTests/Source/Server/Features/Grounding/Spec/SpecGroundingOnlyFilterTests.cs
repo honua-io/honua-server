@@ -50,6 +50,62 @@ public sealed class SpecGroundingOnlyFilterTests
             .Which.Cql2Text.Should().Be(expectedCql2);
     }
 
+    [Theory]
+    [InlineData("Public and Private Schools", "schools", "only private", "type = 'private'")]
+    [InlineData("Hazard Areas", "flood_zones", "only AE flood zones", "zone = 'AE'")]
+    public async Task Mutate_OnlyClause_SeparatesValueWordsFromSourceAndLayerWords(
+        string layerName,
+        string sourceId,
+        string turn,
+        string expectedCql2)
+    {
+        var fieldName = expectedCql2.Split(' ')[0];
+        using var harness = new SpecGroundingHarness(SpecGroundingTestSupport.CreateLayer(
+            1,
+            layerName,
+            fields:
+            [
+                SpecGroundingTestSupport.Field("objectid", MetadataV2FieldType.Integer, nullable: false),
+                SpecGroundingTestSupport.Field(fieldName, MetadataV2FieldType.String, length: 32)
+            ]));
+        var currentSpec = harness.Parse(
+            $$"""
+            grammar "v1.0"
+            source {{sourceId}} { type = "layer", ref = "catalog:layer:1" }
+            """);
+
+        var result = await harness.MutateAsync(currentSpec, turn);
+
+        result.ErrorKind.Should().BeNull(result.ErrorMessage);
+        result.Mutation!.NextSpec.Scopes.Should().ContainSingle()
+            .Which.Where.Should().BeOfType<Cql2Expression>()
+            .Which.Cql2Text.Should().Be(expectedCql2);
+    }
+
+    [Fact]
+    public async Task Mutate_OnlyClauseNamingTheSource_DoesNotPickAColumnByTheSourceName()
+    {
+        using var harness = new SpecGroundingHarness(SpecGroundingTestSupport.CreateLayer(
+            1,
+            "Parcels",
+            fields:
+            [
+                SpecGroundingTestSupport.Field("objectid", MetadataV2FieldType.Integer, nullable: false),
+                SpecGroundingTestSupport.Field("parcel_id", MetadataV2FieldType.String, length: 32),
+                SpecGroundingTestSupport.Field("zoning", MetadataV2FieldType.String, length: 32)
+            ]));
+        var currentSpec = harness.Parse(
+            """
+            grammar "v1.0"
+            source parcels { type = "layer", ref = "catalog:layer:1" }
+            """);
+
+        var result = await harness.MutateAsync(currentSpec, "only residential parcels");
+
+        result.Mutation.Should().BeNull();
+        result.Clarification!.Request.Questions[0].QuestionId.Should().Be("column.selection");
+    }
+
     [Fact]
     public async Task Mutate_OnlyClauseNamingUnknownField_ReturnsInvalidMutation()
     {

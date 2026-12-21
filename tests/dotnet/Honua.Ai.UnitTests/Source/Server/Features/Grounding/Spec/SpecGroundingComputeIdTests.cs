@@ -23,9 +23,9 @@ public sealed class SpecGroundingComputeIdTests
     public async Task Mutate_SecondWithinOfSameTargetAtNewDistance_JoinsAgainstNewBuffer()
     {
         using var harness = CreateHarness();
-        var first = await MutateAsync(harness, harness.Parse(ParksSchoolsParcels), "schools within 1 km of parks in epsg:3857");
+        var first = await harness.MutateAsync(harness.Parse(ParksSchoolsParcels), "schools within 1 km of parks in epsg:3857");
 
-        var second = await MutateAsync(harness, first.Mutation!.NextSpec, "parcels within 500 m of parks in epsg:3857");
+        var second = await harness.MutateAsync(first.Mutation!.NextSpec, "parcels within 500 m of parks in epsg:3857");
 
         second.ErrorKind.Should().BeNull();
         using var payload = JsonDocument.Parse(second.Mutation!.NextSpecCanonicalJson);
@@ -43,9 +43,9 @@ public sealed class SpecGroundingComputeIdTests
     public async Task Mutate_SecondBufferOfSameTargetAtNewDistance_AddsSecondBufferStep()
     {
         using var harness = CreateHarness();
-        var first = await MutateAsync(harness, harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857");
+        var first = await harness.MutateAsync(harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857");
 
-        var second = await MutateAsync(harness, first.Mutation!.NextSpec, "buffer parks by 1 km in epsg:3857");
+        var second = await harness.MutateAsync(first.Mutation!.NextSpec, "buffer parks by 1 km in epsg:3857");
 
         second.ErrorKind.Should().BeNull();
         second.Mutation!.NextSpec.Compute.Select(step => step.Id).Should().HaveCount(2);
@@ -57,9 +57,9 @@ public sealed class SpecGroundingComputeIdTests
     public async Task Mutate_RepeatedIdenticalBuffer_ReusesExistingStep()
     {
         using var harness = CreateHarness();
-        var first = await MutateAsync(harness, harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857");
+        var first = await harness.MutateAsync(harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857");
 
-        var second = await MutateAsync(harness, first.Mutation!.NextSpec, "buffer parks by 500 m in epsg:3857");
+        var second = await harness.MutateAsync(first.Mutation!.NextSpec, "buffer parks by 500 m in epsg:3857");
 
         second.ErrorKind.Should().BeNull();
         second.Mutation!.NextSpec.Compute.Select(step => step.Id).Should().ContainSingle();
@@ -69,9 +69,9 @@ public sealed class SpecGroundingComputeIdTests
     public async Task Mutate_ExplicitComputeIdWithDifferentSettings_ReturnsInvalidMutation()
     {
         using var harness = CreateHarness();
-        var first = await MutateAsync(harness, harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857 as park_zone");
+        var first = await harness.MutateAsync(harness.Parse(ParksSchoolsParcels), "buffer parks by 500 m in epsg:3857 as park_zone");
 
-        var second = await MutateAsync(harness, first.Mutation!.NextSpec, "buffer parks by 1 km in epsg:3857 as park_zone");
+        var second = await harness.MutateAsync(first.Mutation!.NextSpec, "buffer parks by 1 km in epsg:3857 as park_zone");
 
         second.ErrorKind.Should().Be(SpecGroundingErrorKind.InvalidMutation);
         second.Mutation.Should().BeNull();
@@ -88,7 +88,4 @@ public sealed class SpecGroundingComputeIdTests
             SpecGroundingTestSupport.CreateLayer(1, "Parks"),
             SpecGroundingTestSupport.CreateLayer(2, "Schools"),
             SpecGroundingTestSupport.CreateLayer(3, "Parcels"));
-
-    private static Task<SpecGroundingResult> MutateAsync(SpecGroundingHarness harness, SpecDocument spec, string turn)
-        => harness.Service.MutateAsync(spec, turn, context: null, clarificationAnswer: null, principal: null, CancellationToken.None);
 }
