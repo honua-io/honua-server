@@ -40,42 +40,48 @@ public sealed class PluginRegistrationGeneratorTests
         MetadataReference.CreateFromFile(typeof(Enumerable).Assembly.Location),
     ];
 
+    private const string SamplePluginsSource = """
+        #nullable enable
+        using Honua.Plugins.Abstractions;
+
+        namespace SamplePlugins
+        {
+            [Plugin("zeta", "1.0.0")]
+            public sealed class ZetaPlugin { }
+
+            [Plugin("alpha", "1.0.0")]
+            internal sealed class AlphaPlugin { }
+
+            [Plugin("abstract", "1.0.0")]
+            public abstract class AbstractPlugin { }
+
+            [Plugin("generic", "1.0.0")]
+            public sealed class GenericPlugin<T> { }
+
+            public static class Container
+            {
+                [Plugin("private-nested", "1.0.0")]
+                private sealed class PrivateNestedPlugin { }
+            }
+
+            public sealed class GenericContainer<T>
+            {
+                [Plugin("nested-in-generic", "1.0.0")]
+                public sealed class NestedInGenericPlugin { }
+            }
+        }
+
+        namespace SamplePlugins.FileLocal
+        {
+            [Plugin("file-local", "1.0.0")]
+            file sealed class FileLocalPlugin { }
+        }
+        """;
+
     [Fact]
     public void PluginRegistrationGenerator_EmitsSortedRegistrationsForAccessibleConcretePluginsOnly()
     {
-        const string pluginsSource = """
-            #nullable enable
-            using Honua.Plugins.Abstractions;
-
-            namespace SamplePlugins
-            {
-                [Plugin("zeta", "1.0.0")]
-                public sealed class ZetaPlugin { }
-
-                [Plugin("alpha", "1.0.0")]
-                internal sealed class AlphaPlugin { }
-
-                [Plugin("abstract", "1.0.0")]
-                public abstract class AbstractPlugin { }
-
-                [Plugin("generic", "1.0.0")]
-                public sealed class GenericPlugin<T> { }
-
-                public static class Container
-                {
-                    [Plugin("private-nested", "1.0.0")]
-                    private sealed class PrivateNestedPlugin { }
-                }
-            }
-
-            namespace SamplePlugins.FileLocal
-            {
-                [Plugin("file-local", "1.0.0")]
-                file sealed class FileLocalPlugin { }
-            }
-            """;
-
-        var result = RunGenerator(PluginContractsSource, pluginsSource);
+        var result = RunGenerator(PluginContractsSource, SamplePluginsSource);
 
         var generated = Assert.Single(result.GeneratedTrees);
         var text = generated.GetText().ToString();
@@ -90,6 +96,7 @@ public sealed class PluginRegistrationGeneratorTests
         Assert.DoesNotContain("AbstractPlugin", text, StringComparison.Ordinal);
         Assert.DoesNotContain("GenericPlugin", text, StringComparison.Ordinal);
         Assert.DoesNotContain("PrivateNestedPlugin", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("NestedInGenericPlugin", text, StringComparison.Ordinal);
         Assert.DoesNotContain("FileLocalPlugin", text, StringComparison.Ordinal);
     }
 

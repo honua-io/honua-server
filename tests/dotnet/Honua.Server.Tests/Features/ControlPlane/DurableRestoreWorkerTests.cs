@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.ControlPlane;
@@ -236,7 +235,8 @@ public sealed class DurableRestoreWorkerTests
     [Operation(Operations.TestInfrastructure)]
     public async Task Reconcile_CancellationDuringExecution_LogsDebugWithoutRecordingFailure()
     {
-        var logger = new CapturingLogger<DurableRestoreWorker>();
+        var logger = Substitute.For<ILogger<DurableRestoreWorker>>();
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
         var harness = new Harness("awaiting-deploy", logger);
         using var cancellation = new CancellationTokenSource();
         harness.Store
@@ -249,27 +249,15 @@ public sealed class DurableRestoreWorkerTests
 
         await harness.Worker.ReconcileAsync(harness.RestoreId, cancellation.Token);
 
+        var logged = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments())
+            .Select(args => (Level: (LogLevel)args[0]!, EventId: (EventId)args[1]!))
+            .ToArray();
         Assert.Equal(WorkflowOperationStatus.Reconciling, harness.Restore.Status);
-        Assert.Contains(logger.Entries, entry => entry.EventId.Id == 9584 && entry.Level == LogLevel.Debug);
-        Assert.Contains(logger.Entries, entry => entry.EventId.Id == 9586 && entry.Level == LogLevel.Debug);
-        Assert.DoesNotContain(logger.Entries, entry => entry.EventId.Id == 9580);
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<(EventId EventId, LogLevel Level, string Message)> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((eventId, logLevel, formatter(state, exception)));
+        Assert.Contains(logged, entry => entry.EventId.Id == 9584 && entry.Level == LogLevel.Debug);
+        Assert.Contains(logged, entry => entry.EventId.Id == 9586 && entry.Level == LogLevel.Debug);
+        Assert.DoesNotContain(logged, entry => entry.EventId.Id == 9580);
     }
 
     private sealed class Harness
