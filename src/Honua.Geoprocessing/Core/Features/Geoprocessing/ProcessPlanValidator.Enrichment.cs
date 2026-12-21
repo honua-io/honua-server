@@ -214,6 +214,4 @@ internal static partial class ProcessPlanValidator
             FieldPath = $"steps[{step.StepId}].inputs.{parameterName}"
         });
     }
-
-    // Only the syntax is shared: the layer-source window accepts extents that a region bbox refuses.
 }

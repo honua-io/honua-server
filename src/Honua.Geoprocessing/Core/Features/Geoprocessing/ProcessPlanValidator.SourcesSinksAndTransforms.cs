@@ -170,6 +170,7 @@ internal static partial class ProcessPlanValidator
     private static readonly HashSet<string> SpatialFilterPredicateValues =
         new(ProcessValueDomains.SpatialFilterPredicate, StringComparer.OrdinalIgnoreCase);
 
+    // Only the syntax is shared: the layer-source window accepts extents that a region bbox refuses.
     private static void ValidateBboxSyntax(
         AnalysisPlanStep step,
         string bbox,
