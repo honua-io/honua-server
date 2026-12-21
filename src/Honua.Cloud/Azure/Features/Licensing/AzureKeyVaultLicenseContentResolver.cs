@@ -101,7 +101,7 @@ internal sealed class AzureKeyVaultLicenseContentResolver : ILicenseContentSecre
         var segments = parsedUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         // Canonical identifier: /secrets/<name>[/<version>]
-        if (segments.Length >= 2 &&
+        if (segments.Length is 2 or 3 &&
             string.Equals(segments[0], "secrets", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(segments[1]))
@@ -111,7 +111,7 @@ internal sealed class AzureKeyVaultLicenseContentResolver : ILicenseContentSecre
 
             vaultUri = vaultEndpoint;
             secretName = segments[1];
-            secretVersion = segments.Length >= 3 && !string.IsNullOrWhiteSpace(segments[2])
+            secretVersion = segments.Length == 3 && !string.IsNullOrWhiteSpace(segments[2])
                 ? segments[2]
                 : null;
             return true;
