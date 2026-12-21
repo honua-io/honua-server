@@ -613,11 +613,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = CreateRowContext(session);
+        var countedRowsRead = 0;
         try
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                yield return ReadStreamedFeature(session, rowContext);
+                // The counted page includes its unserved probe in the SQL limit.
+                var isProbe = countedConnection is not null && ++countedRowsRead == query.Limit;
+                yield return isProbe
+                    ? ReadFeature(reader, rowContext)
+                    : ReadStreamedFeature(session, rowContext);
             }
 
             await session.DisposeQueryAsync().ConfigureAwait(false);

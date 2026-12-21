@@ -11,6 +11,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using NetTopologySuite.Geometries;
 using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -40,6 +41,45 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         var clean = await reader.QueryPageAsync(1, new FeatureQuery { ObjectIds = [1L, 3L], Limit = 10 });
         clean.Items.Should().HaveCount(2);
         metrics.Should().Equal(1L);
+    }
+
+    [IntegrationTest]
+    public async Task TryOpenCountedPageAsync_OmittedGeometryAtPageBoundary_ReportsOnlyServedRows()
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry(LineString, 4326)
+            USING ST_MakeLine(geom, ST_SetSRID(ST_MakePoint(-157, CASE WHEN objectid = 2 THEN 91 ELSE 22 END), 4326));
+            """);
+        var layerId = $"res-omitted-counted-{Guid.NewGuid():N}";
+        var metrics = new List<long>();
+        using var listener = StartOmissionMetricListener(layerId, metrics);
+        var logger = CreateEnabledOmissionLogger();
+        var reader = CreateOmissionReader(logger, layerId, MetadataV2GeometryType.LineString);
+        var query = new FeatureQuery
+        {
+            Limit = 1,
+            OutputSrid = 32604,
+            SpatialFilter = EnvelopeFilter(new Envelope(-159, -155, 20, 23))
+        };
+
+        await using (var page = await reader.TryOpenCountedPageAsync(1, query))
+        {
+            page!.TotalCount.Should().Be(2);
+            var rows = await page.StreamWithProbeAsync().ToArrayAsync();
+            rows.Select(row => row.Id).Should().Equal(1, 2);
+            rows[0].Geometry.Should().NotBeNull();
+            rows[1].Geometry.Should().BeNull("the probe crosses latitude 90 and cannot be projected");
+        }
+        metrics.Should().BeEmpty();
+
+        await using (var page = await reader.TryOpenCountedPageAsync(1, query with { Limit = 2 }))
+        {
+            page!.TotalCount.Should().Be(2);
+            var rows = await page.StreamWithProbeAsync().ToArrayAsync();
+            rows[1].Geometry.Should().BeNull();
+        }
+        metrics.Should().Equal(1L);
+        AssertOmissionWarningLogged(logger, new GeometryOmissionReport(layerId, OmittedCount: 1, OutputSrid: 32604));
     }
 
     [IntegrationTest]
@@ -103,7 +143,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                 (5, ST_SetSRID(ST_MakePoint(-157.8, 'Infinity'::float8), 4326), 'infinite y');
             """);
 
-    private PostgresStorageMappedFeatureReader CreateOmissionReader(ILogger logger, string resourceId)
+    private PostgresStorageMappedFeatureReader CreateOmissionReader(
+        ILogger logger, string resourceId, MetadataV2GeometryType? sourceGeometryType = null)
     {
         var resource = new MetadataV2Object
         {
@@ -112,7 +153,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Point,
+                GeometryType = sourceGeometryType ?? MetadataV2GeometryType.Point,
                 PrimaryGeometryField = "geom",
             },
             SchemaFields =
@@ -128,7 +169,10 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             SchemaName: _schema,
             PrimaryKeyColumn: "objectid",
             GeometryColumn: "geom",
-            StorageSrid: 4326);
+            StorageSrid: 4326,
+            ProviderOptions: sourceGeometryType.HasValue
+                ? new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" }
+                : null);
         return new PostgresStorageMappedFeatureReader(
             new FixtureConnectionProvider(_fixture.ConnectionString),
             DictionaryPool,
