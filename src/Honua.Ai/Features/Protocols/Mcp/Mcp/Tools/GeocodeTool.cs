@@ -87,11 +87,26 @@ internal sealed class GeocodeTool : IMcpTool
                 $"Geocoding failed: {result.ErrorMessage ?? "no provider produced a result."}");
         }
 
-        var candidates = new List<McpGeocodeCandidate>(result.Data.Count);
-        foreach (var candidate in result.Data)
+        var projection = new GeocodeOutputProjection(httpContext.RequestServices, outSrid);
+        var output = new McpGeocodeOutput
         {
-            var (x, y) = await GeocodeOutputProjection
-                .ToOutputSridAsync(httpContext.RequestServices, (candidate.X, candidate.Y), outSrid, cancellationToken)
+            Provider = result.ProviderName,
+            Candidates = await ProjectCandidatesAsync(projection, result.Data, cancellationToken).ConfigureAwait(false)
+        };
+
+        return McpToolHelpers.SuccessUntrustedResult(output, LocationJsonContext.Default.McpGeocodeOutput);
+    }
+
+    private static async Task<List<McpGeocodeCandidate>> ProjectCandidatesAsync(
+        GeocodeOutputProjection projection,
+        IReadOnlyList<GeocodeCandidate> found,
+        CancellationToken cancellationToken)
+    {
+        var candidates = new List<McpGeocodeCandidate>(found.Count);
+        foreach (var candidate in found)
+        {
+            var (x, y) = await projection
+                .ToOutputSridAsync((candidate.X, candidate.Y), cancellationToken)
                 .ConfigureAwait(false);
             candidates.Add(new McpGeocodeCandidate
             {
@@ -99,19 +114,13 @@ internal sealed class GeocodeTool : IMcpTool
                 X = x,
                 Y = y,
                 Score = candidate.Score,
-                Srid = outSrid,
+                Srid = projection.OutSrid,
                 MatchLevel = candidate.MatchLevel,
                 AddressType = candidate.AddressType
             });
         }
 
-        var output = new McpGeocodeOutput
-        {
-            Provider = result.ProviderName,
-            Candidates = candidates
-        };
-
-        return McpToolHelpers.SuccessUntrustedResult(output, LocationJsonContext.Default.McpGeocodeOutput);
+        return candidates;
     }
 
     private static (ForwardGeocodeRequest Request, int OutSrid) ToDomainRequest(McpGeocodeArgument argument)

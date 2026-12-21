@@ -7,15 +7,13 @@ using Honua.Geoprocessing;
 namespace Honua.Ai.Protocols.Mcp.Location;
 
 // Every geocoding provider answers in WGS84, so the tools geocode in 4326 and project to outSrid.
-internal static class GeocodeOutputProjection
+internal sealed class GeocodeOutputProjection(IServiceProvider services, int outSrid)
 {
     public const int ProviderSrid = 4326;
 
-    public static async ValueTask<(double X, double Y)> ToOutputSridAsync(
-        IServiceProvider services,
-        (double X, double Y) point,
-        int outSrid,
-        CancellationToken cancellationToken)
+    public int OutSrid => outSrid;
+
+    public async ValueTask<(double X, double Y)> ToOutputSridAsync((double X, double Y) point, CancellationToken cancellationToken)
     {
         if (outSrid == ProviderSrid)
         {

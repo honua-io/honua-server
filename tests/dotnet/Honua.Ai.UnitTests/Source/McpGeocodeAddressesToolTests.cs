@@ -242,12 +242,12 @@ public sealed class McpGeocodeAddressesToolTests
                 [new GeocodeCandidate("1100 Congress Ave, Austin, TX", -97.7404, 30.2747, 98.5,
                     new Dictionary<string, string?>()) { SpatialReferenceWkid = 4326 }], "mock"));
         var transform = new FixedPointTransformService((-10880289.5, 3535555.1));
+        var services = RequestServices(ActiveLicense(GeocodeAddressesTool.EntitlementKey), coordinator);
+        services.AddSingleton<ICoordinateTransformService>(transform);
 
         var response = await DispatchAsync(
-            ActiveLicense(GeocodeAddressesTool.EntitlementKey),
-            coordinator,
-            """{"addresses":["1100 Congress Ave","1100 Congress Ave"],"outSrid":3857}""",
-            transform);
+            services,
+            """{"addresses":["1100 Congress Ave","1100 Congress Ave"],"outSrid":3857}""");
 
         response!.Error.Should().BeNull();
         var structured = response.Result!.Value.GetProperty("structuredContent");
@@ -264,20 +264,24 @@ public sealed class McpGeocodeAddressesToolTests
         transform.Calls.Should().AllBeEquivalentTo((-97.7404, 30.2747, 4326, 3857));
     }
 
-    private async Task<McpJsonRpcResponse?> DispatchAsync(
+    private Task<McpJsonRpcResponse?> DispatchAsync(
         ILicenseEntitlementService license,
         IGeocodeCoordinatorService coordinator,
-        string argumentsJson,
-        ICoordinateTransformService? coordinateTransform = null)
+        string argumentsJson)
+        => DispatchAsync(RequestServices(license, coordinator), argumentsJson);
+
+    private static ServiceCollection RequestServices(
+        ILicenseEntitlementService license,
+        IGeocodeCoordinatorService coordinator)
     {
         var services = new ServiceCollection();
         services.AddSingleton(license);
         services.AddSingleton(coordinator);
-        if (coordinateTransform is not null)
-        {
-            services.AddSingleton(coordinateTransform);
-        }
+        return services;
+    }
 
+    private async Task<McpJsonRpcResponse?> DispatchAsync(ServiceCollection services, string argumentsJson)
+    {
         var surface = new McpDataAccessSurface(
             [new GeocodeAddressesTool(_jobService, NullLogger<GeocodeAddressesTool>.Instance)],
             [],

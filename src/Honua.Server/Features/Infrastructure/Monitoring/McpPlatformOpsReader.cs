@@ -445,7 +445,7 @@ internal sealed class McpPlatformOpsReader(
         };
         var accepted = autonomyContext is null
             ? await envelopeFactory.CreateAcceptedAsync(LegacyOperationIds.For(kind), context, cancellationToken).ConfigureAwait(false)
-            : await FindingInvocation.AcceptAsync(envelopeFactory, kind, context, cancellationToken).ConfigureAwait(false);
+            : await new FindingInvocation(envelopeFactory).AcceptAsync(kind, context, cancellationToken).ConfigureAwait(false);
         if (accepted.Status == OperationHandleStatus.Failed || string.IsNullOrWhiteSpace(accepted.AuditId))
             return new McpProposeOperationOutput { Outcome = "Failed", SupportedKinds = ResolveSupportedKinds(), Message = accepted.Reason ?? "The proposal could not be durably accepted and audited." };
 

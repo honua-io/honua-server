@@ -25,7 +25,6 @@ internal sealed partial class SpecGroundingService
 {
     private static readonly string[] CrsCandidates = ["EPSG:3857", "EPSG:32604", "EPSG:26910"];
     private static readonly string[] UnitCandidates = ["km", "m", "mi", "ft", "nm"];
-    private const string NoFilterValueMessage = "The filter turn does not name a value to keep.";
     private const string RoadmapPointer = "See docs/developer/spec-grammar/spec-grammar-v1.0.md for the supported S1 scope.";
 
     private readonly ISpecCanonicalizer _canonicalizer;
@@ -125,7 +124,7 @@ internal sealed partial class SpecGroundingService
 
             if (clauseResult.Clarification is not null)
             {
-                return RequestClarification(clauseResult.Clarification, warnings, retried);
+                return RequestClarification(clauseResult.Clarification, warnings, clarificationAnswer);
             }
 
             if (clauseResult.ErrorKind is not null)
@@ -165,7 +164,7 @@ internal sealed partial class SpecGroundingService
 
         if (answers.FirstUnconfirmedCard is { } unconfirmedCard)
         {
-            return RequestClarification(unconfirmedCard, warnings, retried);
+            return RequestClarification(unconfirmedCard, warnings, clarificationAnswer);
         }
 
         if (!handledAnyClause || mutations.Count == 0)
@@ -246,9 +245,9 @@ internal sealed partial class SpecGroundingService
     private SpecGroundingResult RequestClarification(
         SpecClarificationEnvelope clarification,
         List<SpecDiagnostic> warnings,
-        bool retried)
+        ClarificationResponse? clarificationAnswer)
     {
-        SpecGroundingTelemetry.RecordMutateTurn(clarified: true, retried: retried, errorKind: "ambiguous");
+        SpecGroundingTelemetry.RecordMutateTurn(clarified: true, retried: clarificationAnswer is not null, errorKind: "ambiguous");
         SpecGroundingLog.MutateCompleted(_logger, 0, clarification.Request.Questions.Count, "ambiguous");
         return new SpecGroundingResult
         {
@@ -369,7 +368,7 @@ internal sealed partial class SpecGroundingService
             {
                 var binding = BuildHeavyConfirmationBinding(document, step, principal);
                 var clarification = CreateHeavyConfirmation(step.OperatorName, binding);
-                if (!answers.TryTake(clarification, IsAffirmative, out _))
+                if (answers.Take(clarification, IsAffirmative) is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -391,7 +390,8 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(unit))
             {
                 var clarification = CreateUnitClarification();
-                if (!answers.TryTake(clarification, IsAnyAnswer, out unit))
+                unit = answers.Take(clarification, IsAnyAnswer);
+                if (unit is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -401,7 +401,8 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
+                crs = answers.Take(clarification, IsAnyAnswer);
+                if (crs is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -424,7 +425,8 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(unit))
             {
                 var clarification = CreateUnitClarification();
-                if (!answers.TryTake(clarification, IsAnyAnswer, out unit))
+                unit = answers.Take(clarification, IsAnyAnswer);
+                if (unit is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -434,7 +436,8 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
+                crs = answers.Take(clarification, IsAnyAnswer);
+                if (crs is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -575,7 +578,8 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
+                crs = answers.Take(clarification, IsAnyAnswer);
+                if (crs is null)
                 {
                     return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
@@ -591,54 +595,6 @@ internal sealed partial class SpecGroundingService
         return ClausePlanResult.Error(
             SpecGroundingErrorKind.Unresolvable,
             $"Clause '{clause}' does not match the supported clause grammar.");
-    }
-
-    private ClausePlanResult PlanCompute(SpecDocument document, string? explicitComputeId, AddComputeMutation step)
-    {
-        if (explicitComputeId is null)
-        {
-            return ClausePlanResult.FromMutation(WithFreeComputeId(document, step));
-        }
-
-        var namedStep = step with { ComputeId = explicitComputeId };
-        var existing = document.Compute.FirstOrDefault(candidate =>
-            string.Equals(candidate.Id, explicitComputeId, StringComparison.Ordinal));
-        if (existing is not null && !IsSameComputeStep(document, existing, namedStep))
-        {
-            return ClausePlanResult.Error(
-                SpecGroundingErrorKind.InvalidMutation,
-                $"Compute '{explicitComputeId}' already exists with different settings.");
-        }
-
-        return ClausePlanResult.FromMutation(namedStep);
-    }
-
-    // Reuses the generated id when an identical step already has it; otherwise takes the next free suffix.
-    private AddComputeMutation WithFreeComputeId(SpecDocument document, AddComputeMutation step)
-    {
-        var candidate = step;
-        for (var suffix = 2; HasLocal(document, candidate.ComputeId); suffix++)
-        {
-            var existing = document.Compute.FirstOrDefault(other =>
-                string.Equals(other.Id, candidate.ComputeId, StringComparison.Ordinal));
-            if (existing is not null && IsSameComputeStep(document, existing, candidate))
-            {
-                return candidate;
-            }
-
-            candidate = step with { ComputeId = $"{step.ComputeId}_{suffix}" };
-        }
-
-        return candidate;
-    }
-
-    private bool IsSameComputeStep(SpecDocument document, ComputeStep existing, AddComputeMutation step)
-    {
-        var withoutCompute = document with { Compute = [] };
-        return string.Equals(
-            _canonicalizer.ToJson(withoutCompute with { Compute = [existing] }),
-            _canonicalizer.ToJson(_applier.Apply(withoutCompute, [step])),
-            StringComparison.Ordinal);
     }
 
 #pragma warning disable CA1822 // Mark members as static — kept as instance method so later refactors can log/observe without changing callers.
@@ -702,10 +658,10 @@ internal sealed partial class SpecGroundingService
         if (valueCandidates.Length > 1)
         {
             var clarification = CreateValueClarification(valueCandidates.Select(static value => value.Text));
-            if (!answers.TryTake(
-                    clarification,
-                    answer => valueCandidates.Any(value => string.Equals(value.Text, answer, StringComparison.OrdinalIgnoreCase)),
-                    out var selection))
+            var selection = answers.Take(
+                clarification,
+                answer => valueCandidates.Any(value => string.Equals(value.Text, answer, StringComparison.OrdinalIgnoreCase)));
+            if (selection is null)
             {
                 return ClausePlanResult.FromClarification(answers.Issue(clarification));
             }
@@ -747,69 +703,8 @@ internal sealed partial class SpecGroundingService
             field = selectedFallbackField;
         }
 
-        var filterText = resolvedValue.IsQuoted
-            ? resolvedValue.Text
-            : ExtractFilterValue(resolvedValue.Text, FoldWords(field.Name).ToHashSet(StringComparer.Ordinal)).Text;
-        return PlanEqualsFilter(targetId, field, filterText);
+        return PlanEqualsFilter(targetId, field, resolvedValue.WithoutWordsOf(field.Name));
     }
-
-    private static ClausePlanResult PlanExplicitFilter(
-        string targetId,
-        GroundingCatalogField[] stringFields,
-        Match explicitFilter)
-    {
-        var fieldName = explicitFilter.Groups["field"].Value;
-        var field = stringFields.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, fieldName, StringComparison.OrdinalIgnoreCase));
-        if (field is null)
-        {
-            return ClausePlanResult.Error(
-                SpecGroundingErrorKind.InvalidMutation,
-                $"Column '{fieldName}' is not a filterable text column on '{targetId}'.");
-        }
-
-        return PlanEqualsFilter(targetId, field, Unquote(explicitFilter.Groups["value"].Value.Trim()));
-    }
-
-    private static ClausePlanResult PlanEqualsFilter(string targetId, GroundingCatalogField field, string value)
-    {
-        if (value.Length == 0)
-        {
-            return ClausePlanResult.Error(
-                SpecGroundingErrorKind.Unresolvable,
-                NoFilterValueMessage);
-        }
-
-        var predicate = $"{field.Name} = '{value.Replace("'", "''", StringComparison.Ordinal)}'";
-        return ClausePlanResult.FromMutation(new AddScopeClauseMutation(targetId, predicate));
-    }
-
-    // Drops words that name the filtered source, its layer or the column (singular or plural), keeping the value words.
-    // When every word names one of those, the words are the value ("only private" on Public and Private Schools).
-    // A quoted value is kept verbatim.
-    private static FilterValue ExtractFilterValue(string candidate, IReadOnlySet<string> nonValueWords)
-    {
-        var trimmed = candidate.Trim();
-        if (IsQuoted(trimmed))
-        {
-            return new FilterValue(Unquote(trimmed), IsQuoted: true);
-        }
-
-        var valueText = WithoutWords(trimmed, nonValueWords);
-        return new FilterValue(Unquote(valueText.Length > 0 ? valueText : trimmed), IsQuoted: false);
-    }
-
-    private static string WithoutWords(string text, IReadOnlySet<string> nonValueWords)
-        => string.Join(
-            ' ',
-            text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Where(word => !nonValueWords.Contains(Singularize(word.ToLowerInvariant()))));
-
-    private static bool IsQuoted(string text)
-        => text.Length >= 2 && text[0] is '\'' or '"' && text[^1] == text[0];
-
-    private static string Unquote(string text)
-        => IsQuoted(text) ? text[1..^1] : text.Trim('\'', '"');
 
     private async Task<ClausePlanResult> ResolveSourceClauseAsync(
         SpecDocument document,
@@ -1290,8 +1185,8 @@ internal sealed partial class SpecGroundingService
     {
         layer = null!;
         var candidateLayers = candidates.Select(static candidate => candidate.Layer).ToArray();
-        return answers.TryTake(clarification, selection => TryResolveLayerBySelection(candidateLayers, selection, out _), out var chosen) &&
-               TryResolveLayerBySelection(candidateLayers, chosen, out layer);
+        var chosen = answers.Take(clarification, selection => TryResolveLayerBySelection(candidateLayers, selection, out _));
+        return chosen is not null && TryResolveLayerBySelection(candidateLayers, chosen, out layer);
     }
 
     private static bool TryGetSelectedField(
@@ -1301,7 +1196,8 @@ internal sealed partial class SpecGroundingService
         out GroundingCatalogField field)
     {
         field = null!;
-        if (!answers.TryTake(clarification, selection => FindField(candidates, selection) is not null, out var chosen))
+        var chosen = answers.Take(clarification, selection => FindField(candidates, selection) is not null);
+        if (chosen is null)
         {
             return false;
         }
@@ -1977,9 +1873,6 @@ internal sealed partial class SpecGroundingService
     [GeneratedRegex(@"[A-Za-z0-9]+", RegexOptions.CultureInvariant)]
     private static partial Regex IdentifierWordPattern();
 
-    [GeneratedRegex(@"^(?<field>[a-z_][a-z0-9_]*)\s*=\s*(?<value>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ExplicitFilterPattern();
-
     [GeneratedRegex(@"\b(?:schedule|publish|deploy|dashboard|app)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OutOfScopePattern();
 
@@ -2026,8 +1919,6 @@ internal sealed partial class SpecGroundingService
     private static partial Regex ReprojectPattern();
 
     private sealed record LayerMatch(GroundingCatalogLayer Layer, double Score);
-
-    private readonly record struct FilterValue(string Text, bool IsQuoted);
 
     private sealed record SourceResolution
     {

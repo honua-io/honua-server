@@ -184,24 +184,9 @@ internal static class McpErrorMapper
             }
         },
 
-        RoutingSolveBudgetExceededException budgetEx => new McpJsonRpcError
-        {
-            Code = JsonRpcInvalidParams,
-            Message = budgetEx.Message,
-            Data = new McpErrorData { Code = Codes.InvalidArgument }
-        },
+        RoutingSolveBudgetExceededException => MapRoutingSolveBudgetExceeded(ex),
 
-        RoutingSolveCapacityExceededException capacityEx => new McpJsonRpcError
-        {
-            Code = JsonRpcServerError,
-            Message = capacityEx.Message,
-            Data = new McpErrorData
-            {
-                Code = Codes.Unavailable,
-                Retryable = true,
-                RetryAfterSeconds = RoutingSolveCapacityLimiter.RetryAfterSeconds
-            }
-        },
+        RoutingSolveCapacityExceededException => MapRoutingSolveCapacityExceeded(ex),
 
         GeoprocessingIdempotencyConflictException conflictEx => new McpJsonRpcError
         {
@@ -287,6 +272,25 @@ internal static class McpErrorMapper
         Code = JsonRpcServerError,
         Message = exception.Message,
         Data = new McpErrorData { Code = Codes.FailedPrecondition }
+    };
+
+    private static McpJsonRpcError MapRoutingSolveBudgetExceeded(Exception exception) => new()
+    {
+        Code = JsonRpcInvalidParams,
+        Message = exception.Message,
+        Data = new McpErrorData { Code = Codes.InvalidArgument }
+    };
+
+    private static McpJsonRpcError MapRoutingSolveCapacityExceeded(Exception exception) => new()
+    {
+        Code = JsonRpcServerError,
+        Message = exception.Message,
+        Data = new McpErrorData
+        {
+            Code = Codes.Unavailable,
+            Retryable = true,
+            RetryAfterSeconds = RoutingSolveCapacityLimiter.RetryAfterSeconds
+        }
     };
 
     private static McpJsonRpcError MapContentPublicationDependency(ContentPublicationDependencyException exception)

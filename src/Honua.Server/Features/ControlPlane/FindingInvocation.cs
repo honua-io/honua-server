@@ -11,10 +11,9 @@ namespace Honua.ControlPlane;
 // A finding's stable id keys the invocation that carries its proposal. The key is not bound to the
 // request, because the finding's live counts and reason change between observations of one condition.
 // Once that invocation has finished, a new proposal for the condition gets an invocation of its own.
-internal static class FindingInvocation
+internal sealed class FindingInvocation(IOperationEnvelopeFactory factory)
 {
-    public static async Task<OperationHandle> AcceptAsync(
-        IOperationEnvelopeFactory factory,
+    public async Task<OperationHandle> AcceptAsync(
         OperationClass kind,
         OperationPolicyContext context,
         CancellationToken cancellationToken)
