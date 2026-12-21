@@ -61,6 +61,17 @@ public sealed class PrintWebMapLayerTests
         centre.Blue.Should().BeLessThan(60);
     }
 
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_ServiceLevelLayer_PaintsLayerZeroLast()
+    {
+        var layers = new[] { new PrintLayer(1, 94_211), new PrintLayer(0, 94_210), new PrintLayer(2, 94_212) };
+
+        await ExecuteAsync(layers, $$"""{"url":"{{ServiceUrl}}"}""");
+
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_212, 94_211, 94_210);
+    }
+
     private async Task<PrintExecution?> ExecuteAsync(IReadOnlyList<PrintLayer> layers, string operationalLayerJson)
     {
         var snapshot = Snapshot(layers);

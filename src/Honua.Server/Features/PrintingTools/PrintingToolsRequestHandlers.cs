@@ -345,8 +345,7 @@ internal static partial class PrintingToolsRequestHandlers
             var service = serviceResult.Resource;
             var targetLayers = opLayer.ResolvedLayerId.HasValue
                 ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : snapshot.Index.PublicationsByService[service.Metadata.Id]
-                    .Where(publication => ResolveResource(snapshot, publication)?.Display?.DefaultVisibility ?? true);
+                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id);
 
             foreach (var publication in targetLayers)
             {
