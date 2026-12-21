@@ -19,7 +19,7 @@ Use disconnected field sync, form offline policy discovery, GeoServices replica 
 | Status | preview |
 | Surface maturity | 20 preview |
 | Registry entries | 20 |
-| Proving tests | 244 |
+| Proving tests | 246 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
