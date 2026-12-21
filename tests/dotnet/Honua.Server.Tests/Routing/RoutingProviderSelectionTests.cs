@@ -3,7 +3,9 @@
 
 using Honua.Routing.Features.Routing;
 using Honua.Routing.Features.Routing.Abstractions;
+using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -60,6 +62,16 @@ public sealed class RoutingProviderSelectionTests
             SelectedProviderType(
                 ("Routing:Provider", "pgrouting"),
                 ("DataSource:Provider", "duckdb")));
+    }
+
+    [UnitTest]
+    public void RoutingConfigurationValidator_ExplicitMock_FailsValidation()
+    {
+        var validator = new RoutingConfigurationValidator();
+        var result = validator.Validate(name: null, new RoutingConfiguration { Provider = "mock" });
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures ?? [], failure => failure.Contains("mock", StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
