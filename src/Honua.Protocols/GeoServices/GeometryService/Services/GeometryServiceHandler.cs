@@ -33,6 +33,7 @@ internal sealed class GeometryServiceHandler(
     private const int MaxGeometryJsonLengthUpperBound = 10_000_000;
     private const int MaxRelationPairsPerRequest = 100_000;
     private const double MeanEarthRadiusMeters = 6_371_000d;
+    private const double DefaultBevelRatio = 10d;
 
     private const double PreserveShapeSegmentMeters = 10_000d;
 
@@ -1609,7 +1610,7 @@ internal sealed class GeometryServiceHandler(
             }
 
             var bevelRaw = GeometryServiceRequestParser.GetValue(values, "bevelRatio");
-            var bevelRatio = 1.1;
+            var bevelRatio = DefaultBevelRatio;
             if (!string.IsNullOrWhiteSpace(bevelRaw)
                 && double.TryParse(bevelRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedBevel)
                 && double.IsFinite(parsedBevel)
@@ -2437,13 +2438,15 @@ internal sealed class GeometryServiceHandler(
 
     // Splits a target geometry by a cutter polyline. Polylines are split where the
     // cutter crosses them; polygons are split into the pieces formed by the cutter
-    // dividing the area. Returns the original geometry unchanged when no cut occurs.
-    private static Geometry[] CutGeometry(Geometry target, Geometry cutter)
+    // dividing the area. Returns no pieces when no cut occurs.
+    internal static Geometry[] CutGeometry(Geometry target, Geometry cutter)
     {
         // GSR /cut returns no pieces (and no cutIndexes) when the cutter does not actually
-        // cut the target. ST_Crosses mirrors PostGIS ST_Split semantics: a cutter that only
-        // touches or misses the target produces no cut (avoids the false-positive cutIndex).
-        if (!target.Crosses(cutter))
+        // cut the target. A polygon is cut when the cutter divides at least one of its parts,
+        // including a cutter whose ends lie on the boundary; a polyline is cut where the cutter
+        // crosses it. A cutter that only touches, lies inside without dividing, or misses the
+        // target produces no cut.
+        if (target is IPolygonal ? !target.Intersects(cutter) : !target.Crosses(cutter))
         {
             return Array.Empty<Geometry>();
         }
@@ -2454,13 +2457,14 @@ internal sealed class GeometryServiceHandler(
             var nodedEdges = boundary.Union(cutter);
             var polygonizer = new NetTopologySuite.Operation.Polygonize.Polygonizer();
             polygonizer.Add(nodedEdges);
-            // One cut makes a piece per crossing; test them against an indexed target.
+            // One cut makes a piece per crossing; test them against an indexed target. Every
+            // part of the target comes back as at least one face, so only extra faces mean a cut.
             var preparedTarget = PreparedGeometryFactory.Prepare(target);
             var pieces = polygonizer.GetPolygons()
                 .Cast<Geometry>()
                 .Where(p => preparedTarget.Contains(p.InteriorPoint))
                 .ToArray();
-            return pieces.Length > 1 ? pieces : Array.Empty<Geometry>();
+            return pieces.Length > target.NumGeometries ? pieces : Array.Empty<Geometry>();
         }
 
         if (target is ILineal)
@@ -2509,31 +2513,51 @@ internal sealed class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
     }
 
-    // Trims a polyline at its intersection with the trim line, or extends the polyline's
-    // terminal segment to reach the trim line when they do not currently intersect.
-    // GSR keeps the part to the left of the oriented trim line.
+    // Trims a polyline at its intersection with the trim line, or extends the terminal
+    // segment of each path to reach the trim line when they do not currently intersect.
+    // GSR keeps the part to the left of the oriented trim line. Each path is trimmed or
+    // extended on its own so no segment joins the end of one path to the start of the next.
     internal static Geometry TrimOrExtend(Geometry polyline, Geometry trimLine)
     {
-        var factory = polyline.Factory;
-        var coords = polyline.Coordinates;
-        if (coords.Length < 2)
+        if (polyline.Coordinates.Length < 2)
         {
             return polyline;
         }
 
-        if (polyline.Intersects(trimLine) && trimLine.Coordinates.Length >= 2)
+        if (!polyline.Intersects(trimLine) || trimLine.Coordinates.Length < 2)
         {
-            return TrimToLeftOfLine(polyline, trimLine, factory, coords);
+            return MapPaths(polyline, path => ExtendToTrimLine(path, trimLine, path.Factory, path.Coordinates));
         }
 
-        return ExtendToTrimLine(polyline, trimLine, factory, coords);
+        var trimmed = MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
+        return trimmed.IsEmpty ? polyline : trimmed;
     }
 
-    private static Geometry TrimToLeftOfLine(
-        Geometry polyline,
-        Geometry trimLine,
-        GeometryFactory factory,
-        Coordinate[] coords)
+    private static Geometry MapPaths(Geometry polyline, Func<Geometry, Geometry> mapPath)
+    {
+        if (polyline.NumGeometries == 1)
+        {
+            return mapPath(polyline.GetGeometryN(0));
+        }
+
+        var paths = new List<LineString>();
+        for (var part = 0; part < polyline.NumGeometries; part++)
+        {
+            var path = polyline.GetGeometryN(part);
+            var mapped = path.Coordinates.Length < 2 ? path : mapPath(path);
+            for (var piece = 0; piece < mapped.NumGeometries; piece++)
+            {
+                if (mapped.GetGeometryN(piece) is LineString { IsEmpty: false } line)
+                {
+                    paths.Add(line);
+                }
+            }
+        }
+
+        return polyline.Factory.CreateMultiLineString(paths.ToArray());
+    }
+
+    private static Geometry TrimToLeftOfLine(Geometry trimLine, GeometryFactory factory, Coordinate[] coords)
     {
         var trimCoords = trimLine.Coordinates;
         var kept = new List<List<Coordinate>>();
@@ -2568,7 +2592,7 @@ internal sealed class GeometryServiceHandler(
             kept.Add(current);
         }
 
-        return AssembleKeptPieces(kept, factory, polyline);
+        return AssembleKeptPieces(kept, factory);
     }
 
     // Extend: project the final segment forward until it meets the trim line.
@@ -2773,10 +2797,7 @@ internal sealed class GeometryServiceHandler(
         return (trim[best - 1], trim[best]);
     }
 
-    private static Geometry AssembleKeptPieces(
-        List<List<Coordinate>> kept,
-        GeometryFactory factory,
-        Geometry original)
+    private static Geometry AssembleKeptPieces(List<List<Coordinate>> kept, GeometryFactory factory)
     {
         var merged = new List<List<Coordinate>>();
         foreach (var piece in kept)
@@ -2801,7 +2822,7 @@ internal sealed class GeometryServiceHandler(
 
         if (merged.Count == 0)
         {
-            return original;
+            return factory.CreateLineString();
         }
 
         if (merged.Count == 1)
@@ -2825,12 +2846,6 @@ internal sealed class GeometryServiceHandler(
         var writer = new WKBWriter();
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
-        // For polygons an offset is the buffer of the area by the (signed) distance.
-        // For polylines, OffsetCurve produces a line offset to one side of the input
-        // line(s), which is the polyline semantics GSR exposes for offset. NTS
-        // (like PostGIS ST_OffsetCurve) treats a positive distance as the LEFT side of
-        // the line direction; GSR treats a positive offsetDistance as the RIGHT side,
-        // so the distance is negated for polylines to match the GeoServices contract.
         var results = parameters.GeometryJsonStrings
             .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceOffset.Draw(ReadGeometry(geomJson), joinStyle, parameters))))
             .ToList();
@@ -3033,7 +3048,7 @@ internal sealed class GeometryServiceHandler(
     // reshaper therefore adds its lobe, and an inward one removes the bite on the
     // shorter boundary even when that bite is the larger face. Reshaper
     // orientation is not consulted.
-    private static Polygon ReshapePolygon(Polygon polygon, Geometry reshaper)
+    private static Geometry ReshapePolygon(Polygon polygon, Geometry reshaper)
     {
         if (reshaper is not ILineal || reshaper.IsEmpty || NumericTolerance.IsEffectivelyZero(polygon.Length))
         {
@@ -3100,23 +3115,30 @@ internal sealed class GeometryServiceHandler(
 
     private static MultiPolygon ReshapeMultiPolygon(MultiPolygon multiPolygon, Geometry reshaper)
     {
-        var parts = new Polygon[multiPolygon.NumGeometries];
+        var parts = new List<Polygon>(multiPolygon.NumGeometries);
         var changed = false;
-        for (var i = 0; i < parts.Length; i++)
+        for (var i = 0; i < multiPolygon.NumGeometries; i++)
         {
             var part = (Polygon)multiPolygon.GetGeometryN(i);
             if (!changed && part.ExteriorRing.Intersects(reshaper))
             {
                 var reshaped = ReshapePolygon(part, reshaper);
-                parts[i] = reshaped;
                 changed = !ReferenceEquals(reshaped, part);
+                for (var piece = 0; piece < reshaped.NumGeometries; piece++)
+                {
+                    if (reshaped.GetGeometryN(piece) is Polygon { IsEmpty: false } polygon)
+                    {
+                        parts.Add(polygon);
+                    }
+                }
+
                 continue;
             }
 
-            parts[i] = part;
+            parts.Add(part);
         }
 
-        return changed ? multiPolygon.Factory.CreateMultiPolygon(parts) : multiPolygon;
+        return changed ? multiPolygon.Factory.CreateMultiPolygon(parts.ToArray()) : multiPolygon;
     }
 
     private readonly record struct RingCrossing(double BoundaryIndex, double ReshaperIndex);
@@ -3201,7 +3223,9 @@ internal sealed class GeometryServiceHandler(
     private static double RingIndexEpsilon(double length)
         => Math.Max(1e-8, length * 1e-10);
 
-    private static Polygon RebuildPolygon(Polygon polygon, LinearRing shell)
+    // Holes inside the new shell are kept, holes the new shell crosses are cut out of it,
+    // and holes left outside it are dropped.
+    private static Geometry RebuildPolygon(Polygon polygon, LinearRing shell)
     {
         var factory = polygon.Factory;
         if (polygon.NumInteriorRings == 0)
@@ -3210,19 +3234,30 @@ internal sealed class GeometryServiceHandler(
         }
 
         var shellPolygon = factory.CreatePolygon(shell);
-        var holes = new List<LinearRing>();
+        var enclosedHoles = new List<LinearRing>();
+        var crossedHoles = new List<Polygon>();
         for (var i = 0; i < polygon.NumInteriorRings; i++)
         {
             var hole = (LinearRing)polygon.GetInteriorRingN(i);
             if (shellPolygon.Covers(hole))
             {
-                holes.Add(hole);
+                enclosedHoles.Add(hole);
+            }
+            else if (shellPolygon.Intersects(hole))
+            {
+                crossedHoles.Add(factory.CreatePolygon(hole));
             }
         }
 
-        return holes.Count == 0
+        Geometry rebuilt = enclosedHoles.Count == 0
             ? shellPolygon
-            : factory.CreatePolygon(shell, holes.ToArray());
+            : factory.CreatePolygon(shell, enclosedHoles.ToArray());
+        foreach (var hole in crossedHoles)
+        {
+            rebuilt = rebuilt.Difference(hole);
+        }
+
+        return rebuilt;
     }
 
     private static void AppendCoordinates(Geometry geometry, List<Coordinate> points)
@@ -3913,6 +3948,11 @@ internal sealed class GeometryServiceHandler(
         var operatorWkb = _geometryConverter.ConvertGeoServicesJsonToWkb(parameters.OperatorGeometryJson);
         var reader = new WKBReader();
         var operatorGeometry = reader.Read(operatorWkb);
+        // An overlay result is no larger in dimension than either input, so a polygon cut by a
+        // polyline returns paths, and polygons that only touch return an empty polygon.
+        var resultShape = new ResultShape(
+            parameters.GeometryType,
+            Math.Min(TargetDimensionFor(parameters.GeometryType), (int)operatorGeometry.Dimension));
         var results = new List<byte[]>(parameters.GeometryJsonStrings.Length);
 
         foreach (var geomJson in parameters.GeometryJsonStrings)
@@ -3923,7 +3963,7 @@ internal sealed class GeometryServiceHandler(
             results.Add(parameters.ResultBudget.Add(result));
         }
 
-        var response = ConvertToResponse(results, parameters.SR, parameters.GeometryType);
+        var response = ConvertToResponse(results, parameters.SR, resultShape);
         GeometryServiceLog.BinaryOperationCompleted(_logger, operationName, parameters.GeometryJsonStrings.Length);
         scope.SetSuccess(results.Count);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
@@ -4109,24 +4149,31 @@ internal sealed class GeometryServiceHandler(
         CancellationToken ct)
         => ResolveSpatialReferenceAsync(values, parameterName, required: false, ct);
 
+    // GeometryType names the response's geometries; Dimension is the dimension each result is
+    // kept at, with lower-dimension results returned as empty geometries.
+    private readonly record struct ResultShape(string? GeometryType, int Dimension);
+
     private GeometryServiceResponse ConvertToResponse(List<byte[]> wkbs, int srid, string? geometryType)
+        => ConvertToResponse(wkbs, srid, new ResultShape(geometryType, TargetDimensionFor(geometryType)));
+
+    private GeometryServiceResponse ConvertToResponse(List<byte[]> wkbs, int srid, ResultShape shape)
     {
         var geometryElements = new JsonElement[wkbs.Count];
 
         for (var i = 0; i < wkbs.Count; i++)
         {
-            geometryElements[i] = ConvertResultWkbToElement(wkbs[i], srid, geometryType);
+            geometryElements[i] = ConvertResultWkbToElement(wkbs[i], srid, shape);
         }
 
         return new GeometryServiceResponse
         {
-            GeometryType = geometryType,
+            GeometryType = shape.GeometryType,
             SpatialReference = new GeometryServiceSpatialReference { Wkid = srid, LatestWkid = srid },
             Geometries = geometryElements
         };
     }
 
-    private JsonElement ConvertResultWkbToElement(byte[] wkb, int srid, string? geometryType)
+    private JsonElement ConvertResultWkbToElement(byte[] wkb, int srid, ResultShape shape)
     {
         Geometry? geometry = null;
         if (wkb is { Length: > 0 })
@@ -4142,17 +4189,17 @@ internal sealed class GeometryServiceHandler(
             }
         }
 
-        if (geometry is null || geometry.IsEmpty)
+        if (geometry is null || geometry.IsEmpty || (int)geometry.Dimension < shape.Dimension)
         {
-            return CreateEmptyGeometryElement(geometryType, srid);
+            return CreateEmptyGeometryElement(shape.GeometryType, srid);
         }
 
         if (geometry is GeometryCollection and not (MultiPoint or MultiLineString or MultiPolygon))
         {
-            var reduced = ReduceMixedCollection(geometry, geometryType);
+            var reduced = ReduceMixedCollection(geometry, shape.Dimension);
             if (reduced is null || reduced.IsEmpty)
             {
-                return CreateEmptyGeometryElement(geometryType, srid);
+                return CreateEmptyGeometryElement(shape.GeometryType, srid);
             }
 
             var reducedWkb = new WKBWriter().Write(reduced);
@@ -4162,7 +4209,7 @@ internal sealed class GeometryServiceHandler(
         return _geometryConverter.ConvertWkbToGeoServicesGeometry(wkb, srid);
     }
 
-    private static Geometry? ReduceMixedCollection(Geometry collection, string? geometryType)
+    private static Geometry? ReduceMixedCollection(Geometry collection, int targetDimension)
     {
         var components = new List<Geometry>();
         FlattenInto(collection, components);
@@ -4171,7 +4218,6 @@ internal sealed class GeometryServiceHandler(
             return null;
         }
 
-        var targetDimension = TargetDimensionFor(geometryType);
         if (targetDimension < 0)
         {
             targetDimension = components.Max(static c => (int)c.Dimension);

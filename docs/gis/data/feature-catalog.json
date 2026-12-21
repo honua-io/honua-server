@@ -26223,6 +26223,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_MalformedGeometry_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_MissingSpatialReference_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PointDisjointFromPolygon_Returns200WithEmptyPoint",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PolygonByCrossingPolyline_ReturnsThePathInside",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PolygonsSharingACorner_ReturnsEmptyPolygon",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PolygonsSharingAnEdge_ReturnsEmptyPolygon",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PostEsriWrappedGeometry_ReturnsGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceAdvancedOperationsTests.Intersect_PostValidRequest_ReturnsGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Intersect_InputsThatCrossTooOften_Returns400BeforeTheOverlay",
@@ -26278,6 +26281,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygonBevelled_CutsEachCornerOnce",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygonMitered_KeepsSquareCorners",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygonNegativeDistance_GrowsArea",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygon_ShrinksArea",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolyline_ReturnsParallelLine",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Offset_CurvesThatCrossTooOften_Returns400"
