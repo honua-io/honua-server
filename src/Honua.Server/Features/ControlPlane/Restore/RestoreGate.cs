@@ -87,7 +87,10 @@ internal sealed record RdsRestoreRequest(
     int WaitSeconds,
     IReadOnlyList<string> SecurityGroupIds);
 
-internal sealed record RdsRestoreSubmission(bool Accepted, string? ResourceId, string? Code);
+internal sealed record RdsRestoreSubmission(bool Accepted, string? ResourceId, string? Code)
+{
+    public bool RefusedBeforeCreation { get; init; }
+}
 
 internal sealed record RdsNewInstance(bool Available, string? Endpoint, string? Code);
 
@@ -324,7 +327,11 @@ internal sealed class PreMigrationRestoreExecutionService(
                 return new RestoreCompletion { Decision = decision.Kind, Code = PreMigrationRestoreCodes.RestoreIncomplete };
             var submitted = await rds.BeginAsync(restoreRequest, cancellationToken).ConfigureAwait(false);
             if (!submitted.Accepted || string.IsNullOrWhiteSpace(submitted.ResourceId))
+            {
+                if (submitted.RefusedBeforeCreation)
+                    await durableStarter.CheckpointRdsAsync(RestoreDeployAdmission.RdsRefusedPhase, instanceId, null, decision.ExpectedSchema!.Value, cancellationToken).ConfigureAwait(false);
                 return await FailAsync(submitted.Code ?? PreMigrationRestoreCodes.ProviderFailed, "The restore submission was not confirmed.", payload, request, decision.Kind, cancellationToken).ConfigureAwait(false);
+            }
             if (!await durableStarter.CheckpointRdsAsync("awaiting-rds", instanceId, submitted.ResourceId, decision.ExpectedSchema!.Value, cancellationToken).ConfigureAwait(false))
                 return new RestoreCompletion { Decision = decision.Kind, Code = PreMigrationRestoreCodes.RestoreIncomplete };
             return new RestoreCompletion { Decision = decision.Kind, Code = "restore-pending", RestoreInvoked = true };

@@ -143,6 +143,31 @@ public sealed class GpResourceProfileTests
         effective.MemoryMib.Should().Be(2048);
     }
 
+    [UnitTheory]
+    [InlineData("2", "1", 2)]
+    [InlineData(null, "1", 1)]
+    [InlineData("5", null, 3)]
+    [InlineData(null, null, null)]
+    [InlineData("0", null, null)]
+    // BuildSpec projects the request into batch.retry_attempts before merging workload defaults, so
+    // the batch key already carries the request's value whenever both are present on a spec.
+    public void ResolveRetryPolicy_ProjectedSpecParameters_PrefersTheBatchLimitAndCapsIt(
+        string? batchAttempts, string? requestedAttempts, int? expectedMaxAttempts)
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (batchAttempts is not null)
+        {
+            parameters[GpResourceProfile.BatchRetryAttemptsKey] = batchAttempts;
+        }
+
+        if (requestedAttempts is not null)
+        {
+            parameters[GpResourceProfile.RetryAttemptsRequestKey] = requestedAttempts;
+        }
+
+        (GpResourceProfile.ResolveRetryPolicy(parameters)?.MaxAttempts).Should().Be(expectedMaxAttempts);
+    }
+
     [UnitTest]
     public void ProjectOnto_WritesBatchKeysForSetFields()
     {

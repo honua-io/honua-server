@@ -47,6 +47,22 @@ public sealed class RequestLogRedactionTests
         Assert.Equal("\"/x?token=[REDACTED]&f=json\"", logEvent.Properties["RequestUrl"].ToString());
     }
 
+    [UnitTest]
+    public void Enrich_UriValue_RedactsCredentialParameters()
+    {
+        var plain = new ScalarValue(new Uri("https://storage.example.com/data.parquet?f=json"));
+        var logEvent = new LogEvent(DateTimeOffset.UnixEpoch, LogEventLevel.Information, null, MessageTemplate.Empty,
+        [
+            new LogEventProperty("Source", new ScalarValue(new Uri("https://storage.example.com/data.parquet?sig=s-marker&f=json"))),
+            new LogEventProperty("Plain", plain),
+        ]);
+
+        new RequestLogRedaction().Enrich(logEvent, null!);
+
+        Assert.Equal("\"https://storage.example.com/data.parquet?sig=[REDACTED]&f=json\"", logEvent.Properties["Source"].ToString());
+        Assert.Same(plain, logEvent.Properties["Plain"]);
+    }
+
     [Theory]
     [InlineData("/rest/services/demo/FeatureServer/0/query", "GET")]
     [InlineData("/api/v1/console/share/link/path-marker", "GET")]

@@ -229,6 +229,9 @@ internal sealed partial class AwsBatchComputeBackend(
 
     private const int MinimumAttemptDurationSeconds = 60;
 
+    private const int HarnessToolFailedExitCode = 1;
+    private const int HarnessSetupFailedExitCode = 2;
+
     internal static TimeSpan PendingDiscoveryGracePeriod => TimeSpan.FromMinutes(2);
 
     internal AwsBatchComputeBackend(
@@ -666,6 +669,7 @@ internal sealed partial class AwsBatchComputeBackend(
             return new BatchComputeObservation
             {
                 Status = mapped,
+                IsRetryable = !IsHarnessReportedFailure(job, state),
                 ProviderOperationId = providerId,
                 Message = message
             };
@@ -794,6 +798,7 @@ internal sealed partial class AwsBatchComputeBackend(
             return new BatchComputeObservation
             {
                 Status = mapped,
+                IsRetryable = !IsHarnessReportedFailure(job, summary),
                 ProviderOperationId = summary.JobId,
                 RecoveredAttemptCount = string.IsNullOrWhiteSpace(job.ProviderOperationId)
                     && job.Audit.CustomCodeOwnerScope is not null
@@ -1107,6 +1112,13 @@ internal sealed partial class AwsBatchComputeBackend(
 
         return overrides;
     }
+
+    // A lost or reclaimed host leaves no exit code or a signal code. Exit codes 1 and 2 are the
+    // worker harness's own verdicts, so they are final only on the brokered harness lane.
+    private static bool IsHarnessReportedFailure(ExecutionJobRecord job, AwsBatchJobState state)
+        => job.Audit.CustomCodeOwnerScope is not null
+            && RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile)
+            && state.ExitCode is HarnessToolFailedExitCode or HarnessSetupFailedExitCode;
 
     private static string BuildObservationMessage(AwsBatchJobState state)
     {

@@ -217,12 +217,13 @@ internal static class SharingOAuth2Endpoints
                 contentType: JsonContentType);
         }
 
+        var authority = result.Permissions.Count > 0 ? result.Permissions : result.Roles;
         var response = new OAuth2IntrospectionResponse
         {
             Active = true,
             Sub = result.PrincipalId,
             Username = result.PrincipalId,
-            Scope = result.Roles.Count > 0 ? string.Join(' ', result.Roles) : null,
+            Scope = authority.Count > 0 ? string.Join(' ', authority) : null,
             TokenType = "Bearer",
             Exp = result.ExpiresAt.ToUnixTimeSeconds(),
         };

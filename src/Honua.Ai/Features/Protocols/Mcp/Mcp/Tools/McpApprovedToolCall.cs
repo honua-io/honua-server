@@ -8,6 +8,7 @@ using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -107,6 +108,7 @@ internal static class McpApprovedToolCall
     {
         var arguments = CanonicalArguments(proposal.Arguments);
         EnsureWithinProposalLimit(arguments);
+        EnsureReplayCanRecheckJobRead(httpContext, proposal.Tool, arguments);
         var handle = await SubmitProposalAsync(httpContext, new ProposedCall(proposal.Tool.Name, arguments), cancellationToken)
             .ConfigureAwait(false);
         if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))
@@ -122,6 +124,23 @@ internal static class McpApprovedToolCall
             Summary = Describe(proposal.Tool, arguments).Summary,
             NextStep = proposal.NextStep + " " + McpApprovalProposals.Unresolved,
         });
+    }
+
+    // After approval, the replay checks again that the proposer still reads the source job, from the grants
+    // stored with its API key. Another credential's grants live only in its token, so its proposal could
+    // never run and is refused before anyone is asked to approve it.
+    private static void EnsureReplayCanRecheckJobRead(HttpContext httpContext, IMcpApprovedReplayTool tool, string canonicalArguments)
+    {
+        using var document = JsonDocument.Parse(canonicalArguments);
+        if (tool.SourceJobId(document.RootElement) is null
+            || AuthenticationExtensions.IsApiKeyActor(McpAuthorizationHelper.ResolveActorId(httpContext.User)))
+        {
+            return;
+        }
+
+        throw new GeoprocessingPreconditionFailedException(
+            $"{tool.Name} acts on a job, and its proposal can run after approval only when the agent signs in with an "
+            + "agent API key (X-API-Key). Call it again signed in with an agent API key from your Honua administrator.");
     }
 
     private sealed record ProposedCall(string ToolName, string Arguments);

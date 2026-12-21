@@ -262,6 +262,47 @@ public sealed partial class GeoprocessingJobServiceTests
     }
 
     [UnitTest]
+    [Operation(Operations.Create)]
+    public async Task SubmitJob_ApprovalRequiredSameKeyDifferentPlan_RefusesAsIdempotencyConflict()
+    {
+        _approvalEvaluator
+            .Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Is<OperatorAuthorizationRequest>(r => r.IsDestructive))
+            .Returns(ApprovalRequirement.Required("operator.destructive.process", "destructive-action-requires-approval"));
+        var requests = new List<OperationGatewayRequest>();
+        var gateway = Substitute.For<IOperationGateway>();
+        var decision = new GuardrailDecision(
+            GuardrailTier.RequiresApproval, OperationClass.Geoprocess, HonuaEdition.Enterprise, "test");
+        gateway
+            .CreateApprovalProposalAsync(Arg.Any<string>(), Arg.Do<OperationGatewayRequest>(requests.Add), Arg.Any<CancellationToken>())
+            .Returns(
+                Task.FromResult(new OperationGatewayResult
+                {
+                    Outcome = OperationGatewayOutcome.ProposalCreated,
+                    Decision = decision,
+                    ProposalId = "gp-proposal",
+                }),
+                Task.FromResult(new OperationGatewayResult
+                {
+                    Outcome = OperationGatewayOutcome.Blocked,
+                    Decision = decision,
+                    IsIdempotencyConflict = true,
+                }));
+        var sut = CreateServiceWithGateway(gateway, out _);
+        var principal = CreateStablePrincipal();
+
+        var first = async () => await sut.SubmitJobAsync(CreateImportPlan(), "shared-key", principal);
+        var corrected = async () => await sut.SubmitJobAsync(
+            CreateImportPlan() with { PlanId = "plan-import-corrected" }, "shared-key", principal);
+
+        await first.Should().ThrowAsync<GeoprocessingApprovalRequiredException>();
+        await corrected.Should().ThrowAsync<GeoprocessingIdempotencyConflictException>();
+        requests.Should().HaveCount(2);
+        requests[0].IdempotencyKey.Should().Be(requests[1].IdempotencyKey);
+        requests[0].IdempotencyRequestFingerprint.Should().NotBeNullOrWhiteSpace()
+            .And.NotBe(requests[1].IdempotencyRequestFingerprint);
+    }
+
+    [UnitTest]
     [Operation(Operations.Query)]
     public async Task JobAccess_RecordWithoutStoredOwnerActor_IsReadableOnlyByItsDurableSubject()
     {

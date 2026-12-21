@@ -30,7 +30,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing;
 [SecurityTest]
 [Protocol(TestProtocols.GPServer)]
 [Operation(Operations.Security)]
-public sealed class CustomCodeSubmitTests
+public sealed partial class CustomCodeSubmitTests
 {
     private const string ValidSha = "0123456789abcdef0123456789abcdef01234567";
     private const string RepoUrl = "https://github.com/honua-io/example.git";
@@ -1038,8 +1038,7 @@ public sealed class CustomCodeSubmitTests
         {
             RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
             RepoAllowlist = ["github.com"],
-            ApiBaseUrl = "https://api.honua.test",
-            OutputPrefixRoot = "s3://honua-customcode/outputs"
+            ApiBaseUrl = "https://api.honua.test"
         };
         configure?.Invoke(options);
 

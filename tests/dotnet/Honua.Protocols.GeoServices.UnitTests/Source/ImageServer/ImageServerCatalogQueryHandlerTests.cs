@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -228,6 +229,11 @@ public class ImageServerCatalogQueryHandlerTests
     [Operation(Operations.Query)]
     [InlineData("where", "Name = 'scene-a'", "returnCountOnly")]
     [InlineData("where", "AcquisitionDate IS NOT NULL", "returnIdsOnly")]
+    [InlineData("where", "\"Name \" LIKE 'scene%'", "returnCountOnly")]
+    [InlineData("where", "[ Name ] LIKE 'scene%'", "returnIdsOnly")]
+    [InlineData("where", "pixel_type = '8BUI'", "returnCountOnly")]
+    [InlineData("where", "OBJECTID > 0 AND NOT (num_bands = 3)", "returnCountOnly")]
+    [InlineData("where", "created_at IS NOT NULL", "returnIdsOnly")]
     [InlineData("orderByFields", "Name DESC", "returnExtentOnly")]
     [InlineData("time", "1767225600000", "returnCountOnly")]
     public async Task QueryCatalogAsync_MaskedPredicateOrOrdering_RefusesBeforeCatalogRead(
@@ -245,7 +251,7 @@ public class ImageServerCatalogQueryHandlerTests
             });
         var masks = Substitute.For<IFieldMaskSource>();
         masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray.Create("nAmE", "acquisitionDATE"));
+            .Returns(ImmutableArray.Create("nAmE", "acquisitionDATE", "PixelType", "BandCount", "CreatedAt"));
         var handler = new ImageServerCatalogQueryHandler(_graphProvider, reader, masks,
             NullLogger<ImageServerCatalogQueryHandler>.Instance);
         var context = CreateImageServerContext();
@@ -260,6 +266,30 @@ public class ImageServerCatalogQueryHandlerTests
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
         await reader.DidNotReceive().ReadAsync(Arg.Any<int>(), Arg.Any<ImageServerCatalogQuery>(),
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData("\"Name \" = 'scene-a'")]
+    [InlineData("pixel_type IS NOT NULL")]
+    [InlineData("num_bands > 0")]
+    public async Task QueryCatalogAsync_PredicateOnVisibleFields_IsUnaffectedByAnotherFieldsMask(string where)
+    {
+        SetupLayerWithRasters([CreateRaster(100, "scene-a")]);
+        var handler = BuildHandlerWithMaskedFields("AcquisitionDate");
+        var context = CreateImageServerContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["where"] = where,
+            ["returnCountOnly"] = "true"
+        };
+
+        var result = await handler.QueryCatalogAsync(context, 1, values, CancellationToken.None);
+
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var response = await JsonDocument.ParseAsync(context.Response.Body);
+        response.RootElement.GetProperty("count").GetInt32().Should().Be(1);
     }
 
     private ImageServerCatalogQueryHandler BuildHandlerWithMaskedFields(params string[] maskedFields)

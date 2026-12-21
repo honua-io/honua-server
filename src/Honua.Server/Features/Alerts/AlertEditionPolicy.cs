@@ -90,24 +90,21 @@ internal sealed class AlertEditionPolicy : IAlertEditionPolicy
         => IsEntitled(AlertEntitlementMap.GetTriggerEntitlementKey(triggerType));
 
     public bool IsRuleAllowed(AlertRuleDefinition rule)
+        => GetEvaluationScope() is { } scope && scope.Allows(rule);
+
+    public AlertEvaluationScope? GetEvaluationScope()
     {
         // The evaluation engine is separately entitled (alerts.evaluation, Pro — the catalog
         // describes it as the background worker that evaluates rules). Every background
-        // evaluation path funnels through this predicate, so a license that carries a trigger key
+        // evaluation path funnels through this scope, so a license that carries a trigger key
         // but not the engine key must not get the evaluator run for it.
-        if (!IsEntitled(FeatureCatalog.AlertsEvaluationKey))
+        if (!IsEntitled(FeatureCatalog.AlertsEvaluationKey) || EffectiveEdition is not { } edition)
         {
-            return false;
+            return null;
         }
 
-        if (!IsTriggerAllowed(rule.TriggerType))
-        {
-            return false;
-        }
-
-        // A rule's self-declared tier requirement must also fit within the effective edition.
-        var effective = EffectiveEdition;
-        return effective is { } edition && rule.EditionRequired <= edition;
+        var allowedTriggers = Enum.GetValues<AlertTriggerType>().Where(IsTriggerAllowed).ToHashSet();
+        return new AlertEvaluationScope(allowedTriggers, edition);
     }
 
     public bool IsChannelAllowed(AlertChannelType channelType)

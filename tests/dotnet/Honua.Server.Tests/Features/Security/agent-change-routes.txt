@@ -143,6 +143,7 @@ POST /api/v{version:apiVersion}/admin/connections/{id}/tables
 POST /api/v{version:apiVersion}/admin/connections/{id}/tables/validate
 POST /api/v{version:apiVersion}/admin/deploy/operations
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/promote
+POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/release-cell
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/rollback
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/submit
 POST /api/v{version:apiVersion}/admin/deploy/plan

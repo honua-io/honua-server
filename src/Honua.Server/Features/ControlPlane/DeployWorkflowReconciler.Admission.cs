@@ -59,7 +59,11 @@ internal sealed partial class DeployWorkflowReconciler
         var observed = operation with
         {
             ObservedState = observation.ObservedRevision ?? operation.ObservedState,
-            ProviderOperationId = observation.ProviderOperationId ?? operation.ProviderOperationId
+            ProviderOperationId = observation.ProviderOperationId ?? operation.ProviderOperationId,
+            Deploy = operation.Deploy! with
+            {
+                Parameters = observation.UpdatedDeployParameters ?? operation.Deploy.Parameters
+            }
         };
         // The next step has not been applied, so its bake clock must stay stopped.
         // Evaluate the currently exposed candidate without allowing forward promotion.

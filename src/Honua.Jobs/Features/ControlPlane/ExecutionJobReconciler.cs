@@ -456,7 +456,7 @@ internal sealed partial class ExecutionJobReconciler(
         BatchComputeObservation observation,
         CancellationToken cancellationToken)
     {
-        if (observation.Status != ExecutionJobStatus.Failed)
+        if (observation.Status != ExecutionJobStatus.Failed || !observation.IsRetryable)
         {
             return null;
         }

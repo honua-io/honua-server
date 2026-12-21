@@ -35,7 +35,7 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
     // Present on bearers minted from a browser session; the request path refuses the bearer once that session ends.
     internal const string SessionBindingClaimType = "honua_session_binding";
 
-    // Present on bearers minted from the administrator password; the request path refuses the
+    // Present on bearers minted from the administrator password or a session it opened; the request path refuses the
     // bearer once the password it was minted from is rotated (the marker portal tokens minted from the password use).
     internal const string AdminPasswordVersionClaimType = "honua_admin_password_version";
 
@@ -62,6 +62,11 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
                     PortalCredentialSourceVersion.ForAdminPassword(resolvedPassword)))
             : default;
     }
+
+    // A session opened with the administrator password passes the version of that password on to its bearers.
+    internal OperatorBearerBinding CreateSessionBinding(string sessionBinding, string? adminPasswordVersion)
+        => new(sessionBinding,
+            Enabled && adminPasswordVersion is not null ? ComputeAdminPasswordVersionTag(adminPasswordVersion) : null);
 
     internal bool MatchesAdminPasswordVersionTag(string? recordedTag, string? resolvedPassword)
     {
@@ -249,6 +254,6 @@ internal sealed record OperatorBearerValidation(
     OperatorBearerBinding Binding,
     string? SubjectIssuer = null);
 
-// What a bearer is revoked with: the browser session it was minted from, or the administrator
-// password version it was minted from.
+// What a bearer is revoked with: the browser session it was minted from, the administrator
+// password version behind it, or either of them.
 internal readonly record struct OperatorBearerBinding(string? Session = null, string? AdminPasswordVersion = null);

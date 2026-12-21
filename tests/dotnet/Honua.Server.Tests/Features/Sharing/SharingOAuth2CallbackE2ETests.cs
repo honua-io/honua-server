@@ -232,7 +232,7 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
     public async Task Token_RegisteredClientCredentialsClient_SucceedsWhenEnableClientCredentialsFlagIsOff()
     {
         var scopes = _fixture.Services.GetRequiredService<IOAuthScopeCatalogue>();
-        await scopes.DefineAsync(new OAuthScopeDefinition("features:read", "Read features", ["services:read"]), CancellationToken.None);
+        await scopes.DefineAsync(new OAuthScopeDefinition("features:read", "Read features", ["read:*"]), CancellationToken.None);
         var clients = _fixture.Services.GetRequiredService<IOAuthClientStore>();
         var registered = await clients.CreateAsync(
             new OAuthClientRegistration("Launch Stack integrator", OAuthClientType.Confidential, ["client_credentials"], [], ["features:read"], null, "test"),

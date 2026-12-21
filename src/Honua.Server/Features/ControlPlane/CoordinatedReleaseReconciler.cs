@@ -100,11 +100,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
                 return await AdvanceMetadataAndSchemaAsync(operation, cancellationToken).ConfigureAwait(false);
 
             case CoordinatedReleaseStep.Smoke:
-                // The metadata step already smoke-checked the activated layer; the coordinated Smoke is a
-                // final cross-artifact verification gate. Treat as passed once both composed lifecycles
-                // are terminal-succeeded.
-                return Advance(operation, CoordinatedReleaseStep.Promote, CoordinatedReleaseStepStatus.Succeeded,
-                    "Coordinated smoke verification passed across all three artifacts.");
+                return await VerifyContainerCommittedAsync(operation, cancellationToken).ConfigureAwait(false);
 
             case CoordinatedReleaseStep.Promote:
                 return Complete(operation);
@@ -144,13 +140,41 @@ internal sealed partial class CoordinatedReleaseReconciler(
         var observed = await containerStep.ObserveAsync(context.ContainerOperationId!, cancellationToken).ConfigureAwait(false);
         return observed.Outcome switch
         {
-            CoordinatedStepOutcome.Succeeded => Advance(operation, CoordinatedReleaseStep.MetadataAndSchema,
+            CoordinatedStepOutcome.Succeeded or CoordinatedStepOutcome.Observing => Advance(operation, CoordinatedReleaseStep.MetadataAndSchema,
                 CoordinatedReleaseStepStatus.Succeeded, observed.Detail ?? "Container rollout promoted.",
                 stepToComplete: CoordinatedReleaseStep.ContainerRollout),
             CoordinatedStepOutcome.RolledBack => AcceptObservedContainerRollback(operation, observed),
             CoordinatedStepOutcome.Failed => RequestUnwind(operation, CoordinatedReleaseStep.ContainerRollout,
                 observed.Detail ?? "Container rollout failed."),
             _ => operation
+        };
+    }
+
+    // The metadata step already smoke-checked the activated layer. The container step completed while its
+    // deploy was still observing, so the release is promoted only once that deploy commits, and is unwound
+    // if the deploy rolled the container back meanwhile.
+    private async Task<WorkflowOperationRecord> VerifyContainerCommittedAsync(
+        WorkflowOperationRecord operation,
+        CancellationToken cancellationToken)
+    {
+        const string passed = "Coordinated smoke verification passed across all three artifacts.";
+        const string waiting = "Waiting for the container rollout's observation window to commit before promotion.";
+        var context = operation.CoordinatedRelease!;
+        if (string.IsNullOrWhiteSpace(context.ContainerOperationId))
+        {
+            return Advance(operation, CoordinatedReleaseStep.Promote, CoordinatedReleaseStepStatus.Succeeded, passed);
+        }
+
+        var observed = await containerStep.ObserveAsync(context.ContainerOperationId!, cancellationToken).ConfigureAwait(false);
+        return observed.Outcome switch
+        {
+            CoordinatedStepOutcome.Succeeded => Advance(operation, CoordinatedReleaseStep.Promote,
+                CoordinatedReleaseStepStatus.Succeeded, passed),
+            CoordinatedStepOutcome.RolledBack => AcceptObservedContainerRollback(operation, observed),
+            CoordinatedStepOutcome.Failed => RequestUnwind(operation, CoordinatedReleaseStep.ContainerRollout,
+                observed.Detail ?? "Container rollout failed during its observation window."),
+            _ when operation.CurrentPhase == waiting => operation,
+            _ => operation with { UpdatedAt = DateTimeOffset.UtcNow, CurrentPhase = waiting }
         };
     }
 
@@ -309,7 +333,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
                     rollback.Detail ?? "Container child rollback request did not settle; observing the child before escalation.");
             }
 
-            if (rollback.Outcome == CoordinatedStepOutcome.Succeeded)
+            if (rollback.Outcome is CoordinatedStepOutcome.Succeeded or CoordinatedStepOutcome.Observing)
             {
                 return RequireManualIntervention(operation,
                     "Container child rollback request lost a concurrency race while the desired revision remained active.");

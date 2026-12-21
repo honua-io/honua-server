@@ -310,8 +310,7 @@ internal sealed class MetadataReleaseSmokeChecker(
                     : $"Schema of the {label} still includes the reverted field '{plan.NewFieldName}'.");
         }
 
-        var publication = snapshot.Index.PublicationsByResource[resource.Metadata.Id]
-            .FirstOrDefault(candidate => snapshot.Index.ServicesById.ContainsKey(candidate.ServiceId));
+        var publication = FindPublication(snapshot, resource);
         if (publication is null)
         {
             return Failed(newFieldPresent, $"Resource '{plan.ResourceSemanticId}' is not published by any service in the {label}.");
@@ -323,27 +322,26 @@ internal sealed class MetadataReleaseSmokeChecker(
             return Failed(newFieldPresent, $"Publication '{publication.Metadata.Id}' has no queryable storage binding in the {label}.");
         }
 
-        if (request.BaselineRevision is long baselineRevision && baselineRevision != request.Revision)
+        var baseline = request.BaselineRevision is long baselineRevision && baselineRevision != request.Revision
+            ? await provider.GetByRevisionAsync(baselineRevision, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (baseline is not null && baseline.Index.ResourcesById.TryGetValue(resource.Metadata.Id, out var baselineResource))
         {
-            var baseline = await provider.GetByRevisionAsync(baselineRevision, cancellationToken).ConfigureAwait(false);
-            if (baseline is not null && baseline.Index.ResourcesById.TryGetValue(resource.Metadata.Id, out var baselineResource))
+            var regressed = FindRegressedReference(baseline, baselineResource, snapshot, resource);
+            if (regressed is not null)
             {
-                var regressed = FindRegressedReference(baseline, baselineResource, snapshot, resource);
-                if (regressed is not null)
-                {
-                    return Failed(newFieldPresent, $"The {label} breaks {regressed}, which resolves in baseline revision {baselineRevision}.");
-                }
+                return Failed(newFieldPresent, $"The {label} breaks {regressed}, which resolves in baseline revision {baseline.Revision}.");
+            }
 
-                baseline.Index.ServicesById.TryGetValue(service.Metadata.Id, out var baselineService);
-                var evaluator = scope.ServiceProvider.GetRequiredService<IAccessPolicyEvaluator>();
-                var drift = FindAuthorizationDrift(
-                    evaluator,
-                    (baselineResource.AccessPolicy, baselineService?.AccessPolicy),
-                    (resource.AccessPolicy, service.AccessPolicy));
-                if (drift is not null)
-                {
-                    return Failed(newFieldPresent, $"The {label} changes authorization relative to baseline revision {baselineRevision}: {drift}.");
-                }
+            baseline.Index.ServicesById.TryGetValue(service.Metadata.Id, out var baselineService);
+            var evaluator = scope.ServiceProvider.GetRequiredService<IAccessPolicyEvaluator>();
+            var drift = FindAuthorizationDrift(
+                evaluator,
+                (baselineResource.AccessPolicy, baselineService?.AccessPolicy),
+                (resource.AccessPolicy, service.AccessPolicy));
+            if (drift is not null)
+            {
+                return Failed(newFieldPresent, $"The {label} changes authorization relative to baseline revision {baseline.Revision}: {drift}.");
             }
         }
 
@@ -373,18 +371,55 @@ internal sealed class MetadataReleaseSmokeChecker(
             .ConfigureAwait(false);
 
         var rowCount = result.TotalCount > 0 ? result.TotalCount : result.Items.Length;
-        var rowsReturned = result.Items.Length > 0 || result.TotalCount > 0;
+        if (rowCount == 0 && await ReturnsRowsAsync(router, new RevisionResource(baseline, resource.Metadata.Id), cancellationToken).ConfigureAwait(false))
+        {
+            return Failed(newFieldPresent,
+                $"Canonical query of the {label} (layer {storageLayerId}) returned no rows, although baseline revision {baseline!.Revision} returns rows.");
+        }
+
         return new MetadataReleaseSmokeResult
         {
-            Passed = rowsReturned,
+            Passed = true,
             RowCount = rowCount,
             NewFieldPresent = newFieldPresent,
-            Message = rowsReturned
-                ? $"Queried the {label} of '{plan.ResourceSemanticId}' through the canonical provider path: {rowCount} row(s) on layer {storageLayerId}; " +
-                  "schema, bindings, rendering references and authorization verified."
-                : $"Canonical query of the {label} (layer {storageLayerId}) returned no rows."
+            Message = $"Queried the {label} of '{plan.ResourceSemanticId}' through the canonical provider path: {rowCount} row(s) on layer {storageLayerId}; " +
+                "schema, bindings, rendering references and authorization verified."
         };
     }
+
+    private static MetadataV2Layer? FindPublication(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource)
+        => snapshot.Index.PublicationsByResource[resource.Metadata.Id]
+            .FirstOrDefault(candidate => snapshot.Index.ServicesById.ContainsKey(candidate.ServiceId));
+
+    // An empty layer is valid; zero rows is a regression only when the baseline revision still returns rows.
+    private static async Task<bool> ReturnsRowsAsync(
+        FeatureProviderQueryRouter router,
+        RevisionResource revisionResource,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = revisionResource.Snapshot;
+        if (snapshot is null ||
+            !snapshot.Index.ResourcesById.TryGetValue(revisionResource.ResourceId, out var resource) ||
+            FindPublication(snapshot, resource) is not { } publication ||
+            snapshot.ResolveStorageBinding(publication)?.StorageLayerId is not int storageLayerId)
+        {
+            return false;
+        }
+
+        var reader = await router.ResolveReaderAsync(
+                snapshot,
+                snapshot.Index.ServicesById[publication.ServiceId],
+                resource,
+                publication,
+                storageLayerId,
+                FeatureProviderReadOperation.Query,
+                cancellationToken)
+            .ConfigureAwait(false);
+        var result = await reader.QueryAsync(storageLayerId, new FeatureQuery { Limit = 1 }, cancellationToken).ConfigureAwait(false);
+        return result.Items.Length > 0 || result.TotalCount > 0;
+    }
+
+    private sealed record RevisionResource(MetadataV2GraphSnapshot? Snapshot, string ResourceId);
 
     private static MetadataReleaseSmokeResult Failed(bool newFieldPresent, string message)
         => new() { Passed = false, NewFieldPresent = newFieldPresent, Message = message };

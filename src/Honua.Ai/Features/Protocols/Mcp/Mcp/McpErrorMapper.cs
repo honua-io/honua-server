@@ -10,6 +10,8 @@ using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
 
 namespace Honua.Ai.Protocols.Mcp;
 
@@ -183,6 +185,10 @@ internal static class McpErrorMapper
             }
         },
 
+        RoutingSolveBudgetExceededException => MapRoutingSolveBudgetExceeded(ex),
+
+        RoutingSolveCapacityExceededException => MapRoutingSolveCapacityExceeded(ex),
+
         GeoprocessingIdempotencyConflictException conflictEx => new McpJsonRpcError
         {
             Code = JsonRpcServerError,
@@ -269,6 +275,25 @@ internal static class McpErrorMapper
         Code = JsonRpcServerError,
         Message = exception.Message,
         Data = new McpErrorData { Code = Codes.FailedPrecondition }
+    };
+
+    private static McpJsonRpcError MapRoutingSolveBudgetExceeded(Exception exception) => new()
+    {
+        Code = JsonRpcInvalidParams,
+        Message = exception.Message,
+        Data = new McpErrorData { Code = Codes.InvalidArgument }
+    };
+
+    private static McpJsonRpcError MapRoutingSolveCapacityExceeded(Exception exception) => new()
+    {
+        Code = JsonRpcServerError,
+        Message = exception.Message,
+        Data = new McpErrorData
+        {
+            Code = Codes.Unavailable,
+            Retryable = true,
+            RetryAfterSeconds = RoutingSolveCapacityLimiter.RetryAfterSeconds
+        }
     };
 
     private static McpJsonRpcError MapContentPublicationDependency(ContentPublicationDependencyException exception)

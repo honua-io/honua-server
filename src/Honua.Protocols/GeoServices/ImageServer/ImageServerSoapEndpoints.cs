@@ -87,10 +87,11 @@ internal static partial class ImageServerSoapEndpoints
         var authorizationOperation = operationName switch
         {
             "ExportImage" or "GetImage" or "GetImageTile" => AuthorizationOperation.Export,
-            "GetCatalogItemCount" or "GetCatalogItemIDs" or "GetCatalogItems" => AuthorizationOperation.Query,
+            "GetCatalogItemCount" or "GetCatalogItemIDs" or "GetCatalogItems"
+                or "ComputeHistograms" => AuthorizationOperation.Query,
             "GetVersion" or "IsFixedScaleImage" or "GetServiceInfo" or "GetView" or "GetFields"
                 or "GetKeyProperties" or "GetKeyPropertiesX" or "GetRasterKeyProperties"
-                or "GetMetadata" or "GetMultidimensionalInfo" or "ComputeHistograms"
+                or "GetMetadata" or "GetMultidimensionalInfo"
                 or "GetCacheDescriptionInfo" or "GetTileCacheInfo" or "GetTileImageInfo"
                 or "ExecuteAISRequest" => AuthorizationOperation.Metadata,
             _ => (AuthorizationOperation?)null
@@ -584,7 +585,8 @@ internal static partial class ImageServerSoapEndpoints
             }
 
             var outputBandCount = selectedBands is { Length: > 0 } ? selectedBands.Length : serviceBandCount;
-            var rasters = referenceRaster.HasValue && IsStoredNoDataOverride(request, referenceRaster.Value, serviceBandCount, outputBandCount)
+            // Stored sentinels prove equivalence only for unrendered output; a rendering rule changes the samples.
+            var rasters = request.RenderingRule is null && referenceRaster.HasValue && IsStoredNoDataOverride(request, referenceRaster.Value, serviceBandCount, outputBandCount)
                 ? await rasterStore.ListRastersAsync(current.LayerId, cancellationToken).ConfigureAwait(false)
                 : Array.Empty<RasterInfo>();
             if (rasters.Length == 0 || !rasters.All(raster => IsStoredNoDataOverride(request, raster, serviceBandCount, outputBandCount)))
@@ -722,7 +724,16 @@ internal static partial class ImageServerSoapEndpoints
                     requestContext.SoapNamespace);
             }
 
-            var bandCount = ResolveGetImageBandCount(request.BandIds, raster.BandCount);
+            var renderingRule = request.RenderingRule is null ? (RenderingRuleMapping?)null : MapSerializedRenderingRule(request.RenderingRule);
+            if (renderingRule is { Supported: false } unsupportedRule)
+            {
+                return CreateSoapFault(
+                    unsupportedRule.Reason ?? "RenderingRule is not supported.",
+                    unsupportedRule.IsNotImplemented ? StatusCodes.Status501NotImplemented : StatusCodes.Status400BadRequest,
+                    requestContext.SoapNamespace);
+            }
+
+            var bandCount = ResolveGetImageBandCount(renderingRule, request.BandIds, raster.BandCount);
             if (bandCount is not (1 or 3))
             {
                 return CreateSoapFault(
@@ -937,8 +948,26 @@ internal static partial class ImageServerSoapEndpoints
         return ids.Length == 0 ? null : string.Join(",", ids);
     }
 
-    private static int ResolveGetImageBandCount(string? bandIds, int serviceBandCount)
+    internal static int ResolveGetImageBandCount(RenderingRuleMapping? renderingRule, string? bandIds, int serviceBandCount)
     {
+        if (renderingRule is { } rule)
+        {
+            if (rule.Colormap is not null)
+            {
+                return 3;
+            }
+
+            if (rule.Terrain is not null || rule.BandArithmetic is not null)
+            {
+                return 1;
+            }
+
+            if (rule.Bands is { Length: > 0 } extractedBands)
+            {
+                return extractedBands.Length;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(bandIds))
         {
             return bandIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;
@@ -1015,6 +1044,13 @@ internal static partial class ImageServerSoapEndpoints
             return false;
         }
 
+        var renderingRule = ReadImageDescriptionRenderingRule(description);
+        if (renderingRule.Error is not null)
+        {
+            error = renderingRule.Error;
+            return false;
+        }
+
         request = new ExportImageRequest
         {
             Bbox = FormattableString.Invariant($"{xMin},{yMin},{xMax},{yMax}"),
@@ -1031,6 +1067,7 @@ internal static partial class ImageServerSoapEndpoints
             CompressionQuality = TryReadInt(description, "CompressionQuality", out var quality) ? quality : 75,
             BandIds = ReadImageDescriptionBandIds(description),
             MosaicRule = mosaicRule,
+            RenderingRule = renderingRule.Json,
             F = "json"
         };
         return true;
