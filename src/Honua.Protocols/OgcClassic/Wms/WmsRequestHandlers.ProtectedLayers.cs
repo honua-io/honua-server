@@ -49,17 +49,31 @@ internal static partial class WmsRequestHandlers
         MetadataV2Service Service,
         IReadOnlyList<WmsLayer> ChallengeLayers);
 
-    private static async Task<(WmsLayer[] AccessibleLayers, WmsLayer[] ChallengeLayers, IResult? ChallengeError)> ResolveAuthorizedWmsLayersAsync(
+    private static async Task<(WmsLayer[] AccessibleLayers, WmsLayer[] ChallengeLayers, IResult? AccessError)> ResolveAuthorizedWmsLayersAsync(
         HttpContext context,
         (MetadataV2Service Service, WmsLayer[] AllLayers) input,
         CancellationToken cancellationToken)
     {
         var (service, wmsLayers) = input;
+        if (wmsLayers.Length == 0)
+        {
+            var serviceError = await AccessPolicyHelpers.RequireServiceAccessAsync(
+                context, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            return ([], [], serviceError is null ? null : CreateWmsAccessDenied(context));
+        }
+
+        var resources = Array.ConvertAll(wmsLayers, static layer => layer.Resource);
+        var access = await AccessPolicyHelpers.EvaluateResourceAccessSetAsync(
+            context, resources, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+        if (access.RequireAny(resources) is not null)
+        {
+            return ([], [], CreateWmsAccessDenied(context));
+        }
+
         var accessibleLayerList = new List<WmsLayer>(wmsLayers.Length);
         foreach (var layer in wmsLayers)
         {
-            if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+            if (access.IsAccessible(layer.Resource)
                 && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
                     context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
             {

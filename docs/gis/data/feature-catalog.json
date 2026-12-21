@@ -15763,6 +15763,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.ChallengeMode_RequestNamingUnreadableLayer_ChallengesOrDenies",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.ChallengeMode_Wms111Capabilities_NameLayerWithOwnSrsOnly",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.DefaultMode_HidesUnreadableLayerFromCapabilitiesAndRequests",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.GetMap_FilteredOpenLayer_EvaluatesUnrequestedProtectedLayerOnce",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.ServiceWideDenial_ImageExceptionFormat_KeepsDenialStatus",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsProtectedLayerPresentationTests.UnreadableModeValue_KeepsLayerHidden",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsRasterLayerTests.GetCapabilities_ListsRasterLayer_AndOmitsNonSpatialTable",

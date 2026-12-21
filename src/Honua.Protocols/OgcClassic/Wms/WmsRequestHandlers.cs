@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -142,31 +141,17 @@ internal static partial class WmsRequestHandlers
 
             var wmsLayers = ResolveWmsLayers(snapshot, svcDef, context);
 
-            var accessError = wmsLayers.Length == 0
-                ? await AccessPolicyHelpers.RequireServiceAccessAsync(
-                    context, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                : await AccessPolicyHelpers.RequireAnyResourceAccessAsync(
-                    context,
-                    wmsLayers.Select(l => l.Resource),
-                    svcDef,
-                    AuthorizationOperation.Query,
-                    cancellationToken).ConfigureAwait(false);
+            var (accessibleLayers, challengeLayers, accessError) = await ResolveAuthorizedWmsLayersAsync(
+                context, (svcDef, wmsLayers), cancellationToken).ConfigureAwait(false);
             if (accessError != null)
             {
-                return CreateWmsAccessDenied(context);
+                return accessError;
             }
 
             if (wmsLayers.Length == 0 && !string.IsNullOrWhiteSpace(requestType) &&
                 !string.Equals(requestType, "GetCapabilities", StringComparison.OrdinalIgnoreCase))
             {
                 return CreateWmsServiceException(context, "LayerNotDefined", "No accessible WMS layers are available for this service.");
-            }
-
-            var (accessibleLayers, challengeLayers, challengeError) = await ResolveAuthorizedWmsLayersAsync(
-                context, (svcDef, wmsLayers), cancellationToken).ConfigureAwait(false);
-            if (challengeError != null)
-            {
-                return challengeError;
             }
 
             if (string.IsNullOrWhiteSpace(requestType) ||
