@@ -1784,7 +1784,7 @@ internal static partial class SearchEndpoints
         };
     }
 
-    private static bool TryParseFieldsParameter(string fields, out StacFieldsExtension? result, out string? error)
+    internal static bool TryParseFieldsParameter(string fields, out StacFieldsExtension? result, out string? error)
     {
         var includeAll = false;
         var includes = ImmutableArray.CreateBuilder<string>();
@@ -1843,6 +1843,11 @@ internal static partial class SearchEndpoints
             result = null;
             error = null;
             return true;
+        }
+
+        if (includeAll && includes.Count > 0)
+        {
+            includes.Add("properties");
         }
 
         result = new StacFieldsExtension

@@ -95,4 +95,32 @@ public sealed class StacSearchContractTests
 
         orderBy.Should().ContainSingle().Which.Field.Should().Be("record_key");
     }
+
+    [Fact]
+    public void FieldsParameter_PropertiesWildcardWithAnotherField_SelectsEveryProperty()
+    {
+        var resource = CreateCloudCoverResource();
+
+        SearchEndpoints.TryParseFieldsParameter("id,properties", out var fields, out var parseError)
+            .Should().BeTrue(parseError);
+        SearchEndpoints.TryBuildFieldSelection(
+            resource,
+            fields!,
+            out var outFields,
+            out var projection,
+            out var error).Should().BeTrue(error);
+
+        outFields.Should().Contain(["name", "cloud_cover"]);
+        projection!.SelectedProperties.Should().Contain(["name", "cloud_cover"]);
+    }
+
+    private static MetadataV2Object CreateCloudCoverResource()
+        => new()
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "cloud_cover", Type = MetadataV2FieldType.Double }
+            ]
+        };
 }
