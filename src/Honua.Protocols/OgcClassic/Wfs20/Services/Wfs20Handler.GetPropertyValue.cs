@@ -258,6 +258,7 @@ internal sealed partial class Wfs20Handler
                 cancellationToken: cancellationToken);
 
             var reader = await ResolveQueryReaderAsync(featureType, cancellationToken).ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(featureType.Publication);
             var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, cancellationToken)
                 .ConfigureAwait(false);
             totalMatched += layerMatched;

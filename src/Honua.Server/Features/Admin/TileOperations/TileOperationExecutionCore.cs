@@ -168,7 +168,7 @@ internal sealed partial class TileOperationExecutionCore
         var total = (long)layerIds.Count * tileCoordinates.Count;
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
-        var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider }, cancellationToken).ConfigureAwait(false);
+        var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block

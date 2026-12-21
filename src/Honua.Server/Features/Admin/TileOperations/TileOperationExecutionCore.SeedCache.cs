@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Progress;
@@ -38,6 +39,7 @@ internal sealed partial class TileOperationExecutionCore
         public required string MetadataEtag { get; init; }
         public required long Generation { get; init; }
         public required string ScopeKey { get; init; }
+        public TileOptions? TileOptions { get; init; }
     }
 
     private sealed record TileSeedUnit
@@ -55,6 +57,7 @@ internal sealed partial class TileOperationExecutionCore
         public required TileOperationStartRequest Request { get; init; }
         public required IMetadataV2GraphProvider GraphProvider { get; init; }
         public required IServiceProvider ServiceProvider { get; init; }
+        public TileOptions? TileOptions { get; init; }
     }
 
     internal sealed record SeededMvtTileKeyParts
@@ -69,6 +72,7 @@ internal sealed partial class TileOperationExecutionCore
         public required int Z { get; init; }
         public required int X { get; init; }
         public required int Y { get; init; }
+        public TileOptions? TileOptions { get; init; }
     }
 
     private static async Task<TileSeedCacheContext?> ResolveSeedCacheContextAsync(
@@ -102,7 +106,8 @@ internal sealed partial class TileOperationExecutionCore
             MatrixSetId = string.IsNullOrWhiteSpace(input.Request.TileMatrixSetId) ? "WebMercatorQuad" : input.Request.TileMatrixSetId,
             MetadataEtag = snapshot.Etag,
             Generation = generation,
-            ScopeKey = scopeKey
+            ScopeKey = scopeKey,
+            TileOptions = input.TileOptions
         };
     }
 
@@ -195,7 +200,8 @@ internal sealed partial class TileOperationExecutionCore
             StorageLayerId = unit.Source.StorageLayerId,
             Z = unit.Z,
             X = unit.X,
-            Y = unit.Y
+            Y = unit.Y,
+            TileOptions = cache.TileOptions
         });
 
     internal static string BuildSeededMvtObjectKey(CloudStorageOptions? storageOptions, SeededMvtTileKeyParts parts)
@@ -212,7 +218,8 @@ internal sealed partial class TileOperationExecutionCore
                 StorageLayerId = parts.StorageLayerId,
                 Z = parts.Z,
                 X = parts.X,
-                Y = parts.Y
+                Y = parts.Y,
+                RenderOptionsFingerprint = MvtTileCache.BuildRenderOptionsFingerprint(parts.TileOptions)
             });
 
     private static ImmutableDictionary<string, string> BuildSeededTileMetadata(

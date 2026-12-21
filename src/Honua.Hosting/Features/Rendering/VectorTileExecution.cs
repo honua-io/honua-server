@@ -135,7 +135,8 @@ internal static partial class VectorTileExecution
                 ServiceId = response.ServiceId,
                 LayerId = response.LayerId,
                 TileMatrixSetId = response.TileMatrixSetId,
-                Style = response.HttpContext.Request.Query["style"].ToString()
+                Style = response.HttpContext.Request.Query["style"].ToString(),
+                TileOptions = request.TileOptions
             },
             response.CancellationToken);
 

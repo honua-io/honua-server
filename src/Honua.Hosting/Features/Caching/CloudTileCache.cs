@@ -147,14 +147,20 @@ internal static class CloudTileCache
             return "none";
         }
 
+        var hasFilter = false;
         var parts = new List<string>(layers.Count);
         foreach (var layer in layers.OrderBy(static l => l.StorageLayerId))
         {
             var fragment = await rlsFilterSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
+            if (fragment is not null)
+            {
+                hasFilter = true;
+            }
+
             parts.Add(EncodeRlsFragment(layer.StorageLayerId, fragment));
         }
 
-        return Hash(string.Join('|', parts));
+        return hasFilter ? Hash(string.Join('|', parts)) : "none";
     }
 
     internal static async Task<TileFieldMaskSnapshot> ResolveFieldMaskSnapshotAsync(

@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -96,6 +97,77 @@ public sealed class MvtTileCacheTests
 
         new[] { defaultKey, styledKey, rlsKey, maskedKey }.Should().OnlyHaveUniqueItems();
     }
+
+    [UnitTest]
+    public async Task BuildObjectKey_RegisteredRlsSourceWithNoPolicy_MatchesSeededKey()
+    {
+        var rls = Substitute.For<IRowLevelSecurityFilterSource>();
+        rls.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns((SqlFragment?)null);
+
+        var (storage, _) = CreateFakeStorage();
+        using var services = CreateServices(storage, rls);
+        var plan = await MvtTileCache.TryPlanAsync(
+            new DefaultHttpContext { RequestServices = services },
+            new MvtTileCachePlanRequest
+            {
+                StorageLayerId = 41,
+                X = 1,
+                Y = 3,
+                Z = 2,
+                Query = null,
+                ServiceId = "parcels",
+                LayerId = "0",
+                TileMatrixSetId = "WebMercatorQuad"
+            },
+            CancellationToken.None);
+        plan.Should().NotBeNull();
+
+        var seededKey = TileOperationExecutionCore.BuildSeededMvtObjectKey(null, CreateSeededParts(plan!.KeyParts, null));
+        plan.ObjectKey.Should().Be(seededKey);
+    }
+
+    [UnitTest]
+    public void BuildObjectKey_DifferentRenderOptions_ProducesDistinctKeys()
+    {
+        var baseParts = new MvtTileCacheKeyParts
+        {
+            ServiceKey = "parcels",
+            MatrixSetId = "WebMercatorQuad",
+            MetadataEtag = "etag-1",
+            Generation = 7,
+            ScopeKey = CloudTileCache.FormatScopeKey(null, null),
+            LayerKey = "0",
+            StorageLayerId = 41,
+            Z = 2,
+            X = 1,
+            Y = 3
+        };
+
+        var defaultKey = MvtTileCache.BuildObjectKey(null, baseParts);
+        var extentKey = MvtTileCache.BuildObjectKey(null, baseParts with { RenderOptionsFingerprint = MvtTileCache.BuildRenderOptionsFingerprint(new TileOptions { TileExtent = 2048 }) });
+        var bufferKey = MvtTileCache.BuildObjectKey(null, baseParts with { RenderOptionsFingerprint = MvtTileCache.BuildRenderOptionsFingerprint(new TileOptions { TileBuffer = 128 }) });
+        var simplifyKey = MvtTileCache.BuildObjectKey(null, baseParts with { RenderOptionsFingerprint = MvtTileCache.BuildRenderOptionsFingerprint(new TileOptions { SimplifyZoom = 12 }) });
+
+        new[] { defaultKey, extentKey, bufferKey, simplifyKey }.Should().OnlyHaveUniqueItems();
+        TileOperationExecutionCore.BuildSeededMvtObjectKey(null, CreateSeededParts(baseParts, new TileOptions { TileExtent = 2048 }))
+            .Should().Be(extentKey);
+    }
+
+    private static TileOperationExecutionCore.SeededMvtTileKeyParts CreateSeededParts(
+        MvtTileCacheKeyParts parts, TileOptions? tileOptions) => new()
+        {
+            ServiceKey = parts.ServiceKey,
+            MatrixSetId = parts.MatrixSetId,
+            MetadataEtag = parts.MetadataEtag,
+            Generation = parts.Generation,
+            ScopeKey = parts.ScopeKey,
+            LayerId = 0,
+            StorageLayerId = parts.StorageLayerId,
+            Z = parts.Z,
+            X = parts.X,
+            Y = parts.Y,
+            TileOptions = tileOptions
+        };
 
     [UnitTest]
     public void IsCacheableQuery_AdHocFilters_ReturnsFalse()
@@ -197,7 +269,7 @@ public sealed class MvtTileCacheTests
         result.Should().NotBeNull();
     }
 
-    private static ServiceProvider CreateServices(ICloudFileStorage storage)
+    private static ServiceProvider CreateServices(ICloudFileStorage storage, IRowLevelSecurityFilterSource? rlsSource = null)
     {
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "parcels", MetadataV2ObjectType.FeatureDataset)
@@ -210,6 +282,10 @@ public sealed class MvtTileCacheTests
         services.AddSingleton(storage);
         services.AddSingleton(Options.Create(new CloudStorageOptions { Enabled = true }));
         services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+        if (rlsSource is not null)
+        {
+            services.AddSingleton(rlsSource);
+        }
         return services.BuildServiceProvider();
     }
 

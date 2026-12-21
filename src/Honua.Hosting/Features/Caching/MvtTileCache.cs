@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Middleware;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,6 +34,7 @@ internal sealed record MvtTileCacheKeyParts
     public string Style { get; init; } = string.Empty;
     public string RlsFingerprint { get; init; } = "none";
     public string FieldMaskFingerprint { get; init; } = string.Empty;
+    public string RenderOptionsFingerprint { get; init; } = MvtTileCache.DefaultRenderOptionsFingerprint;
 }
 
 internal sealed record MvtTileCachePlanRequest
@@ -46,6 +48,7 @@ internal sealed record MvtTileCachePlanRequest
     public string? LayerId { get; init; }
     public string? TileMatrixSetId { get; init; }
     public string? Style { get; init; }
+    public TileOptions? TileOptions { get; init; }
 }
 
 internal sealed record MvtTileCachePlan
@@ -62,6 +65,21 @@ internal static class MvtTileCache
     internal const string Protocol = "mvt";
     internal const int DrawingRevision = 1;
     internal const string DefaultMatrixSetId = "WebMercatorQuad";
+    private const int DefaultTileExtent = 4096;
+    private const int DefaultTileBuffer = 256;
+    private const int DefaultSimplifyZoom = 10;
+
+    internal static string DefaultRenderOptionsFingerprint { get; } = BuildRenderOptionsFingerprint(null);
+
+    internal static string BuildRenderOptionsFingerprint(TileOptions? options)
+    {
+        var extent = options is { TileExtent: > 0 } ? options.TileExtent : DefaultTileExtent;
+        var buffer = options?.TileBuffer ?? DefaultTileBuffer;
+        var simplifyZoom = options?.SimplifyZoom ?? DefaultSimplifyZoom;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"ext:{extent}|buf:{buffer}|simp:{simplifyZoom}");
+    }
 
     internal static string NormalizeStyle(string? style)
     {
@@ -91,10 +109,29 @@ internal static class MvtTileCache
 
     internal static string BuildObjectKey(CloudStorageOptions? storageOptions, MvtTileCacheKeyParts parts)
     {
+        var behaviorHash = CloudTileCache.Hash(BuildRawIdentity(parts));
+        return CloudTileCache.BuildObjectKey(
+            storageOptions,
+            Protocol,
+            "tiles",
+            parts.ServiceKey,
+            behaviorHash,
+            parts.MatrixSetId,
+            parts.Z.ToString(CultureInfo.InvariantCulture),
+            parts.X.ToString(CultureInfo.InvariantCulture),
+            $"{parts.Y.ToString(CultureInfo.InvariantCulture)}.mvt");
+    }
+
+    private static string BuildRawIdentity(MvtTileCacheKeyParts parts)
+    {
         var normalizedStyle = NormalizeStyle(parts.Style);
+        var renderOptions = string.IsNullOrEmpty(parts.RenderOptionsFingerprint)
+            ? DefaultRenderOptionsFingerprint
+            : parts.RenderOptionsFingerprint;
         var hasVariant = normalizedStyle.Length > 0
             || !string.Equals(parts.RlsFingerprint, "none", StringComparison.Ordinal)
-            || !string.IsNullOrEmpty(parts.FieldMaskFingerprint);
+            || !string.IsNullOrEmpty(parts.FieldMaskFingerprint)
+            || !string.Equals(renderOptions, DefaultRenderOptionsFingerprint, StringComparison.Ordinal);
 
         var baseIdentity = string.Join(
             '|',
@@ -107,26 +144,15 @@ internal static class MvtTileCache
             DrawingRevision.ToString(CultureInfo.InvariantCulture),
             parts.ScopeKey);
 
-        var rawIdentity = hasVariant
+        return hasVariant
             ? string.Join(
                 '|',
                 baseIdentity,
                 $"style:{normalizedStyle.Length}:{normalizedStyle}",
                 $"rls:{parts.RlsFingerprint}",
-                $"mask:{parts.FieldMaskFingerprint}")
+                $"mask:{parts.FieldMaskFingerprint}",
+                $"render:{renderOptions}")
             : baseIdentity;
-
-        var behaviorHash = CloudTileCache.Hash(rawIdentity);
-        return CloudTileCache.BuildObjectKey(
-            storageOptions,
-            Protocol,
-            "tiles",
-            parts.ServiceKey,
-            behaviorHash,
-            parts.MatrixSetId,
-            parts.Z.ToString(CultureInfo.InvariantCulture),
-            parts.X.ToString(CultureInfo.InvariantCulture),
-            $"{parts.Y.ToString(CultureInfo.InvariantCulture)}.mvt");
     }
 
     internal static async Task<MvtTileCachePlan?> TryPlanAsync(
@@ -270,7 +296,8 @@ internal static class MvtTileCache
             Y = request.Y,
             Style = NormalizeStyle(request.Style),
             RlsFingerprint = input.RlsFingerprint,
-            FieldMaskFingerprint = input.FieldMaskFingerprint
+            FieldMaskFingerprint = input.FieldMaskFingerprint,
+            RenderOptionsFingerprint = BuildRenderOptionsFingerprint(request.TileOptions)
         };
     }
 
