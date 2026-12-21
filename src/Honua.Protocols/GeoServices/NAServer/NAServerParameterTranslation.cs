@@ -2,10 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Shared.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Routing.Features.Routing.Domain;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.GeoServices.NAServer;
 
@@ -78,6 +81,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "stops");
@@ -119,6 +123,7 @@ internal static class NAServerParameterTranslation
         int? defaultInputSrid)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, defaultInputSrid ?? outSrid, "facilities");
@@ -180,6 +185,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "incidents", "facilities");
@@ -249,6 +255,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outputType = ParseOdOutputType(GetValue(parameters, "outputType"));
 
@@ -317,6 +324,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "facilities", "demandPoints");
@@ -378,6 +386,42 @@ internal static class NAServerParameterTranslation
             Barriers = barriers,
             TravelMode = travelMode,
         };
+    }
+
+    // Solves always minimise travel time over stops in input order without time windows,
+    // so a request for another impedance, a reordered sequence or time windows would get
+    // an answer to a different question.
+    private static void RejectUnsupportedSolveOptions(IReadOnlyDictionary<string, string> parameters)
+    {
+        var impedance = GetValue(parameters, "impedanceAttributeName");
+        if (!string.IsNullOrWhiteSpace(impedance) &&
+            !impedance.Trim().Equals(NAServerMetadata.TimeAttributeName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NAServerParameterException(
+                $"'impedanceAttributeName' value '{impedance}' is not supported; solves use the " +
+                $"{NAServerMetadata.TimeAttributeName} impedance, reported in minutes.");
+        }
+
+        RejectEnabledOption(parameters, "findBestSequence", "stops are visited in input order");
+        RejectEnabledOption(parameters, "useTimeWindows", "time windows are not applied");
+    }
+
+    private static void RejectEnabledOption(
+        IReadOnlyDictionary<string, string> parameters,
+        string parameterName,
+        string unsupportedReason)
+    {
+        var value = GetValue(parameters, parameterName);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        if (!bool.TryParse(value.Trim(), out var enabled) || enabled)
+        {
+            throw new NAServerParameterException(
+                $"'{parameterName}' value '{value}' is not supported; only false is accepted because {unsupportedReason}.");
+        }
     }
 
     public static ClosestFacilityTravelDirection ParseClosestFacilityTravelDirection(string? value)
@@ -504,13 +548,8 @@ internal static class NAServerParameterTranslation
                     var demand = new List<DemandPoint>();
                     foreach (var feature in features.EnumerateArray())
                     {
-                        if (feature.ValueKind != JsonValueKind.Object ||
-                            !feature.TryGetProperty("geometry", out var geometry) ||
-                            !TryReadXy(geometry, out var point))
-                        {
-                            continue;
-                        }
-
+                        var point = ReadFeaturePoint(feature)
+                            ?? throw MissingPointGeometry("demandPoints", demand.Count);
                         var weight = 1.0;
                         if (feature.TryGetProperty("attributes", out var attrs) &&
                             attrs.ValueKind == JsonValueKind.Object &&
@@ -698,15 +737,18 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("features", out var features) &&
                 features.ValueKind == JsonValueKind.Array)
             {
-                foreach (var geometry in features.EnumerateArray()
-                             .Select(feature =>
-                                 feature.ValueKind == JsonValueKind.Object &&
-                                 feature.TryGetProperty("geometry", out var geometry)
-                                     ? (JsonElement?)geometry
-                                     : null)
-                             .Where(geometry => geometry.HasValue)
-                             .Select(geometry => geometry.GetValueOrDefault()))
+                var featureIndex = 0;
+                foreach (var feature in features.EnumerateArray())
                 {
+                    if (feature.ValueKind != JsonValueKind.Object ||
+                        !feature.TryGetProperty("geometry", out var geometry))
+                    {
+                        throw new NAServerParameterException(
+                            $"'{parameterName}' feature {featureIndex} has no geometry; every barrier feature must be located.");
+                    }
+
+                    RejectBarrierCostAttributes(feature, parameterName);
+                    featureIndex++;
                     if (sink.Count >= caps.MaxBarriers)
                     {
                         throw new NAServerParameterException(
@@ -728,6 +770,47 @@ internal static class NAServerParameterTranslation
             // A bare geometry object (no FeatureSet wrapper).
             sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, ref totalVertices)));
         }
+    }
+
+    private static void RejectBarrierCostAttributes(JsonElement feature, string parameterName)
+    {
+        if (!feature.TryGetProperty("attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (var attribute in attributes.EnumerateObject())
+        {
+            if (attribute.Value.ValueKind == JsonValueKind.Null ||
+                !RoutingBarrierCostAttributes.IsCostAttribute(attribute.Name))
+            {
+                continue;
+            }
+
+            if (!TryReadAttributeNumber(attribute.Value, out var value))
+            {
+                throw new NAServerParameterException(
+                    $"'{parameterName}' attribute '{attribute.Name}' must be a finite number.");
+            }
+
+            if (RoutingBarrierCostAttributes.Validate(attribute.Name, value) is { } error)
+            {
+                throw new NAServerParameterException($"'{parameterName}': {error}");
+            }
+        }
+    }
+
+    private static bool TryReadAttributeNumber(JsonElement value, out double number)
+    {
+        number = 0;
+        var parsed = value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetDouble(out number),
+            JsonValueKind.String => double.TryParse(
+                value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number),
+            _ => false,
+        };
+        return parsed && double.IsFinite(number);
     }
 
     private static string GeoServicesGeometryToGeoJson(
@@ -793,13 +876,13 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' polyline geometry must have a 'paths' array.");
         }
 
-        var builder = new System.Text.StringBuilder();
-        builder.Append("{\"type\":\"MultiLineString\",\"coordinates\":");
-        AppendCoordinateArray(builder, paths, parameterName, caps, ref totalVertices);
-        builder.Append('}');
-        return builder.ToString();
+        var builder = new StringBuilder("{\"type\":\"MultiLineString\",\"coordinates\":");
+        AppendPositionLists(builder, ReadCoordinateParts(paths, parameterName, caps, ref totalVertices));
+        return builder.Append('}').ToString();
     }
 
+    // Esri rings carry shells and holes in one list, so they are assembled into polygons
+    // first: a second outer ring is its own closed area, not a hole outside the first shell.
     private static string RingsToGeoJson(
         JsonElement geometry,
         string parameterName,
@@ -811,18 +894,45 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' polygon geometry must have a 'rings' array.");
         }
 
-        // GSR rings collapse to a single GeoJSON Polygon whose ring list is taken
-        // as-is. Barrier semantics only need the area for ST_Intersects, so exact
-        // outer/hole winding is not material to edge exclusion.
-        var builder = new System.Text.StringBuilder();
-        builder.Append("{\"type\":\"Polygon\",\"coordinates\":");
-        AppendCoordinateArray(builder, rings, parameterName, caps, ref totalVertices);
-        builder.Append('}');
-        return builder.ToString();
+        var ringCoordinates = ReadCoordinateParts(rings, parameterName, caps, ref totalVertices);
+        Geometry polygonal;
+        try
+        {
+            polygonal = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+                new GeoServicesGeometry { Rings = ringCoordinates });
+        }
+        catch (ArgumentException)
+        {
+            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring.");
+        }
+
+        var builder = new StringBuilder("{\"type\":\"MultiPolygon\",\"coordinates\":[");
+        for (var index = 0; index < polygonal.NumGeometries; index++)
+        {
+            if (index > 0)
+            {
+                builder.Append(',');
+            }
+
+            var polygon = (Polygon)polygonal.GetGeometryN(index);
+            AppendPositionLists(
+                builder,
+                polygon.Holes.Prepend(polygon.Shell).Select(ring => ring.Coordinates.Select(c => new[] { c.X, c.Y }).ToArray()));
+        }
+
+        return builder.Append("]}").ToString();
     }
 
-    private static void AppendCoordinateArray(
-        System.Text.StringBuilder builder,
+    private static void AppendPositionLists(StringBuilder builder, IEnumerable<double[][]> positionLists)
+    {
+        builder.Append('[');
+        builder.AppendJoin(',', positionLists.Select(positions =>
+            "[" + string.Join(',', positions.Select(position =>
+                string.Create(CultureInfo.InvariantCulture, $"[{position[0]},{position[1]}]"))) + "]"));
+        builder.Append(']');
+    }
+
+    private static double[][][] ReadCoordinateParts(
         JsonElement partArray,
         string parameterName,
         NAServerInputCaps caps,
@@ -832,9 +942,7 @@ internal static class NAServerParameterTranslation
         var maxPerBarrier = caps.MaxVerticesPerBarrier > 0 ? caps.MaxVerticesPerBarrier : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
         var maxTotal = caps.MaxTotalBarrierVertices > 0 ? caps.MaxTotalBarrierVertices : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
 
-        builder.Append('[');
-        var firstPart = true;
-        var partCount = 0;
+        var parts = new List<double[][]>();
         var barrierVertices = 0;
         foreach (var part in partArray.EnumerateArray())
         {
@@ -843,58 +951,16 @@ internal static class NAServerParameterTranslation
                 throw new NAServerParameterException($"'{parameterName}' contains a malformed coordinate part.");
             }
 
-            partCount++;
-            if (partCount > maxParts)
+            if (parts.Count >= maxParts)
             {
                 throw new NAServerParameterException(
                     $"'{parameterName}' part/ring count exceeds the maximum of {maxParts}.");
             }
 
-            if (!firstPart)
-            {
-                builder.Append(',');
-            }
-
-            firstPart = false;
-
-            builder.Append('[');
-            var firstVertex = true;
+            var vertices = new List<double[]>();
             foreach (var vertex in part.EnumerateArray())
             {
-                if (vertex.ValueKind != JsonValueKind.Array)
-                {
-                    throw new NAServerParameterException($"'{parameterName}' contains a malformed vertex.");
-                }
-
-                double? vx = null;
-                double? vy = null;
-                foreach (var ordinate in vertex.EnumerateArray())
-                {
-                    if (ordinate.ValueKind != JsonValueKind.Number)
-                    {
-                        break;
-                    }
-
-                    if (vx is null)
-                    {
-                        vx = ordinate.GetDouble();
-                    }
-                    else
-                    {
-                        vy = ordinate.GetDouble();
-                        break;
-                    }
-                }
-
-                if (vx is not { } xv || vy is not { } yv)
-                {
-                    throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
-                }
-
-                if (!double.IsFinite(xv) || !double.IsFinite(yv))
-                {
-                    throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
-                }
+                vertices.Add(ReadVertex(vertex, parameterName));
 
                 barrierVertices++;
                 if (barrierVertices > maxPerBarrier)
@@ -909,20 +975,52 @@ internal static class NAServerParameterTranslation
                     throw new NAServerParameterException(
                         $"'{parameterName}' total barrier vertex count exceeds the maximum of {maxTotal}.");
                 }
-
-                if (!firstVertex)
-                {
-                    builder.Append(',');
-                }
-
-                firstVertex = false;
-                builder.Append(string.Create(CultureInfo.InvariantCulture, $"[{xv},{yv}]"));
             }
 
-            builder.Append(']');
+            parts.Add([.. vertices]);
         }
 
-        builder.Append(']');
+        return [.. parts];
+    }
+
+    private static double[] ReadVertex(JsonElement vertex, string parameterName)
+    {
+        if (vertex.ValueKind != JsonValueKind.Array)
+        {
+            throw new NAServerParameterException($"'{parameterName}' contains a malformed vertex.");
+        }
+
+        double? vx = null;
+        double? vy = null;
+        foreach (var ordinate in vertex.EnumerateArray())
+        {
+            if (ordinate.ValueKind != JsonValueKind.Number)
+            {
+                break;
+            }
+
+            if (vx is null)
+            {
+                vx = ordinate.GetDouble();
+            }
+            else
+            {
+                vy = ordinate.GetDouble();
+                break;
+            }
+        }
+
+        if (vx is not { } xv || vy is not { } yv)
+        {
+            throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
+        }
+
+        if (!double.IsFinite(xv) || !double.IsFinite(yv))
+        {
+            throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
+        }
+
+        return [xv, yv];
     }
 
     private static string? GetValue(IReadOnlyDictionary<string, string> parameters, string key)
@@ -1194,24 +1292,13 @@ internal static class NAServerParameterTranslation
         using (doc)
         {
             var root = doc.RootElement;
-            var points = new List<RoutePoint>();
 
             // FeatureSet: { "features": [ { "geometry": { "x", "y" } }, ... ] }
             if (root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("features", out var features) &&
                 features.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(features.EnumerateArray()
-                    .Select(feature =>
-                        feature.ValueKind == JsonValueKind.Object &&
-                        feature.TryGetProperty("geometry", out var geometry) &&
-                        TryReadXy(geometry, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(features, parameterName, ReadFeaturePoint);
             }
 
             // Geometry collection: { "geometries": [ { "x", "y" }, ... ] }
@@ -1219,12 +1306,7 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("geometries", out var geometries) &&
                 geometries.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(geometries.EnumerateArray()
-                    .Select(geometry => TryReadXy(geometry, out var point) ? (RoutePoint?)point : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(geometries, parameterName, ReadXyPoint);
             }
 
             // Multipoint: { "points": [ [x, y], ... ] }
@@ -1232,22 +1314,13 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("points", out var multipoint) &&
                 multipoint.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(multipoint.EnumerateArray()
-                    .Select(coordinate =>
-                        TryReadCoordinatePair(coordinate, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(multipoint, parameterName, ReadCoordinatePairPoint);
             }
 
             // Bare single point: { "x", "y" }
             if (TryReadXy(root, out var single))
             {
-                points.Add(single);
-                return points;
+                return [single];
             }
 
             // Bare coordinate array: [ [x, y], ... ] or [x, y]
@@ -1255,25 +1328,45 @@ internal static class NAServerParameterTranslation
             {
                 if (TryReadCoordinatePair(root, out var bare))
                 {
-                    points.Add(bare);
-                    return points;
+                    return [bare];
                 }
 
-                points.AddRange(root.EnumerateArray()
-                    .Select(coordinate =>
-                        TryReadCoordinatePair(coordinate, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(root, parameterName, ReadCoordinatePairPoint);
             }
 
             throw new NAServerParameterException(
                 $"'{parameterName}' JSON did not contain any recognizable points.");
         }
     }
+
+    private static List<RoutePoint> ReadOnePointPerEntry(
+        JsonElement entries,
+        string parameterName,
+        Func<JsonElement, RoutePoint?> readPoint)
+    {
+        var points = new List<RoutePoint>(entries.GetArrayLength());
+        foreach (var entry in entries.EnumerateArray())
+        {
+            points.Add(readPoint(entry) ?? throw MissingPointGeometry(parameterName, points.Count));
+        }
+
+        return points;
+    }
+
+    private static NAServerParameterException MissingPointGeometry(string parameterName, int entryIndex)
+        => new($"'{parameterName}' entry {entryIndex} does not have a point geometry with numeric 'x' and 'y'; " +
+               "every entry must be located so result IDs match input order.");
+
+    private static RoutePoint? ReadFeaturePoint(JsonElement feature)
+        => feature.ValueKind == JsonValueKind.Object && feature.TryGetProperty("geometry", out var geometry)
+            ? ReadXyPoint(geometry)
+            : null;
+
+    private static RoutePoint? ReadXyPoint(JsonElement geometry)
+        => TryReadXy(geometry, out var point) ? point : null;
+
+    private static RoutePoint? ReadCoordinatePairPoint(JsonElement coordinate)
+        => TryReadCoordinatePair(coordinate, out var point) ? point : null;
 
     private static bool TryReadXy(JsonElement element, out RoutePoint point)
     {
