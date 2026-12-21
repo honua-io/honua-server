@@ -568,9 +568,6 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     {
         GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
-        var sb = new StringBuilder();
-        var parameters = new List<object>();
-        var paramIndex = 1;
 
         ValidateFieldName(binDefinition.Field);
         var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(
@@ -581,55 +578,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             return BuildDateBinsQuery(layerId, query, dateBinDef, geometryStorageType);
         }
 
-        string binExpr;
-        if (binDefinition.Type == BinType.FixedInterval && binDefinition.IntervalSize.HasValue)
+        if (binDefinition.Type == BinType.Classification)
         {
-            var intervalSize = binDefinition.IntervalSize.Value;
-            if (!double.IsFinite(intervalSize) || intervalSize <= 0)
-            {
-                throw new ArgumentException(
-                    $"Invalid IntervalSize: {intervalSize.ToString(CultureInfo.InvariantCulture)}. IntervalSize must be a finite, positive value.");
-            }
-
-            var start = binDefinition.IntervalStart ?? 0;
-            if (!double.IsFinite(start))
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(binDefinition),
-                    start,
-                    "IntervalStart must be a finite value.");
-            }
-
-            binExpr = $"FLOOR(({fieldExpr} - {start.ToString(CultureInfo.InvariantCulture)}) / {binDefinition.IntervalSize.Value.ToString(CultureInfo.InvariantCulture)}) * {binDefinition.IntervalSize.Value.ToString(CultureInfo.InvariantCulture)} + {start.ToString(CultureInfo.InvariantCulture)}";
-        }
-        else
-        {
-            binExpr = fieldExpr;
+            return BuildClassificationBinsQuery(mapping, query, binDefinition, fieldExpr);
         }
 
-        var statisticColumns = BuildStatisticColumns(mapping, binDefinition.OutStatistics);
-
-        sb.Append(CultureInfo.InvariantCulture,
-            $"SELECT {binExpr} AS bin_value");
-
-        if (!string.IsNullOrEmpty(statisticColumns))
-        {
-            sb.Append(CultureInfo.InvariantCulture, $", {statisticColumns}");
-        }
-        else
-        {
-            sb.Append(", COUNT(*) AS count");
-        }
-
-        sb.Append(CultureInfo.InvariantCulture,
-            $" FROM {mapping.QuotedTableName} WHERE 1=1");
-
-        AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
-        AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
-
-        sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {binExpr} ORDER BY bin_value");
-
-        return new ParameterizedQuery(sb.ToString(), parameters);
+        return BuildNumericBinsQuery(mapping, query, binDefinition, fieldExpr);
     }
 
     public ParameterizedQuery BuildMvtTileQuery(
