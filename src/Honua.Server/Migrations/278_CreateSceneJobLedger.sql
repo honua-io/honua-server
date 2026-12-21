@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS honua.scene_job_ledger (
     CONSTRAINT scene_job_ledger_closed_with_outcome CHECK ((closed_at IS NULL) = (outcome IS NULL))
 );
 
+-- Admission sums the open jobs whose lease has not expired; closed rows are the bulk of the table.
+CREATE INDEX IF NOT EXISTS ix_scene_job_ledger_open_lease
+    ON honua.scene_job_ledger (lease_expires_at)
+    WHERE closed_at IS NULL;
+
 COMMENT ON TABLE honua.scene_job_ledger IS 'Admitted scene job attempts and the output each one stored.';
 COMMENT ON COLUMN honua.scene_job_ledger.dataset_id IS 'Minted at admission; equals scene_datasets.dataset_id once the scene is registered.';
 COMMENT ON COLUMN honua.scene_job_ledger.lease_expires_at IS 'An unclosed job holds deployment capacity only until this time.';
