@@ -335,20 +335,12 @@ internal sealed class RoutingJobExecutor(
                 Require(totalVertices <= maxTotalBarrierVertices, $"Total barrier vertex count exceeds the maximum of {maxTotalBarrierVertices}.");
                 foreach (var attribute in feature.Attributes.GetNames())
                 {
-                    if (feature.Attributes[attribute] is null)
+                    if (feature.Attributes[attribute] is null || !RoutingBarrierCostAttributes.IsCostAttribute(attribute))
                     {
                         continue;
                     }
-                    if (attribute.Equals("BarrierType", StringComparison.OrdinalIgnoreCase))
-                    {
-                        Require(Number(feature.Attributes[attribute], attribute) == 0, "Only restriction barriers are supported.");
-                    }
-                    else if (attribute.StartsWith("Attr_", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var adjustment = Number(feature.Attributes[attribute], attribute);
-                        Require(adjustment.CompareTo(0d) == 0 || (attribute.Equals("Attr_TravelTime", StringComparison.OrdinalIgnoreCase) && adjustment.CompareTo(1d) == 0),
-                            "Nondefault barrier cost adjustments are not supported.");
-                    }
+                    var costError = RoutingBarrierCostAttributes.Validate(attribute, Number(feature.Attributes[attribute], attribute));
+                    Require(costError is null, costError ?? string.Empty);
                 }
                 barriers.Add(new RouteBarrier(kind, GeoJsonArtifactCodec.CreateWriter().Write(geometry)));
             }

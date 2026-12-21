@@ -40,8 +40,8 @@ public sealed class TilesetDocumentTreeWriterTests
 
         var doc = TilesetDocumentWriter.BuildTree(tree, content, "honua-test");
 
-        doc.Root.BoundingVolume.Region[0].Should().BeApproximately(tree.Root.West * Math.PI / 180.0, 1e-12);
-        doc.Root.BoundingVolume.Region[3].Should().BeApproximately(tree.Root.North * Math.PI / 180.0, 1e-12);
+        doc.Root.BoundingVolume.Region![0].Should().BeApproximately(tree.Root.West * Math.PI / 180.0, 1e-12);
+        doc.Root.BoundingVolume.Region![3].Should().BeApproximately(tree.Root.North * Math.PI / 180.0, 1e-12);
     }
 
     [UnitTest]
@@ -234,10 +234,10 @@ public sealed class TilesetDocumentTreeWriterTests
         if (hasDescendant)
         {
             // Region layout is [west, south, east, north, minHeight, maxHeight].
-            emitted.BoundingVolume.Region[4].Should().BeLessThanOrEqualTo(
+            emitted.BoundingVolume.Region![4].Should().BeLessThanOrEqualTo(
                 descMin,
                 "the node region floor must enclose every content-bearing descendant");
-            emitted.BoundingVolume.Region[5].Should().BeGreaterThanOrEqualTo(
+            emitted.BoundingVolume.Region![5].Should().BeGreaterThanOrEqualTo(
                 descMax,
                 "the node region ceiling must enclose every content-bearing descendant");
         }

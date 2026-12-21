@@ -1,0 +1,168 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Xml;
+using NetTopologySuite.Geometries;
+using NtsGeometry = NetTopologySuite.Geometries.Geometry;
+
+namespace Honua.Core.Features.FileImport.Services;
+
+internal static partial class GmlFormatReader
+{
+    // Reads every position of a line or ring in document order: one posList or coordinates list, a run of
+    // pos elements, or the positions of each LineStringSegment of a Curve joined end to start.
+    private static async Task<(Coordinate[] Coordinates, GmlSrs ElementSrs)> ReadLinePositionsAsync(
+        XmlReader reader,
+        GmlSrs inheritedSrs,
+        CancellationToken cancellationToken)
+    {
+        var elementLocalName = reader.LocalName;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException($"the {elementLocalName} element is empty");
+        }
+
+        var depth = reader.Depth;
+        var positions = new LinePositions(reader, ResolveElementSrs(reader, inheritedSrs));
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (IsEndOfElement(reader, elementLocalName, depth))
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                await positions.ReadElementAsync(cancellationToken);
+            }
+        }
+
+        return (positions.ToArray(), positions.Srs);
+    }
+
+    private static bool IsEndOfElement(XmlReader reader, string elementLocalName, int depth)
+        => reader.NodeType == XmlNodeType.EndElement && reader.LocalName == elementLocalName && reader.Depth == depth;
+
+    private sealed class LinePositions(XmlReader reader, GmlSrs srs)
+    {
+        private readonly List<Coordinate> _coordinates = [];
+        private int? _segmentStart;
+
+        public GmlSrs Srs => srs;
+
+        public async Task ReadElementAsync(CancellationToken cancellationToken)
+        {
+            if (IsNonLinearCurveSegment(reader.LocalName))
+            {
+                throw new UnreadableGeometryException($"the {reader.LocalName} curve segment is not supported");
+            }
+
+            if (reader.LocalName is "LineStringSegment" or "posList" or "coordinates")
+            {
+                _segmentStart = _coordinates.Count;
+            }
+
+            if (reader.LocalName is "posList" or "coordinates" or "pos")
+            {
+                await AppendPositionsAsync(cancellationToken);
+                if (_segmentStart is { } start && _coordinates.Count > start)
+                {
+                    JoinToPreviousSegment(start);
+                    _segmentStart = null;
+                }
+            }
+        }
+
+        public Coordinate[] ToArray()
+        {
+            if (srs.SwapAxes)
+            {
+                _coordinates.ForEach(SwapXy);
+            }
+
+            return _coordinates.ToArray();
+        }
+
+        private async Task AppendPositionsAsync(CancellationToken cancellationToken)
+        {
+            var isSinglePosition = reader.LocalName == "pos";
+            var dimension = ParseSrsDimension(reader.GetAttribute("srsDimension") ?? reader.GetAttribute("dimension")) ?? srs.SrsDimension;
+            var text = await BoundedXmlCoordinateTextReader.ReadElementTextAsync(reader, FormatLabel, cancellationToken);
+            if (isSinglePosition)
+            {
+                _coordinates.Add(ParsePos(text, dimension)
+                    ?? throw new UnreadableGeometryException("a position is not a list of numbers"));
+            }
+            else
+            {
+                _coordinates.AddRange(ParsePosList(text, dimension));
+            }
+
+            BoundedXmlCoordinateTextReader.EnsureVertexCount(_coordinates.Count, FormatLabel);
+        }
+
+        // Consecutive segments repeat the position where they meet; segments that do not meet are not bridged.
+        private void JoinToPreviousSegment(int segmentStart)
+        {
+            if (segmentStart == 0)
+            {
+                return;
+            }
+
+            if (!_coordinates[segmentStart].Equals2D(_coordinates[segmentStart - 1]))
+            {
+                throw new UnreadableGeometryException("a curve segment does not start where the previous segment ends");
+            }
+
+            _coordinates.RemoveAt(segmentStart);
+        }
+    }
+
+    private static bool IsNonLinearCurveSegment(string localName)
+        => localName is "Arc" or "ArcString" or "ArcByBulge" or "ArcByCenterPoint" or "ArcStringByBulge"
+            or "Bezier" or "BSpline" or "Clothoid" or "Circle" or "CircleByCenterPoint" or "CubicSpline"
+            or "Geodesic" or "GeodesicString" or "OffsetCurve";
+
+    // Patches are kept as they are; the import validity gate decides whether overlapping or adjoining patches
+    // are dissolved, refused or stored.
+    private static async Task<NtsGeometry> ParseSurfaceAsync(GmlGeometryContext context, CancellationToken cancellationToken)
+    {
+        var reader = context.Reader;
+        var elementLocalName = reader.LocalName;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException($"the {elementLocalName} element is empty");
+        }
+
+        var depth = reader.Depth;
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
+        var patches = new List<Polygon>();
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (IsEndOfElement(reader, elementLocalName, depth))
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName is "PolygonPatch" or "Triangle" or "Rectangle")
+            {
+                patches.Add(await ParsePolygonAsync(reader, context.Factory, srs, cancellationToken));
+            }
+        }
+
+        NtsGeometry surface = patches.Count switch
+        {
+            0 => throw new UnreadableGeometryException($"the {elementLocalName} has no polygon patch"),
+            1 => patches[0],
+            _ => context.Factory.CreateMultiPolygon(patches.ToArray())
+        };
+        surface.SRID = srs.Srid ?? surface.SRID;
+        return surface;
+    }
+}

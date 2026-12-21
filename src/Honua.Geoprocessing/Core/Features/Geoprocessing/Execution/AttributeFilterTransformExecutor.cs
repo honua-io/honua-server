@@ -54,8 +54,8 @@ internal sealed class AttributeFilterTransformExecutor(
 
         return op.ToLowerInvariant() switch
         {
-            "eq" => StringEquals(actual, value),
-            "neq" => !StringEquals(actual, value),
+            "eq" => ValueEquals(actual, value),
+            "neq" => !ValueEquals(actual, value),
             "contains" => actual?.ToString()?.Contains(value ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
             "gt" => CompareNumeric(actual, value) is int cgt && cgt > 0,
             "gte" => CompareNumeric(actual, value) is int cgte && cgte >= 0,
@@ -65,11 +65,13 @@ internal sealed class AttributeFilterTransformExecutor(
         };
     }
 
-    private static bool StringEquals(object? actual, string? expected)
-        => string.Equals(
-            Convert.ToString(actual, CultureInfo.InvariantCulture),
-            expected,
-            StringComparison.Ordinal);
+    private static bool ValueEquals(object? actual, string? expected)
+        => actual is bool actualFlag
+            ? bool.TryParse(expected, out var expectedFlag) && actualFlag == expectedFlag
+            : string.Equals(
+                Convert.ToString(actual, CultureInfo.InvariantCulture),
+                expected,
+                StringComparison.Ordinal);
 
     private static int? CompareNumeric(object? actual, string? expected)
     {

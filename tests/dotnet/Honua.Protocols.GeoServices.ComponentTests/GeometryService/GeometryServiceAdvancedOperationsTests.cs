@@ -15,7 +15,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService;
 
 [Protocol(TestProtocols.GeometryService)]
 [Collection("Database.GeoServicesRaster")]
-public sealed class GeometryServiceAdvancedOperationsTests
+public sealed partial class GeometryServiceAdvancedOperationsTests
 {
     private readonly GeometryServiceComponentFixture _fixture;
 

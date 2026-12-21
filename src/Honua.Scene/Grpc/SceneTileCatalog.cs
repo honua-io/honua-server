@@ -16,6 +16,8 @@ internal static class SceneTileCatalog
 {
     private const int Wgs84 = 4326;
     private const double RadiansToDegrees = 180d / Math.PI;
+    private const int BoxComponentCount = 12;
+    private const int SphereComponentCount = 4;
 
     public static IReadOnlyList<SceneTileEntry> Build(Domain.TilesetDocument document)
     {
@@ -77,21 +79,52 @@ internal static class SceneTileCatalog
 
     public static Proto.BoundingVolume? ToBoundingVolume(Domain.BoundingVolume? volume)
     {
-        if (!TryDecodeRegion(volume?.Region, out var decoded) || !decoded.HasHeight)
+        if (volume is null)
         {
             return null;
         }
 
+        if (TryDecodeRegion(volume.Region, out var decoded) && decoded.HasHeight)
+        {
+            return ToRegionVolume(decoded);
+        }
+
+        if (volume.Box is { Length: BoxComponentCount } box)
+        {
+            var boxVolume = new Proto.BoxVolume();
+            boxVolume.Components.AddRange(box);
+            return new Proto.BoundingVolume { Box = boxVolume };
+        }
+
+        if (volume.Sphere is { Length: SphereComponentCount } sphere)
+        {
+            return new Proto.BoundingVolume
+            {
+                Sphere = new Proto.SphereVolume
+                {
+                    CenterX = sphere[0],
+                    CenterY = sphere[1],
+                    CenterZ = sphere[2],
+                    Radius = sphere[3],
+                },
+            };
+        }
+
+        return null;
+    }
+
+    private static Proto.BoundingVolume ToRegionVolume(DecodedRegion decoded)
+    {
         return new Proto.BoundingVolume
         {
             Region = new Proto.Extent3D
             {
                 Extent = new Proto.Extent
                 {
-                    Xmin = decoded.XMin,
-                    Ymin = decoded.YMin,
-                    Xmax = decoded.XMax,
-                    Ymax = decoded.YMax,
+                    Xmin = decoded.West,
+                    Ymin = decoded.South,
+                    Xmax = decoded.East,
+                    Ymax = decoded.North,
                     SpatialReference = new Proto.SpatialReference { Wkid = Wgs84, LatestWkid = Wgs84 },
                 },
                 MinHeight = decoded.MinHeight,
@@ -101,10 +134,10 @@ internal static class SceneTileCatalog
     }
 
     private readonly record struct DecodedRegion(
-        double XMin,
-        double YMin,
-        double XMax,
-        double YMax,
+        double West,
+        double South,
+        double East,
+        double North,
         bool HasHeight,
         double MinHeight,
         double MaxHeight);
@@ -119,10 +152,10 @@ internal static class SceneTileCatalog
 
         var hasHeight = region.Length >= 6;
         decoded = new DecodedRegion(
-            XMin: region[0] * RadiansToDegrees,
-            YMin: region[1] * RadiansToDegrees,
-            XMax: region[2] * RadiansToDegrees,
-            YMax: region[3] * RadiansToDegrees,
+            West: region[0],
+            South: region[1],
+            East: region[2],
+            North: region[3],
             HasHeight: hasHeight,
             MinHeight: hasHeight ? region[4] : 0d,
             MaxHeight: hasHeight ? region[5] : 0d);
@@ -162,7 +195,10 @@ internal static class SceneTileCatalog
         }
 
         return EnvelopesIntersect(
-            decoded.XMin, decoded.YMin, decoded.XMax, decoded.YMax,
+            decoded.West * RadiansToDegrees,
+            decoded.South * RadiansToDegrees,
+            decoded.East * RadiansToDegrees,
+            decoded.North * RadiansToDegrees,
             filter.Xmin, filter.Ymin, filter.Xmax, filter.Ymax);
     }
 
