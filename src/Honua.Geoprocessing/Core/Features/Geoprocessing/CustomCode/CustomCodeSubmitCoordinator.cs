@@ -50,12 +50,15 @@ internal sealed class CustomCodeSubmitCoordinator(
             throw new CustomCodeSubmitRejectedException(paramRejection!);
         }
 
+        // The worker must fetch exactly the URL that was validated, not another spelling of it.
+        specParams[CustomCodeJobContract.RepoUrlParam] = repoUri!.AbsoluteUri;
+
         // Signed-only posture: the pinned commit must carry a valid signature by a
         // trusted key. Run the verification seam and fail closed on anything that is
         // not a verified, trusted signature. This is the supply-chain (T4) gate.
         if (requiresSignatureVerification)
         {
-            await EnsureCommitTrustedAsync(repoUri!, commitSha!, options, cancellationToken).ConfigureAwait(false);
+            await EnsureCommitTrustedAsync(repoUri, commitSha!, options, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.IsNullOrWhiteSpace(options.ApiBaseUrl) ||
@@ -87,7 +90,7 @@ internal sealed class CustomCodeSubmitCoordinator(
 
         // Server-set the per-job output prefix; never honor a caller-supplied value
         // so user code cannot redirect its outputs outside its isolated prefix.
-        specParams[CustomCodeJobContract.OutputPrefixParam] = BuildOutputPrefix(options.OutputPrefixRoot, jobId);
+        specParams[CustomCodeJobContract.OutputPrefixParam] = CustomCodeJobContract.BrokerOutputPrefix(jobId);
 
         // Mint the scoped, job-bound token. ResourceScope = the validated declared
         // scope (⊆ owner); the issuer re-intersects with the owner snapshot so the
@@ -170,12 +173,6 @@ internal sealed class CustomCodeSubmitCoordinator(
         }
 
         return options.JobTimeout;
-    }
-
-    private static string BuildOutputPrefix(string root, string jobId)
-    {
-        var trimmedRoot = string.IsNullOrWhiteSpace(root) ? "customcode/outputs" : root.TrimEnd('/');
-        return string.Concat(trimmedRoot, "/", jobId);
     }
 
     private static List<string> SnapshotGrants(ClaimsPrincipal principal) =>

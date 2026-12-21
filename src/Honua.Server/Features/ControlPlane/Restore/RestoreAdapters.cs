@@ -403,7 +403,7 @@ internal sealed class UnconfiguredRdsSnapshotRestore : IRdsSnapshotRestore
         => Task.FromResult(new RdsNewInstance(false, null, PreMigrationRestoreCodes.RetargetUnsupported));
 
     public Task<RdsRestoreSubmission> BeginAsync(RdsRestoreRequest request, CancellationToken cancellationToken)
-        => Task.FromResult(new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.RetargetUnsupported));
+        => Task.FromResult(new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.RetargetUnsupported) { RefusedBeforeCreation = true });
 
     public Task<RdsNewInstance> ObserveAsync(string instanceId, string resourceId, CancellationToken cancellationToken)
         => Task.FromResult(new RdsNewInstance(false, null, PreMigrationRestoreCodes.RetargetUnsupported));

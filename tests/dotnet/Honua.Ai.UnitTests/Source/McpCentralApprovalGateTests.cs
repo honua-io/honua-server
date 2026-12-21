@@ -66,7 +66,7 @@ public sealed class McpCentralApprovalGateTests
     public async Task IngestJobArtifact_AgentCallerWithAdminAuthority_FilesProposalWithoutImporting()
     {
         var harness = ImportArtifactHarness.Create();
-        var context = harness.CreateMcpAgentContext();
+        var context = harness.CreateApiKeyAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -110,7 +110,7 @@ public sealed class McpCentralApprovalGateTests
     public async Task IngestJobArtifact_AgentRoleOutsideMcpRoute_FilesProposalWithoutImporting()
     {
         var harness = ImportArtifactHarness.Create();
-        var context = harness.CreateNonRouteAgentContext();
+        var context = harness.CreateNonRouteApiKeyAgentContext();
 
         var response = await DispatchToolAsync(
             new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
@@ -209,7 +209,7 @@ public sealed class McpCentralApprovalGateTests
                     WorkloadName = "buffer",
                 },
             });
-        var context = harness.CreateMcpAgentContext();
+        var context = harness.CreateApiKeyAgentContext();
 
         var response = await DispatchToolAsync(
             new CancelJobTool(harness.JobService, NullLogger<CancelJobTool>.Instance),
@@ -219,6 +219,25 @@ public sealed class McpCentralApprovalGateTests
         AssertProposal(response);
         await harness.JobService.DidNotReceiveWithAnyArgs().CancelJobAsync(default!, default!, default);
         await harness.JobService.DidNotReceiveWithAnyArgs().CancelApprovedJobAsync(default!, default!, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_job_artifact")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task IngestJobArtifact_AgentSignedInWithBearerToken_IsRefusedWithoutProposal()
+    {
+        var harness = ImportArtifactHarness.Create();
+
+        var response = await DispatchToolAsync(
+            new IngestJobArtifactTool(NullLogger<IngestJobArtifactTool>.Instance),
+            harness.CreateBearerAgentContext(),
+            ValidArtifactArguments);
+
+        var refusal = AssertToolError(response);
+        refusal.GetProperty("code").GetString().Should().Be("failed_precondition");
+        refusal.GetProperty("message").GetString().Should().Contain("agent API key");
+        await harness.Invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
     [UnitTest]
@@ -319,6 +338,38 @@ public sealed class McpCentralApprovalGateTests
             ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, AgentApprovalRule.AgentRole));
             return context;
         }
+
+        public DefaultHttpContext CreateApiKeyAgentContext()
+        {
+            var context = CreateMcpAgentContext();
+            context.User = ApiKeyAgent();
+            return context;
+        }
+
+        public DefaultHttpContext CreateNonRouteApiKeyAgentContext()
+        {
+            var context = CreateBaseContext();
+            context.User = ApiKeyAgent();
+            ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, AgentApprovalRule.AgentRole));
+            return context;
+        }
+
+        public DefaultHttpContext CreateBearerAgentContext()
+        {
+            var context = CreateMcpAgentContext();
+            context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "agent-subject"), new Claim("iss", "https://idp.example")],
+                "Bearer"));
+            return context;
+        }
+
+        private static ClaimsPrincipal ApiKeyAgent() => new(new ClaimsIdentity(
+            [
+                new Claim("api_key_id", "6f1c1a52-58e4-4a5e-9d8c-2d0b4f3c7a11"),
+                new Claim(ClaimTypes.Name, "agent-key"),
+                new Claim(ClaimTypes.Role, "admin"),
+            ],
+            AuthenticationExtensions.ApiKeyScheme));
 
         public DefaultHttpContext CreateApprovedMcpAgentContext()
         {

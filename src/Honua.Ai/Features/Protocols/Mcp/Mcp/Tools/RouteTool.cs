@@ -71,12 +71,15 @@ internal sealed class RouteTool : IMcpTool
         // providers), so it is resolved from the request scope instead of being
         // captured by this singleton tool.
         var provider = httpContext.RequestServices.GetRequiredService<IRoutingProvider>();
-        if (!provider.Capabilities.SupportsRoute)
+        var capabilities = await provider.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        if (!capabilities.SupportsRoute)
         {
             throw new GeoprocessingPreconditionFailedException(
                 $"Route solving is not supported by the configured routing provider '{provider.Name}'. " +
                 "Configure a route-capable provider (Routing:Provider) to enable this tool.");
         }
+
+        EnsureTravelProfileSupported(capabilities, request.TravelProfile);
 
         var result = await provider.SolveRouteAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -97,6 +100,15 @@ internal sealed class RouteTool : IMcpTool
         };
 
         return McpToolHelpers.SuccessResult(output, LocationJsonContext.Default.McpRouteOutput);
+    }
+
+    private static void EnsureTravelProfileSupported(RoutingProviderCapabilities capabilities, string travelProfile)
+    {
+        if (RoutingRequestValidation.ValidateCapabilities(capabilities, [], travelProfile) is { } error)
+        {
+            throw new GeoprocessingValidationException(
+                $"{error} Supported travel profiles: {string.Join(", ", capabilities.SupportedTravelModes)}.");
+        }
     }
 
     private static RouteSolveRequest ToDomainRequest(McpRouteArgument argument)

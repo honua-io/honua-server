@@ -237,6 +237,35 @@ public sealed class SharingOAuth2IntrospectionTests(SharingOAuth2IntrospectionTe
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /api/v1/auth/session")]
+    [Endpoint("GET /sharing/rest/oauth2/userinfo")]
+    public async Task Request_WithJwtAccessToken_AuthenticatesTheTokenPrincipal()
+    {
+        var fixture = await hosts.JwtAsync();
+        var issuance = await fixture.Services.GetRequiredService<PortalJwtAccessTokenService>().IssueAsync(
+            new PortalTokenIssueRequest(
+                PrincipalId: "field-user",
+                DisplayName: "Field User",
+                TenantId: null,
+                Roles: ["reader"],
+                ClientType: PortalTokenClientType.Bearer,
+                BindingValue: string.Empty,
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        using var client = fixture.CreateClient(c =>
+            c.DefaultRequestHeaders.Authorization = new("Bearer", issuance.Token));
+
+        using var session = await client.GetAsync("/api/v1/auth/session");
+        session.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var userInfo = await client.GetAsync("/sharing/rest/oauth2/userinfo?f=json");
+        userInfo.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await userInfo.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("sub").GetString().Should().Be("field-user");
+    }
+
     private static async Task<HttpResponseMessage> PostIntrospectAsync(HttpClient client, string token)
     {
         using var content = new FormUrlEncodedContent(new[]

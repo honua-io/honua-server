@@ -28,7 +28,8 @@ internal sealed class AdminPasswordSessionEndpoint(
 
         try
         {
-            return await CreateSessionAsync(context, principal).ConfigureAwait(false);
+            return await CreateSessionAsync(
+                context, principal, PortalCredentialSourceVersion.ForAdminPassword(request.Password)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
@@ -38,7 +39,8 @@ internal sealed class AdminPasswordSessionEndpoint(
         }
     }
 
-    private async Task<IResult> CreateSessionAsync(HttpContext context, System.Security.Claims.ClaimsPrincipal principal)
+    private async Task<IResult> CreateSessionAsync(
+        HttpContext context, System.Security.Claims.ClaimsPrincipal principal, string adminPasswordVersion)
     {
         var lifetime = TimeSpan.FromMinutes(30);
         await sessionStore.RemoveAuthenticatedSessionAsync(
@@ -49,6 +51,7 @@ internal sealed class AdminPasswordSessionEndpoint(
             Origin = AdminAuthSessionOrigin.Builtin,
             ProviderKey = "builtin",
             AccessToken = string.Empty,
+            AdminPasswordVersion = adminPasswordVersion,
             Claims = AdminPasswordAuthenticator.CreateClaims(principal),
             ExpiresAt = DateTimeOffset.UtcNow.Add(lifetime)
         }, context.RequestAborted).ConfigureAwait(false);

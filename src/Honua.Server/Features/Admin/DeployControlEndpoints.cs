@@ -85,6 +85,14 @@ internal static partial class DeployControlEndpoints
             .Produces<DeployOperationResponse>()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapPost("/operations/{operationId}/release-cell", HandleReleaseRestoreCell)
+            .WithDisplayName("Release Restore Cell")
+            .RequireAdminApproveAuthorization()
+            .WithMetadata(AdminHumanApprovalEndpointMetadata.Approve)
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
+            .Produces<DeployOperationResponse>()
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapPost("/operations/{operationId}/rollback", HandleRollbackDeployOperation)
             .WithDisplayName("Rollback Deploy Operation")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
@@ -307,12 +315,9 @@ internal static partial class DeployControlEndpoints
 
             return Results.Json(MapOperationResponse(operation), DeployControlJsonContext.Default.DeployOperationResponse, statusCode: StatusCodes.Status201Created);
         }
-        catch (ResourceConflictException)
+        catch (ResourceConflictException exception)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status409Conflict,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
-                DeployConflictMessage);
+            return DeployConflict(exception);
         }
         catch (InvalidOperationException)
         {
@@ -508,12 +513,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployHumanApprovalDenied(exception);
         }
-        catch (ResourceConflictException)
+        catch (ResourceConflictException exception)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status409Conflict,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
-                DeployConflictMessage);
+            return DeployConflict(exception);
         }
         catch (InvalidOperationException)
         {
@@ -566,12 +568,9 @@ internal static partial class DeployControlEndpoints
         {
             return DeployHumanApprovalDenied(exception);
         }
-        catch (ResourceConflictException)
+        catch (ResourceConflictException exception)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status409Conflict,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
-                DeployConflictMessage);
+            return DeployConflict(exception);
         }
         catch (InvalidOperationException)
         {
@@ -688,12 +687,9 @@ internal static partial class DeployControlEndpoints
 
             return Results.Json(MapOperationResponse(operation), DeployControlJsonContext.Default.DeployOperationResponse);
         }
-        catch (ResourceConflictException)
+        catch (ResourceConflictException exception)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status409Conflict,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
-                DeployConflictMessage);
+            return DeployConflict(exception);
         }
         catch (InvalidOperationException)
         {

@@ -28,6 +28,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private string LayerStyleRefsTable => SchemaSearchPath.QualifyTable("layer_style_refs", MetadataSchemaName);
 
+    private string ServiceSharesTable => SchemaSearchPath.QualifyTable("portal_item_shares", MetadataSchemaName);
+
     private async Task<LayerDeletionResult> DeleteServedStateAsync(
         DeletionSession session,
         DeletionPlan plan,
@@ -45,6 +47,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             exportIds.AddRange(await DeleteExportsByServiceLayerAsync(session, targets, cancellationToken).ConfigureAwait(false));
         }
 
+        if (plan.Graph.Service is { } deletedService)
+        {
+            await DeleteServiceSharesAsync(session, deletedService.Metadata.Id, cancellationToken).ConfigureAwait(false);
+        }
+
         await DeleteCatalogRowsAsync(session, plan, cancellationToken).ConfigureAwait(false);
         return new LayerDeletionResult
         {
@@ -57,13 +64,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FeatureCleanupStatus = pendingCleanupLayerIds.Length > 0 ? "queued" : "completed",
             DeletedReplicaIds = replicaIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportIds = exportIds.Distinct(StringComparer.Ordinal).ToArray(),
-            DeletedExportSources = plan.Graph.Publications
-                .Where(publication => publication.ServiceId is not null)
-                .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId))
-                .Distinct()
-                .ToArray()
+            DeletedExportSources = ServedExportSources(plan.Graph)
         };
     }
+
+    private static ExportSourceLayer[] ServedExportSources(LayerDeletionGraphPlan plan)
+        => plan.Publications
+            .Where(publication => publication.ServiceId is not null)
+            .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId))
+            .Distinct()
+            .ToArray();
 
     private static IEnumerable<ServiceLayerTargets> GroupByService(LayerDeletionGraphPlan plan)
         => plan.Publications
@@ -261,6 +271,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await ReadDeletedIdsAsync(session, new DeletionStatement(sql,
             command => command.Parameters.AddWithValue("@resourceIds", resourceIds.ToArray())),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // A service republished under the same name gets the same id, so a share left behind would apply to it.
+    private async Task DeleteServiceSharesAsync(
+        DeletionSession session,
+        string serviceId,
+        CancellationToken cancellationToken)
+    {
+        if (!await RelationExistsAsync(session, ServiceSharesTable, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            $"DELETE FROM {ServiceSharesTable} WHERE item_id = @serviceId", session.Connection, session.Transaction);
+        command.Parameters.AddWithValue("@serviceId", serviceId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<List<string>> ReadDeletedIdsAsync(

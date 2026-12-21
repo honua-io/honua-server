@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.ImageServer.Services;
+using Honua.Protocols.GeoServices.Soap;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -498,7 +499,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 <?xml version="1.0" encoding="utf-8"?>
                 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
                   <soap:Body>
-                    <{operation} xmlns="http://www.esri.com/schemas/ArcGIS/10.8" />
+                    <{operation} xmlns="{GeoServicesSoapNamespaces.Current}" />
                   </soap:Body>
                 </soap:Envelope>
                 """;
@@ -2182,6 +2183,9 @@ public sealed partial class GeoservicesCatalogEndpointTests
             payload.Descendants().Should().ContainSingle(element => element.Name.LocalName == "Fault");
         }
     }
+
+    private const string SoapPngMimeDataImageType =
+        "<ImageType><ImageFormat>esriImagePNG</ImageFormat><ImageReturnType>esriImageReturnMimeData</ImageReturnType></ImageType>";
 
     private static Task<HttpResponseMessage> PostSoapAsync(HttpClient client, string route, string operation)
         => PostSoapOperationAsync(

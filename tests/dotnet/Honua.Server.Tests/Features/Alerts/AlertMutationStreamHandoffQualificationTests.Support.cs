@@ -139,6 +139,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
     {
         var edition = Substitute.For<IAlertEditionPolicy>();
         edition.IsRuleAllowed(Arg.Any<AlertRuleDefinition>()).Returns(true);
+        edition.GetEvaluationScope().Returns(AlertEvaluationScopes.EveryRule);
         edition.IsChannelAllowed(Arg.Any<AlertChannelType>()).Returns(true);
         edition.IsChannelConfigured(Arg.Any<AlertChannelType>()).Returns(true);
         return edition;

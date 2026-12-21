@@ -544,29 +544,8 @@ public sealed class RasterGpuRoutingTests
             out _,
             withGpuBridge: true);
 
-        var plan = new AnalysisPlan
-        {
-            PlanId = "submit-viewshed-gpu-bridge",
-            IntentId = "intent-viewshed-gpu-bridge",
-            Steps =
-            [
-                new AnalysisPlanStep
-                {
-                    StepId = "s1",
-                    Kind = AnalysisPlanStepKind.Geoprocess,
-                    ProcessId = "surface.viewshed",
-                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
-                    {
-                        ["source"] = StubBase64,
-                        ["observerX"] = "10",
-                        ["observerY"] = "20",
-                        ["computeTier"] = "gpu",
-                    },
-                },
-            ],
-        };
-
-        var job = await jobService.SubmitJobAsync(plan, idempotencyKey: null, CreatePrincipal("tenant-a", isAdmin: true));
+        var job = await jobService.SubmitJobAsync(
+            CreateGpuTierViewshedPlan(), idempotencyKey: null, CreatePrincipal("tenant-a", isAdmin: true));
 
         job.Spec.RuntimeProfile.Should().Be(RuntimeProfiles.GpuPack);
         job.Audit.CustomCodeOwnerScope.Should().NotBeNull();
@@ -575,13 +554,50 @@ public sealed class RasterGpuRoutingTests
         job.Spec.Parameters["env.CUSTOMCODE_ENTRYPOINT"].Should().Be("packs.gpu_raster_ops.tool:execute");
         job.Spec.Parameters["env.HONUA_BASE_URL"].Should().Be("https://api.honua.test");
         job.Spec.Parameters["batch.timeout_seconds"].Should().Be("900");
-        job.Spec.Parameters["batch.retry_attempts"].Should().Be("1");
 
         using var paramsDoc = JsonDocument.Parse(job.Spec.Parameters["env.CUSTOMCODE_PARAMS_JSON"]);
         paramsDoc.RootElement.GetProperty("operation").GetString().Should().Be("surface.viewshed");
         paramsDoc.RootElement.GetProperty("device").GetString().Should().Be("cuda");
         paramsDoc.RootElement.GetProperty("observerX").GetString().Should().Be("10");
     }
+
+    [UnitTest]
+    public async Task SubmitJobAsync_BuiltInRasterGpuEscalation_LeavesTheReconcilerDefaultAttemptLimit()
+    {
+        var options = CreateRasterGpuEnabledOptions();
+        options.AllowedStacHosts = ["earth-search.aws.element84.com"];
+        var jobService = CreateJobService(options, isEntitled: true, out _, withGpuBridge: true);
+
+        var job = await jobService.SubmitJobAsync(
+            CreateGpuTierViewshedPlan(), idempotencyKey: null, CreatePrincipal("tenant-a", isAdmin: true));
+
+        job.Spec.RuntimeProfile.Should().Be(RuntimeProfiles.GpuPack);
+        job.Audit.CustomCodeOwnerScope.Should().NotBeNull();
+        job.Spec.Parameters.Should().NotContainKey(GpResourceProfile.BatchRetryAttemptsKey);
+        job.RetryPolicy.Should().BeNull();
+    }
+
+    private static AnalysisPlan CreateGpuTierViewshedPlan() => new()
+    {
+        PlanId = "submit-viewshed-gpu-bridge",
+        IntentId = "intent-viewshed-gpu-bridge",
+        Steps =
+        [
+            new AnalysisPlanStep
+            {
+                StepId = "s1",
+                Kind = AnalysisPlanStepKind.Geoprocess,
+                ProcessId = "surface.viewshed",
+                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["source"] = StubBase64,
+                    ["observerX"] = "10",
+                    ["observerY"] = "20",
+                    ["computeTier"] = "gpu",
+                },
+            },
+        ],
+    };
 
     private static GpuPacksOptions CreateRasterGpuEnabledOptions(bool fallbackToNativeWhenGpuBusy = true) => new()
     {

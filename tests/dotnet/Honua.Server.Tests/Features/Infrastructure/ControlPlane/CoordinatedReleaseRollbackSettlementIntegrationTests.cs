@@ -16,11 +16,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOutputHelper output)
+public sealed partial class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOutputHelper output)
 {
     private const string TargetId = "coordinated-local";
     private const string CurrentRevision = "honua/server:v20";
@@ -199,25 +200,31 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         InMemoryWorkflowOperationStore store,
         ReplicaPairDeployBackend backend,
         FaultingMetadataStep metadata)
+        => CreateProductionReconciler(new ProductionReconcilerSetup(store, backend, metadata));
+
+    private static CoordinatedReleaseReconciler CreateProductionReconciler(ProductionReconcilerSetup setup)
     {
-        var registry = new LocalDeployTargetRegistry();
         var deployService = new DeployWorkflowService(
-            registry,
-            [store],
-            [backend],
+            setup.Registry,
+            [setup.Store],
+            [setup.Backend],
             new AllowApprovalEvaluator(),
-            NullLogger<DeployWorkflowService>.Instance);
+            NullLogger<DeployWorkflowService>.Instance,
+            restoreOptions: setup.RestoreCell is null ? null : Options.Create(setup.RestoreCell));
         var deployReconciler = new DeployWorkflowReconciler(
-            store,
-            registry,
-            [backend],
+            setup.Store,
+            setup.Registry,
+            [setup.Backend],
             new NoTelemetryEvaluator(),
             NullLogger<DeployWorkflowReconciler>.Instance);
-        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [store]);
+        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [setup.Store])
+        {
+            AdmissionHoldLimit = setup.AdmissionHoldLimit
+        };
         return new CoordinatedReleaseReconciler(
-            store,
+            setup.Store,
             container,
-            metadata,
+            setup.Metadata,
             NullLogger<CoordinatedReleaseReconciler>.Instance);
     }
 
@@ -372,6 +379,8 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         public const string Name = "test-replica-pair";
 
         public int RollbackRequestCalls { get; private set; }
+        public string? PlanBlockingReason { get; init; }
+        public string? AdmissionAlarmReason { get; set; }
         public string BackendName => Name;
         public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
@@ -388,13 +397,20 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         public Task<DeployPlan> PlanAsync(DeployOperationSpec spec, CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployPlan
             {
-                IsReadyToSubmit = !spec.RequiresApproval,
+                IsReadyToSubmit = !spec.RequiresApproval && PlanBlockingReason is null && AdmissionAlarmReason is null,
                 RequiresApproval = spec.RequiresApproval,
-                RequiresOutOfBandMigrations = true
+                RequiresOutOfBandMigrations = true,
+                BlockingReasons = PlanBlockingReason is null ? [] : [PlanBlockingReason],
+                Warnings = AdmissionAlarmReason is null ? [] : [AdmissionAlarmReason]
             });
 
         public Task<DeploySubmissionResult> StartAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
         {
+            if (AdmissionAlarmReason is { } alarmReason)
+            {
+                throw new DeployAdmissionBlockedException(alarmReason);
+            }
+
             provider.StartCandidate();
             return Task.FromResult(new DeploySubmissionResult
             {
@@ -456,9 +472,12 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
 
     private sealed class LocalDeployTargetRegistry : IDeployTargetRegistry
     {
-        private readonly DeployTargetDefinition _target = new()
+        public bool TargetRequiresApproval { get; init; }
+
+        private DeployTargetDefinition Target => new()
         {
             TargetId = TargetId,
+            RequiresApproval = TargetRequiresApproval,
             TargetKind = DeployTargetKind.AwsEcs,
             Backend = ReplicaPairDeployBackend.Name,
             Environment = "local",
@@ -471,10 +490,10 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         };
 
         public Task<IReadOnlyList<DeployTargetDefinition>> ListAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<DeployTargetDefinition>>([_target]);
+            => Task.FromResult<IReadOnlyList<DeployTargetDefinition>>([Target]);
 
         public Task<DeployTargetDefinition?> GetAsync(string targetId, CancellationToken cancellationToken = default)
-            => Task.FromResult<DeployTargetDefinition?>(targetId == TargetId ? _target : null);
+            => Task.FromResult<DeployTargetDefinition?>(targetId == TargetId ? Target : null);
     }
 
     private sealed class FaultingMetadataStep : ICoordinatedMetadataStepExecutor

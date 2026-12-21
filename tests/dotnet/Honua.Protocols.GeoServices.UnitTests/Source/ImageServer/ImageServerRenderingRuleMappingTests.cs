@@ -815,4 +815,45 @@ public sealed class ImageServerRenderingRuleMappingTests
         bandArithmetic.VisibleBand.Should().Be(1);
         bandArithmetic.InfraredBand.Should().Be(2);
     }
+
+    [UnitTest]
+    public void MapRenderingRule_StretchWrappingStretch_UsesTheOuterStretch()
+    {
+        var document = Parse(
+            """{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":6,"MinPercent":2,"MaxPercent":3,"Raster":{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":5}}}}""");
+
+        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
+
+        mapping.Supported.Should().BeTrue();
+        mapping.Stretch!.Value.StretchType.Should().Be(RasterStretchType.PercentClip);
+        mapping.Stretch!.Value.MinPercent.Should().Be(2);
+        mapping.Stretch!.Value.MaxPercent.Should().Be(3);
+    }
+
+    [UnitTest]
+    public void MapRenderingRule_ColormapWrappingColormap_UsesTheOuterColormap()
+    {
+        var document = Parse(
+            """{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[1,10,20,30]],"Raster":{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[2,40,50,60]]}}}}""");
+
+        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
+
+        mapping.Supported.Should().BeTrue();
+        mapping.Colormap!.Entries.Should().ContainSingle().Which.Red.Should().Be(10);
+    }
+
+    [UnitTheory]
+    [InlineData(
+        """{"rasterFunction":"Hillshade","rasterFunctionArguments":{"Raster":{"rasterFunction":"Slope"}}}""")]
+    [InlineData(
+        """{"rasterFunction":"Clip","rasterFunctionArguments":{"Extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1},"Raster":{"rasterFunction":"Clip","rasterFunctionArguments":{"Extent":{"xmin":0,"ymin":0,"xmax":5,"ymax":5}}}}}""")]
+    [InlineData(
+        """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1],"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":5,"BandIndexes":[0,1]}}}}""")]
+    public void MapRenderingRule_NestedStepThatCannotBeDropped_IsNotImplemented(string renderingRule)
+    {
+        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(Parse(renderingRule));
+
+        mapping.Supported.Should().BeFalse();
+        mapping.IsNotImplemented.Should().BeTrue();
+    }
 }

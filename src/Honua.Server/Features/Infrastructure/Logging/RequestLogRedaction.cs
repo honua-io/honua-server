@@ -142,6 +142,7 @@ internal sealed partial class RequestLogRedaction : ILogEventEnricher
         return value switch
         {
             ScalarValue { Value: string text } => ScrubbedScalar(value, text),
+            ScalarValue { Value: Uri uri } => ScrubbedScalar(value, uri.OriginalString),
             SequenceValue sequence => RedactSequence(sequence),
             StructureValue structure => RedactStructure(structure),
             DictionaryValue dictionary => RedactDictionary(dictionary),
