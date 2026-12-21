@@ -26,6 +26,7 @@ internal sealed partial class SpecGroundingService
 {
     private static readonly string[] CrsCandidates = ["EPSG:3857", "EPSG:32604", "EPSG:26910"];
     private static readonly string[] UnitCandidates = ["km", "m", "mi", "ft", "nm"];
+    private const string NoFilterValueMessage = "The filter turn does not name a value to keep.";
     private const string RoadmapPointer = "See docs/developer/spec-grammar/spec-grammar-v1.0.md for the supported S1 scope.";
 
     private readonly ISpecCanonicalizer _canonicalizer;
@@ -668,13 +669,26 @@ internal sealed partial class SpecGroundingService
                 $"Layer '{layer.Name}' does not expose a string field that can be filtered.");
         }
 
+        var explicitFilter = ExplicitFilterPattern().Match(tail);
+        if (explicitFilter.Success)
+        {
+            return PlanExplicitFilter(targetId, stringFields, explicitFilter);
+        }
+
         var fieldCandidates = ResolveFieldCandidates(stringFields, tail);
+        string[] targetWords = [targetId, .. WordPattern().Matches(layer.Name).Select(static match => match.Value)];
         var parts = tail.Split(" or ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var valueCandidates = parts
-            .Select(static part => part.Trim())
+            .Select(part => ExtractFilterValue(part, targetWords))
             .Where(static part => part.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        if (valueCandidates.Length == 0)
+        {
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.Unresolvable,
+                NoFilterValueMessage);
+        }
 
         string? resolvedValue;
         if (valueCandidates.Length > 1)
@@ -693,7 +707,7 @@ internal sealed partial class SpecGroundingService
         }
         else
         {
-            resolvedValue = valueCandidates.Length > 0 ? valueCandidates[0] : tail.Trim();
+            resolvedValue = valueCandidates[0];
         }
 
         GroundingCatalogField? field;
@@ -734,10 +748,61 @@ internal sealed partial class SpecGroundingService
             field = selectedFallbackField;
         }
 
-        var value = TrimKnownFieldSuffix(resolvedValue, field.Name);
+        return PlanEqualsFilter(targetId, field, ExtractFilterValue(resolvedValue, [field.Name]));
+    }
+
+    private static ClausePlanResult PlanExplicitFilter(
+        string targetId,
+        GroundingCatalogField[] stringFields,
+        Match explicitFilter)
+    {
+        var fieldName = explicitFilter.Groups["field"].Value;
+        var field = stringFields.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, fieldName, StringComparison.OrdinalIgnoreCase));
+        if (field is null)
+        {
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.InvalidMutation,
+                $"Column '{fieldName}' is not a filterable text column on '{targetId}'.");
+        }
+
+        return PlanEqualsFilter(targetId, field, Unquote(explicitFilter.Groups["value"].Value.Trim()));
+    }
+
+    private static ClausePlanResult PlanEqualsFilter(string targetId, GroundingCatalogField field, string value)
+    {
+        if (value.Length == 0)
+        {
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.Unresolvable,
+                NoFilterValueMessage);
+        }
+
         var predicate = $"{field.Name} = '{value.Replace("'", "''", StringComparison.Ordinal)}'";
         return ClausePlanResult.FromMutation(new AddScopeClauseMutation(targetId, predicate));
     }
+
+    // Drops words that name the filtered source, its layer or the column (singular or plural), keeping the value words.
+    private static string ExtractFilterValue(string candidate, IReadOnlyCollection<string> nonValueWords)
+    {
+        var trimmed = candidate.Trim();
+        if (IsQuoted(trimmed))
+        {
+            return Unquote(trimmed);
+        }
+
+        var valueWords = trimmed
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(word => !nonValueWords.Any(nonValueWord =>
+                string.Equals(Singularize(word), Singularize(nonValueWord), StringComparison.OrdinalIgnoreCase)));
+        return Unquote(string.Join(' ', valueWords));
+    }
+
+    private static bool IsQuoted(string text)
+        => text.Length >= 2 && text[0] is '\'' or '"' && text[^1] == text[0];
+
+    private static string Unquote(string text)
+        => IsQuoted(text) ? text[1..^1] : text.Trim('\'', '"');
 
     private async Task<ClausePlanResult> ResolveSourceClauseAsync(
         SpecDocument document,
@@ -1647,23 +1712,6 @@ internal sealed partial class SpecGroundingService
            value.Contains("spatial_join", StringComparison.OrdinalIgnoreCase) ||
            value.Contains("spatial join", StringComparison.OrdinalIgnoreCase);
 
-    private static string TrimKnownFieldSuffix(string text, string fieldName)
-    {
-        var trimmed = text.Trim();
-        if (trimmed.EndsWith(fieldName, StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[..^fieldName.Length].Trim();
-        }
-
-        var singularField = Singularize(fieldName);
-        if (trimmed.EndsWith(singularField, StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[..^singularField.Length].Trim();
-        }
-
-        return trimmed.Trim('\'', '"');
-    }
-
     private static string NormalizeIdentifier(string value)
     {
         var builder = new StringBuilder(value.Length);
@@ -1947,6 +1995,9 @@ internal sealed partial class SpecGroundingService
 
     [GeneratedRegex(@"[A-Za-z0-9_]+", RegexOptions.CultureInvariant)]
     private static partial Regex WordPattern();
+
+    [GeneratedRegex(@"^(?<field>[a-z_][a-z0-9_]*)\s*=\s*(?<value>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExplicitFilterPattern();
 
     [GeneratedRegex(@"\b(?:schedule|publish|deploy|dashboard|app)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OutOfScopePattern();
