@@ -417,6 +417,11 @@ internal static partial class FeatureStreamEndpoints
             return "snapshot subscriptions require an explicit layer scope; supply the layers parameter (or the layers/layerId control-frame field).";
         }
 
+        if (scoped.LayerOutsideChangeLog is { } sourceBackedLayerId)
+        {
+            return $"snapshot subscriptions cannot be served for layer {sourceBackedLayerId.ToString(CultureInfo.InvariantCulture)}: it is published from a source outside the server's features table, and changes to that source are not in the change log, so no delta could keep the baseline current. Query the layer instead.";
+        }
+
         // A value-dependent predicate breaks convergence rather than merely narrowing the
         // baseline: a feature admitted into the snapshot can be updated so it no longer matches,
         // and because replay and live fan-out both evaluate the POST-mutation image, that

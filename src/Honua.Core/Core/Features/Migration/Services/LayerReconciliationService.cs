@@ -218,16 +218,20 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
                 Classification = MigrationReconciliationClassifications.Pass,
                 Reason = "Geometry validity is not applicable: the source is an attribute-only table."
             };
-        var content = BuildContentProbe(layer, sample, readerFailure);
-        var extent = layer.SourceHasGeometry
-            ? BuildExtentProbe(layer, targetExtent, options, readerFailure, comparisonExtent)
-            : new MigrationReconciliationExtentProbe
+        var content = targetCount == 0
+            ? BuildEmptyTargetContentProbe(layer)
+            : BuildContentProbe(layer, sample, readerFailure);
+        var extent = !layer.SourceHasGeometry
+            ? new MigrationReconciliationExtentProbe
             {
                 Source = null,
                 Target = null,
                 Classification = MigrationReconciliationClassifications.Pass,
                 Reason = "Extent comparison is not applicable: the source is an attribute-only table."
-            };
+            }
+            : targetCount == 0 && layer.SourceFeatureCount == 0
+                ? BuildEmptyPopulationExtentProbe(layer)
+                : BuildExtentProbe(layer, targetExtent, options, readerFailure, comparisonExtent);
 
         return new MigrationReconciliationLayerReport
         {
@@ -708,17 +712,48 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         return reason is null ? rewriteReason : reason + " " + rewriteReason;
     }
 
-    private static MigrationReconciliationContentProbe BuildContentProbe(
-        LayerReconciliationLayerInput layer,
-        QueryResult<Feature>? sample,
-        string? readerFailure)
-    {
-        var sourceFields = layer.SourceFieldNames
+    private static string[] NormalizeSourceFieldNames(LayerReconciliationLayerInput layer)
+        => layer.SourceFieldNames
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .Select(static name => name.Trim())
             .Distinct(StringComparer.Ordinal)
             .OrderBy(static name => name, StringComparer.Ordinal)
             .ToArray();
+
+    private static MigrationReconciliationContentProbe BuildEmptyTargetContentProbe(LayerReconciliationLayerInput layer)
+        => new()
+        {
+            SourceFieldNames = NormalizeSourceFieldNames(layer),
+            TargetFieldNames = [],
+            MissingOnTarget = [],
+            ExtraOnTarget = [],
+            Classification = layer.SourceFeatureCount == 0
+                ? MigrationReconciliationClassifications.Pass
+                : MigrationReconciliationClassifications.Fail,
+            Reason = layer.SourceFeatureCount switch
+            {
+                0 => "Source and target layers have no features, so there are no attribute keys to compare.",
+                null => "Target layer has no features and the source count is unknown, so attribute keys could not be compared; confirm the source population is empty.",
+                _ => "Target layer has no features while the source has features, so attribute keys could not be compared."
+            }
+        };
+
+    private static MigrationReconciliationExtentProbe BuildEmptyPopulationExtentProbe(LayerReconciliationLayerInput layer)
+        => new()
+        {
+            Source = ToExtentBox(layer.SourceExtent),
+            QueriedSource = ToExtentBox(layer.QueriedSourceExtent),
+            Target = null,
+            Classification = MigrationReconciliationClassifications.Pass,
+            Reason = "Source and target layers have no features, so there is no extent to compare."
+        };
+
+    private static MigrationReconciliationContentProbe BuildContentProbe(
+        LayerReconciliationLayerInput layer,
+        QueryResult<Feature>? sample,
+        string? readerFailure)
+    {
+        var sourceFields = NormalizeSourceFieldNames(layer);
 
         if (sample is null)
         {

@@ -1739,15 +1739,14 @@ internal static partial class FeatureServerEndpoints
 
         try
         {
-            var parsed = await JsonSerializer.DeserializeAsync(
-                request.Body,
-                FeatureServerJsonContext.Default.ApplyEditsRequest,
-                cancellationToken);
+            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
+            var parsed = document.Deserialize(FeatureServerJsonContext.Default.ApplyEditsRequest);
             if (parsed == null)
             {
                 return (null, "Invalid JSON payload.", null);
             }
 
+            ReadJsonInputSpatialReference(document.RootElement, parsed);
             return (parsed, null, null);
         }
         catch (JsonException)
@@ -2127,6 +2126,11 @@ internal static partial class FeatureServerEndpoints
             request.Attachments = [attachmentsElement.GetRawText()];
         }
 
+        ReadJsonInputSpatialReference(root, request);
+    }
+
+    private static void ReadJsonInputSpatialReference(JsonElement root, ApplyEditsRequest request)
+    {
         if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
         {
             request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();

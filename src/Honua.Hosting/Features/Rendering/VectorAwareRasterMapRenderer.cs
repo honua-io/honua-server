@@ -59,17 +59,32 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         CancellationToken cancellationToken = default)
     {
         var rasterResult = await _inner.RenderDatasetMapAsync(layerIds, request, cancellationToken).ConfigureAwait(false);
-        if (rasterResult.Data.Length > 0)
+        if (rasterResult.Data.Length == 0)
         {
-            return ApplyBackgroundOptions(rasterResult, request);
+            return await TryRenderStyledVectorAsync(
+                layerIds,
+                request,
+                explicitStyleId: null,
+                fallback: rasterResult,
+                cancellationToken).ConfigureAwait(false);
         }
 
-        return await TryRenderStyledVectorAsync(
+        if (request.Format is not (RasterFormat.PNG or RasterFormat.JPEG))
+        {
+            return rasterResult;
+        }
+
+        // The raster renderer composes every raster layer into one image, so the vector
+        // layers of a mixed dataset are drawn over it rather than interleaved by request order.
+        var vectorOverlay = await TryRenderStyledVectorAsync(
             layerIds,
-            request,
+            request with { Format = RasterFormat.PNG, Transparent = true },
             explicitStyleId: null,
-            fallback: rasterResult,
+            fallback: rasterResult with { Data = [] },
             cancellationToken).ConfigureAwait(false);
+        return vectorOverlay.Data.Length > 0
+            ? DrawVectorsOverRaster(rasterResult, vectorOverlay.Data, request)
+            : ApplyBackgroundOptions(rasterResult, request);
     }
 
     public async Task<RasterResult> RenderStyledMapAsync(
@@ -130,6 +145,33 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             request.Format == RasterFormat.JPEG ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png,
             request.Quality ?? 100);
         return result with { Data = data.ToArray() };
+    }
+
+    private static RasterResult DrawVectorsOverRaster(RasterResult raster, byte[] vectorPng, MapRenderRequest request)
+    {
+        using var source = SKBitmap.Decode(raster.Data);
+        using var overlay = SKBitmap.Decode(vectorPng);
+        if (source is null || overlay is null)
+        {
+            return ApplyBackgroundOptions(raster, request);
+        }
+
+        using var composed = new SKBitmap(
+            new SKImageInfo(source.Width, source.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(composed))
+        {
+            canvas.Clear(request.Transparent && request.Format == RasterFormat.PNG
+                ? SKColors.Transparent
+                : RasterMapRenderingPipeline.ResolveBackgroundColor(request.BackgroundColor) ?? SKColors.White);
+            canvas.DrawBitmap(source, 0, 0);
+            canvas.DrawBitmap(overlay, new SKRect(0, 0, source.Width, source.Height));
+        }
+
+        using var image = SKImage.FromBitmap(composed);
+        using var data = image.Encode(
+            request.Format == RasterFormat.JPEG ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png,
+            request.Quality ?? 100);
+        return raster with { Data = data.ToArray() };
     }
 
     private async Task<RasterResult> TryRenderStyledVectorAsync(

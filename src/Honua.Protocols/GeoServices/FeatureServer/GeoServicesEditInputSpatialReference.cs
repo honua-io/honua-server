@@ -19,7 +19,7 @@ internal static class GeoServicesEditInputSpatialReference
     public static string? Apply(ServiceLayerEdits[] layerEdits, string? inSr)
         => Apply(inSr, layerEdits.SelectMany(static layer => (layer.Adds ?? []).Concat(layer.Updates ?? [])));
 
-    private static string? Apply(string? inSr, IEnumerable<GeoServicesFeature> features)
+    public static string? Apply(string? inSr, IEnumerable<GeoServicesFeature> features)
     {
         if (string.IsNullOrWhiteSpace(inSr))
         {

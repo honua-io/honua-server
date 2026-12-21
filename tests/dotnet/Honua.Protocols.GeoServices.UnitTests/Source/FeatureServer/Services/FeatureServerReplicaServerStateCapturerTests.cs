@@ -96,4 +96,32 @@ public sealed class FeatureServerReplicaServerStateCapturerTests
         envelope.RootElement.TryGetProperty("geometry", out var geometry).Should().BeTrue();
         geometry.ValueKind.Should().Be(JsonValueKind.Null);
     }
+
+    [Fact]
+    public async Task Capture_RowWithMaskedField_BindsTokenOfTheCompleteRow()
+    {
+        const int publicLayerId = 3;
+        const int storageLayerId = 42;
+        const long objectId = 19;
+        const string completeRowToken = "complete-row-token";
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "assets", Name = "Assets" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+        };
+        var masked = Feature.Create(objectId, geometry: null) with { ReadStateToken = completeRowToken };
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(storageLayerId, objectId, Arg.Any<CancellationToken>()).Returns(masked);
+        var sut = new FeatureServerReplicaServerStateCapturer(
+            reader,
+            Substitute.For<IFilterExpressionService>(),
+            new Dictionary<int, MetadataV2Object> { [publicLayerId] = resource });
+        var target = new ReplicaConflictCaptureTarget(publicLayerId, storageLayerId, objectId);
+
+        var states = await sut.CaptureAsync([target]);
+        var tokens = await sut.CaptureTokensAsync([target]);
+
+        states[(publicLayerId, objectId)].StateToken.Should().Be(completeRowToken);
+        tokens[objectId].StateToken.Should().Be(completeRowToken);
+    }
 }

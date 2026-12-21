@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -50,6 +51,14 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
     }
 
     [UnitTest]
+    public Task UpdateFeatureAsync_WhenTheCommittedRowIsNotFoundOnReadBack_AcknowledgesTheUpdate()
+        => AssertUpdateAcknowledgedWhenReadBackFailsAsync(static () => Task.FromResult<Feature?>(null));
+
+    [UnitTest]
+    public Task UpdateFeatureAsync_WhenTheCommittedRowReadBackThrows_AcknowledgesTheUpdate()
+        => AssertUpdateAcknowledgedWhenReadBackFailsAsync(static () => throw new OperationCanceledException());
+
+    [UnitTest]
     public async Task DeleteFeatureAsync_WhenRowSecurityRejectsTheRow_ReturnsForbidden()
     {
         var reader = ReaderWithStoredRow(new Dictionary<string, object?>());
@@ -76,5 +85,24 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
 
         result.IsSuccess.Should().BeFalse();
         result.StatusCode.Should().Be(403);
+    }
+
+    private static async Task AssertUpdateAcknowledgedWhenReadBackFailsAsync(Func<Task<Feature?>> committedRowReadBack)
+    {
+        var writer = SucceedingUpdateWriter();
+        var stored = Feature.Create(ObjectId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "north"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), ObjectId, Arg.Any<CancellationToken>())
+            .Returns(_ => writer.AppliedBatch is null ? Task.FromResult<Feature?>(stored) : committedRowReadBack());
+        var service = CreateCommittedService(reader, writer);
+
+        var result = await service.UpdateFeatureAsync(
+            new ODataUpdateRequest(LayerId, ObjectId, Payload(new Dictionary<string, object?> { ["name"] = "south" }),
+                "https://example.test", null, null, LayerId, false, CreateNamedResource(), reader), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.StatusCode.Should().Be(200);
+        result.ETag.Should().BeNull();
+        result.Data.Should().ContainKey("ObjectId").WhoseValue.Should().Be(ObjectId);
     }
 }
