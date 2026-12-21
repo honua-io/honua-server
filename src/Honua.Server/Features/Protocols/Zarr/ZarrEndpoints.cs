@@ -85,6 +85,19 @@ internal static class ZarrEndpoints
         tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}", HandleDatacubeTile)
             .WithDisplayName("Datacube Tile")
             .WithSummary("Render a registered Zarr coverage slice as a PNG map tile");
+
+        tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}/plan", HandleDatacubeTilePlan)
+            .WithDisplayName("Datacube Tile Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr tile request");
+
+        var datacubes = endpoints.MapGroup("/api/v{version:apiVersion}/datacubes/{layerId:int}")
+            .WithApiVersionSet()
+            .HasApiVersion(1, 0)
+            .WithTags("Datacubes", "Tiles");
+
+        datacubes.MapGet("/plan", HandleDatacubeWindowPlan)
+            .WithDisplayName("Datacube Window Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr window request");
     }
 
     private static Task<IResult> HandleDatacubeTile(
@@ -97,6 +110,24 @@ internal static class ZarrEndpoints
         [FromServices] IZarrTileService tileService,
         CancellationToken cancellationToken)
         => tileService.HandleAsync(context, layerId, tileMatrixSetId, z, x, y, cancellationToken);
+
+    private static Task<IResult> HandleDatacubeTilePlan(
+        HttpContext context,
+        int layerId,
+        string tileMatrixSetId,
+        int z,
+        int x,
+        int y,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+        => tileService.HandleTilePlanAsync(context, layerId, tileMatrixSetId, z, x, y, cancellationToken);
+
+    private static Task<IResult> HandleDatacubeWindowPlan(
+        HttpContext context,
+        int layerId,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+        => tileService.HandleWindowPlanAsync(context, layerId, cancellationToken);
 
     private static async Task<IResult> HandleRegister(
         RegisterZarrRequest request,
