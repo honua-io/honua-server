@@ -150,6 +150,7 @@ internal static class MultidimensionalCoverageEndpoints
 
     private static async Task<IResult> HandleGet(
         long id,
+        HttpContext context,
         [FromServices] IMultidimensionalCoverageStore store,
         CancellationToken cancellationToken)
     {
@@ -159,8 +160,9 @@ internal static class MultidimensionalCoverageEndpoints
             return TypedResults.NotFound();
         }
 
+        var derivedLinks = await ResolveDerivedLinksAsync(context, registration, cancellationToken).ConfigureAwait(false);
         return Results.Json(
-            ToResponse(registration),
+            ToResponse(registration, derivedLinks),
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageRegistrationResponse);
     }
 
@@ -287,7 +289,8 @@ internal static class MultidimensionalCoverageEndpoints
             var registration = await MaterializeCompletedScanAsync(context, job, registrationId).ConfigureAwait(false);
             if (registration is not null)
             {
-                response = response with { Coverage = ToResponse(registration) };
+                var derivedLinks = await ResolveDerivedLinksAsync(context, registration, cancellationToken).ConfigureAwait(false);
+                response = response with { Coverage = ToResponse(registration, derivedLinks) };
             }
         }
 
@@ -391,7 +394,41 @@ internal static class MultidimensionalCoverageEndpoints
             && snapshot.ResolveStorageLayerId(publication, resource: null) == layerId);
     }
 
-    private static MultidimensionalCoverageRegistrationResponse ToResponse(MultidimensionalCoverageRegistration reg)
+    private static async Task<MultidimensionalCoverageDerivedLinks?> ResolveDerivedLinksAsync(
+        HttpContext context,
+        MultidimensionalCoverageRegistration registration,
+        CancellationToken cancellationToken)
+    {
+        var zarrStore = context.RequestServices.GetService<IZarrStore>();
+        if (zarrStore is null)
+        {
+            return null;
+        }
+
+        var candidates = await zarrStore.ListByLayerAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
+        var derived = MultidimensionalScanDocumentBuilder.FindDerivedZarr(registration, candidates);
+        if (derived is null)
+        {
+            return null;
+        }
+
+        string? serviceId = null;
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is not null)
+        {
+            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var publication = snapshot.Graph.Publications.FirstOrDefault(pub =>
+                snapshot.IsRoutable(pub)
+                && snapshot.ResolveStorageLayerId(pub, resource: null) == registration.LayerId);
+            serviceId = publication?.ServiceId;
+        }
+
+        return MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId);
+    }
+
+    private static MultidimensionalCoverageRegistrationResponse ToResponse(
+        MultidimensionalCoverageRegistration reg,
+        MultidimensionalCoverageDerivedLinks? derivedLinks = null)
     {
         var status = reg.Metadata is null && reg.MetadataScannedAt is null
             ? ReaderNotEnabledStatus
@@ -412,7 +449,9 @@ internal static class MultidimensionalCoverageEndpoints
             VariableCount = reg.Metadata?.Variables.Count,
             MetadataScannedAt = reg.MetadataScannedAt,
             Status = status,
-            CreatedAt = reg.CreatedAt
+            CreatedAt = reg.CreatedAt,
+            ScanDocument = MultidimensionalScanDocumentBuilder.BuildDocument(reg.Metadata),
+            DerivedLinks = derivedLinks,
         };
     }
 }
