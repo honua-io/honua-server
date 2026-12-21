@@ -174,22 +174,22 @@ internal static class GpExportBundleCommand
 
     private static async Task<bool> TryWriteNewFileAsync(string path, string body, CancellationToken cancellationToken)
     {
-        FileStream stream;
+        var created = false;
         try
         {
-            stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await using (stream.ConfigureAwait(false))
+            {
+                created = true;
+                await stream.WriteAsync(new UTF8Encoding(false).GetBytes(body), cancellationToken).ConfigureAwait(false);
+            }
+
+            return true;
         }
-        catch (IOException) when (File.Exists(path))
+        catch (IOException) when (!created && File.Exists(path))
         {
             return false;
         }
-
-        await using (stream.ConfigureAwait(false))
-        {
-            await stream.WriteAsync(new UTF8Encoding(false).GetBytes(body), cancellationToken).ConfigureAwait(false);
-        }
-
-        return true;
     }
 
     private static void WriteSummary(TextWriter output, ExportedBundle exported)

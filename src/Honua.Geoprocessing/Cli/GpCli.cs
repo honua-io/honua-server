@@ -22,6 +22,9 @@ namespace Honua.Geoprocessing.Cli;
 
 public static class GpCli
 {
+    // A redirect would replay the admin key to wherever it points, so the export never follows one.
+    private static readonly SocketsHttpHandler NoRedirectHandler = new() { AllowAutoRedirect = false };
+
     public static async Task<int> RunAsync(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -1314,9 +1317,8 @@ public static class GpCli
         return new WorkflowPackagePublishClient(http, options.ApiKey, options.BearerToken);
     }
 
-    // A redirect would replay the admin key to wherever it points, so the export never follows one.
     private static HttpClient CreateExportClient(GpExportBundleOptions options)
-        => new(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+        => new(NoRedirectHandler, disposeHandler: false)
         {
             BaseAddress = ParseServer(options.Server),
             Timeout = TimeSpan.FromMinutes(5),
