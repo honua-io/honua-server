@@ -391,6 +391,11 @@ internal static partial class WmsRequestHandlers
         WmsLayer[] layers,
         SqlFragment?[]? filters)
     {
+        if (layers.Length <= 1)
+        {
+            return (layers, filters);
+        }
+
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var kept = new List<int>(layers.Length);
         for (var i = 0; i < layers.Length; i++)
@@ -416,8 +421,21 @@ internal static partial class WmsRequestHandlers
         return (keptLayers, keptFilters);
     }
 
+    private static WmsLayer? FindWmsLayer(WmsLayer[] accessibleLayers, string identifier)
+    {
+        foreach (var layer in accessibleLayers)
+        {
+            if (string.Equals(layer.Identifier, identifier, StringComparison.Ordinal))
+            {
+                return layer;
+            }
+        }
+
+        return null;
+    }
+
     private static bool TryResolveWmsRequestedLayers(
-        IReadOnlyList<WmsLayer> accessibleLayers,
+        WmsLayer[] accessibleLayers,
         string[] requestedTokens,
         out WmsLayer[] layers,
         out string? unresolvedToken)
@@ -434,26 +452,38 @@ internal static partial class WmsRequestHandlers
             return true;
         }
 
-        var byId = accessibleLayers.ToDictionary(static layer => layer.Identifier, StringComparer.Ordinal);
-
-        var resolved = new List<WmsLayer>(requestedTokens.Length);
-        foreach (var token in requestedTokens)
+        if (requestedTokens is [var token])
         {
-            if (byId.TryGetValue(token, out var byIdLayer))
+            if (FindWmsLayer(accessibleLayers, token) is { } match)
             {
-                resolved.Add(byIdLayer);
-                continue;
+                layers = [match];
+                return true;
             }
 
             unresolvedToken = token;
             return false;
         }
 
-        layers = [.. resolved];
+        var byId = accessibleLayers.ToDictionary(static layer => layer.Identifier, StringComparer.Ordinal);
+        var resolved = new WmsLayer[requestedTokens.Length];
+        for (var i = 0; i < requestedTokens.Length; i++)
+        {
+            if (!byId.TryGetValue(requestedTokens[i], out resolved[i]))
+            {
+                unresolvedToken = requestedTokens[i];
+                return false;
+            }
+        }
+
+        layers = resolved;
         return true;
     }
 
-    private static async Task<(TemporalFilter?[]? Filters, string[] Warnings, IResult? Error)> TryResolveWmsLayerTemporalFiltersAsync(
+    private readonly record struct WmsTemporalSelection(
+        TemporalExtentHelpers.MetadataV2TemporalFieldSelection Fields,
+        DateTimeOffset DefaultValue);
+
+    private static async ValueTask<(TemporalFilter?[]? Filters, string[] Warnings, IResult? Error)> TryResolveWmsLayerTemporalFiltersAsync(
         HttpContext context,
         IQueryCollection query,
         WmsLayer[] layers,
@@ -461,56 +491,46 @@ internal static partial class WmsRequestHandlers
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var timeParam = GetQueryValue(query, "TIME");
-        var allDeclareTime = layers.Length > 0 && layers.All(HasDeclaredTimeDimension);
-
-        // Layers with a declared time dimension are never TIME-filtered.
-        if (allDeclareTime)
-        {
-            return (null, [], null);
-        }
-
-        var temporalSelections = new TemporalExtentHelpers.MetadataV2TemporalFieldSelection?[layers.Length];
-        var temporalRanges = new TemporalExtentHelpers.MetadataV2TemporalRange?[layers.Length];
-        var hasTemporalLayer = false;
+        WmsTemporalSelection?[]? temporalSelections = null;
         for (var i = 0; i < layers.Length; i++)
         {
-            if (!OgcClassicRasterSupport.IsRasterResource(layers[i].Resource) &&
-                !HasDeclaredTimeDimension(layers[i]) &&
-                TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layers[i].Resource, out var selection))
+            if (OgcClassicRasterSupport.IsRasterResource(layers[i].Resource) ||
+                HasDeclaredTimeDimension(layers[i]) ||
+                !TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layers[i].Resource, out var selection))
             {
-                // Match GetCapabilities' effective gate, not just the presence of
-                // metadata. Providers that cannot resolve the advertised extent
-                // (for example, SQL Server/MySQL temporal pushdown) do not expose a
-                // TIME dimension and must therefore ignore TIME for this layer.
-                var range = await ResolveTemporalRangeSafeAsync(
-                    context,
-                    layers[i],
-                    featureReader,
-                    logger,
-                    cancellationToken).ConfigureAwait(false);
-                if (range is { HasExtent: true, Min: not null, Max: not null })
-                {
-                    temporalSelections[i] = selection;
-                    temporalRanges[i] = range;
-                    hasTemporalLayer = true;
-                }
+                continue;
+            }
+
+            // Match GetCapabilities. Providers without a usable extent do not
+            // advertise TIME, even when temporal fields are configured.
+            var range = await ResolveTemporalRangeSafeAsync(
+                context,
+                layers[i],
+                featureReader,
+                logger,
+                cancellationToken).ConfigureAwait(false);
+            if (range is { HasExtent: true, Min: not null, Max: DateTimeOffset defaultValue })
+            {
+                temporalSelections ??= new WmsTemporalSelection?[layers.Length];
+                temporalSelections[i] = new WmsTemporalSelection(selection, defaultValue);
             }
         }
 
         // C.3.5 requires a dimension value to be ignored for an object that does
         // not have that dimension. This also means malformed TIME cannot turn a
         // request containing only static layers into an InvalidDimensionValue.
-        if (!hasTemporalLayer)
+        if (temporalSelections is null)
         {
             return (null, [], null);
         }
 
+        var timeParam = GetQueryValue(query, "TIME");
+        var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
         var warnings = new List<string>();
         DateTimeOffset? requestedStart;
         DateTimeOffset? requestedEnd;
 
-        if (string.IsNullOrWhiteSpace(timeParam))
+        if (!hasExplicitTime)
         {
             requestedStart = null;
             requestedEnd = null;
@@ -526,30 +546,20 @@ internal static partial class WmsRequestHandlers
         var temporalFilters = new TemporalFilter?[layers.Length];
         for (var i = 0; i < layers.Length; i++)
         {
-            var layer = layers[i];
-
-            // A declared time dimension stays unfiltered without dropping TIME for the other layers.
-            if (HasDeclaredTimeDimension(layer))
-            {
-                temporalFilters[i] = null;
-                continue;
-            }
-
-            if (temporalSelections[i] is not { } selection)
+            if (temporalSelections[i] is not { Fields: var selection, DefaultValue: var defaultValue })
             {
                 // TIME is a request-wide parameter, but its dimension is not.
                 // Leave this layer unfiltered when it has no advertised TIME.
                 continue;
             }
 
+            var layer = layers[i];
             var startFieldName = selection.StartFieldName;
             var startFieldType = ResolveTemporalPropertyType(layer.Resource, startFieldName);
             var effectiveStart = requestedStart;
             var effectiveEnd = requestedEnd;
 
-            var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
-            if (effectiveStart is null && effectiveEnd is null &&
-                temporalRanges[i] is { Max: DateTimeOffset defaultValue })
+            if (effectiveStart is null && effectiveEnd is null)
             {
                 effectiveStart = defaultValue;
                 effectiveEnd = defaultValue;
@@ -593,7 +603,7 @@ internal static partial class WmsRequestHandlers
             };
         }
 
-        return (temporalFilters.Any(filter => filter is not null) ? temporalFilters : null, [.. warnings.Distinct(StringComparer.Ordinal)], null);
+        return (temporalFilters, [.. warnings.Distinct(StringComparer.Ordinal)], null);
     }
 
     private static async Task<DateTimeOffset?> FindNearestWmsTemporalValueAsync(

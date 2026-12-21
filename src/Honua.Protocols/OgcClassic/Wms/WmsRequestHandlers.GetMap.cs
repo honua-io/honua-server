@@ -310,9 +310,9 @@ internal static partial class WmsRequestHandlers
             var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
             var geometryType = layer.Resource.ReadGeometryType();
 
-            var boundLayer = GetRenderLayer(layer, service);
             if (singleStyle is not { } layerStyle)
             {
+                var boundLayer = GetRenderLayer(layer, service);
                 started = trace.Start();
                 layerStyle = await PrepareRasterStyleAsync(
                     styleSources ??= GetStyleSources(context.RequestServices), boundLayer, cancellationToken).ConfigureAwait(false);
