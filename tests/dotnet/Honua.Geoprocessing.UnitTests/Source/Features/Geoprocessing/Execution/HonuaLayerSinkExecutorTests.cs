@@ -6,16 +6,20 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.ControlPlane;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -419,6 +423,58 @@ public sealed class HonuaLayerSinkExecutorTests
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch);
 
         HonuaLayerSinkExecutor.FindExistingLayerId(snapshot, "etl", "parcels").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("append", new[] { AuthorizationOperation.Insert }, true)]
+    [InlineData("replace", new[] { AuthorizationOperation.Insert }, false)]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert }, false)]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update }, false)]
+    [InlineData("append", new[] { AuthorizationOperation.Update, AuthorizationOperation.Delete }, false)]
+    [InlineData("replace", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Delete }, true)]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete }, true)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_ExistingLayer_RequiresEveryOperationTheLoadModePerforms(
+        string loadMode, AuthorizationOperation[] granted, bool allowed)
+    {
+        using var securityScope = BeginSubmitterScope(role: "grantee");
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, PublishedLayerScopeFactory(granted));
+
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(Feature(Point(1, 2), ("key", "a")))),
+            ("schema", "etl"),
+            ("layer", "parcels"),
+            ("loadMode", loadMode),
+            ("keyFields", "key"));
+
+        status.Should().Be(allowed ? ExecutionJobStatus.Succeeded : ExecutionJobStatus.Failed, message);
+        (sink.Request is not null).Should().Be(allowed);
+    }
+
+    private static IServiceScopeFactory PublishedLayerScopeFactory(AuthorizationOperation[] granted)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc", "svc", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddResource("res", "parcels")
+            .AddStorageBinding("bind", "res", "etl.parcels", storageLayerId: 42)
+            .AddPublication("pub", "svc", "res", null, 0, "bind", null, MetadataV2LayerType.EsriFeatureLayer)
+            .Build();
+        var permissions = Substitute.For<IPermissionResolver>();
+        permissions.AuthorizeAsync(
+                Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<string?>(),
+                Arg.Any<AuthorizationOperation>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call => granted.Contains(call.Arg<AuthorizationOperation>())
+                ? PermissionDecision.Allow(new PermissionGrant { Service = "svc", Layer = "*", Operation = "write" })
+                : PermissionDecision.NoMatch());
+        var services = new ServiceCollection();
+        services.AddOptions<RbacOptions>();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        services.AddSingleton(permissions);
+        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
     private static MetadataV2GraphSnapshot CatalogSnapshotWithRelationalLayer(int layerId, string schema, string table)

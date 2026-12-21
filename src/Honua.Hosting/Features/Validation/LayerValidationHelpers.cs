@@ -1176,12 +1176,62 @@ internal static partial class LayerValidationHelpers
         AuthorizationOperation? operation = null,
         CancellationToken cancellationToken = default)
     {
+        var validation = await ValidateLayerDataEditorAccessV2Async(
+            context,
+            new LayerWrite(layerId, protocol, requiredProtocol, operation),
+            cancellationToken).ConfigureAwait(false);
+        if (!validation.IsValid)
+        {
+            return validation;
+        }
+
+        // Declared capabilities bound single-entity writes here exactly as they bound the
+        // OGC API Features surface above. Callers that pass no operation keep the coarse
+        // any-write behaviour.
+        var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
+        if (capabilityError != null)
+        {
+            return new MetadataV2ValidationResult(
+                false,
+                validation.Publication,
+                validation.Resource,
+                validation.Service,
+                capabilityError);
+        }
+
+        return validation;
+    }
+
+    // A bulk load into the layer's table is not a protocol edit, so the layer's declared edit capabilities do not
+    // bound it; the caller's grant for the operation does.
+    internal static Task<MetadataV2ValidationResult> ValidateLayerLoadAccessV2Async(
+        HttpContext context,
+        int layerId,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
+        => ValidateLayerDataEditorAccessV2Async(
+            context,
+            new LayerWrite(layerId, ValidationProtocol.OgcFeatures, RequiredProtocol: null, operation),
+            cancellationToken);
+
+    private readonly record struct LayerWrite(
+        int LayerId,
+        ValidationProtocol Protocol,
+        string? RequiredProtocol,
+        AuthorizationOperation? Operation);
+
+    private static async Task<MetadataV2ValidationResult> ValidateLayerDataEditorAccessV2Async(
+        HttpContext context,
+        LayerWrite write,
+        CancellationToken cancellationToken)
+    {
+        var operation = write.Operation;
         var validation = await ValidateLayerWithAccessV2CoreAsync(
             context,
-            layerId,
-            protocol,
+            write.LayerId,
+            write.Protocol,
             AccessScope.Write,
-            requiredProtocol,
+            write.RequiredProtocol,
             operation,
             cancellationToken).ConfigureAwait(false);
         if (!validation.IsValid)
@@ -1219,30 +1269,13 @@ internal static partial class LayerValidationHelpers
             context,
             (validation, operation),
             cancellationToken).ConfigureAwait(false);
-        if (canonicalError != null)
-        {
-            return new MetadataV2ValidationResult(
+        return canonicalError == null
+            ? validation
+            : new MetadataV2ValidationResult(
                 false,
                 validation.Publication,
                 validation.Resource,
                 validation.Service,
                 canonicalError);
-        }
-
-        // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above. Callers that pass no operation (for example
-        // the geoprocessing sink) keep the coarse any-write behaviour.
-        var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
-        if (capabilityError != null)
-        {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                capabilityError);
-        }
-
-        return validation;
     }
 }

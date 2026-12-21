@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -126,7 +127,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         string? denial;
         try
         {
-            denial = await AuthorizeDestinationAsync(schema, table, cancellationToken).ConfigureAwait(false);
+            denial = await AuthorizeDestinationAsync(new SinkDestination(schema, table, loadMode), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -242,7 +243,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
     // Process.Execute does not authorize this table, so the resolved destination is checked before any DDL or DML.
     private async Task<string?> AuthorizeDestinationAsync(
-        string schema, string table, CancellationToken cancellationToken)
+        SinkDestination destination, CancellationToken cancellationToken)
     {
         if (_serviceScopeFactory is null)
         {
@@ -273,19 +274,22 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         // rather than trusting the caller-supplied text: two different (schema, table) pairs can
         // never be treated as the same target, and the SAME pair always resolves to the SAME
         // layer for the lifetime of this check.
-        if (FindExistingLayerId(snapshot, schema, table) is { } existingLayerId)
+        if (FindExistingLayerId(snapshot, destination.Schema, destination.Table) is { } existingLayerId)
         {
             var evaluationContext = new DefaultHttpContext { RequestServices = services, User = principal };
-            var validation = await LayerValidationHelpers.ValidateLayerWriteAccessV2Async(
-                    evaluationContext,
-                    existingLayerId,
-                    LayerValidationHelpers.ValidationProtocol.OgcFeatures,
-                    cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            foreach (var operation in RequiredOperations(destination.LoadMode))
+            {
+                var validation = await LayerValidationHelpers.ValidateLayerLoadAccessV2Async(
+                        evaluationContext, existingLayerId, operation, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!validation.IsValid)
+                {
+                    return $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
+                        $"{operation.ToString().ToLowerInvariant()} permission on the catalog layer bound to this destination.";
+                }
+            }
 
-            return validation.IsValid
-                ? null
-                : "you do not have write permission on the catalog layer bound to this destination.";
+            return null;
         }
 
         // No existing catalog layer resolves to this destination: this is a request to CREATE a
@@ -299,6 +303,16 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
             : $"creating a new {HandledProcessId} destination requires an administrative role; target an " +
               "existing authorized catalog layer instead, or have an administrator create it first.";
     }
+
+    private sealed record SinkDestination(string Schema, string Table, HonuaLayerLoadMode LoadMode);
+
+    // An upsert deletes every row that matches an incoming key before it inserts, so it needs delete as well as update.
+    private static AuthorizationOperation[] RequiredOperations(HonuaLayerLoadMode loadMode) => loadMode switch
+    {
+        HonuaLayerLoadMode.Append => [AuthorizationOperation.Insert],
+        HonuaLayerLoadMode.Replace => [AuthorizationOperation.Insert, AuthorizationOperation.Delete],
+        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete],
+    };
 
     internal static int? FindExistingLayerId(MetadataV2GraphSnapshot snapshot, string schema, string table)
     {
