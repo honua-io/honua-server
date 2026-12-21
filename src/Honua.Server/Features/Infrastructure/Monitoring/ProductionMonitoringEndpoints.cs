@@ -247,15 +247,16 @@ internal static class ProductionMonitoringEndpoints
         };
     }
 
-    private static async Task<IResult> GetComprehensiveHealth(
+    internal static async Task<IResult> GetComprehensiveHealth(
         [FromServices] Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckService healthCheckService,
-        [FromServices] ILoggerFactory loggerFactory)
+        [FromServices] ILoggerFactory loggerFactory,
+        HttpContext context)
     {
         var logger = loggerFactory.CreateLogger(typeof(ProductionMonitoringEndpoints));
 
         try
         {
-            var healthReport = await healthCheckService.CheckHealthAsync();
+            var healthReport = await healthCheckService.CheckHealthAsync(context.RequestAborted);
 
             var response = new ComprehensiveHealthResponse
             {
@@ -276,7 +277,7 @@ internal static class ProductionMonitoringEndpoints
 
             return Results.Json(response, MetricsJsonContext.Default.ComprehensiveHealthResponse);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
             // Intentional catch-all request-handling boundary: logs and maps any failure
             // to a generic problem response below.
