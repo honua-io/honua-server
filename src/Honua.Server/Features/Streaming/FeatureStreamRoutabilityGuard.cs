@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 
 namespace Honua.Server.Features.Streaming;
 
@@ -96,7 +97,7 @@ internal sealed class FeatureStreamRoutabilityGuard
             nameRoutes,
             nameRouteServiceIds,
             routedLayers,
-            IsValid: true);
+            snapshot);
         while (true)
         {
             var current = Volatile.Read(ref _state);
@@ -131,7 +132,7 @@ internal sealed class FeatureStreamRoutabilityGuard
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase),
                 new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase),
                 [],
-                IsValid: false);
+                Snapshot: null);
             if (ReferenceEquals(Interlocked.CompareExchange(ref _state, invalid, current), current))
             {
                 return;
@@ -141,6 +142,10 @@ internal sealed class FeatureStreamRoutabilityGuard
 
     // True when some service publishes the layer: a change made in the database names no service.
     public bool IsLayerRoutable(int layerId) => Volatile.Read(ref _state).RoutedLayers.ContainsKey(layerId);
+
+    public bool IsPublishedFromSourceTable(int layerId)
+        => Volatile.Read(ref _state).Snapshot is { } snapshot
+            && SourceBackedWriteGuardFeatureWriter.FindSourceTable(snapshot, layerId) is not null;
 
     public string? ResolveLayerServiceId(int layerId)
         => Volatile.Read(ref _state).RoutedLayers.GetValueOrDefault(layerId);
@@ -178,7 +183,7 @@ internal sealed class FeatureStreamRoutabilityGuard
         HashSet<string> NameRoutes,
         Dictionary<string, HashSet<string>> NameRouteServiceIds,
         Dictionary<int, string> RoutedLayers,
-        bool IsValid)
+        MetadataV2GraphSnapshot? Snapshot)
     {
         public static RoutabilityState Empty { get; } = new(
             0,
@@ -187,6 +192,8 @@ internal sealed class FeatureStreamRoutabilityGuard
             new HashSet<string>(StringComparer.OrdinalIgnoreCase),
             new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase),
             [],
-            IsValid: false);
+            Snapshot: null);
+
+        public bool IsValid => Snapshot is not null;
     }
 }

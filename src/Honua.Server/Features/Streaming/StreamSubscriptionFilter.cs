@@ -73,6 +73,10 @@ internal sealed class StreamSubscriptionFilter
         _subscriberSecurity?.HasRowPredicates == true ||
         _bbox is not null || _attributeFilter is not null || _temporalFilter is not null;
 
+    // The change log records edits to the server's own features table only.
+    internal int? FindLayerOutsideChangeLog()
+        => _layerIds?.Cast<int?>().FirstOrDefault(layerId => _routabilityGuard?.IsPublishedFromSourceTable(layerId!.Value) == true);
+
     public string Summary
     {
         get

@@ -313,6 +313,11 @@ internal static partial class FeatureStreamEndpoints
         async Task<bool?> ProbeBaselineCompletionAsync(int layerId)
         {
             context.RequestAborted.ThrowIfCancellationRequested();
+            if (SourceBackedWriteGuardFeatureWriter.FindSourceTable(snapshot, layerId) is not null)
+            {
+                return false;
+            }
+
             var cancellationToken = baselineBudget.Token;
             if (cancellationToken.IsCancellationRequested)
             {
