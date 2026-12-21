@@ -152,7 +152,7 @@ public sealed class FeatureQueryBuilderTopFeaturesTests
         var result = queryBuilder.BuildTopFeaturesQuery(layerId: 1, query);
 
         result.Sql.Should().Contain("ROW_NUMBER() OVER (PARTITION BY");
-        result.Sql.Should().Contain("WHERE sub.rn <= $2");
+        result.Sql.Should().Contain("WHERE sub.rn <= $3");
         result.Sql.Should().NotContain("LIMIT");
         result.Sql.Should().NotContain("OFFSET");
     }
