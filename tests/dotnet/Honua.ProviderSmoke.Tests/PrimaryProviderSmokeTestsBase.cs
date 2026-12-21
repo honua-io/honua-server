@@ -73,23 +73,8 @@ public abstract class PrimaryProviderSmokeTestsBase
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures()
-    {
-        var filter = "type = 'commercial'";
-        var response = await Client.GetAsync(
-            $"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items?filter={Uri.EscapeDataString(filter)}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
-
-        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
-        foreach (var feature in features)
-        {
-            feature.GetProperty("properties").GetProperty("type").GetString().Should().Be("commercial");
-        }
-    }
+    public Task OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures()
+        => ProviderSmokeProtocolChecks.AssertOgcFeaturesCql2FilterAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]
@@ -109,24 +94,8 @@ public abstract class PrimaryProviderSmokeTestsBase
     [Protocol(ProtocolNames.ODataV4)]
     [Operation(Operations.ODataFilter)]
     [Endpoint("GET /odata/Features({layerId})?$filter=name eq 'value'")]
-    public async Task OData_FeaturesWithFilter_ReturnsFilteredFeatures()
-    {
-        var filter = "type eq 'commercial'";
-        var response = await Client.GetAsync(
-            $"/odata/Features({ProviderSmokeGraph.LayerId})?$filter={Uri.EscapeDataString(filter)}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var features = document.RootElement.GetProperty("value").EnumerateArray().ToArray();
-
-        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
-        foreach (var feature in features)
-        {
-            var attrs = Honua.TestKit.Helpers.ODataTestHelpers.ParseAttributes(feature);
-            attrs.GetProperty("type").GetString().Should().Be("commercial");
-        }
-    }
+    public Task OData_FeaturesWithFilter_ReturnsFilteredFeatures()
+        => ProviderSmokeProtocolChecks.AssertODataFilterAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiTiles)]

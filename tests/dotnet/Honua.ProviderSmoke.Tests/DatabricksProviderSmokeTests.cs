@@ -7,14 +7,6 @@ namespace Honua.ProviderSmoke.Tests;
 public sealed class DatabricksProviderSmokeTests(DatabricksProviderWebAppFixture fixture)
     : IClassFixture<DatabricksProviderWebAppFixture>
 {
-    private const string PreTranslatedSqlFilterUnsupportedReason =
-        "Documented secondary-provider limitation matching SqlServerProviderSmokeTests: " +
-        "no Databricks ISqlFilterTranslator is registered in the shared pipeline, so OGC API " +
-        "CQL2 and OData $filter emit a primary-provider SqlFilter with Where=null that " +
-        "DatabricksFeatureQueryBuilder explicitly rejects with NotSupportedException. " +
-        "FeatureServer's canonical where= path works and is covered by " +
-        "FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures.";
-
     private HttpClient Client => fixture.Client;
 
     [IntegrationTest]
@@ -41,11 +33,12 @@ public sealed class DatabricksProviderSmokeTests(DatabricksProviderWebAppFixture
     public Task OgcFeatures_Items_ReturnsAllSeededFeatures()
         => ProviderSmokeProtocolChecks.AssertOgcFeaturesItemsAsync(Client);
 
-    [IntegrationTest(Skip = PreTranslatedSqlFilterUnsupportedReason)]
+    [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public Task OgcFeatures_ItemsWithCql2Filter_NotSupportedForDatabricks() => Task.CompletedTask;
+    public Task OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures()
+        => ProviderSmokeProtocolChecks.AssertOgcFeaturesCql2FilterAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]
@@ -54,11 +47,12 @@ public sealed class DatabricksProviderSmokeTests(DatabricksProviderWebAppFixture
     public Task OData_Features_ReturnsAllSeededFeatures()
         => ProviderSmokeProtocolChecks.AssertODataFeaturesAsync(Client);
 
-    [IntegrationTest(Skip = PreTranslatedSqlFilterUnsupportedReason)]
+    [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]
     [Operation(Operations.ODataFilter)]
     [Endpoint("GET /odata/Features({layerId})?$filter=name eq 'value'")]
-    public Task OData_FeaturesWithFilter_NotSupportedForDatabricks() => Task.CompletedTask;
+    public Task OData_FeaturesWithFilter_ReturnsFilteredFeatures()
+        => ProviderSmokeProtocolChecks.AssertODataFilterAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiTiles)]
