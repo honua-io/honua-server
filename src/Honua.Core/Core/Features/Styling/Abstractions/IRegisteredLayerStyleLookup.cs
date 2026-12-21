@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Styling.Domain;
 
@@ -18,3 +20,18 @@ public interface IRegisteredLayerStyleLookup
 }
 
 public sealed record RegisteredLayerStyle(LayerStyleDefinition? Style, DataConnection? Connection);
+
+// Apply current field policies before decoding the style or registration. A declined
+// batch requires the independent caller schema and style lookups.
+public interface IRegisteredStylePolicyLookup
+{
+    Task<RegisteredLayerStyle?> TryGetStyleWithPoliciesAsync(
+        ISecureConnectionRegistry registry,
+        RegisteredStylePolicyQuery query,
+        CancellationToken cancellationToken);
+}
+
+public sealed record RegisteredStylePolicyQuery(int LayerId, IFieldMaskPolicyStore Masks, RegisteredLayerQuery Scope)
+{
+    public required Action<IReadOnlyList<FieldMaskPolicy>> ApplyPolicies { get; init; }
+}

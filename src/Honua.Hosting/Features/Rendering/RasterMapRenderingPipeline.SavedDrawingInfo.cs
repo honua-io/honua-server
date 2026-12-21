@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
@@ -15,7 +16,10 @@ namespace Honua.Infrastructure.Rendering;
 internal readonly record struct RasterStyleSources(
     ILayerStyleCatalog? Catalog,
     IGeoServicesStyleConverter? Converter,
-    FeatureProviderQueryRouter? Router = null);
+    FeatureProviderQueryRouter? Router = null)
+{
+    public IFieldMaskSource? Masks { get; init; }
+}
 
 internal static partial class RasterMapRenderingPipeline
 {

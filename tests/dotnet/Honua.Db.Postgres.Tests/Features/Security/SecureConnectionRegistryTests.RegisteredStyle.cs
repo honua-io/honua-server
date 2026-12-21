@@ -3,8 +3,10 @@
 
 using System.Transactions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Db.Postgres.Features.Authorization;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Styling;
 using Honua.TestKit.Attributes;
@@ -73,5 +75,68 @@ public partial class SecureConnectionRegistryTests
             Assert.Null(await lookup.TryGetRegisteredLayerStyleAsync(registration, 1, CancellationToken.None));
             return true;
         }, static _ => false, CancellationToken.None);
+    }
+
+    [IntegrationTest]
+    public async Task TryGetStyleWithPoliciesAsync_AddedAndRemovedPolicy_ReturnsStyleAndCurrentPolicies()
+    {
+        var catalog = _fixture.GetService<ILayerStyleCatalog>();
+        var lookup = Assert.IsAssignableFrom<IRegisteredStylePolicyLookup>(catalog);
+        var store = _fixture.GetService<IFieldMaskPolicyStore>();
+        var scope = new RegisteredLayerQuery("test", ["ALPHA", "beta"], $"parcels-{Guid.NewGuid():N}");
+        IReadOnlyList<FieldMaskPolicy>? seen = null;
+        var query = new RegisteredStylePolicyQuery(1, store, scope) { ApplyPolicies = policies => seen = policies };
+        var expected = await catalog.GetLayerStyleAsync(1);
+        Assert.NotNull(expected);
+        var initial = await lookup.TryGetStyleWithPoliciesAsync(_registry, query, CancellationToken.None);
+        Assert.NotNull(initial);
+        Assert.Equal(expected, initial.Style);
+        Assert.Equal("test", initial.Connection?.Name);
+        Assert.Empty(seen!);
+
+        var mask = await store.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Service = "alpha",
+            Layer = scope.Layer,
+            Role = "reader",
+            Attribute = "name"
+        });
+        try
+        {
+            var masked = await lookup.TryGetStyleWithPoliciesAsync(_registry, query, CancellationToken.None);
+            Assert.NotNull(masked);
+            Assert.Equal(expected, masked.Style);
+            Assert.Equal(mask.PolicyId, Assert.Single(seen!).PolicyId);
+        }
+        finally
+        {
+            await store.DeletePolicyAsync(mask.PolicyId);
+        }
+
+        var restored = await lookup.TryGetStyleWithPoliciesAsync(_registry, query, CancellationToken.None);
+        Assert.Equal(expected, restored?.Style);
+        Assert.Empty(seen!);
+    }
+
+    [IntegrationTest]
+    public async Task TryGetStyleWithPoliciesAsync_IncompatibleStoreOrAmbientTransaction_Declines()
+    {
+        var provider = _fixture.GetService<IPrimaryDatabaseConnectionProvider>();
+        var catalog = new PostgresLayerStyleCatalog(provider, "honua");
+        var lookup = Assert.IsAssignableFrom<IRegisteredStylePolicyLookup>(catalog);
+        var scope = new RegisteredLayerQuery("test", ["alpha"], $"parcels-{Guid.NewGuid():N}");
+        var query = new RegisteredStylePolicyQuery(1, new PostgresFieldMaskPolicyStore(provider, "other"), scope)
+        {
+            ApplyPolicies = _ => Assert.Fail("Declined lookup must not apply policies.")
+        };
+        Assert.Null(await lookup.TryGetStyleWithPoliciesAsync(_registry, query, CancellationToken.None));
+        var other = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        var unrelated = query with { Masks = new PostgresFieldMaskPolicyStore(other, "honua") };
+        Assert.Null(await lookup.TryGetStyleWithPoliciesAsync(_registry, unrelated, CancellationToken.None));
+        Assert.Empty(other.ReceivedCalls());
+        var same = query with { Masks = new PostgresFieldMaskPolicyStore(provider, "honua") };
+        using var ambient = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+        Assert.Null(await lookup.TryGetStyleWithPoliciesAsync(_registry, same, CancellationToken.None));
+        ambient.Complete();
     }
 }

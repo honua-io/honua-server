@@ -379,6 +379,9 @@ internal static partial class MapServerEndpoints
                     continue;
                 }
 
+                var boundLayer = layer.ToServiceLayer(service, snapshot);
+                var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
+                    context.RequestServices.GetService<FeatureProviderQueryRouter>());
                 started = trace.Start();
                 var filterResult = await ResolveCallerLayerFilterAsync(
                     new CallerLayerFilterRequest
@@ -392,9 +395,12 @@ internal static partial class MapServerEndpoints
                         DefinitionExpression = renderLayer.DefinitionExpression,
                         TimeValue = timeValue,
                         TimeRelationValue = timeRelationValue,
+                        DefaultStyle = renderLayer.DrawingInfoJson is null && layerOptions.DynamicLayers.Count == 0
+                            ? (sources, boundLayer) : null,
                         LayerTimeOptions = layerOptions.TimeOptions
                     },
                     cancellationToken).ConfigureAwait(false);
+                // For a combined lookup, metadata time includes the default style and registration.
                 trace.Record(RasterRenderTrace.Metadata, started);
                 if (filterResult.Error is { } layerFilterError)
                 {
@@ -403,11 +409,14 @@ internal static partial class MapServerEndpoints
 
                 var sqlFilter = filterResult.SqlFilter;
 
-                var boundLayer = layer.ToServiceLayer(service, snapshot);
                 var geometryType = resource.ReadGeometryType();
                 FeatureProviderQueryRouter.StyledQuery? prepared = null;
                 RasterStylePlan stylePlan;
-                if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
+                if (filterResult.PreparedStyle is { } resolved)
+                {
+                    (stylePlan, prepared) = resolved;
+                }
+                else if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
                 {
                     var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(
                         context, resource, cancellationToken).ConfigureAwait(false);
@@ -435,8 +444,6 @@ internal static partial class MapServerEndpoints
                 }
                 else
                 {
-                    var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
-                        context.RequestServices.GetService<FeatureProviderQueryRouter>());
                     started = trace.Start();
                     (stylePlan, prepared) = await PrepareRasterStyleAsync(sources, boundLayer, cancellationToken)
                         .ConfigureAwait(false);
@@ -904,61 +911,6 @@ internal static partial class MapServerEndpoints
         out Dictionary<int, string?> layerDefs,
         out string? error)
         => LayerDefsParser.TryParse(layerDefsValue, queryValidator, out layerDefs, out error);
-
-    private sealed class CallerLayerFilterRequest
-    {
-        public required HttpContext Context { get; init; }
-        public required IFilterExpressionService FilterExpressionService { get; init; }
-        public required MetadataV2Object Resource { get; init; }
-        public required Dictionary<int, string?> LayerDefs { get; init; }
-        public required int LayerId { get; init; }
-        public required int PublicLayerId { get; init; }
-        public string? DefinitionExpression { get; init; }
-        public string? TimeValue { get; init; }
-        public string? TimeRelationValue { get; init; }
-        public required IReadOnlyDictionary<int, LayerTimeOptions> LayerTimeOptions { get; init; }
-    }
-
-    private readonly record struct CallerLayerFilterResult(
-        MetadataV2Object? CallerResource,
-        SqlFragment? SqlFilter,
-        string? Error);
-
-    private static async Task<CallerLayerFilterResult> ResolveCallerLayerFilterAsync(
-        CallerLayerFilterRequest request,
-        CancellationToken cancellationToken)
-    {
-        request.LayerDefs.TryGetValue(request.PublicLayerId, out var layerDef);
-        var combinedDefinition = CombineDefinitionExpressions(request.DefinitionExpression, layerDef);
-        var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
-            request.Context, request.Resource, cancellationToken).ConfigureAwait(false);
-        if (FindWithheldFieldError(request.FilterExpressionService, callerResource, combinedDefinition) is { } withheldError)
-        {
-            return new CallerLayerFilterResult(null, null, withheldError);
-        }
-
-        var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
-        {
-            GlobalTime = request.TimeValue,
-            GlobalTimeRelation = request.TimeRelationValue,
-            Target = new LayerTimeTarget(request.LayerId, request.PublicLayerId),
-            LayerTimeOptions = request.LayerTimeOptions
-        });
-        if (!timeResolution.IsValid)
-        {
-            return new CallerLayerFilterResult(null, null, timeResolution.Error ?? "Invalid time parameter.");
-        }
-
-        if (!TryBuildLayerSqlFilter(
-                request.FilterExpressionService, request.Resource, combinedDefinition,
-                timeResolution.EffectiveTime, timeResolution.EffectiveTimeRelation,
-                out var sqlFilter, out var filterError))
-        {
-            return new CallerLayerFilterResult(null, null, filterError ?? "Invalid filter parameter.");
-        }
-
-        return new CallerLayerFilterResult(callerResource, sqlFilter, null);
-    }
 
     private static bool TryParseLayerTimeOptions(
         string? layerTimeOptionsValue,

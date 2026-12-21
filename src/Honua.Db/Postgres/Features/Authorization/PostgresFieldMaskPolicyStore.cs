@@ -153,14 +153,19 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        var masks = CreateLayerLookup(query);
+        var result = await lookup.TryReadAsync<IReadOnlyList<FieldMaskPolicy>>(
+            new(masks), ReadPoliciesAsync, cancellationToken).ConfigureAwait(false);
+        return result is { } row ? new RegisteredLayerPolicies(row.Value, row.Connection) : null;
+    }
+
+    internal NpgsqlBatchCommand CreateLayerLookup(RegisteredLayerQuery query)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(query.Layer);
         var services = PostgresPolicyStoreHelpers.NormalizeServiceScopes(query.Services);
         var masks = new NpgsqlBatchCommand(PostgresPolicyStoreHelpers.LayerPolicySql(PolicyColumns, _table, services));
         PostgresPolicyStoreHelpers.BindLayerParameters(masks.Parameters, services, query.Layer);
-
-        var result = await lookup.TryReadAsync<IReadOnlyList<FieldMaskPolicy>>(
-            masks, ReadPoliciesAsync, cancellationToken).ConfigureAwait(false);
-        return result is { } row ? new RegisteredLayerPolicies(row.Value, row.Connection) : null;
+        return masks;
     }
 
     private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
@@ -171,7 +176,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         return await ReadPoliciesAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
+    internal static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
         NpgsqlDataReader reader,
         CancellationToken cancellationToken)
     {

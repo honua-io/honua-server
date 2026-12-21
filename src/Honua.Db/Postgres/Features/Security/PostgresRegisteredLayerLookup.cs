@@ -33,13 +33,18 @@ internal sealed class PostgresRegisteredLayerLookup
                 : null;
 
     public async Task<Result<T>?> TryReadAsync<T>(
-        NpgsqlBatchCommand command,
+        Commands commands,
         Func<NpgsqlDataReader, CancellationToken, Task<T>> read,
         CancellationToken cancellationToken)
     {
         await using var connection = await _provider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
-        batch.BatchCommands.Add(command);
+        if (commands.Policies is { } masks)
+        {
+            batch.BatchCommands.Add(masks);
+        }
+
+        batch.BatchCommands.Add(commands.Metadata);
         batch.BatchCommands.Add(PostgresSecureConnectionRegistry.CreateLookupBatchCommand(_connectionId));
         try
         {
@@ -73,6 +78,8 @@ internal sealed class PostgresRegisteredLayerLookup
             return null;
         }
     }
+
+    internal readonly record struct Commands(NpgsqlBatchCommand Metadata, NpgsqlBatchCommand? Policies = null);
 
     internal readonly record struct Result<T>(T Value, DataConnection? Connection);
 }
