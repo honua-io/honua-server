@@ -14,6 +14,31 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 public class SparsePngEncoderTests
 {
     [UnitTest]
+    public void TryEncode_SparseColors_AllocatesOneOwnedPng()
+    {
+        var info = new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var rgba = pixels.GetPixelSpan<uint>();
+        var random = new Random(42);
+        for (var i = 127; i < rgba.Length; i += 128)
+        {
+            rgba[i] = 0xff000000u | (uint)random.Next(1 << 24);
+        }
+
+        var first = SparsePngEncoder.TryEncode(pixels)!;
+        first[0] = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var png = SparsePngEncoder.TryEncode(pixels)!;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        png[0].Should().Be(0x89);
+        png.AsSpan()[^8..^4].SequenceEqual("IEND"u8).Should().BeTrue("the response ends at the IEND checksum");
+        allocated.Should().BeLessThan(png.Length * 2L, "the encoded response should not be copied into a second array");
+    }
+
+    [UnitTest]
     public void TryEncode_RepeatedTransparentMaps_OnlyCopiesTheOutput()
     {
         var info = new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul);

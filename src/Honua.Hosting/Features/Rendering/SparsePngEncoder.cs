@@ -160,11 +160,13 @@ internal static class SparsePngEncoder
             zlib.Write(rows);
         }
 
+        // Signature, IHDR, sBIT, IDAT framing and IEND total 73 bytes.
         using var output = new MemoryStream(compressed.WrittenSpan.Length + 73);
         PngChunks.WriteHeader(output, size, PngChunks.Rgba);
         PngChunks.WriteChunk(output, "sBIT"u8, [8, 8, 8, 8]);
         PngChunks.WriteChunk(output, "IDAT"u8, compressed.WrittenSpan);
         PngChunks.WriteChunk(output, "IEND"u8, []);
-        return output.ToArray();
+        // The stream owns its buffer. Exclude spare capacity if the chunk layout changes.
+        return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
     }
 }
