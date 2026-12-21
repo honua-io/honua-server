@@ -31,7 +31,7 @@ public sealed class GeoServicesNonFiniteNumberTests
     [InlineData("""{"points":[["NaN",1]]}""")]
     [InlineData("""{"points":[[1,"-Infinity"]]}""")]
     [InlineData("""{"points":[[1e309,1]]}""")]
-    public void Deserialize_NonFiniteHorizontalOrdinateText_IsRejected(string json)
+    public void Deserialize_NonFiniteHorizontalOrdinate_IsRejected(string json)
     {
         var read = () => JsonSerializer.Deserialize<GeoServicesGeometry>(json, WebOptions);
 
