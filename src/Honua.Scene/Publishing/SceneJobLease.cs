@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.Scene.Generation;
 
 namespace Honua.Infrastructure.Scene;
 
@@ -71,6 +72,16 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         {
             throw Refuse(SceneLimit.OutputObjects, budgets.MaxOutputObjects, output.Objects);
         }
+    }
+
+    public void EnsureTileFits(long tileBytes, SceneOutputSize stagedBefore)
+    {
+        if (tileBytes > SceneOutputProjection.MaxTileBytes)
+        {
+            throw Refuse(SceneLimit.OutputBytes, SceneOutputProjection.MaxTileBytes, tileBytes);
+        }
+
+        EnsureOutputFits(new SceneOutputSize(stagedBefore.Bytes + tileBytes, stagedBefore.Objects + 1));
     }
 
     public async Task ReserveOutputAsync(

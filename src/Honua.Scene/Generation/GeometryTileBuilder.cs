@@ -123,7 +123,7 @@ public static class GeometryTileBuilder
         byte[]? colorBytes = null;
         if (perFeatureSymbology is not null)
         {
-            colorBytes = new byte[vertexCount * 4];
+            colorBytes = new byte[checked(vertexCount * 4)];
             for (var v = 0; v < vertexCount; v++)
             {
                 var symbology = perFeatureSymbology[(int)featureIds[v]];
@@ -146,17 +146,17 @@ public static class GeometryTileBuilder
         // alignment slack, so the backing array is allocated once instead of
         // repeatedly doubling onto the LOH. Output bytes are unchanged (the
         // alignment math below is unaffected); this only reserves capacity.
-        var estimatedCapacity = positionBytes.Length + featureIdBytes.Length + (colorBytes?.Length ?? 0);
+        var estimatedCapacity = checked(positionBytes.Length + featureIdBytes.Length + (colorBytes?.Length ?? 0));
         foreach (var column in propertyTable.Columns)
         {
-            estimatedCapacity += column.Bytes.Length + (column.StringOffsetBytes?.Length ?? 0);
+            estimatedCapacity = checked(estimatedCapacity + column.Bytes.Length + (column.StringOffsetBytes?.Length ?? 0));
         }
 
         // Reserve worst-case alignment padding: positions/feature-ids/colors are
         // 4-aligned and each property column (plus its optional string-offset
         // view) can pad up to its component alignment; budget a fixed-8 pad per
         // appended view to stay an upper bound regardless of alignment.
-        estimatedCapacity += 8 * (3 + (propertyTable.Columns.Count * 2));
+        estimatedCapacity = checked(estimatedCapacity + (8 * (3 + (propertyTable.Columns.Count * 2))));
         var binaryWriter = new BinaryBufferBuilder(estimatedCapacity);
 
         var positionView = binaryWriter.Append(positionBytes);
@@ -210,9 +210,9 @@ public static class GeometryTileBuilder
         var paddedJson = PadJsonToFourBytes(jsonBytes);
 
         // 5. Assemble GLB.
-        var totalLength = GlbHeaderLength
+        var totalLength = checked(GlbHeaderLength
             + ChunkHeaderLength + paddedJson.Length
-            + ChunkHeaderLength + binaryPayload.Length;
+            + ChunkHeaderLength + binaryPayload.Length);
 
         var glb = new byte[totalLength];
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), GlbMagic);
@@ -387,7 +387,7 @@ public static class GeometryTileBuilder
 
     private static byte[] AsByteSpan(List<float> values)
     {
-        var bytes = new byte[values.Count * 4];
+        var bytes = new byte[checked(values.Count * sizeof(float))];
         for (var i = 0; i < values.Count; i++)
         {
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), values[i]);
@@ -397,7 +397,7 @@ public static class GeometryTileBuilder
 
     private static byte[] FloatsToByteArray(float[] values)
     {
-        var bytes = new byte[values.Length * 4];
+        var bytes = new byte[checked(values.Length * sizeof(float))];
         for (var i = 0; i < values.Length; i++)
         {
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), values[i]);

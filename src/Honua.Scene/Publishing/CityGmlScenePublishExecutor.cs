@@ -79,7 +79,12 @@ internal sealed partial class CityGmlScenePublishExecutor
         BuildingSceneLayerResult tileset;
         try
         {
-            tileset = BuildingSceneLayerBuilder.Build(model, transform, serverOptions.GeneratorTag, cancellationToken);
+            tileset = BuildingSceneLayerBuilder.Build(
+                model,
+                transform,
+                serverOptions.GeneratorTag,
+                tileBytes => job.EnsureTileFits(tileBytes, new SceneOutputSize(Bytes: 0, Objects: 0)),
+                cancellationToken);
         }
         catch (ArgumentException ex)
         {

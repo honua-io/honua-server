@@ -1,0 +1,116 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Runtime.CompilerServices;
+using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Scene.Abstractions;
+using Honua.Core.Features.Scene.Domain;
+using Honua.Infrastructure.Scene;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Honua.Server.Tests.Features.Infrastructure.Scene;
+
+// Extrusion survives unusable heights and is refused by its projected output size.
+public sealed partial class SceneTilesPublishExecutorTests
+{
+    private static readonly MetadataV2Field[] _extrusionFields =
+    [
+        new() { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+        new() { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = false },
+        new() { Name = "name", Type = MetadataV2FieldType.String, Length = 64 },
+        new() { Name = "height", Type = MetadataV2FieldType.Double }
+    ];
+
+    [UnitTest]
+    public async Task Execute_UnusableExtrusionHeights_FallBackToTheDefaultAndWarn()
+    {
+        _metadataProvider.SetGraph(BuildSceneGraph(
+            new MetadataV2ExtrusionInfo { HeightField = "height", DefaultHeight = 5 },
+            fields: _extrusionFields));
+        _featureSource.Features =
+        [
+            FootprintWithHeight(1, double.NaN),
+            FootprintWithHeight(2, double.PositiveInfinity),
+            FootprintWithHeight(3, "1e39"),
+            FootprintWithHeight(4, 30.0)
+        ];
+
+        var outcome = await _executor.RunDirectAsync(BuildIntent(sceneId: "unusable-heights"), CancellationToken.None);
+
+        var (minHeight, maxHeight) = await ReadRootRegionHeightsAsync(outcome.Result.AssetRoot);
+        minHeight.Should().BeApproximately(0.0, 1e-6);
+        maxHeight.Should().BeApproximately(30.0, 1e-6);
+        outcome.Result.Warnings.Should().Contain(warning =>
+            warning.StartsWith("3 feature(s) have a non-finite extrusion height", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public async Task Execute_ProjectedExtrudedOutputOverBudget_RefusesBeforeCollectingEveryFeature()
+    {
+        const int featureCount = 100;
+        const int extrudedSquareBytes = 36 * 16;
+        _metadataProvider.SetGraph(BuildSceneGraph(
+            new MetadataV2ExtrusionInfo { HeightField = "height" },
+            fields: _extrusionFields));
+        var source = new AttributeSelectingFeatureSource(
+            [.. Enumerable.Range(1, featureCount).Select(id => FootprintWithHeight(id, 10.0))]);
+
+        var act = () => ExecutorOver(source, new SceneBudgetOptions { MaxOutputBytes = 10 * extrudedSquareBytes })
+            .RunDirectAsync(BuildIntent(sceneId: "too-tall"), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputBytes);
+        source.Yielded.Should().Be(11);
+        _registration.Records.Should().BeEmpty();
+    }
+
+    private SceneTilesPublishExecutor ExecutorOver(ISceneFeatureSource source, SceneBudgetOptions budgets)
+        => new(
+            source,
+            _metadataProvider,
+            new TestHostEnvironment(),
+            Options.Create(new SceneGenerationServerOptions { OutputRoot = _outputRoot, Budgets = budgets }),
+            NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(budgets),
+            _registration);
+
+    private static SceneFeature FootprintWithHeight(long id, object height)
+        => SquareFootprintAtHeight(0.0, extrusionHeight: 0) with
+        {
+            Id = id,
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["name"] = "block", ["height"] = height }
+        };
+
+    // Mirrors the storage contract: hidden fields never leave the store, and an include list narrows the
+    // attributes to it.
+    private sealed class AttributeSelectingFeatureSource(IReadOnlyList<SceneFeature> features) : ISceneFeatureSource
+    {
+        public int Yielded { get; private set; }
+
+        public async IAsyncEnumerable<SceneFeature> StreamAsync(
+            SceneSourceLayer layer,
+            IReadOnlyList<string> includeAttributes,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var readable = layer.Resource.SchemaFields
+                .Where(field => !field.Hidden
+                    && (includeAttributes.Count == 0
+                        || includeAttributes.Contains(field.Name, StringComparer.OrdinalIgnoreCase)))
+                .Select(static field => field.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var feature in features)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Yielded++;
+                yield return feature with
+                {
+                    Attributes = feature.Attributes.Where(pair => readable.Contains(pair.Key)).ToDictionary(StringComparer.Ordinal)
+                };
+                await Task.Yield();
+            }
+        }
+    }
+}

@@ -1,0 +1,69 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.Scene.Generation;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Core.Tests.Features.Scene.Generation;
+
+public sealed class SceneOutputProjectionTests
+{
+    private const int BytesPerVertex = 16;
+
+    public static TheoryData<SceneGeometryKind, bool> Shapes => new()
+    {
+        { SceneGeometryKind.Polygon, true },
+        { SceneGeometryKind.Polygon, false },
+        { SceneGeometryKind.LineString, false },
+        { SceneGeometryKind.Point, false }
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(Shapes))]
+    public void TileBytes_MatchesTheVerticesTheBuilderEmits(SceneGeometryKind kind, bool extruded)
+    {
+        SceneFeature[] features = [Feature(kind, ringPoints: 6), Feature(kind, ringPoints: 4)];
+        var extrusion = extruded ? new MetadataV2ExtrusionInfo { HeightField = "height" } : null;
+
+        var glb = GeometryTileBuilder.BuildGlb(features, [], extrusion);
+
+        SceneOutputProjection.TileBytes(features, extrusion, withColors: false)
+            .Should().Be(PositionAccessorCount(glb) * BytesPerVertex);
+    }
+
+    [UnitTest]
+    public void VertexCount_ExtrudedRing_IsTwelvePerVertexLessTwelve()
+    {
+        SceneOutputProjection.VertexCount(Feature(SceneGeometryKind.Polygon, ringPoints: 5), extruded: true)
+            .Should().Be((12 * 5) - 12);
+    }
+
+    private static SceneFeature Feature(SceneGeometryKind kind, int ringPoints)
+    {
+        var vertices = Enumerable.Range(0, ringPoints)
+            .Select(i => new SceneVertex(
+                -122.5 + (0.01 * Math.Cos(2 * Math.PI * i / ringPoints)),
+                37.7 + (0.01 * Math.Sin(2 * Math.PI * i / ringPoints)),
+                0))
+            .ToList();
+        vertices.Add(vertices[0]);
+        return new SceneFeature
+        {
+            Id = ringPoints,
+            Geometry = new SceneFeatureGeometry { Kind = kind, Vertices = vertices },
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["height"] = 10 }
+        };
+    }
+
+    private static long PositionAccessorCount(byte[] glb)
+    {
+        var jsonLength = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12, 4));
+        using var json = JsonDocument.Parse(Encoding.UTF8.GetString(glb.AsSpan(20, jsonLength)).TrimEnd('\0', ' '));
+        return json.RootElement.GetProperty("accessors")[0].GetProperty("count").GetInt64();
+    }
+}

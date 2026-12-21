@@ -168,7 +168,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var symbology = KeepRulesOnSceneAttributes(resource.Symbology3D, attributeSchemas);
             var collected = await CollectFeaturesAsync(
                 source,
-                generationOptions with { MaxFeatureCount = maxFeatures },
+                generationOptions with { MaxFeatureCount = maxFeatures, ExtrusionOverride = extrusion },
+                job,
                 cancellationToken).ConfigureAwait(false);
 
             collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
@@ -197,6 +198,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // tile prematurely.
                 var extrusionMaxZ = double.NegativeInfinity;
                 var extrusionMinZ = double.PositiveInfinity;
+                collected.WarnAboutUnusableHeights(extrusion!);
                 foreach (var feature in collected.Features)
                 {
                     var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion!);
@@ -287,6 +289,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 }
                 else
                 {
+                    job.EnsureTileFits(
+                        SceneOutputProjection.TileBytes(collected.Features, extrusion, withColors: symbology is not null),
+                        new SceneOutputSize(Bytes: 0, Objects: 0));
                     var glb = GeometryTileBuilder.BuildGlb(
                         collected.Features,
                         attributeSchemas,
@@ -482,6 +487,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             var node = contentNodes[i];
+            job.EnsureTileFits(
+                SceneOutputProjection.TileBytes(node.Features, extrusion, withColors: symbology is not null),
+                new SceneOutputSize(stagedBytes, i));
             var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, node.Features);
             var glb = GeometryTileBuilder.BuildGlb(
                 node.Features,
@@ -600,6 +608,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private async Task<CollectedFeatures> CollectFeaturesAsync(
         SceneSourceLayer source,
         SceneGenerationOptions options,
+        SceneJobLease job,
         CancellationToken cancellationToken)
     {
         var collected = new CollectedFeatures();
@@ -607,17 +616,12 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var nonDegenerateCount = 0;
         var maxFeatures = options.MaxFeatureCount;
 
-        // Track raw vertex count to catch pathological high-vertex polygon layers
-        // before GeometryTileBuilder buffers them. The builder allocates positions
-        // as List<double> (3 doubles/vertex) then converts to float[]; the byte
-        // array is new byte[floatCount * 4], so int overflow occurs when the total
-        // emitted float component count exceeds int.MaxValue (≈ 178M vertices for
-        // positions alone). We cap substantially below that to give a clear,
-        // typed SCENE_FEATURE_LIMIT_EXCEEDED 400 instead of an opaque OOM / 503.
-        // Note: extrusion multiplies polygon vertices roughly 9x at write time;
-        // this cap is on input (pre-extrusion) vertices.
+        // Input vertices bound the memory the collected features hold. The output the builder will emit
+        // (an extruded ring of n vertices becomes 12n - 12) is projected separately and refused against the
+        // job's output budget before any tile buffer is allocated.
         var totalVertexCount = 0L;
         const long MaxTotalVertices = 50_000_000L;
+        var projectedOutputBytes = 0L;
 
         await foreach (var streamedFeature in _featureSource
             .StreamAsync(source, options.IncludeAttributes, cancellationToken)
@@ -666,6 +670,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "reduce feature count or simplify geometry before publishing.");
             }
 
+            projectedOutputBytes += SceneOutputProjection.FeatureBytes(feature, options.ExtrusionOverride);
+            job.EnsureOutputFits(new SceneOutputSize(projectedOutputBytes, Objects: 0));
             collected.Add(feature);
         }
 
@@ -1245,6 +1251,19 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     CultureInfo.InvariantCulture,
                     "{0} 3D symbology rule(s) were skipped because the scene does not carry their attribute.",
                     skippedRules));
+            }
+        }
+
+        public void WarnAboutUnusableHeights(MetadataV2ExtrusionInfo extrusion)
+        {
+            var unusable = Features.Count(feature => SceneExtrusionResolver.HasUnusableHeight(feature, extrusion));
+            if (unusable > 0)
+            {
+                Warnings.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} feature(s) have a non-finite extrusion height or one beyond {1:N0} m; the default height, or zero for a base height, was used instead.",
+                    unusable,
+                    MetadataV2ExtrusionValidator.MaxAbsoluteHeightMeters));
             }
         }
 

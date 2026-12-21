@@ -24,6 +24,7 @@ public static class BuildingSceneLayerBuilder
         CityGmlModel model,
         CityGmlGeoTransform transform,
         string? generatorTag = null,
+        Action<long>? ensureTileFits = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -123,6 +124,7 @@ public static class BuildingSceneLayerBuilder
         //    (X_ecef, Z_ecef, -Y_ecef), triangulation, EXT_structural_metadata table)
         //    and the shared tileset writer.
         var warnings = new List<string>();
+        ensureTileFits?.Invoke(SceneOutputProjection.TileBytes(features, extrusion: null, withColors: false));
         var glb = GeometryTileBuilder.BuildGlb(
             features,
             schemas,

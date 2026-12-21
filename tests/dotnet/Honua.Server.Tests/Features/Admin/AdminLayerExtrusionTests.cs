@@ -137,6 +137,8 @@ public sealed class AdminLayerExtrusionTests
     [InlineData("""{"extrusion":{"heightField":"population","baseHeightField":"missing"}}""", "EXTRUSION_BASE_FIELD_NOT_FOUND")]
     [InlineData("""{"extrusion":{"heightField":"population","unit":"cubits"}}""", "EXTRUSION_UNIT_UNRECOGNIZED")]
     [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":-1}}""", "EXTRUSION_NEGATIVE_DEFAULT_HEIGHT")]
+    [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":1000000}}""", "EXTRUSION_DEFAULT_HEIGHT_OUT_OF_RANGE")]
+    [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":1e999}}""", "EXTRUSION_DEFAULT_HEIGHT_OUT_OF_RANGE")]
     [InlineData("""{"symbology3D":{"defaultOpacity":1.5}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"defaultColor":{"red":256,"green":0,"blue":0}}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[{"attribute":"missing"}]}}""", "SYMBOLOGY3D_INVALID")]
@@ -212,7 +214,6 @@ public sealed class AdminLayerExtrusionTests
     [IntegrationTheory]
     [InlineData("""{"extrusion":{"heightField":"population"},"clearExtrusion":true}""")]
     [InlineData("""{"symbology3D":{"defaultOpacity":1},"clearSymbology3D":true}""")]
-    [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":1e999}}""")]
     [InlineData("""{"symbology3D":{"rules":[{"attribute":"population","value":{"a":1}}]}}""")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
     public async Task Update_MalformedRequest_Returns400AndStoresNothing(string body)
