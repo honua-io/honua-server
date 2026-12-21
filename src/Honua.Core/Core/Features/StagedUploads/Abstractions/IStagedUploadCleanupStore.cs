@@ -13,6 +13,7 @@ public interface IStagedUploadCleanupStore
 {
     Task ExpireDueAsync(TimeSpan tombstoneRetention, CancellationToken cancellationToken = default);
 
+    // Rows least recently attempted come first, so a row that keeps failing cannot hold back the rest.
     Task<IReadOnlyList<StagedUploadCleanup>> ListPendingCleanupAsync(CancellationToken cancellationToken = default);
 
     Task MarkCleanedAsync(StagedUploadCleanup cleanup, CancellationToken cancellationToken = default);
@@ -20,4 +21,6 @@ public interface IStagedUploadCleanupStore
     Task<IReadOnlyList<Guid>> ListPurgeableAsync(CancellationToken cancellationToken = default);
 
     Task PurgeAsync(Guid sessionId, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Guid>> ListUnknownSessionsAsync(IReadOnlyList<Guid> sessionIds, CancellationToken cancellationToken = default);
 }

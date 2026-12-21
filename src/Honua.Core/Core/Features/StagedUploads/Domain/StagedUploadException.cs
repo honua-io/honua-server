@@ -20,6 +20,7 @@ public enum StagedUploadFailure
     ContentLost,
     LeaseNotHeld,
     StorageUnavailable,
+    InsufficientStorage,
 }
 
 // Messages reach clients and logs, so they never carry paths, storage keys or provider errors.
@@ -29,6 +30,12 @@ public sealed class StagedUploadException(StagedUploadFailure failure, string me
 
     public static StagedUploadException StorageUnavailable()
         => new(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");
+
+    public static StagedUploadException InsufficientStorage()
+        => new(StagedUploadFailure.InsufficientStorage, "Staged upload storage is full. Free space or lower the file size, then retry.");
+
+    public static StagedUploadException ContentLost()
+        => new(StagedUploadFailure.ContentLost, "The uploaded content is no longer stored.");
 
     public static StagedUploadException PartLost()
         => new(StagedUploadFailure.ContentLost, "An uploaded part is no longer stored. Abort this session and start a new one.");

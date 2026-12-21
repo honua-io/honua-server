@@ -42,7 +42,6 @@ internal static class StagedUploadEndpoints
             .WithSummary("Upload one part of a file.")
             .Produces<UploadPartResponse>();
         group.MapPost("/{sessionId:guid}/complete", HandleCompleteAsync)
-            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .WithName("CompleteUploadSession")
             .WithSummary("Publish the uploaded parts as one immutable staged artifact.")
             .Produces<StagedArtifactReference>();

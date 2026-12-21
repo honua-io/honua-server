@@ -43,6 +43,8 @@ internal static class StagedUploadProblems
         StagedUploadFailure.ContentLost => (StatusCodes.Status410Gone, "Uploaded content lost", "upload.content_lost"),
         StagedUploadFailure.StorageUnavailable =>
             (StatusCodes.Status503ServiceUnavailable, "Upload storage unavailable", "upload.storage_unavailable"),
+        StagedUploadFailure.InsufficientStorage =>
+            (StatusCodes.Status507InsufficientStorage, "Insufficient upload storage", "upload.insufficient_storage"),
         _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, "Unknown staged upload failure."),
     };
 }

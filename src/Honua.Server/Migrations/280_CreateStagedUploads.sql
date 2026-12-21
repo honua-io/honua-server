@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS $HonuaSchema$.staged_upload_sessions (
         CHECK (state IN ('uploading', 'completed', 'aborted', 'expired')),
     content_key TEXT COLLATE "C",
     cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE,
+    cleanup_attempted_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     completed_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL CHECK (expires_at > created_at),
@@ -30,7 +31,7 @@ CREATE INDEX IF NOT EXISTS idx_staged_upload_sessions_expiry
     ON $HonuaSchema$.staged_upload_sessions (expires_at) WHERE state IN ('uploading', 'completed');
 
 CREATE INDEX IF NOT EXISTS idx_staged_upload_sessions_cleanup
-    ON $HonuaSchema$.staged_upload_sessions (expires_at) WHERE cleanup_pending;
+    ON $HonuaSchema$.staged_upload_sessions (cleanup_attempted_at NULLS FIRST, expires_at) WHERE cleanup_pending;
 
 CREATE INDEX IF NOT EXISTS idx_staged_upload_sessions_purge
     ON $HonuaSchema$.staged_upload_sessions (purge_after) WHERE purge_after IS NOT NULL;

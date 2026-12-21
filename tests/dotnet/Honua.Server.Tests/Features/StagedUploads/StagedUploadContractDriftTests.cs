@@ -9,6 +9,7 @@ using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
@@ -82,6 +83,18 @@ public sealed class StagedUploadContractDriftTests
         var codes = Enum.GetValues<StagedUploadFailure>().Select(failure => StagedUploadProblems.Describe(failure).Code).ToList();
 
         codes.Should().OnlyHaveUniqueItems().And.OnlyContain(code => code.StartsWith("upload."));
+    }
+
+    [UnitTest]
+    public void InsufficientStorage_IsA507TheClientDoesNotRetry()
+    {
+        var context = new DefaultHttpContext();
+
+        StagedUploadProblems.From(context, StagedUploadException.InsufficientStorage());
+
+        StagedUploadProblems.Describe(StagedUploadFailure.InsufficientStorage)
+            .Should().Be((StatusCodes.Status507InsufficientStorage, "Insufficient upload storage", "upload.insufficient_storage"));
+        context.Response.Headers.RetryAfter.Should().BeEmpty();
     }
 
     private static void ShouldMatch(string fixture, string actual)

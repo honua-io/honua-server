@@ -28415,6 +28415,16 @@
                 }
               }
             }
+          },
+          "507": {
+            "description": "Upload storage is full (`upload.insufficient_storage`); the request is not retried automatically.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -28500,6 +28510,16 @@
           },
           "503": {
             "description": "Upload storage is unavailable (`upload.storage_unavailable`); retry the same request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Upload storage is full (`upload.insufficient_storage`); the request is not retried automatically.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61957,7 +61977,8 @@
                   "upload.size_mismatch",
                   "upload.content_rejected",
                   "upload.content_lost",
-                  "upload.storage_unavailable"
+                  "upload.storage_unavailable",
+                  "upload.insufficient_storage"
                 ]
               },
               "retryable": {

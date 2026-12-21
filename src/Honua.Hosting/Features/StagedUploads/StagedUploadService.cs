@@ -115,7 +115,7 @@ internal sealed class StagedUploadService(
 
         if (request.FileName.IndexOfAny(_pathSeparators) >= 0 || !FileUploadSecurity.ValidateFileName(request.FileName).IsValid)
         {
-            throw InvalidRequest("fileName must be a plain file name of an allowed type.");
+            throw InvalidRequest("fileName must be a plain file name of at most 255 characters, with no path, reserved characters or executable type.");
         }
 
         if (!IsMediaType(request.MediaType))

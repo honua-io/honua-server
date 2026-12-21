@@ -15,11 +15,13 @@ public interface IPeriodicMaintenance
 public abstract class PeriodicMaintenanceService<TMaintenance>(IServiceScopeFactory scopeFactory) : BackgroundService
     where TMaintenance : IPeriodicMaintenance
 {
-    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _defaultInterval = TimeSpan.FromSeconds(30);
+
+    protected virtual TimeSpan Interval => _defaultInterval;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(_interval);
+        using var timer = new PeriodicTimer(Interval);
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))

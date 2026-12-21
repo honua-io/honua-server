@@ -12,7 +12,11 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Core.Configuration;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
@@ -193,6 +197,19 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
         using var response = await client.CreateAsync(UploadSessionClient.Describe(_content), "key");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public void Complete_TakesNoBody_SoOnlyThePartRouteGetsTheUploadCeiling()
+    {
+        var streamed = host.Fixture.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null)
+            .Select(endpoint => endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName)
+            .ToList();
+
+        streamed.Should().Contain("PutUploadSessionPart").And.NotContain("CompleteUploadSession");
     }
 
     private UploadSessionClient NewClient() => new(host.CreateAdminClient());

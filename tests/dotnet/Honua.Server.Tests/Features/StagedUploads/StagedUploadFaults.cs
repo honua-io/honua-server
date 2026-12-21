@@ -87,3 +87,11 @@ internal sealed class FailingDeletes(IStagedContentStore inner) : DelegatingCont
 
     public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default) => throw StagedUploadException.StorageUnavailable();
 }
+
+internal sealed class FailingSessionDeletes(IStagedContentStore inner, Guid failingSessionId) : DelegatingContentStore(inner)
+{
+    public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default)
+        => sessionId == failingSessionId
+            ? throw new InvalidOperationException("The store refused this session.")
+            : base.DeleteAllAsync(sessionId, cancellationToken);
+}

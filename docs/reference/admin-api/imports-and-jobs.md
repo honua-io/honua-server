@@ -69,7 +69,7 @@ An upload session sends one large file in parts and publishes it as an immutable
 3. After an interruption, get the session and send only the parts missing from `acknowledgedParts`.
 4. Complete the session. Repeating the request returns the same reference.
 
-The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. If the completed file has the wrong digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`), the server closes the session and discards its parts; start again with a new key. If an uploaded part is no longer stored (`upload.content_lost`), abort the session first, then start again with a new key.
+The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. If the completed file has the wrong digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`), the server closes the session and discards its parts; start again with a new key. If an uploaded part is no longer stored (`upload.content_lost`), abort the session first, then start again with a new key. If the server's upload storage is full (`upload.insufficient_storage`, HTTP 507), retrying does not help until an operator frees space.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -80,11 +80,11 @@ The result carries an opaque `reference` such as `honua-staged:v1:…`, which na
 | `StagedUploads__TombstoneRetention` | 7 days | Time an aborted or expired session stays readable |
 | `StagedUploads__MaxLeaseDuration` | 1 hour | Longest lease a job can take at once; it renews for longer work |
 
-With Local storage, completion needs free disk space for a second copy of the file until the parts are removed.
+With Local storage, completion needs free disk space for a second copy of the file until the parts are removed; it checks for that space before joining and fails with `upload.insufficient_storage` when it is missing. Once an hour the server also removes session folders that no session names and that have not changed for `StagedUploads__TombstoneRetention`.
 
 ### Upload sessions in S3
 
-With `FileStorage__Provider=AwsS3`, every replica stages uploads in the configured bucket under `<KeyPrefix>/staged-uploads/<session>/`. The bucket and prefix come only from server configuration. Each part attempt is stored as its own object, and completion writes the joined file as a new object, so nothing staged is ever overwritten. A completed artifact is read only at the ETag recorded when it was written; if the object changes outside Honua, reads fail rather than return other bytes. The server authenticates with the workload's identity, or the access key configured for file storage, and never gives clients or jobs a bucket name, object key, multipart upload ID, presigned URL or credential.
+With `FileStorage__Provider=AwsS3`, every replica stages uploads in the configured bucket under `<KeyPrefix>/staged-uploads/<session>/`. The bucket and prefix come only from server configuration. Each part attempt is stored as its own object, and completion writes the joined file as a new object, so nothing staged is ever overwritten. A completed artifact is read only at the ETag recorded when it was written; if the object changes or disappears outside Honua, reads fail with `upload.content_lost` rather than return other bytes. On AWS the server authenticates with the workload's identity only: it refuses to start upload sessions when `FileStorage__AwsS3__AccessKeyId` or `FileStorage__AwsS3__SecretAccessKey` is set, unless `FileStorage__AwsS3__ServiceUrl` names an S3-compatible endpoint. It never gives clients or jobs a bucket name, object key, multipart upload ID, presigned URL or credential.
 
 Completion reads the parts once, checks the SHA-256 digest as it goes, and sends the file as a multipart upload in 16 MiB parts (larger for files over 5 GiB). It needs no local disk and holds one part in memory per completion. `StagedUploads__MaxFileBytes` cannot exceed what one multipart upload holds (10,000 parts of 128 MiB); with a larger value, upload sessions fail with a configuration error until it is lowered.
 

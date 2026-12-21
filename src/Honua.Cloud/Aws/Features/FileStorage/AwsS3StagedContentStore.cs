@@ -47,7 +47,7 @@ internal sealed partial class AwsS3StagedContentStore : IStagedContentStore
         ILogger<AwsS3StagedContentStore> logger,
         IAmazonS3? client)
     {
-        _options = AwsS3FileStorage.RequireValidOptions(storage.Value);
+        _options = RequireWorkloadIdentity(AwsS3FileStorage.RequireValidOptions(storage.Value));
         // Refuses a configured maximum that one multipart upload cannot hold, rather than failing mid-upload.
         _ = AwsS3FileStorage.MultipartPartSize(staged.Value.MaxFileBytes);
         _root = $"{AwsS3FileStorage.KeyPrefixOf(_options)}staged-uploads/";
@@ -93,28 +93,36 @@ internal sealed partial class AwsS3StagedContentStore : IStagedContentStore
             return Written(target, etag, content);
         }, cancellationToken);
 
+    // The key names the object and the ETag it was written with, so a missing or replaced object is lost content.
     public Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
-    {
-        var key = S3StagedObjectKey.Parse(storageKey);
-        return GuardAsync(sessionId, () => OpenAsync(sessionId, key, cancellationToken), cancellationToken);
-    }
+        => GuardAsync(
+            sessionId, () => OpenStoredAsync(sessionId, storageKey, StagedUploadException.ContentLost, cancellationToken), cancellationToken);
 
     public Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
-    {
-        var objectKey = ObjectKey(sessionId, S3StagedObjectKey.Parse(storageKey).Name);
-        return GuardAsync(sessionId, async () =>
+        => GuardAsync(sessionId, async () =>
         {
+            var objectKey = ObjectKey(sessionId, S3StagedObjectKey.Parse(storageKey).Name);
             await _client.DeleteObjectAsync(
                 new DeleteObjectRequest { BucketName = _options.BucketName, Key = objectKey }, cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken);
-    }
 
     public Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default)
-        => DeleteSessionAsync(sessionId, ObjectKey(sessionId, S3StagedObjectKey.Parse(retainedStorageKey).Name), cancellationToken);
+        => DeleteSessionAsync(sessionId, () => ObjectKey(sessionId, S3StagedObjectKey.Parse(retainedStorageKey).Name), cancellationToken);
 
     public Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default)
-        => DeleteSessionAsync(sessionId, retainedObjectKey: null, cancellationToken);
+        => DeleteSessionAsync(sessionId, () => null, cancellationToken);
+
+    // Staged content on AWS is reached through the workload's role only. Keys remain for S3-compatible
+    // endpoints, which have no workload identity.
+    private static AwsS3Options RequireWorkloadIdentity(AwsS3Options options)
+    {
+        var hasStaticKeys = !string.IsNullOrWhiteSpace(options.AccessKeyId) || !string.IsNullOrWhiteSpace(options.SecretAccessKey);
+        return hasStaticKeys && string.IsNullOrWhiteSpace(options.ServiceUrl)
+            ? throw new InvalidOperationException(
+                "Staged uploads on AWS S3 use the workload identity. Remove AwsS3.AccessKeyId and AwsS3.SecretAccessKey.")
+            : options;
+    }
 
     private async Task<string?> PutAsync(StagedObject target, Stream content, long length, CancellationToken cancellationToken)
     {
@@ -204,16 +212,20 @@ internal sealed partial class AwsS3StagedContentStore : IStagedContentStore
         }
     }
 
-    private async Task<Stream> OpenPartAsync(Guid sessionId, StagedUploadPart part, CancellationToken cancellationToken)
+    private Task<Stream> OpenPartAsync(Guid sessionId, StagedUploadPart part, CancellationToken cancellationToken)
+        => OpenStoredAsync(sessionId, part.StorageKey, StagedUploadException.PartLost, cancellationToken);
+
+    private async Task<Stream> OpenStoredAsync(
+        Guid sessionId, string storageKey, Func<StagedUploadException> lost, CancellationToken cancellationToken)
     {
         try
         {
-            return await OpenAsync(sessionId, S3StagedObjectKey.Parse(part.StorageKey), cancellationToken).ConfigureAwait(false);
+            return await OpenAsync(sessionId, S3StagedObjectKey.Parse(storageKey), cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
         {
             LogStorageFailure(sessionId, exception);
-            throw StagedUploadException.PartLost();
+            throw lost();
         }
     }
 
@@ -230,12 +242,13 @@ internal sealed partial class AwsS3StagedContentStore : IStagedContentStore
 
     // Uploads are aborted before objects are deleted, so an assembly that was still running cannot
     // finish afterwards and leave an object behind.
-    private async Task DeleteSessionAsync(Guid sessionId, string? retainedObjectKey, CancellationToken cancellationToken)
+    private async Task DeleteSessionAsync(Guid sessionId, Func<string?> retainedObjectKey, CancellationToken cancellationToken)
         => await GuardAsync(sessionId, async () =>
         {
+            var retained = retainedObjectKey();
             var prefix = SessionPrefix(sessionId);
             await AbortUploadsAsync(prefix, cancellationToken).ConfigureAwait(false);
-            await DeleteObjectsAsync(prefix, retainedObjectKey, cancellationToken).ConfigureAwait(false);
+            await DeleteObjectsAsync(prefix, retained, cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);
 

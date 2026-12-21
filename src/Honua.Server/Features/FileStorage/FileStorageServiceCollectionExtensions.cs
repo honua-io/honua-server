@@ -58,7 +58,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
-                services.AddSingleton<IStagedContentStore, LocalStagedContentStore>();
+                AddLocalStagedContent(services);
                 break;
 
             case CloudStorageProvider.AwsS3:
@@ -91,6 +91,13 @@ public static class FileStorageServiceCollectionExtensions
                 .ShouldHostInProcessTimers(configuration));
 
         return services;
+    }
+
+    private static void AddLocalStagedContent(IServiceCollection services)
+    {
+        services.AddSingleton<LocalStagedContentStore>();
+        services.AddSingleton<IStagedContentStore>(provider => provider.GetRequiredService<LocalStagedContentStore>());
+        services.AddSingleton<IStagedContentInventory>(provider => provider.GetRequiredService<LocalStagedContentStore>());
     }
 
     private static void RegisterFileStorageCleanup(
@@ -145,7 +152,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
-                services.AddSingleton<IStagedContentStore, LocalStagedContentStore>();
+                AddLocalStagedContent(services);
                 break;
 
             case CloudStorageProvider.AwsS3:

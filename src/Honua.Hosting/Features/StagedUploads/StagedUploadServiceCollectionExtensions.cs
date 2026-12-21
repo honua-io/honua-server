@@ -9,6 +9,7 @@ using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Infrastructure.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.StagedUploads;
@@ -42,10 +43,18 @@ internal static class StagedUploadServiceCollectionExtensions
         services.AddScoped(provider => new StagedUploadMaintenance(
             provider.GetRequiredService<IStagedUploadCleanupStore>(),
             provider.GetRequiredService<IStagedContentStore>(),
-            provider.GetRequiredService<IOptions<StagedUploadOptions>>()));
+            provider.GetRequiredService<IOptions<StagedUploadOptions>>(),
+            provider.GetRequiredService<ILogger<StagedUploadMaintenance>>()));
+        services.AddScoped(provider => new StagedUploadOrphanSweep(
+            provider.GetRequiredService<IStagedUploadCleanupStore>(),
+            provider.GetRequiredService<IStagedContentInventory>(),
+            provider.GetRequiredService<IStagedContentStore>(),
+            provider.GetRequiredService<IOptions<StagedUploadOptions>>(),
+            provider.GetRequiredService<ILogger<StagedUploadOrphanSweep>>()));
         if (!ControlPlaneEventHandlerHost.IsEventHandler(configuration))
         {
             services.AddHostedService<StagedUploadMaintenanceService>();
+            services.AddHostedService<StagedUploadOrphanSweepService>();
         }
 
         return services;

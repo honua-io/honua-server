@@ -184,12 +184,12 @@ public sealed class AwsS3StagedContentStoreTests
     }
 
     [UnitTest]
-    public async Task OpenRead_ObjectReplacedOutOfBand_IsStorageUnavailable()
+    public async Task OpenRead_ObjectReplacedOutOfBand_IsContentLost()
     {
         var part = await WritePartAsync(1, "abcd"u8.ToArray());
         _s3.Replace(SessionPrefix + S3StagedObjectKey.Parse(part.StorageKey).Name, "evil"u8.ToArray());
 
-        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.StorageUnavailable);
+        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.ContentLost);
         await _s3.Client.Received().GetObjectAsync(
             Arg.Is<GetObjectRequest>(request => request.EtagToMatch == S3StagedObjectKey.Parse(part.StorageKey).QuotedETag),
             Arg.Any<CancellationToken>());
@@ -229,6 +229,48 @@ public sealed class AwsS3StagedContentStoreTests
     }
 
     [UnitTest]
+    public async Task OpenRead_ObjectDeletedOutOfBand_IsContentLost()
+    {
+        var part = await WritePartAsync(1, "abcd"u8.ToArray());
+        await _store.DeleteAsync(_sessionId, part.StorageKey);
+
+        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.ContentLost);
+    }
+
+    [UnitTheory]
+    [InlineData(AccessKeyId, "secret")]
+    [InlineData(AccessKeyId, null)]
+    [InlineData(null, "secret")]
+    public void Constructor_StaticKeysForAws_AreRefused(string? accessKeyId, string? secretAccessKey)
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() => NewStore(new AwsS3Options
+        {
+            BucketName = Bucket,
+            Region = "us-west-2",
+            AccessKeyId = accessKeyId,
+            SecretAccessKey = secretAccessKey,
+        }));
+
+        Assert.DoesNotContain(AccessKeyId, failure.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void Constructor_StaticKeysForAnS3CompatibleEndpoint_AreAccepted()
+    {
+        var store = NewStore(new AwsS3Options
+        {
+            BucketName = Bucket,
+            Region = "us-west-2",
+            ServiceUrl = "http://s3.example.test:9000",
+            ForcePathStyle = true,
+            AccessKeyId = AccessKeyId,
+            SecretAccessKey = "secret",
+        });
+
+        Assert.NotNull(store);
+    }
+
+    [UnitTest]
     public void Constructor_MaximumFileBeyondOneMultipartUpload_Fails()
     {
         Assert.Throws<InvalidOperationException>(() => NewStore(new StagedUploadOptions { MaxFileBytes = 10_000L * 128 * 1024 * 1024 + 1 }));
@@ -254,20 +296,12 @@ public sealed class AwsS3StagedContentStoreTests
     }
 
     private AwsS3StagedContentStore NewStore(StagedUploadOptions staged)
+        => NewStore(new AwsS3Options { BucketName = Bucket, Region = "us-west-2", KeyPrefix = KeyPrefix }, staged);
+
+    private AwsS3StagedContentStore NewStore(AwsS3Options s3, StagedUploadOptions? staged = null)
         => new(
-            Options.Create(new CloudStorageOptions
-            {
-                Provider = CloudStorageProvider.AwsS3,
-                AwsS3 = new AwsS3Options
-                {
-                    BucketName = Bucket,
-                    Region = "us-west-2",
-                    KeyPrefix = KeyPrefix,
-                    AccessKeyId = AccessKeyId,
-                    SecretAccessKey = "secret",
-                },
-            }),
-            Options.Create(staged),
+            Options.Create(new CloudStorageOptions { Provider = CloudStorageProvider.AwsS3, AwsS3 = s3 }),
+            Options.Create(staged ?? new StagedUploadOptions()),
             _logger,
             _s3.Client);
 

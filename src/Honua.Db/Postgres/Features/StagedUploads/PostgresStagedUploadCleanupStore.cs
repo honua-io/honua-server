@@ -30,10 +30,17 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
+    // Listing stamps the attempt, so rows that failed last time move behind rows not yet tried.
     public Task<IReadOnlyList<StagedUploadCleanup>> ListPendingCleanupAsync(CancellationToken cancellationToken = default)
         => ListAsync($"""
+            WITH claimed AS (
+                UPDATE {database.Sessions} AS session SET cleanup_attempted_at = clock_timestamp()
+                FROM (SELECT session_id, cleanup_attempted_at AS previous_attempt FROM {database.Sessions} WHERE cleanup_pending
+                    ORDER BY cleanup_attempted_at NULLS FIRST, expires_at LIMIT @limit FOR UPDATE SKIP LOCKED) AS due
+                WHERE session.session_id = due.session_id
+                RETURNING session.session_id, session.state, session.content_key, session.expires_at, due.previous_attempt)
             SELECT session_id, state, CASE WHEN state = 'completed' THEN content_key END
-            FROM {database.Sessions} WHERE cleanup_pending ORDER BY expires_at LIMIT @limit
+            FROM claimed ORDER BY previous_attempt NULLS FIRST, expires_at
             """,
             static reader => new StagedUploadCleanup(
                 reader.GetGuid(0), StagedUploadDatabase.ParseState(reader.GetString(1)), reader.IsDBNull(2) ? null : reader.GetString(2)),
@@ -63,6 +70,24 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
                 $"DELETE FROM {database.Sessions} WHERE session_id = @session AND purge_after <= clock_timestamp()");
             command.Parameters.AddWithValue("session", sessionId);
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
+
+    public Task<IReadOnlyList<Guid>> ListUnknownSessionsAsync(IReadOnlyList<Guid> sessionIds, CancellationToken cancellationToken = default)
+        => database.ReadAsync<IReadOnlyList<Guid>>(async query =>
+        {
+            await using var command = query.Command($"""
+                SELECT candidate FROM unnest(@sessions) AS candidate
+                WHERE NOT EXISTS (SELECT 1 FROM {database.Sessions} WHERE session_id = candidate)
+                """);
+            command.Parameters.AddWithValue("sessions", sessionIds.ToArray());
+            await using var reader = await command.ExecuteReaderAsync(query.CancellationToken).ConfigureAwait(false);
+            var unknown = new List<Guid>();
+            while (await reader.ReadAsync(query.CancellationToken).ConfigureAwait(false))
+            {
+                unknown.Add(reader.GetGuid(0));
+            }
+
+            return unknown;
         }, cancellationToken);
 
     private async Task DeleteExpiredLeasesAsync(PostgresCommandContext query)

@@ -11,7 +11,7 @@ public sealed record StagedContentWrite(string StorageKey, long SizeBytes, byte[
 
 // The provider seam. Each write goes to a new attempt key and is durable when the call returns, a
 // failed write leaves nothing behind, and deleting something already gone succeeds. Provider failures
-// surface as StorageUnavailable with no provider detail.
+// surface as StorageUnavailable with no provider detail; a full store surfaces as InsufficientStorage.
 public interface IStagedContentStore
 {
     Task<StagedContentWrite> WritePartAsync(Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default);
@@ -20,6 +20,7 @@ public interface IStagedContentStore
     // A part that is no longer stored fails as ContentLost, because a retry cannot bring it back.
     Task<StagedContentWrite> AssembleAsync(Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default);
 
+    // Content that is missing or no longer the content written fails as ContentLost.
     Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default);
@@ -27,4 +28,11 @@ public interface IStagedContentStore
     Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default);
 
     Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default);
+}
+
+// A store whose session folders can outlive their rows, for example after a crash between a write and
+// its acknowledgement. Lists the sessions whose content has not changed for at least the given age.
+public interface IStagedContentInventory
+{
+    Task<IReadOnlyList<Guid>> ListSessionsUnchangedForAsync(TimeSpan age, CancellationToken cancellationToken = default);
 }

@@ -50,7 +50,7 @@ public abstract class StagedContentStoreContractTests
     }
 
     [UnitTest]
-    public async Task Assemble_MissingPart_IsStorageUnavailable()
+    public async Task Assemble_MissingPart_IsContentLost()
     {
         var part = await WritePartAsync(1, "abcd"u8.ToArray());
         await Store.DeleteAsync(_sessionId, part.StorageKey);
@@ -69,7 +69,7 @@ public abstract class StagedContentStoreContractTests
         await Store.DeleteAllAsync(_sessionId);
         await Store.DeleteAllExceptAsync(Guid.NewGuid(), part.StorageKey);
 
-        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.StorageUnavailable);
+        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.ContentLost);
     }
 
     [UnitTest]
@@ -81,7 +81,15 @@ public abstract class StagedContentStoreContractTests
         await Store.DeleteAllExceptAsync(_sessionId, content.StorageKey);
 
         (await ReadAsync(content.StorageKey)).Should().Equal("abcd"u8.ToArray());
-        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.StorageUnavailable);
+        await ShouldFailAsync(() => ReadAsync(part.StorageKey), StagedUploadFailure.ContentLost);
+    }
+
+    [UnitTest]
+    public async Task OpenRead_ContentNeverWrittenInThisSession_IsContentLost()
+    {
+        var part = await WritePartAsync(1, "abcd"u8.ToArray());
+
+        await ShouldFailAsync(() => Store.OpenReadAsync(Guid.NewGuid(), part.StorageKey), StagedUploadFailure.ContentLost);
     }
 
     protected Task<StagedContentWrite> WritePartAsync(int number, byte[] content, long? declaredBytes = null)

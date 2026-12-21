@@ -130,7 +130,7 @@ public sealed class StagedUploadSessionStoreTests(PostgresFixture fixture) : IAs
     }
 
     [IntegrationTest]
-    public async Task ExpiredSession_BeforeAnySweep_RefusesWorkAndReportsExpired()
+    public async Task ExpiredSession_BeforeAnySweep_RefusesPartsButCommitsACompletionAlreadyUnderway()
     {
         var store = _schema.NewSessionStore();
         var key = KeyOf(await BeginAsync());
@@ -138,7 +138,45 @@ public sealed class StagedUploadSessionStoreTests(PostgresFixture fixture) : IAs
 
         (await store.GetAsync(key)).State.Should().Be(StagedUploadState.Expired);
         await ShouldFailAsync(() => store.AcknowledgePartAsync(key, StagedUploadSchema.Part(1, "abcd"u8.ToArray(), "x")), StagedUploadFailure.Expired);
+        (await store.CompleteAsync(key, new StagedUploadCompletion("x", StagedUploadSchema.Retention))).State
+            .Should().Be(StagedUploadState.Completed);
+    }
+
+    [IntegrationTest]
+    public async Task ExpiredSession_AfterTheSweep_RefusesCompletion()
+    {
+        var store = _schema.NewSessionStore();
+        var key = KeyOf(await BeginAsync());
+        await _schema.ExpireSessionAsync(key.SessionId);
+        await _schema.NewCleanupStore().ExpireDueAsync(StagedUploadSchema.Tombstone);
+
         await ShouldFailAsync(() => store.CompleteAsync(key, new StagedUploadCompletion("x", StagedUploadSchema.Retention)), StagedUploadFailure.Expired);
+    }
+
+    [IntegrationTest]
+    public async Task PendingCleanup_RowsAlreadyAttempted_ComeAfterRowsNotYetTried()
+    {
+        var cleanups = _schema.NewCleanupStore();
+        var first = KeyOf(await BeginAsync());
+        await _schema.NewSessionStore().AbortAsync(first, StagedUploadSchema.Tombstone);
+        (await cleanups.ListPendingCleanupAsync()).Select(cleanup => cleanup.SessionId).Should().Equal(first.SessionId);
+        var second = KeyOf(await _schema.NewSessionStore().BeginAsync(StagedUploadSchema.Request(_content) with { IdempotencyKey = "second" }, _terms));
+        await _schema.NewSessionStore().AbortAsync(second, StagedUploadSchema.Tombstone);
+
+        var listed = await cleanups.ListPendingCleanupAsync();
+
+        listed.Select(cleanup => cleanup.SessionId).Should().StartWith(second.SessionId).And.Contain(first.SessionId);
+    }
+
+    [IntegrationTest]
+    public async Task UnknownSessions_AreThoseWithNoRow()
+    {
+        var known = KeyOf(await BeginAsync());
+        var unknown = Guid.NewGuid();
+
+        var listed = await _schema.NewCleanupStore().ListUnknownSessionsAsync([known.SessionId, unknown]);
+
+        listed.Should().Equal(unknown);
     }
 
     [IntegrationTest]

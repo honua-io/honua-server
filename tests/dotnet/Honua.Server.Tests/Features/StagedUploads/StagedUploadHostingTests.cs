@@ -59,6 +59,38 @@ public sealed class StagedUploadHostingTests
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
+    public async Task ComposedHost_OrphanSweep_RemovesOnlyOldFoldersThatNoSessionNames()
+    {
+        var fixture = new WebAppFixture().UsePrivateDatabase();
+        await fixture.InitializeAsync();
+        try
+        {
+            using var client = new UploadSessionClient(fixture.CreateAdminClient());
+            var live = await UploadAsync(client);
+            var orphan = Guid.NewGuid();
+            Directory.CreateDirectory(SessionDirectory(fixture, orphan));
+            await File.WriteAllBytesAsync(Path.Join(SessionDirectory(fixture, orphan), "part-1.late"), _content);
+            var recentOrphan = Guid.NewGuid();
+            Directory.CreateDirectory(SessionDirectory(fixture, recentOrphan));
+            foreach (var stale in new[] { live, orphan })
+            {
+                Directory.SetLastWriteTimeUtc(SessionDirectory(fixture, stale), DateTime.UtcNow.AddDays(-30));
+            }
+
+            await fixture.GetService<StagedUploadOrphanSweep>().RunOnceAsync();
+
+            Directory.Exists(SessionDirectory(fixture, orphan)).Should().BeFalse();
+            Directory.Exists(SessionDirectory(fixture, recentOrphan)).Should().BeTrue("a folder this young may belong to a write in flight");
+            StoredFiles(fixture, live).Should().ContainSingle();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/upload-sessions")]
     public async Task HostWithoutAContentStore_MapsNoRouteAndRunsNoSweep()
     {
@@ -72,6 +104,8 @@ public sealed class StagedUploadHostingTests
 
             response.StatusCode.Should().Be(HttpStatusCode.NotFound);
             await MaintenanceService(fixture).ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+            await fixture.GetService<IEnumerable<IHostedService>>().OfType<StagedUploadOrphanSweepService>().Single()
+                .ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -92,8 +126,11 @@ public sealed class StagedUploadHostingTests
 
     private static IEnumerable<string> StoredFiles(WebAppFixture fixture, Guid sessionId)
     {
-        var root = fixture.GetService<IOptions<LocalStorageOptions>>().Value.ResolveBasePath();
-        var directory = new DirectoryInfo(Path.Join(root, "staged-uploads", sessionId.ToString("N")));
+        var directory = new DirectoryInfo(SessionDirectory(fixture, sessionId));
         return directory.Exists ? directory.EnumerateFiles().Select(file => file.Name) : [];
     }
+
+    private static string SessionDirectory(WebAppFixture fixture, Guid sessionId)
+        => Path.Join(
+            fixture.GetService<IOptions<LocalStorageOptions>>().Value.ResolveBasePath(), "staged-uploads", sessionId.ToString("N"));
 }

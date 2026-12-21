@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Security;
 using Honua.Core.Features.StagedUploads;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
@@ -12,14 +13,28 @@ using Microsoft.Extensions.Options;
 namespace Honua.FileStorage;
 
 // Replicas that share the storage volume can write, assemble and read the same session.
-internal sealed partial class LocalStagedContentStore(
-    IOptions<LocalStorageOptions> options, ILogger<LocalStagedContentStore> logger) : IStagedContentStore
+internal sealed partial class LocalStagedContentStore : IStagedContentStore, IStagedContentInventory
 {
     private const int CopyBufferBytes = 80 * 1024;
     private const UnixFileMode OwnerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
-    private readonly string _root = Path.GetFullPath(Path.Join(options.Value.ResolveBasePath(), "staged-uploads"));
+    private readonly ILogger<LocalStagedContentStore> _logger;
+    private readonly Func<string, long> _availableBytes;
+    private readonly string _root;
+
+    public LocalStagedContentStore(IOptions<LocalStorageOptions> options, ILogger<LocalStagedContentStore> logger)
+        : this(options, logger, AvailableBytesOnVolume)
+    {
+    }
+
+    internal LocalStagedContentStore(
+        IOptions<LocalStorageOptions> options, ILogger<LocalStagedContentStore> logger, Func<string, long> availableBytes)
+    {
+        _root = Path.GetFullPath(Path.Join(options.Value.ResolveBasePath(), "staged-uploads"));
+        _logger = logger;
+        _availableBytes = availableBytes;
+    }
 
     public async Task<StagedContentWrite> WritePartAsync(
         Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default)
@@ -29,17 +44,21 @@ internal sealed partial class LocalStagedContentStore(
         return await WriteAsync(sessionId, storageKey, content, cancellationToken).ConfigureAwait(false);
     }
 
+    // The joined file needs as much space again as its parts, so a volume that cannot hold it is refused before copying.
     public async Task<StagedContentWrite> AssembleAsync(
         Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default)
     {
+        var totalBytes = parts.Sum(part => part.SizeBytes);
+        await GuardAsync(sessionId, () => EnsureSpaceForAsync(totalBytes)).ConfigureAwait(false);
         await using var joined = new StagedPartSequenceStream(
-            parts, (part, _) => Task.FromResult<Stream>(OpenPart(sessionId, part.StorageKey)));
-        using var content = new StagedContentDigestStream(joined, parts.Sum(part => part.SizeBytes));
+            parts, (part, _) => Task.FromResult<Stream>(OpenStored(sessionId, part.StorageKey, StagedUploadException.PartLost)));
+        using var content = new StagedContentDigestStream(joined, totalBytes);
         return await WriteAsync(sessionId, $"content.{Guid.NewGuid():N}", content, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
-        => GuardAsync<Stream>(sessionId, () => Task.FromResult<Stream>(OpenForRead(sessionId, storageKey)));
+        => GuardAsync<Stream>(
+            sessionId, () => Task.FromResult<Stream>(OpenStored(sessionId, storageKey, StagedUploadException.ContentLost)));
 
     public Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
         => GuardAsync(sessionId, () =>
@@ -82,6 +101,24 @@ internal sealed partial class LocalStagedContentStore(
             return Task.FromResult(true);
         });
 
+    public Task<IReadOnlyList<Guid>> ListSessionsUnchangedForAsync(TimeSpan age, CancellationToken cancellationToken = default)
+        => GuardAsync<IReadOnlyList<Guid>>(Guid.Empty, () =>
+        {
+            var root = new DirectoryInfo(_root);
+            if (!root.Exists)
+            {
+                return Task.FromResult<IReadOnlyList<Guid>>([]);
+            }
+
+            var cutoff = DateTime.UtcNow - age;
+            IReadOnlyList<Guid> unchanged = root.EnumerateDirectories()
+                .Where(directory => directory.LastWriteTimeUtc <= cutoff)
+                .Select(directory => Guid.TryParseExact(directory.Name, "N", out var sessionId) ? sessionId : Guid.Empty)
+                .Where(sessionId => sessionId != Guid.Empty)
+                .ToList();
+            return Task.FromResult(unchanged);
+        });
+
     private Task<StagedContentWrite> WriteAsync(
         Guid sessionId, string storageKey, StagedContentDigestStream content, CancellationToken cancellationToken)
         => GuardAsync(sessionId, async () =>
@@ -112,7 +149,7 @@ internal sealed partial class LocalStagedContentStore(
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            StorageFailed(logger, sessionId, exception.GetType().Name);
+            StorageFailed(_logger, sessionId, exception.GetType().Name);
         }
     }
 
@@ -123,12 +160,31 @@ internal sealed partial class LocalStagedContentStore(
         {
             return await access().ConfigureAwait(false);
         }
+        catch (Exception exception) when (PrivateTempFile.IsStorageFull(exception))
+        {
+            StorageFailed(_logger, sessionId, exception.GetType().Name);
+            throw StagedUploadException.InsufficientStorage();
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException && !IsClientDisconnect(exception))
         {
-            StorageFailed(logger, sessionId, exception.GetType().Name);
+            StorageFailed(_logger, sessionId, exception.GetType().Name);
             throw StagedUploadException.StorageUnavailable();
         }
     }
+
+    // With no root there are no parts either, and opening them reports that more precisely.
+    private Task<bool> EnsureSpaceForAsync(long bytes)
+    {
+        if (Directory.Exists(_root) && _availableBytes(_root) < bytes)
+        {
+            throw StagedUploadException.InsufficientStorage();
+        }
+
+        return Task.FromResult(true);
+    }
+
+    private static long AvailableBytesOnVolume(string path)
+        => new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(path)! : path).AvailableFreeSpace;
 
     private static bool IsClientDisconnect(Exception exception)
         => exception is BadHttpRequestException or ConnectionResetException;
@@ -172,7 +228,7 @@ internal sealed partial class LocalStagedContentStore(
             Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
         });
 
-    private FileStream OpenPart(Guid sessionId, string storageKey)
+    private FileStream OpenStored(Guid sessionId, string storageKey, Func<StagedUploadException> lost)
     {
         try
         {
@@ -180,8 +236,8 @@ internal sealed partial class LocalStagedContentStore(
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
-            StorageFailed(logger, sessionId, exception.GetType().Name);
-            throw StagedUploadException.PartLost();
+            StorageFailed(_logger, sessionId, exception.GetType().Name);
+            throw lost();
         }
     }
 

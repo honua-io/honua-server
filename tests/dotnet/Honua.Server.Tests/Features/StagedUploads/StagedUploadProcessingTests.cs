@@ -13,6 +13,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;
 using Honua.Tests.Shared;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using static Honua.Tests.Shared.StagedUploadAssertions;
 
@@ -119,6 +120,40 @@ public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : ICl
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public async Task Complete_DeadlinePassesDuringTheJoin_StillPublishes()
+    {
+        var key = await UploadAllPartsAsync();
+        var slow = new InterceptedSessionStore(_schema.NewSessionStore())
+        {
+            BeforeComplete = () => _schema.ExpireSessionAsync(key.SessionId),
+        };
+
+        var reference = await NewCompleter(slow).CompleteAsync(key, default);
+
+        (await ReadArtifactAsync(reference)).Should().Equal(_content);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public async Task Complete_SweptWhileJoining_IsExpiredAndKeepsNoCopy()
+    {
+        var key = await UploadAllPartsAsync();
+        var swept = new InterceptedSessionStore(_schema.NewSessionStore())
+        {
+            BeforeComplete = async () =>
+            {
+                await _schema.ExpireSessionAsync(key.SessionId);
+                await _schema.NewCleanupStore().ExpireDueAsync(StagedUploadSchema.Tombstone);
+            },
+        };
+
+        await ShouldFailAsync(() => NewCompleter(swept).CompleteAsync(key, default), StagedUploadFailure.Expired);
+
+        (await StorageKeysAsync("content.")).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
     public async Task Complete_MissingPartsOrWrongDigest_LeavesNoContent()
     {
         var incomplete = await BeginAsync(StagedUploadSchema.Request(_content));
@@ -194,6 +229,22 @@ public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : ICl
 
     [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task Maintenance_OneSessionFails_CleansTheOthersAndRetriesIt()
+    {
+        var failing = await UploadAllPartsAsync();
+        var healthy = await UploadAllPartsAsync(StagedUploadSchema.Request(_content) with { IdempotencyKey = "healthy" });
+        await NewService(_schema.NewSessionStore()).AbortAsync(failing, default);
+        await NewService(_schema.NewSessionStore()).AbortAsync(healthy, default);
+
+        await NewMaintenance(new FailingSessionDeletes(NewContentStore(), failing.SessionId)).RunOnceAsync();
+        (await StorageKeysAsync(string.Empty)).Should().HaveCount(3, "only the failing session's parts remain");
+
+        await NewMaintenance().RunOnceAsync();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
     public async Task Maintenance_TombstoneEnded_RemovesLateFilesAndTheSession()
     {
         var key = await UploadAllPartsAsync();
@@ -252,7 +303,7 @@ public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : ICl
         => new(sessions, content ?? NewContentStore(), _options, Options.Create(new FileUploadSecurityOptions()), leases ?? _leases);
 
     private StagedUploadMaintenance NewMaintenance(IStagedContentStore? content = null)
-        => new(_schema.NewCleanupStore(), content ?? NewContentStore(), _options);
+        => new(_schema.NewCleanupStore(), content ?? NewContentStore(), _options, NullLogger<StagedUploadMaintenance>.Instance);
 
     private StagedArtifactLeases NewLeases() => new(_schema.NewLeaseStore(), NewContentStore(), _options);
 

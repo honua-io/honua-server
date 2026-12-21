@@ -31,6 +31,8 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
                 : throw new StagedUploadException(StagedUploadFailure.PartConflict, "This part was already uploaded with different content.");
         }, cancellationToken);
 
+    // Callers check expiry when completion starts. A long join that passes the deadline still commits,
+    // unless the sweep has already closed the session and begun removing its parts.
     public Task<StagedUploadSession> CompleteAsync(
         StagedUploadSessionKey key, StagedUploadCompletion completion, CancellationToken cancellationToken = default)
         => database.InTransactionAsync(async query =>
@@ -41,17 +43,12 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
                 return session;
             }
 
-            session.EnsureUploading();
-            await using var command = query.Command($"""
-                UPDATE {database.Sessions}
-                SET state = 'completed', content_key = @contentKey, completed_at = clock_timestamp(),
-                    expires_at = clock_timestamp() + @retention, cleanup_pending = TRUE
-                WHERE session_id = @session
-                """);
-            command.Parameters.AddWithValue("session", key.SessionId);
-            command.Parameters.AddWithValue("contentKey", completion.ContentKey);
-            command.Parameters.AddWithValue("retention", completion.ArtifactRetention);
-            await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
+            if (await MarkCompletedAsync(query, key.SessionId, completion).ConfigureAwait(false) == 0)
+            {
+                session.EnsureUploading();
+                throw new StagedUploadException(StagedUploadFailure.InvalidState, "Upload session is no longer accepting content.");
+            }
+
             return await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
         }, cancellationToken);
 
@@ -73,6 +70,20 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
             command.Parameters.AddWithValue("tombstone", tombstoneRetention);
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
+
+    private async Task<int> MarkCompletedAsync(PostgresCommandContext query, Guid sessionId, StagedUploadCompletion completion)
+    {
+        await using var command = query.Command($"""
+            UPDATE {database.Sessions}
+            SET state = 'completed', content_key = @contentKey, completed_at = clock_timestamp(),
+                expires_at = clock_timestamp() + @retention, cleanup_pending = TRUE
+            WHERE session_id = @session AND state = 'uploading'
+            """);
+        command.Parameters.AddWithValue("session", sessionId);
+        command.Parameters.AddWithValue("contentKey", completion.ContentKey);
+        command.Parameters.AddWithValue("retention", completion.ArtifactRetention);
+        return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
+    }
 
     private async Task InsertPartAsync(PostgresCommandContext query, Guid sessionId, StagedUploadPart part)
     {

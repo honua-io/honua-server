@@ -128,7 +128,7 @@ public sealed class AwsS3StagedContentStoreLocalStackTests
             ContentBody = "evil",
         });
 
-        await ShouldFailAsync(() => ReadAsync(parts[0].StorageKey), StagedUploadFailure.StorageUnavailable);
+        await ShouldFailAsync(() => ReadAsync(parts[0].StorageKey), StagedUploadFailure.ContentLost);
         await ShouldFailAsync(() => _store.AssembleAsync(_sessionId, parts), StagedUploadFailure.ContentLost);
     }
 
