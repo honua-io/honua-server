@@ -180,7 +180,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
     public async Task CreateConnection_ValidSecretRefConnection_ReturnsCreated()
     {
         await InitializeDefaultApplicationAsync();
-        UseResolvableTestSecret();
+        using var _ = UseResolvableTestSecret();
 
         // Arrange
         var request = new CreateSecureConnectionRequest
@@ -1260,10 +1260,20 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
     }
 
     // Create resolves a secret reference before storing it, so the shared test variable holds a usable string.
-    private static void UseResolvableTestSecret()
-        => Environment.SetEnvironmentVariable(
-            "HONUA_TEST_DB_CONNECTION",
+    private static IDisposable UseResolvableTestSecret()
+    {
+        const string name = "HONUA_TEST_DB_CONNECTION";
+        var previous = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(
+            name,
             "Host=localhost;Port=5432;Database=testdb;Username=testuser;Password=unused;SSL Mode=Require");
+        return new EnvScope(name, previous);
+    }
+
+    private sealed class EnvScope(string name, string? previous) : IDisposable
+    {
+        public void Dispose() => Environment.SetEnvironmentVariable(name, previous);
+    }
 
     internal sealed class CapturingConnectionDriver : IConnectionDriver
     {

@@ -239,7 +239,17 @@ public sealed class GeoprocessingOutputStoreProvisionerTests : IDisposable
         var standardOutput = process.StandardOutput.ReadToEndAsync();
         var standardError = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await process.WaitForExitAsync(timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException ex)
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            throw new TimeoutException("Store provisioner timed out after 2 minutes.", ex);
+        }
+
         return (process.ExitCode, await standardOutput, await standardError);
     }
 

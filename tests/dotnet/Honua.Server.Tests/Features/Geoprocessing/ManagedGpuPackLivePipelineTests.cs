@@ -422,11 +422,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
             }
 
             using var proc = Process.Start(psi)!;
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-            var stderrTask = proc.StandardError.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
+            var (stdout, stderr) = await WaitForHarnessAsync(proc, TimeSpan.FromMinutes(5));
             output.WriteLine($"[Harness] ExitCode={proc.ExitCode}");
             if (!string.IsNullOrWhiteSpace(stdout)) output.WriteLine($"[Harness stdout]\n{stdout}");
             if (!string.IsNullOrWhiteSpace(stderr)) output.WriteLine($"[Harness stderr]\n{stderr}");
@@ -802,5 +798,24 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
             await _loop.ConfigureAwait(false);
             _cts.Dispose();
         }
+    }
+
+    private static async Task<(string Stdout, string Stderr)> WaitForHarnessAsync(Process proc, TimeSpan limit)
+    {
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(limit);
+        try
+        {
+            await proc.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException ex)
+        {
+            proc.Kill(entireProcessTree: true);
+            await proc.WaitForExitAsync();
+            throw new TimeoutException($"honua_customcode_harness timed out after {limit}.", ex);
+        }
+
+        return (await stdoutTask, await stderrTask);
     }
 }
