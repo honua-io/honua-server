@@ -8,6 +8,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Capabilities;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Progress;
+using Honua.Infrastructure.Services;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.TestKit.Attributes;
@@ -357,6 +358,18 @@ public sealed class McpErrorMappingTests
         error.Data.Retryable.Should().BeTrue();
         error.Data.RetryAfterSeconds.Should().Be(12);
         error.Message.Should().NotContain("database pool saturated").And.Contain("12 seconds");
+    }
+
+    [UnitTest]
+    public void TemporaryStorageLimitExceededException_MapsToRetryableUnavailableWithDelay()
+    {
+        var error = McpErrorMapper.Map(new TemporaryStorageLimitExceededException("storage full", retryAfterSeconds: 60));
+
+        error.Code.Should().Be(JsonRpcServerError);
+        error.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
+        error.Data.Retryable.Should().BeTrue();
+        error.Data.RetryAfterSeconds.Should().Be(60);
+        error.Message.Should().NotContain("storage full").And.Contain("60 seconds");
     }
 
     [UnitTest]

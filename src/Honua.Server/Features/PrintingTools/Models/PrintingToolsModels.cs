@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Infrastructure.Admission;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -149,7 +150,12 @@ internal sealed record PrintJob(
     string TemplateName,
     int Dpi,
     int TotalElements,
-    JobSecurityContext? SubmitterSecurityContext = null);
+    JobSecurityContext? SubmitterSecurityContext = null)
+{
+    public WorkCaller? Submitter { get; init; }
+
+    public FairShareLease? QueueSlot { get; init; }
+}
 
 internal static class PrintOutputFormat
 {

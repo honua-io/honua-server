@@ -47,6 +47,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         var resolved = options.Value ?? throw new ArgumentNullException(nameof(options));
         _signedUrlLifetime = resolved.SignedUrlLifetime;
+        DeleteProtectedFolders = NormalizeFolders(resolved.DeleteProtectedFolders);
         _options = resolved.AwsS3 ?? throw new InvalidOperationException("AWS S3 options are not configured.");
 
         if (string.IsNullOrWhiteSpace(_options.BucketName))
@@ -350,6 +351,10 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
     public override async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+        if (RefusesDelete(fileId))
+        {
+            return false;
+        }
 
         if (!await ExistsAsync(fileId, cancellationToken))
         {
@@ -372,6 +377,10 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        if (RefusesDelete(fileId))
+        {
+            return false;
+        }
 
         try
         {

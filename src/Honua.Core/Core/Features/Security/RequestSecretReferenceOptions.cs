@@ -17,6 +17,9 @@ public sealed partial class RequestSecretReferenceOptions
 
     public IReadOnlyList<string> AllowedSecretReferencePrefixes { get; init; } = [];
 
+    // A reference sent to a remote service also needs a binding that names the service's origin.
+    public IReadOnlyList<RequestSecretDestinationBinding> DestinationBindings { get; init; } = [];
+
     public bool HasEntries =>
         AllowedEnvironmentVariables.Count > 0 ||
         AllowedEnvironmentVariablePrefixes.Count > 0 ||
@@ -40,6 +43,9 @@ public sealed partial class RequestSecretReferenceOptions
             .Where(static prefix => !RequestSecretReference.TryParse(prefix, out var parsed) || parsed.IsEnvironment)
             .Select(static prefix =>
                 $"{SectionName}:AllowedSecretReferencePrefixes entry '{prefix}' must be '<provider>:<identifier-prefix>' for a non-environment provider."));
+
+        errors.AddRange(DestinationBindings.SelectMany(static (binding, index) =>
+            binding.Validate($"{SectionName}:{nameof(DestinationBindings)}:{index}")));
 
         return errors;
     }

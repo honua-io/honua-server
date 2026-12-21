@@ -7,8 +7,14 @@ export { CLIENT_SOURCE, SDK_VERSION } from './installed-client.mjs';
 function acknowledgement(result, jobId) {
   if (result.isError !== undefined && result.isError !== false) throw new Error('tool-error');
   const structured = result.structuredContent;
-  const text = result.content?.filter((item) => item.type === 'text').map((item) => JSON.parse(item.text));
-  const outputs = [structured, ...(text ?? [])].filter((value) => value !== undefined);
+  // Only the server's own markers, which carry this response's boundary, are skipped; every other block must be JSON.
+  const boundary = result._meta?.boundary;
+  const markers = typeof boundary === 'string' && boundary
+    ? [`[UNTRUSTED DATA BEGIN ${boundary}]`, `[UNTRUSTED DATA END ${boundary}]`] : [];
+  const text = (result.content ?? [])
+    .filter((item) => item.type === 'text' && !markers.some((marker) => item.text.startsWith(marker)))
+    .map((item) => { try { return JSON.parse(item.text); } catch { throw new Error('invalid-acknowledgement'); } });
+  const outputs = [structured, ...text].filter((value) => value !== undefined);
   if (!outputs.length || outputs.some((value) => value?.jobId !== jobId
     || value.status !== 'cancellation_requested' || value.cancellationRequested !== true
     || value.result !== undefined || value.results !== undefined)) throw new Error('invalid-acknowledgement');

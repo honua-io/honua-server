@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.PrintingTools;
@@ -8,7 +9,7 @@ namespace Honua.Server.Features.PrintingTools;
 internal sealed class PrintRenderCapacityExceededException()
     : Exception(RasterRenderCapacityLimiter.CapacityExceededMessage);
 
-internal sealed class PrintRenderConcurrencyGate : IDisposable
+internal sealed class PrintRenderConcurrencyGate
 {
     internal const string CapacityExceededMessage =
         "Print rendering capacity is currently exhausted. Retry later.";
@@ -17,38 +18,16 @@ internal sealed class PrintRenderConcurrencyGate : IDisposable
 
     private const int MaxConcurrentSyncRenders = 2;
 
-    private readonly SemaphoreSlim _gate = new(MaxConcurrentSyncRenders, MaxConcurrentSyncRenders);
+    private readonly FairShareGate _gate = new(MaxConcurrentSyncRenders);
 
-    public async ValueTask<Lease?> TryAcquireAsync(CancellationToken cancellationToken)
-    {
-        if (!await _gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
+    public FairShareLease? TryAcquire() => _gate.TryEnter();
+}
 
-        return new Lease(_gate);
-    }
+internal sealed class PrintQueueSlots
+{
+    internal const int Capacity = 32;
 
-    public void Dispose() => _gate.Dispose();
+    private readonly FairShareGate _gate = new(Capacity);
 
-    internal sealed class Lease(SemaphoreSlim gate) : IDisposable, IAsyncDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            gate.Release();
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            Dispose();
-            return ValueTask.CompletedTask;
-        }
-    }
+    public FairShareLease? TryReserve() => _gate.TryEnter();
 }

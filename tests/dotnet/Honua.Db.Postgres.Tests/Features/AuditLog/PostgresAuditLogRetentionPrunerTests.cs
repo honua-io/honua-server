@@ -34,8 +34,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             await sink.RecordAsync(Event("recent-0") with { Timestamp = now.AddDays(-10) });
             await sink.RecordAsync(Event("recent-1") with { Timestamp = now.AddDays(-1) });
 
-            var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema);
+            var pruner = KeyedPruner(schema);
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
@@ -47,12 +46,10 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             survivors.Should().ContainInOrder("recent-0", "recent-1");
             survivors.Should().NotContain(new[] { "old-0", "old-1" });
 
-            // Pruning a contiguous head prefix must not break the hash chain: the
-            // first surviving row becomes the new genesis (its prev_hash is not
-            // checked), so verification still passes.
+            // The retention record names the row the chain resumes at, so the shortened chain verifies.
             var report = await KeyedVerifier(schema).VerifyAsync();
-            report.Verified.Should().BeTrue("a head-prefix prune preserves chain integrity");
-            report.RowsChecked.Should().Be(2);
+            report.Verified.Should().BeTrue("a recorded head-prefix prune preserves chain integrity");
+            report.RowsChecked.Should().Be(3, "the two survivors and the retention record");
         }
         finally
         {
@@ -82,7 +79,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             // batchSize = 2 -> the 5 expired rows are removed over three short
             // transactions (2 + 2 + 1) rather than one table-locking sweep.
             var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema, batchSize: 2);
+                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema, BatchSize: 2));
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
@@ -92,17 +89,17 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
 
             var survivors = await ReadCorrelationIdsAsync(schema);
             survivors.Should().ContainInOrder("recent-0", "recent-1");
-            survivors.Should().HaveCount(2);
+            survivors.Should().HaveCount(3, "the two survivors and the retention record");
 
             // Chunked head-prefix pruning still leaves the surviving chain verifiable.
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeTrue("a chunked head-prefix prune preserves chain integrity");
-            report.RowsChecked.Should().Be(2);
+            report.RowsChecked.Should().Be(3);
 
             // The append-only DELETE guard must be re-enabled after every batch, so
             // an ordinary delete is once again a no-op once pruning completes.
             await ExecuteAsync(schema, $"""DELETE FROM "{schema}".audit_log;""");
-            (await ReadCorrelationIdsAsync(schema)).Should().HaveCount(2, "the append-only guard is restored after chunked pruning");
+            (await ReadCorrelationIdsAsync(schema)).Should().HaveCount(3, "the append-only guard is restored after chunked pruning");
         }
         finally
         {
@@ -122,7 +119,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             await sink.RecordAsync(Event("b") with { Timestamp = DateTimeOffset.UtcNow.AddYears(-5) });
 
             var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema);
+                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema));
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.Zero },
@@ -138,7 +135,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
     }
 
     [IntegrationTest]
-    public async Task PruneAsync_AllRowsExpired_ClearsTable_AndRestoresAppendOnlyGuard()
+    public async Task PruneAsync_UnkeyedChainAllExpired_KeepsTheNewestRow_AndRestoresAppendOnlyGuard()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogRetentionPrunerTests));
         try
@@ -148,21 +145,21 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             await sink.RecordAsync(Event("a") with { Timestamp = DateTimeOffset.UtcNow.AddDays(-200) });
             await sink.RecordAsync(Event("b") with { Timestamp = DateTimeOffset.UtcNow.AddDays(-150) });
 
-            var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema);
+            var pruner = UnkeyedPruner(schema);
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
                 CancellationToken.None);
 
-            removed.Should().Be(2);
-            (await ReadCorrelationIdsAsync(schema)).Should().BeEmpty();
+            removed.Should().Be(1);
+            (await ReadCorrelationIdsAsync(schema)).Should().HaveCount(2).And.StartWith("b");
+            (await UnkeyedVerifier(schema).VerifyAsync()).FirstBrokenAuditId.Should().BeNull();
 
             // The append-only DELETE guard must be reinstated after the prune so a
             // subsequent ordinary delete is once again a no-op.
             await sink.RecordAsync(Event("c") with { Timestamp = DateTimeOffset.UtcNow });
             await ExecuteAsync(schema, $"""DELETE FROM "{schema}".audit_log;""");
-            (await ReadCorrelationIdsAsync(schema)).Should().ContainSingle().Which.Should().Be("c");
+            (await ReadCorrelationIdsAsync(schema)).Should().HaveCount(3).And.EndWith("c");
         }
         finally
         {
@@ -177,8 +174,9 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
         try
         {
             await EnsureAuditLogTableAsync(schema);
-            var sink = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
+            var sink = KeyedSink(schema);
             await sink.RecordAsync(Event("old-locked") with { Timestamp = DateTimeOffset.UtcNow.AddDays(-120) });
+            await sink.RecordAsync(Event("recent") with { Timestamp = DateTimeOffset.UtcNow });
 
             await using var heldLock = await HoldAuditLogReadLockAsync(schema);
             var pruner = CreateFastBackoffPruner(schema);
@@ -224,11 +222,11 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             var policy = new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) };
             var removed = await pruner.PruneAsync(policy, CancellationToken.None);
             injected.Should().BeTrue("the simulated lock wait should inject concurrent writes before the delete runs");
-            removed.Should().Be(2, "only the rows visible before the prune boundary may be removed");
+            removed.Should().Be(1, "only the rows visible before the prune boundary may be removed");
             (await ReadCorrelationIdsAsync(schema)).Should().ContainInOrder("live-0", "live-backdated", "live-1");
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeTrue("concurrent backdated rows must not be deleted out of the live hash chain");
-            report.RowsChecked.Should().Be(3);
+            report.RowsChecked.Should().Be(5, "the newest expired row, the retention record and the three live rows");
         }
         finally
         {
@@ -236,10 +234,115 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
         }
     }
 
+    [IntegrationTest]
+    public async Task PruneAsync_KeyedChainThatDoesNotVerify_RemovesNothing()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogRetentionPrunerTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var sink = KeyedSink(schema);
+            var now = DateTimeOffset.UtcNow;
+            await sink.RecordAsync(Event("old-0") with { Timestamp = now.AddDays(-200) });
+            await sink.RecordAsync(Event("old-1") with { Timestamp = now.AddDays(-150) });
+            await sink.RecordAsync(Event("recent-0") with { Timestamp = now.AddDays(-1) });
+            await ExecuteAsync(schema, $"""
+                DROP RULE audit_log_no_delete ON "{schema}".audit_log;
+                DELETE FROM "{schema}".audit_log WHERE correlation_id = 'old-1';
+                CREATE RULE audit_log_no_delete AS ON DELETE TO "{schema}".audit_log DO INSTEAD NOTHING;
+                """);
+
+            var removed = await KeyedPruner(schema).PruneAsync(
+                new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
+                CancellationToken.None);
+
+            removed.Should().Be(0, "retention must not cover rows that were removed outside it");
+            (await ReadCorrelationIdsAsync(schema)).Should().Equal("old-0", "recent-0");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task PruneAsync_KeyedChainAllExpired_KeepsTheNewestRow_AndStillVerifies()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogRetentionPrunerTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var sink = KeyedSink(schema);
+            await sink.RecordAsync(Event("a") with { Timestamp = DateTimeOffset.UtcNow.AddDays(-200) });
+            await sink.RecordAsync(Event("b") with { Timestamp = DateTimeOffset.UtcNow.AddDays(-150) });
+
+            var removed = await KeyedPruner(schema).PruneAsync(
+                new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
+                CancellationToken.None);
+
+            removed.Should().Be(1);
+            (await ReadCorrelationIdsAsync(schema)).Should().HaveCount(2).And.StartWith("b");
+            (await KeyedVerifier(schema).VerifyAsync()).Verified.Should().BeTrue();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task PruneAsync_RepeatedSweeps_KeepTheChainVerifiable()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogRetentionPrunerTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var sink = KeyedSink(schema);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var age in new[] { 200, 150, 100, 1 })
+            {
+                await sink.RecordAsync(Event($"age-{age}") with { Timestamp = now.AddDays(-age) });
+            }
+
+            foreach (var window in new[] { 180, 120, 90 })
+            {
+                var removed = await KeyedPruner(schema).PruneAsync(
+                    new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(window) },
+                    CancellationToken.None);
+
+                removed.Should().Be(1);
+                var report = await KeyedVerifier(schema).VerifyAsync();
+                report.Verified.Should().BeTrue(report.FailureReason);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private PostgresAuditLogRetentionPruner KeyedPruner(string schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema));
+
+    private AuditRetentionChainRecorder ChainRecorder(string schema)
+        => AuditRetentionChainRecorder.ForKeyedChain(KeyedSink(schema), KeyedVerifier(schema));
+
+    private PostgresAuditLogRetentionPruner UnkeyedPruner(string schema)
+        => new(
+            Provider(schema),
+            NullLogger<PostgresAuditLogRetentionPruner>.Instance,
+            AuditRetentionChainRecorder.ForUnkeyedChain(UnkeyedSink(schema), UnkeyedVerifier(schema)),
+            new AuditLogPruneOptions(schema));
+
+    private PostgresAuditLog UnkeyedSink(string schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
+
+    private PostgresAuditLogIntegrityVerifier UnkeyedVerifier(string schema) => new(Provider(schema), schema);
+
     private PostgresAuditLogRetentionPruner CreateInjectingBackoffPruner(
         string schema,
         Func<CancellationToken, Task> onRetryDelay)
-        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema))
         {
             LockOptions = new PostgresAuditLogRetentionPruner.LockBackoffOptions
             {
@@ -251,7 +354,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
         };
 
     private PostgresAuditLogRetentionPruner CreateFastBackoffPruner(string schema)
-        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema))
         {
             LockOptions = new PostgresAuditLogRetentionPruner.LockBackoffOptions
             {

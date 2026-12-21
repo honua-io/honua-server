@@ -163,7 +163,7 @@ public sealed class ServerSecurityHardeningTests
     [UnitTest]
     public async Task ExecuteAsync_A3At600Dpi_ThrowsPrintRenderCapacityExceededException()
     {
-        using var limiter = new RasterRenderCapacityLimiter();
+        var limiter = new RasterRenderCapacityLimiter();
         var services = new ServiceCollection()
             .AddSingleton(limiter)
             .BuildServiceProvider();

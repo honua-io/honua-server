@@ -21,4 +21,9 @@ public sealed record AuditIntegrityReport
     public long? FirstBrokenAuditId { get; init; }
 
     public string? FailureReason { get; init; }
+
+    // Null when no numbered row was checked.
+    public AuditChainHead? Head { get; init; }
+
+    public AuditChainAnchorStatus AnchorStatus { get; init; }
 }

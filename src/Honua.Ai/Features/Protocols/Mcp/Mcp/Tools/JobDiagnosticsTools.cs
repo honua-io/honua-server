@@ -66,7 +66,7 @@ internal sealed class DiagnoseJobTool(ILogger<DiagnoseJobTool> logger) : IMcpToo
             .DiagnoseJobAsync(principal, argument, cancellationToken)
             .ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessUntrustedJsonElement(payload, SummarizeDiagnosis);
+        return McpToolHelpers.SuccessJsonElement(payload, SummarizeDiagnosis);
     }
 
     private static string SummarizeDiagnosis(JsonElement element)
@@ -135,7 +135,7 @@ internal sealed class JobEvidenceTool(ILogger<JobEvidenceTool> logger) : IMcpToo
             .GetJobEvidenceAsync(principal, argument, cancellationToken)
             .ConfigureAwait(false);
 
-        return McpToolHelpers.SuccessUntrustedJsonElement(
+        return McpToolHelpers.SuccessJsonElement(
             payload,
             static element =>
             {
