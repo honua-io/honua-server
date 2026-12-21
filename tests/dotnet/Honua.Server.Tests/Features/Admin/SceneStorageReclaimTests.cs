@@ -223,11 +223,16 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
         var reservation = await StoreCompensatedFailureAsync("served-again");
         (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
         (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeTrue();
+        await ExecuteSqlAsync(
+            "UPDATE honua.scene_job_ledger SET unserved_since = clock_timestamp() - interval '2 hours' WHERE job_id = @job_id",
+            reservation.JobId);
 
         await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Active);
-        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
-
         (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeFalse();
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Inactive);
+
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await ListAsync(ScenePrefix(reservation, "served-again"))).Should().NotBeEmpty();
     }
 
     private SceneStorageReclaimer CreateReclaimer(TimeSpan? grace = null)

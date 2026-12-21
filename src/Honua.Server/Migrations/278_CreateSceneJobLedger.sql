@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS ix_scene_job_ledger_storage_prefix
     WHERE storage_prefix IS NOT NULL;
 
 -- Once the reclaim sweep claims a job's storage it deletes the objects, so no scene may name that
--- storage again. The sweep claims under the same advisory lock, and each statement of this volatile
+-- storage again; a scene that names it before the claim restarts its grace. The sweep claims under the same advisory lock, and each statement of this volatile
 -- function reads with a fresh snapshot, so a claim and a registration cannot both succeed.
 CREATE OR REPLACE FUNCTION honua.refuse_reclaimed_scene_storage()
 RETURNS trigger
@@ -64,6 +64,10 @@ BEGIN
         WHERE storage_prefix = NEW.asset_storage_prefix AND reclaim_claimed_at IS NOT NULL) THEN
         RAISE EXCEPTION 'scene storage has been reclaimed' USING ERRCODE = 'HS409';
     END IF;
+
+    -- The storage is served again, so its grace restarts when it next stops being served.
+    UPDATE honua.scene_job_ledger SET unserved_since = NULL
+    WHERE storage_prefix = NEW.asset_storage_prefix AND unserved_since IS NOT NULL;
 
     RETURN NEW;
 END;
