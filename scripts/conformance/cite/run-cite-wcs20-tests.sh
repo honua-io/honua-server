@@ -12,6 +12,7 @@ NC='\033[0m'
 
 CITE_COMPOSE_FILE="docker/cite/wcs20/compose.yml"
 source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-wcs20-results"
 CITE_TIMEOUT=2700
@@ -102,10 +103,7 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
-if ! command -v python3 &> /dev/null; then
-    echo -e "${RED}Python 3 not found. Please install Python 3${NC}"
-    exit 2
-fi
+cite_require_python3
 
 if command -v docker-compose &> /dev/null; then
     COMPOSE_CMD="docker-compose"
@@ -300,30 +298,7 @@ $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-engine > "$CITE_RESULTS_DIR/cite-
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-runner > "$CITE_RESULTS_DIR/cite-runner.log" 2>&1 || true
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs postgres > "$CITE_RESULTS_DIR/postgres.log" 2>&1 || true
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PARSE_ENV_FILE="$(mktemp)"
-PARSE_EXIT_CODE=0
-RESULTS_FOUND=false
-PARSE_ERROR=false
-
-python3 "${SCRIPT_DIR}/parse_legacy_cite_results.py" \
-    --results-dir "$CITE_RESULTS_DIR" \
-    --mode wcs20 \
-    --ets-exit-code "$CITE_RUNNER_EXIT_CODE" \
-    --output-env "$PARSE_ENV_FILE" || PARSE_EXIT_CODE=$?
-
-while IFS='=' read -r key value; do
-    case "$key" in
-        RESULTS_FOUND) RESULTS_FOUND="$value" ;;
-        TOTAL_TESTS) TOTAL_TESTS="$value" ;;
-        PASSED_TESTS) PASSED_TESTS="$value" ;;
-        FAILED_TESTS) FAILED_TESTS="$value" ;;
-        SKIPPED_TESTS) SKIPPED_TESTS="$value" ;;
-        CANTTELL_TESTS) CANTTELL_TESTS="$value" ;;
-        PARSE_ERROR) PARSE_ERROR="$value" ;;
-    esac
-done < "$PARSE_ENV_FILE"
-rm -f "$PARSE_ENV_FILE"
+cite_parse_legacy_results "$CITE_RESULTS_DIR" wcs20
 
 SUCCESS_RATE=0
 if [[ $TOTAL_TESTS -gt 0 ]]; then
@@ -383,22 +358,4 @@ if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 || $CITE_RUNNER_EXIT_CODE -ne 
     $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-runner || true
 fi
 
-if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$PARSE_ERROR" != "true" && "$RESULTS_FOUND" == "true" && $TOTAL_TESTS -gt 0 && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
-    echo -e "${GREEN}CITE conformance testing completed successfully!${NC}"
-    exit 0
-elif [[ $CITE_RUNNER_EXIT_CODE -eq 124 ]]; then
-    echo -e "${RED}CITE testing timed out.${NC}"
-    exit 124
-elif [[ "$PARSE_ERROR" == "true" || "$RESULTS_FOUND" != "true" ]]; then
-    echo -e "${RED}CITE results are missing or malformed.${NC}"
-    exit "${PARSE_EXIT_CODE:-2}"
-elif [[ $CITE_RUNNER_EXIT_CODE -ne 0 ]]; then
-    echo -e "${RED}CITE runner exited with status ${CITE_RUNNER_EXIT_CODE}.${NC}"
-    exit "${PARSE_EXIT_CODE:-$CITE_RUNNER_EXIT_CODE}"
-elif [[ $TOTAL_TESTS -eq 0 ]]; then
-    echo -e "${RED}CITE testing produced no executable tests.${NC}"
-    exit "${PARSE_EXIT_CODE:-2}"
-else
-    echo -e "${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
-    exit "${PARSE_EXIT_CODE:-1}"
-fi
+cite_exit_with_verdict

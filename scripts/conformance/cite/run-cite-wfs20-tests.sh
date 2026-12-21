@@ -15,6 +15,7 @@ NC='\033[0m' # No Color
 # Configuration
 CITE_COMPOSE_FILE="docker/cite/wfs20/compose.yml"
 source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 # Results dir is overridable so the transactional evidence leg can write to its
 # own directory (cite-wfs20-transactional-results) without clobbering the basic
@@ -105,10 +106,7 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
-if ! command -v python3 &> /dev/null; then
-    echo -e "${RED}❌ Python 3 not found. Please install Python 3${NC}"
-    exit 2
-fi
+cite_require_python3
 
 # Determine docker compose command
 if command -v docker-compose &> /dev/null; then
@@ -313,34 +311,8 @@ $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs postgres > "$CITE_RESULTS_DIR/postgres
 
 # Verify we have test results and parse them strictly (fail closed)
 echo -e "${YELLOW}Analyzing CITE test results...${NC}"
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PARSE_ENV_FILE="$(mktemp)"
-PARSE_EXIT_CODE=0
-COMPLIANCE_STATUS="UNKNOWN"
-RESULTS_FOUND=false
-PARSE_ERROR=false
 CANTTELL_TESTS=0
-
-python3 "${SCRIPT_DIR}/parse_legacy_cite_results.py" \
-    --results-dir "$CITE_RESULTS_DIR" \
-    --mode wfs20 \
-    --ets-exit-code "$CITE_RUNNER_EXIT_CODE" \
-    --output-env "$PARSE_ENV_FILE" || PARSE_EXIT_CODE=$?
-
-while IFS='=' read -r key value; do
-    case "$key" in
-        RESULTS_FOUND) RESULTS_FOUND="$value" ;;
-        TOTAL_TESTS) TOTAL_TESTS="$value" ;;
-        PASSED_TESTS) PASSED_TESTS="$value" ;;
-        FAILED_TESTS) FAILED_TESTS="$value" ;;
-        SKIPPED_TESTS) SKIPPED_TESTS="$value" ;;
-        CANTTELL_TESTS) CANTTELL_TESTS="$value" ;;
-        COMPLIANCE_STATUS) COMPLIANCE_STATUS="$value" ;;
-        PARSE_ERROR) PARSE_ERROR="$value" ;;
-    esac
-done < "$PARSE_ENV_FILE"
-rm -f "$PARSE_ENV_FILE"
+cite_parse_legacy_results "$CITE_RESULTS_DIR" wfs20
 
 # Generate final summary report
 echo -e "${BLUE}📊 Generating final CITE test summary...${NC}"
@@ -372,7 +344,7 @@ cat > "$CITE_RESULTS_DIR/cite-summary.md" << EOF
 ## CITE Team Engine Results
 
 $(
-if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$COMPLIANCE_STATUS" == "COMPLIANT" && $TOTAL_TESTS -gt 0 && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
+if cite_gate_passed && [[ "$COMPLIANCE_STATUS" == "COMPLIANT" ]]; then
     echo "🎉 **WFS 2.0 CITE gate passed with 100% passed tests.**"
     echo ""
     echo "Failed, skipped, and CantTell counts are all zero."
@@ -417,7 +389,7 @@ $(find "$CITE_RESULTS_DIR" -type f 2>/dev/null | sort | sed 's/^/- /' || echo "-
 ## Next Steps
 
 $(
-if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$COMPLIANCE_STATUS" == "COMPLIANT" && $TOTAL_TESTS -gt 0 && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
+if cite_gate_passed && [[ "$COMPLIANCE_STATUS" == "COMPLIANT" ]]; then
     echo "✅ **WFS 2.0 CITE Gate Passing**"
     echo ""
     echo "- Document compliance achievement"
@@ -467,36 +439,4 @@ echo "Compliance Status: $COMPLIANCE_STATUS"
 echo "Execution Time: ${TEST_DURATION}s"
 
 # Determine exit code (fail closed on runner crash, missing/malformed XML, or non-zero failure counts)
-if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$PARSE_ERROR" != "true" && "$RESULTS_FOUND" == "true" && "$COMPLIANCE_STATUS" == "COMPLIANT" && $TOTAL_TESTS -gt 0 && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
-    echo -e "\n${GREEN}🎉 WFS 2.0 CITE gate passed with 100% passed tests${NC}"
-    exit 0
-elif [[ $CITE_RUNNER_EXIT_CODE -eq 124 ]]; then
-    echo -e "\n${RED}❌ cite-runner timed out (exit code 124)${NC}"
-    exit 124
-elif [[ $PARSE_ERROR == "true" || "$RESULTS_FOUND" != "true" ]]; then
-    echo -e "\n${RED}❌ CITE results are missing or malformed${NC}"
-    exit "${PARSE_EXIT_CODE:-2}"
-elif [[ $CITE_RUNNER_EXIT_CODE -ne 0 ]]; then
-    echo -e "\n${RED}❌ cite-runner exited with status ${CITE_RUNNER_EXIT_CODE}${NC}"
-    echo -e "${BLUE}📋 See detailed logs in $CITE_RESULTS_DIR/ for specific issues${NC}"
-    exit "${PARSE_EXIT_CODE:-$CITE_RUNNER_EXIT_CODE}"
-elif [[ "$COMPLIANCE_STATUS" == "COMPLIANT" && $SKIPPED_TESTS -gt 0 ]]; then
-    echo -e "\n${YELLOW}⚠️ WFS 2.0 CITE run has skipped tests${NC}"
-    echo -e "${RED}❌ Skips are not sufficient for the strict CITE conformance evidence gate${NC}"
-    exit 1
-elif [[ "$COMPLIANCE_STATUS" == "PARTIAL" && $PASSED_TESTS -gt 0 ]]; then
-    echo -e "\n${YELLOW}⚠️ Partial WFS 2.0 compliance - some tests passed${NC}"
-    echo -e "${RED}❌ Partial compliance is not sufficient for the CITE conformance gate${NC}"
-    exit 1
-elif [[ $TOTAL_TESTS -eq 0 ]]; then
-    echo -e "\n${RED}❌ CITE tests did not yield any authoritative results${NC}"
-    exit "${PARSE_EXIT_CODE:-2}"
-elif [[ "$COMPLIANCE_STATUS" == "UNKNOWN" ]]; then
-    echo -e "\n${RED}❌ CITE test execution status is unknown${NC}"
-    echo -e "${BLUE}📋 See detailed logs in $CITE_RESULTS_DIR/ for specific issues${NC}"
-    exit "${PARSE_EXIT_CODE:-2}"
-else
-    echo -e "\n${RED}❌ WFS 2.0 CITE compliance tests failed${NC}"
-    echo -e "${BLUE}📋 See detailed logs in $CITE_RESULTS_DIR/ for specific issues${NC}"
-    exit "${PARSE_EXIT_CODE:-1}"
-fi
+cite_exit_with_verdict true
