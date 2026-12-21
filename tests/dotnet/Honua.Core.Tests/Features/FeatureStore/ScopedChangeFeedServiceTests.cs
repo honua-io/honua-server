@@ -232,6 +232,31 @@ public sealed class ScopedChangeFeedServiceTests
         await act.Should().ThrowAsync<ArgumentException>();
     }
 
+    [Fact]
+    public async Task PullAsync_RequestsStoreLevelPageSizePlusOneAndKeysetCursor()
+    {
+        var tracker = new FakeChangeTracker(currentGen: 10, compactedThrough: 0);
+        var source = new FakeFeatureSource();
+        for (var id = 1L; id <= 4; id++)
+        {
+            tracker.AddChange(new FeatureChange { ChangeId = id, Generation = 2, LayerId = 1, ObjectId = id, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+            source.Put(id, x: 5, y: 5);
+        }
+
+        var service = new ScopedChangeFeedService(tracker, source);
+        var page1 = await service.PullAsync(new ScopedChangeFeedRequest { LayerId = 1, PageSize = 2 }, new FakeAccess());
+        tracker.LastWindow.Should().NotBeNull();
+        tracker.LastWindow!.Limit.Should().Be(3);
+        tracker.LastWindow.AfterGeneration.Should().BeNull();
+
+        var page2 = await service.PullAsync(new ScopedChangeFeedRequest { LayerId = 1, PageSize = 2, Cursor = page1.NextCursor }, new FakeAccess());
+        tracker.LastWindow!.Limit.Should().Be(3);
+        tracker.LastWindow.AfterGeneration.Should().Be(2);
+        tracker.LastWindow.AfterObjectId.Should().Be(2);
+        page1.Entries.Select(e => e.ObjectId).Should().Equal(1L, 2L);
+        page2.Entries.Select(e => e.ObjectId).Should().Equal(3L, 4L);
+    }
+
     private sealed class FakeChangeTracker(long currentGen, long compactedThrough) : IChangeTracker
     {
         private readonly List<FeatureChange> _changes = [];
@@ -241,6 +266,8 @@ public sealed class ScopedChangeFeedServiceTests
         public long CompactedThrough { get; set; } = compactedThrough;
 
         public long? CompactedAfterWindowRead { get; init; }
+
+        public FeatureChangeWindow? LastWindow { get; private set; }
 
         public void AddChange(FeatureChange change) => _changes.Add(change);
 
@@ -258,16 +285,28 @@ public sealed class ScopedChangeFeedServiceTests
         public Task<IReadOnlyList<FeatureChange>> GetChangesInWindowAsync(
             FeatureChangeWindow window, CancellationToken cancellationToken = default)
         {
+            LastWindow = window;
             if (CompactedAfterWindowRead is { } nextFloor)
             {
                 CompactedThrough = nextFloor;
             }
 
+            IEnumerable<FeatureChange> query = _changes
+                .Where(c => c.Generation > window.SinceGeneration
+                    && c.Generation <= window.ThroughGeneration
+                    && window.LayerIds.Contains(c.LayerId));
+
+            if (window.AfterGeneration is { } afterGen)
+            {
+                var afterObjId = window.AfterObjectId ?? -1L;
+                query = query.Where(c => c.Generation > afterGen
+                    || (c.Generation == afterGen && c.ObjectId > afterObjId));
+            }
+
             return Task.FromResult<IReadOnlyList<FeatureChange>>(
-                _changes
-                    .Where(c => c.Generation > window.SinceGeneration
-                        && c.Generation <= window.ThroughGeneration
-                        && window.LayerIds.Contains(c.LayerId))
+                query
+                    .OrderBy(static c => c.Generation)
+                    .ThenBy(static c => c.ObjectId)
                     .Take(window.Limit)
                     .ToList());
         }

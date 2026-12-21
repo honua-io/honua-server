@@ -80,6 +80,17 @@ public interface IChangeTracker
         var changes = await GetChangesInWindowAsync(
             window.SinceGeneration, window.ThroughGeneration, window.LayerIds,
             excludeOriginReplicaId: null, cancellationToken).ConfigureAwait(false);
+        if (window.AfterGeneration is { } afterGeneration)
+        {
+            var afterObjectId = window.AfterObjectId ?? -1L;
+            changes = changes
+                .Where(change => change.Generation > afterGeneration
+                    || (change.Generation == afterGeneration && change.ObjectId > afterObjectId))
+                .OrderBy(static change => change.Generation)
+                .ThenBy(static change => change.ObjectId)
+                .ToList();
+        }
+
         return changes.Count <= window.Limit ? changes : [.. changes.Take(window.Limit)];
     }
 
