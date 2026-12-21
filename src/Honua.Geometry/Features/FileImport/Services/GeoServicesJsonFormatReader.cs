@@ -222,7 +222,7 @@ internal static class GeoServicesJsonFormatReader
             return coordinates.Length == 0 ? null : context.Factory.CreateMultiPointFromCoords(coordinates);
         }
 
-        if (TryGetPartArray(geometry, "paths", "curvePaths", out var paths))
+        if (FindPartArray(geometry, "paths", "curvePaths") is { } paths)
         {
             var lines = ReadPartsAsLineStrings(paths, context.Factory, context.MaxVertices, hasZ, hasM);
             return lines.Length switch
@@ -233,7 +233,7 @@ internal static class GeoServicesJsonFormatReader
             };
         }
 
-        if (TryGetPartArray(geometry, "rings", "curveRings", out var rings))
+        if (FindPartArray(geometry, "rings", "curveRings") is { } rings)
         {
             var ringContext = context with { HasZ = hasZ, HasM = hasM };
             return ParsePolygon(rings, ringContext);
@@ -253,9 +253,11 @@ internal static class GeoServicesJsonFormatReader
         => ordinate.ValueKind == JsonValueKind.Null
             || (ordinate.ValueKind == JsonValueKind.String && ordinate.GetString() == "NaN");
 
-    private static bool TryGetPartArray(JsonElement geometry, string linearName, string trueCurveName, out JsonElement parts)
-        => (geometry.TryGetProperty(linearName, out parts) && parts.ValueKind == JsonValueKind.Array)
-            || (geometry.TryGetProperty(trueCurveName, out parts) && parts.ValueKind == JsonValueKind.Array);
+    private static JsonElement? FindPartArray(JsonElement geometry, string linearName, string trueCurveName)
+        => FindArray(geometry, linearName) ?? FindArray(geometry, trueCurveName);
+
+    private static JsonElement? FindArray(JsonElement geometry, string name)
+        => geometry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array ? value : null;
 
     private static NtsGeometry? ParsePolygon(JsonElement rings, GeometryParseContext context)
     {
@@ -478,7 +480,7 @@ internal static class GeoServicesJsonFormatReader
     {
         if (coordinateArray.EnumerateArray().Any(static element => element.ValueKind == JsonValueKind.Object))
         {
-            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, hasZ, hasM);
+            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, new OrdinateLayout { HasZ = hasZ, HasM = hasM });
         }
 
         var coordinates = new List<Coordinate>();
@@ -520,7 +522,7 @@ internal static class GeoServicesJsonFormatReader
                 }
                 else if (TryGetDouble(thirdElement, out var v3))
                 {
-                    if (ThirdOrdinateIsMeasure(hasZ, hasM))
+                    if (new OrdinateLayout { HasZ = hasZ, HasM = hasM }.ThirdIsMeasure)
                     {
                         m = v3;
                     }
@@ -542,7 +544,7 @@ internal static class GeoServicesJsonFormatReader
         return coordinates.ToArray();
     }
 
-    private static Coordinate[] ReadTrueCurveCoordinates(JsonElement part, int maxVertices, bool? hasZ, bool? hasM)
+    private static Coordinate[] ReadTrueCurveCoordinates(JsonElement part, int maxVertices, OrdinateLayout layout)
     {
         double[][] densified;
         try
@@ -554,19 +556,26 @@ internal static class GeoServicesJsonFormatReader
             throw new UnreadableGeometryException($"the true curve cannot be densified: {ex.Message}");
         }
 
-        return densified.Select(vertex => CreateCoordinate(vertex, hasZ, hasM)).ToArray();
+        return densified.Select(vertex => CreateCoordinate(vertex, layout)).ToArray();
     }
 
-    private static Coordinate CreateCoordinate(double[] ordinates, bool? hasZ, bool? hasM)
+    private static Coordinate CreateCoordinate(double[] ordinates, OrdinateLayout layout)
         => ordinates.Length switch
         {
             2 => new Coordinate(ordinates[0], ordinates[1]),
-            3 when ThirdOrdinateIsMeasure(hasZ, hasM) => CreateCoordinate(ordinates[0], ordinates[1], null, ordinates[2]),
+            3 when layout.ThirdIsMeasure => CreateCoordinate(ordinates[0], ordinates[1], null, ordinates[2]),
             3 => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], null),
             _ => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], ordinates[3])
         };
 
-    private static bool ThirdOrdinateIsMeasure(bool? hasZ, bool? hasM) => hasM == true && hasZ != true;
+    private readonly record struct OrdinateLayout
+    {
+        public bool? HasZ { get; init; }
+
+        public bool? HasM { get; init; }
+
+        public bool ThirdIsMeasure => HasM == true && HasZ != true;
+    }
 
     private static Coordinate CreateCoordinate(double x, double y, double? z, double? m)
         => (z, m) switch

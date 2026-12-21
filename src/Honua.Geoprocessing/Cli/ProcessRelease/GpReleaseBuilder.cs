@@ -483,8 +483,8 @@ internal static class GpReleaseBuilder
                 entries.Where(entry => entry.IsSubmodule).Select(entry => entry.Path).ToList());
         }
 
-        // A tracked file deleted from an included directory no longer exists to be listed as a
-        // source path, so deletions are read for each include root as well.
+        // A deleted tracked file is not on disk to be listed as a source path, so deletions
+        // are read under each include root as well.
         public string[]? DirtyPaths(IEnumerable<string> paths, IEnumerable<string> includeRoots)
         {
             var changed = Status("--untracked-files=all", paths);

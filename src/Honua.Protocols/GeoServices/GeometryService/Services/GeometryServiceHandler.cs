@@ -20,7 +20,7 @@ using NetTopologySuite.LinearReferencing;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
 
-internal sealed class GeometryServiceHandler(
+internal sealed partial class GeometryServiceHandler(
     IGeometryOperationService operationService,
     IGeometryConverter geometryConverter,
     SpatialReferenceResolver spatialReferenceResolver,
@@ -4146,93 +4146,6 @@ internal sealed class GeometryServiceHandler(
         string parameterName,
         CancellationToken ct)
         => ResolveSpatialReferenceAsync(values, parameterName, required: false, ct);
-
-    // GeometryType names the response's geometries; Dimension is the dimension each result is
-    // kept at, with lower-dimension results returned as empty geometries.
-    private readonly record struct ResultShape(string? GeometryType, int Dimension);
-
-    // An intersection is no larger in dimension than either input, so a polygon cut by a
-    // polyline returns paths, and polygons that only touch return an empty polygon. A
-    // difference keeps what is left of the input, so it keeps the input's type.
-    private static ResultShape OverlayResultShape(string operationName, string? inputGeometryType, Geometry operatorGeometry)
-    {
-        var inputDimension = TargetDimensionFor(inputGeometryType);
-        var operatorDimension = (int)operatorGeometry.Dimension;
-        if (operationName == DifferenceOperationName || operatorDimension >= inputDimension)
-        {
-            return new ResultShape(inputGeometryType, inputDimension);
-        }
-
-        var loweredType = operatorDimension switch
-        {
-            1 => "esriGeometryPolyline",
-            0 => operatorGeometry is Point ? "esriGeometryPoint" : "esriGeometryMultipoint",
-            _ => inputGeometryType
-        };
-        return new ResultShape(loweredType, operatorDimension);
-    }
-
-    private GeometryServiceResponse ConvertToResponse(List<byte[]> wkbs, int srid, string? geometryType)
-        => ConvertToResponse(wkbs, srid, new ResultShape(geometryType, TargetDimensionFor(geometryType)));
-
-    private GeometryServiceResponse ConvertToResponse(List<byte[]> wkbs, int srid, ResultShape shape)
-    {
-        var geometryElements = new JsonElement[wkbs.Count];
-
-        for (var i = 0; i < wkbs.Count; i++)
-        {
-            geometryElements[i] = ConvertResultWkbToElement(wkbs[i], srid, shape);
-        }
-
-        return new GeometryServiceResponse
-        {
-            GeometryType = shape.GeometryType,
-            SpatialReference = new GeometryServiceSpatialReference { Wkid = srid, LatestWkid = srid },
-            Geometries = geometryElements
-        };
-    }
-
-    private JsonElement ConvertResultWkbToElement(byte[] wkb, int srid, ResultShape shape)
-    {
-        Geometry? geometry = null;
-        if (wkb is { Length: > 0 })
-        {
-            try
-            {
-                geometry = new WKBReader().Read(wkb);
-            }
-            catch (Exception ex) when (ex is ParseException or FormatException)
-            {
-                // Fall through to the converter, which maps unreadable WKB to a 400.
-                geometry = null;
-            }
-        }
-
-        if (geometry is null || geometry.IsEmpty || (int)geometry.Dimension < shape.Dimension)
-        {
-            return CreateEmptyGeometryElement(shape.GeometryType, srid);
-        }
-
-        if (geometry is Point point && NormalizeGeometryType(shape.GeometryType) == "esriGeometryMultipoint")
-        {
-            return _geometryConverter.ConvertWkbToGeoServicesGeometry(
-                new WKBWriter().Write(point.Factory.CreateMultiPoint([point])), srid);
-        }
-
-        if (geometry is GeometryCollection and not (MultiPoint or MultiLineString or MultiPolygon))
-        {
-            var reduced = ReduceMixedCollection(geometry, shape.Dimension);
-            if (reduced is null || reduced.IsEmpty)
-            {
-                return CreateEmptyGeometryElement(shape.GeometryType, srid);
-            }
-
-            var reducedWkb = new WKBWriter().Write(reduced);
-            return _geometryConverter.ConvertWkbToGeoServicesGeometry(reducedWkb, srid);
-        }
-
-        return _geometryConverter.ConvertWkbToGeoServicesGeometry(wkb, srid);
-    }
 
     private static Geometry? ReduceMixedCollection(Geometry collection, int targetDimension)
     {

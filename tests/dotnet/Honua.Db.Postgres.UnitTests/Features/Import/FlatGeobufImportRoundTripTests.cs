@@ -39,16 +39,7 @@ public sealed class FlatGeobufImportRoundTripTests
             .Add("active", true)
             .Add("tags", JsonElement.Parse("""{"zone":"R-1","lots":[1,2]}"""))
             .Add("thumbnail", new byte[] { 0x00, 0xFF, 0x10 });
-        var payload = FlatGeobufFeatureWriter.Write(
-            [HonuaFeature.Create(1, Point(-156.47, 20.89), attributes)],
-            new FlatGeobufFeatureWriter.ExportOptions
-            {
-                Resource = resource,
-                Query = new FeatureQuery(),
-                ProjectedFields = resource.SchemaFields,
-                OutputSrid = 4326
-            },
-            CancellationToken.None);
+        var payload = Export(resource, HonuaFeature.Create(1, Point(-156.47, 20.89), attributes));
 
         var feature = (await ReadAsync(payload)).Should().ContainSingle().Subject;
 
@@ -69,16 +60,9 @@ public sealed class FlatGeobufImportRoundTripTests
     public async Task ReadStreamingAsync_TruncatedBinaryValue_ReportsADamagedFile()
     {
         var resource = Resource(Field("thumbnail", MetadataV2FieldType.Binary));
-        var payload = FlatGeobufFeatureWriter.Write(
-            [HonuaFeature.Create(1, Point(0, 0), ImmutableDictionary<string, object?>.Empty.Add("thumbnail", new byte[] { 1, 2, 3 }))],
-            new FlatGeobufFeatureWriter.ExportOptions
-            {
-                Resource = resource,
-                Query = new FeatureQuery(),
-                ProjectedFields = resource.SchemaFields,
-                OutputSrid = 4326
-            },
-            CancellationToken.None);
+        var payload = Export(
+            resource,
+            HonuaFeature.Create(1, Point(0, 0), ImmutableDictionary<string, object?>.Empty.Add("thumbnail", new byte[] { 1, 2, 3 })));
         var lengthPrefix = FindBinaryLengthPrefix(payload, valueLength: 3);
         BitConverter.GetBytes(1_000).CopyTo(payload, lengthPrefix);
 
@@ -108,6 +92,18 @@ public sealed class FlatGeobufImportRoundTripTests
 
         (point.X, point.Y).Should().Be((3.0, 4.0));
     }
+
+    private static byte[] Export(MetadataV2Object resource, HonuaFeature feature)
+        => FlatGeobufFeatureWriter.Write(
+            [feature],
+            new FlatGeobufFeatureWriter.ExportOptions
+            {
+                Resource = resource,
+                Query = new FeatureQuery(),
+                ProjectedFields = resource.SchemaFields,
+                OutputSrid = 4326
+            },
+            CancellationToken.None);
 
     private static int FindBinaryLengthPrefix(byte[] payload, int valueLength)
     {

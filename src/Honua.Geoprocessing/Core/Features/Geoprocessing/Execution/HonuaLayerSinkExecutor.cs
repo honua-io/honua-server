@@ -300,7 +300,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
             foreach (var operation in RequiredOperations(destination.LoadMode))
             {
                 var validation = await LayerValidationHelpers.ValidateLayerLoadAccessV2Async(
-                        evaluationContext, existingLayerId, operation, cancellationToken)
+                        evaluationContext, (existingLayerId, operation), cancellationToken)
                     .ConfigureAwait(false);
                 if (!validation.IsValid)
                 {

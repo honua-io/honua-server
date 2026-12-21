@@ -102,16 +102,16 @@ public sealed class NAServerInputFidelityTests
 
     [UnitTheory]
     [Operation(Operations.Directions)]
-    [InlineData("barriers", """{"x":-157.855,"y":21.305}""", """{"BarrierType":2,"Attr_TravelTime":5}""", "BarrierType")]
-    [InlineData("polygonBarriers", """{"rings":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}""", """{"BarrierType":1,"Attr_TravelTime":2}""", "BarrierType")]
-    [InlineData("polylineBarriers", """{"paths":[[[0,0],[1,1]]]}""", """{"BarrierType":0,"Attr_TravelTime":2}""", "Attr_TravelTime")]
-    [InlineData("polylineBarriers", """{"paths":[[[0,0],[1,1]]]}""", """{"BarrierType":"scaled"}""", "BarrierType")]
+    [InlineData("barriers", """{"geometry":{"x":-157.855,"y":21.305},"attributes":{"BarrierType":2,"Attr_TravelTime":5}}""", "BarrierType")]
+    [InlineData("polygonBarriers", """{"geometry":{"rings":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]},"attributes":{"BarrierType":1,"Attr_TravelTime":2}}""", "BarrierType")]
+    [InlineData("polylineBarriers", """{"geometry":{"paths":[[[0,0],[1,1]]]},"attributes":{"BarrierType":0,"Attr_TravelTime":2}}""", "Attr_TravelTime")]
+    [InlineData("polylineBarriers", """{"geometry":{"paths":[[[0,0],[1,1]]]},"attributes":{"BarrierType":"scaled"}}""", "BarrierType")]
     public void BuildRouteSolveRequest_BarrierThatAdjustsCostInsteadOfClosing_Rejects(
-        string parameterName, string geometry, string attributes, string namedInError)
+        string parameterName, string feature, string namedInError)
     {
         var parameters = Parameters(
             ("stops", TwoStops),
-            (parameterName, $$"""{"features":[{"geometry":{{geometry}},"attributes":{{attributes}}}]}"""));
+            (parameterName, $$"""{"features":[{{feature}}]}"""));
 
         var act = () => NAServerParameterTranslation.BuildRouteSolveRequest(parameters);
 

@@ -67,7 +67,7 @@ internal readonly record struct NAServerInputCaps(
     }
 }
 
-internal static class NAServerParameterTranslation
+internal static partial class NAServerParameterTranslation
 {
     public const int DefaultSrid = 4326;
 
@@ -386,42 +386,6 @@ internal static class NAServerParameterTranslation
             Barriers = barriers,
             TravelMode = travelMode,
         };
-    }
-
-    // Solves always minimise travel time over stops in input order without time windows,
-    // so a request for another impedance, a reordered sequence or time windows would get
-    // an answer to a different question.
-    private static void RejectUnsupportedSolveOptions(IReadOnlyDictionary<string, string> parameters)
-    {
-        var impedance = GetValue(parameters, "impedanceAttributeName");
-        if (!string.IsNullOrWhiteSpace(impedance) &&
-            !impedance.Trim().Equals(NAServerMetadata.TimeAttributeName, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new NAServerParameterException(
-                $"'impedanceAttributeName' value '{impedance}' is not supported; solves use the " +
-                $"{NAServerMetadata.TimeAttributeName} impedance, reported in minutes.");
-        }
-
-        RejectEnabledOption(parameters, "findBestSequence", "stops are visited in input order");
-        RejectEnabledOption(parameters, "useTimeWindows", "time windows are not applied");
-    }
-
-    private static void RejectEnabledOption(
-        IReadOnlyDictionary<string, string> parameters,
-        string parameterName,
-        string unsupportedReason)
-    {
-        var value = GetValue(parameters, parameterName);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return;
-        }
-
-        if (!bool.TryParse(value.Trim(), out var enabled) || enabled)
-        {
-            throw new NAServerParameterException(
-                $"'{parameterName}' value '{value}' is not supported; only false is accepted because {unsupportedReason}.");
-        }
     }
 
     public static ClosestFacilityTravelDirection ParseClosestFacilityTravelDirection(string? value)
@@ -770,47 +734,6 @@ internal static class NAServerParameterTranslation
             // A bare geometry object (no FeatureSet wrapper).
             sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, ref totalVertices)));
         }
-    }
-
-    private static void RejectBarrierCostAttributes(JsonElement feature, string parameterName)
-    {
-        if (!feature.TryGetProperty("attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        foreach (var attribute in attributes.EnumerateObject())
-        {
-            if (attribute.Value.ValueKind == JsonValueKind.Null ||
-                !RoutingBarrierCostAttributes.IsCostAttribute(attribute.Name))
-            {
-                continue;
-            }
-
-            if (!TryReadAttributeNumber(attribute.Value, out var value))
-            {
-                throw new NAServerParameterException(
-                    $"'{parameterName}' attribute '{attribute.Name}' must be a finite number.");
-            }
-
-            if (RoutingBarrierCostAttributes.Validate(attribute.Name, value) is { } error)
-            {
-                throw new NAServerParameterException($"'{parameterName}': {error}");
-            }
-        }
-    }
-
-    private static bool TryReadAttributeNumber(JsonElement value, out double number)
-    {
-        number = 0;
-        var parsed = value.ValueKind switch
-        {
-            JsonValueKind.Number => value.TryGetDouble(out number),
-            JsonValueKind.String => double.TryParse(
-                value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number),
-            _ => false,
-        };
-        return parsed && double.IsFinite(number);
     }
 
     private static string GeoServicesGeometryToGeoJson(

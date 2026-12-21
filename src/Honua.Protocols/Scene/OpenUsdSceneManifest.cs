@@ -505,7 +505,7 @@ internal static class OpenUsdSceneManifestWriter
         WriteString(builder, "honua:schemaVersion", observations.SchemaVersion, indent: 12);
         WriteString(builder, "honua:projectId", observations.ProjectId, indent: 12);
         WriteString(builder, "honua:generatedAt", observations.GeneratedAt, indent: 12);
-        WriteInt(builder, "honua:observationCount", observations.Observations?.Count ?? 0, indent: 12);
+        WriteInt(builder, ("honua:observationCount", observations.Observations?.Count ?? 0), indent: 12);
         builder.AppendLine("        }");
         builder.AppendLine("    )");
         builder.AppendLine("    {");
@@ -527,7 +527,7 @@ internal static class OpenUsdSceneManifestWriter
             WriteDouble(builder, "honua:latitude", observation.Latitude, indent: 16);
             WriteDouble(builder, "honua:elevation", observation.Elevation, indent: 16);
             WriteString(builder, "honua:evidenceKind", observation.EvidenceKind, indent: 16);
-            WriteInt(builder, "honua:evidenceCount", observation.EvidenceCount, indent: 16);
+            WriteInt(builder, ("honua:evidenceCount", observation.EvidenceCount), indent: 16);
             builder.AppendLine("            }");
             builder.AppendLine("        )");
             builder.AppendLine("        {");
@@ -577,10 +577,10 @@ internal static class OpenUsdSceneManifestWriter
         builder.AppendLine(value.Value.ToString("G17", CultureInfo.InvariantCulture));
     }
 
-    private static void WriteInt(StringBuilder builder, string key, int value, int indent)
+    private static void WriteInt(StringBuilder builder, (string Key, int Value) entry, int indent)
     {
-        AppendEntryPrefix(builder, "int", key, indent);
-        builder.AppendLine(value.ToString(CultureInfo.InvariantCulture));
+        AppendEntryPrefix(builder, "int", entry.Key, indent);
+        builder.AppendLine(entry.Value.ToString(CultureInfo.InvariantCulture));
     }
 
     private static void AppendEntryPrefix(StringBuilder builder, string typeName, string key, int indent)

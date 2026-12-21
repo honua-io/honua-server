@@ -250,18 +250,9 @@ public static class PointCloudTilesetBuilder
         if (nonEmpty <= 1)
         {
             var envelope = MemberEnvelope(projected, memberIndices);
-            if (envelope == (west, south, east, north))
-            {
-                return MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError);
-            }
-
-            return BuildNode(
-                projected,
-                memberIndices,
-                envelope.West, envelope.South, envelope.East, envelope.North,
-                depth,
-                geometricError,
-                options);
+            return envelope == (west, south, east, north)
+                ? MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError)
+                : BuildNode(projected, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError, options);
         }
 
         var childError = geometricError * 0.5;

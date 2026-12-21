@@ -93,7 +93,7 @@ public sealed class ConsoleJobRetryGuardTests
         var progressStore = new UniversalProgressStore();
         await progressStore.SetProgressAsync(job.OperationId, FailedAttemptProgress(job.OperationId));
         var store = CreateJobStore(job, _ => { });
-        using var services = BuildServices(store, Substitute.For<IJobQueue>(), [], progressStore);
+        using var services = BuildServices(store, progressStore);
 
         await CreateConsole(services).RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -116,7 +116,7 @@ public sealed class ConsoleJobRetryGuardTests
         var store = CreateJobStore(job, _ => { });
         store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(false);
-        using var services = BuildServices(store, Substitute.For<IJobQueue>(), [], progressStore);
+        using var services = BuildServices(store, progressStore);
 
         var act = async () => await CreateConsole(services)
             .RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
@@ -140,7 +140,7 @@ public sealed class ConsoleJobRetryGuardTests
         store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(job, admittedElsewhere);
         store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(false);
-        using var services = BuildServices(store, Substitute.For<IJobQueue>(), [], progressStore);
+        using var services = BuildServices(store, progressStore);
 
         var act = async () => await CreateConsole(services)
             .RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
@@ -178,17 +178,11 @@ public sealed class ConsoleJobRetryGuardTests
     private static ServiceProvider BuildServices(
         IExecutionJobStore store,
         IJobQueue queue,
-        IEnumerable<IExecutionJobRetryGuard> guards,
-        IUniversalProgressStore? progressStore = null)
+        IEnumerable<IExecutionJobRetryGuard> guards)
     {
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(queue);
-        if (progressStore is not null)
-        {
-            services.AddSingleton(progressStore);
-        }
-
         foreach (var guard in guards)
         {
             services.AddSingleton(guard);
@@ -196,6 +190,13 @@ public sealed class ConsoleJobRetryGuardTests
 
         return services.BuildServiceProvider();
     }
+
+    private static ServiceProvider BuildServices(IExecutionJobStore store, IUniversalProgressStore progressStore)
+        => new ServiceCollection()
+            .AddSingleton(store)
+            .AddSingleton(Substitute.For<IJobQueue>())
+            .AddSingleton(progressStore)
+            .BuildServiceProvider();
 
     private static ConsoleJobService CreateConsole(IServiceProvider services)
     {

@@ -8,8 +8,16 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Geoprocessing.Execution;
 
-internal sealed record RegionBbox(double MinX, double MinY, double MaxX, double MaxY)
+internal sealed record RegionBbox
 {
+    internal required double MinX { get; init; }
+
+    internal required double MinY { get; init; }
+
+    internal required double MaxX { get; init; }
+
+    internal required double MaxY { get; init; }
+
     private const double MaxLongitude = 180.0;
     private const double MaxLatitude = 90.0;
 
@@ -34,7 +42,7 @@ internal sealed record RegionBbox(double MinX, double MinY, double MaxX, double 
             }
         }
 
-        return new RegionBbox(ordinates[0], ordinates[1], ordinates[2], ordinates[3]);
+        return new RegionBbox { MinX = ordinates[0], MinY = ordinates[1], MaxX = ordinates[2], MaxY = ordinates[3] };
     }
 
     internal string? DescribeInvalidExtent()

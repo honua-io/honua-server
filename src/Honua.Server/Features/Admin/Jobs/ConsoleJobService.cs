@@ -464,20 +464,8 @@ internal sealed partial class ConsoleJobService(
             ManualRetryGeneration = checked(job.ManualRetryGeneration + 1)
         };
 
-        var reopenedProgress = await ReopenRetryProgressAsync(retried, cancellationToken).ConfigureAwait(false);
-        var admitted = false;
-        try
-        {
-            admitted = await AdmitRetryAsync(jobStore, retried, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!admitted)
-            {
-                await RestoreRetryProgressUnlessRetriedElsewhereAsync(jobStore, job, reopenedProgress).ConfigureAwait(false);
-            }
-        }
-
+        var (admitted, reopenedProgress) = await AdmitRetryWithReopenedProgressAsync(jobStore, (job, retried), cancellationToken)
+            .ConfigureAwait(false);
         if (!admitted)
         {
             throw new ConsoleJobConflictException("Job retry could not be confirmed because capacity is exhausted or the record changed.");

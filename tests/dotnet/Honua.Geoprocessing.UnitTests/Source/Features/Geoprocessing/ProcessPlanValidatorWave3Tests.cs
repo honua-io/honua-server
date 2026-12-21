@@ -52,12 +52,20 @@ public sealed class ProcessPlanValidatorWave3Tests
     }
 
     [Theory]
-    [InlineData("transform.spatial-filter", "170,-25,-170,-10", true)]
-    [InlineData("transform.clip", "170,-25,-170,-10", true)]
-    [InlineData("transform.clip", "0,10,10,0", false)]
-    [InlineData("transform.spatial-filter", "500000,0,400000,10", false)]
+    [InlineData("transform.spatial-filter", "170,-25,-170,-10")]
+    [InlineData("transform.clip", "170,-25,-170,-10")]
     [Trait("Tier", "Fast")]
-    public void Validate_InvertedRegionBbox_IsAcceptedOnlyWhenItCrossesTheAntimeridian(string processId, string bbox, bool accepted)
+    public void Validate_InvertedRegionBboxCrossingTheAntimeridian_IsAccepted(string processId, string bbox)
+        => RegionBboxViolations(processId, bbox).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("transform.clip", "0,10,10,0")]
+    [InlineData("transform.spatial-filter", "500000,0,400000,10")]
+    [Trait("Tier", "Fast")]
+    public void Validate_InvertedRegionBboxAwayFromTheAntimeridian_IsRejected(string processId, string bbox)
+        => RegionBboxViolations(processId, bbox).Should().NotBeEmpty();
+
+    private static List<string> RegionBboxViolations(string processId, string bbox)
     {
         var plan = new AnalysisPlan
         {
@@ -77,7 +85,10 @@ public sealed class ProcessPlanValidatorWave3Tests
 
         var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
 
-        violations.Any(violation => violation.FieldPath == "steps[s1].inputs.bbox").Should().Be(!accepted);
+        return violations
+            .Where(violation => violation.FieldPath == "steps[s1].inputs.bbox")
+            .Select(violation => violation.FieldPath)
+            .ToList();
     }
 
     private static AnalysisPlan ReclassifyPlan(string remap) => new()

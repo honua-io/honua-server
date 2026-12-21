@@ -1182,18 +1182,28 @@ internal static partial class LayerValidationHelpers
         AuthorizationOperation? operation = null,
         CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateLayerDataEditorAccessV2Async(
+        var validation = await ValidateLayerWithAccessV2CoreAsync(
             context,
-            new LayerWrite(layerId, protocol, requiredProtocol, operation),
+            layerId,
+            protocol,
+            AccessScope.Write,
+            requiredProtocol,
+            operation,
             cancellationToken).ConfigureAwait(false);
         if (!validation.IsValid)
         {
             return validation;
         }
 
+        validation = await AuthorizeDataEditorAsync(context, (validation, operation), cancellationToken).ConfigureAwait(false);
+        if (!validation.IsValid)
+        {
+            return validation;
+        }
+
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above. Callers that pass no operation keep the coarse
-        // any-write behaviour.
+        // OGC API Features surface above. Callers that pass no operation keep the
+        // coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)
         {
@@ -1206,82 +1216,5 @@ internal static partial class LayerValidationHelpers
         }
 
         return validation;
-    }
-
-    // A bulk load into the layer's table is not a protocol edit, so the layer's declared edit capabilities do not
-    // bound it; the caller's grant for the operation does.
-    internal static Task<MetadataV2ValidationResult> ValidateLayerLoadAccessV2Async(
-        HttpContext context,
-        int layerId,
-        AuthorizationOperation operation,
-        CancellationToken cancellationToken)
-        => ValidateLayerDataEditorAccessV2Async(
-            context,
-            new LayerWrite(layerId, ValidationProtocol.OgcFeatures, RequiredProtocol: null, operation),
-            cancellationToken);
-
-    private readonly record struct LayerWrite(
-        int LayerId,
-        ValidationProtocol Protocol,
-        string? RequiredProtocol,
-        AuthorizationOperation? Operation);
-
-    private static async Task<MetadataV2ValidationResult> ValidateLayerDataEditorAccessV2Async(
-        HttpContext context,
-        LayerWrite write,
-        CancellationToken cancellationToken)
-    {
-        var operation = write.Operation;
-        var validation = await ValidateLayerWithAccessV2CoreAsync(
-            context,
-            write.LayerId,
-            write.Protocol,
-            AccessScope.Write,
-            write.RequiredProtocol,
-            operation,
-            cancellationToken).ConfigureAwait(false);
-        if (!validation.IsValid)
-        {
-            return validation;
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): when the caller supplies the specific
-        // CRUD operation (OData POST=Insert / PATCH/PUT=Update / DELETE=Delete), the RBAC
-        // data-editor gate bypass is narrowed to that operation so an insert-only grantee cannot
-        // Update or Delete and vice-versa. Absent an operation, any write grant satisfies the gate.
-        var rbacError = operation is { } op
-            ? await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                op,
-                cancellationToken).ConfigureAwait(false)
-            : await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                cancellationToken).ConfigureAwait(false);
-        if (rbacError != null)
-        {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                rbacError);
-        }
-
-        var canonicalError = await EnforceCanonicalServiceWriteAccessAsync(
-            context,
-            (validation, operation),
-            cancellationToken).ConfigureAwait(false);
-        return canonicalError == null
-            ? validation
-            : new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                canonicalError);
     }
 }

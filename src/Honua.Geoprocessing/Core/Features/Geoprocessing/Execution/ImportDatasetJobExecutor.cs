@@ -280,11 +280,13 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                     : null,
                 Enabled = true
             };
-            var publication = new ImportedPublication(
-                new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
-                connectionString,
-                publishRequest,
-                importResult with { Schema = resolvedSchema, PhysicalTableName = physicalTable });
+            var publication = new ImportedPublication
+            {
+                Refresh = new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
+                ConnectionString = connectionString,
+                Request = publishRequest,
+                Imported = importResult with { Schema = resolvedSchema, PhysicalTableName = physicalTable }
+            };
 
             publishedLayer = await RefreshPublishedLayerAsync(publication, cancellationToken).ConfigureAwait(false)
                 ?? await publishingService
@@ -437,7 +439,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
     private static async Task<PublishedLayerSummary?> RefreshPublishedLayerAsync(
         ImportedPublication publication, CancellationToken cancellationToken)
     {
-        var (refresh, connectionString, request, imported) = publication;
+        var (refresh, connectionString, request, imported) =
+            (publication.Refresh, publication.ConnectionString, publication.Request, publication.Imported);
         var publishing = refresh.Services.GetRequiredService<ILayerPublishingService>();
         var existingLayerId = await publishing
             .FindPublishedSourceLayerAsync(connectionString, request, cancellationToken)
@@ -460,8 +463,16 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         return layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
     }
 
-    private sealed record ImportedPublication(
-        ImportedSnapshotRefresher.Refresh Refresh, string ConnectionString, LayerPublishRequest Request, ImportResult Imported);
+    private sealed record ImportedPublication
+    {
+        public required ImportedSnapshotRefresher.Refresh Refresh { get; init; }
+
+        public required string ConnectionString { get; init; }
+
+        public required LayerPublishRequest Request { get; init; }
+
+        public required ImportResult Imported { get; init; }
+    }
 
     private static bool TryReadInputs(StepInputReader inputs, out ImportDatasetInputs request, out string error)
     {

@@ -496,7 +496,7 @@ public sealed class GpCliEndToEndTests
     public async Task RunAsync_Run_GeoJsonInputFile_FeedsAFeatureCollectionTransform()
     {
         var output = await RunWithInputFileAsync(
-            "transform.dedup", ".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson), "--param", "keys=id");
+            "transform.dedup", (".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson)), "--param", "keys=id");
 
         output.GetProperty("features").GetArrayLength().Should().Be(2);
     }
@@ -504,7 +504,7 @@ public sealed class GpCliEndToEndTests
     [Fact]
     public async Task RunAsync_Run_GeoJsonInputFile_FeedsTheGeoJsonSource()
     {
-        var output = await RunWithInputFileAsync("source.geojson", ".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson));
+        var output = await RunWithInputFileAsync("source.geojson", (".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson)));
 
         output.GetProperty("features").GetArrayLength().Should().Be(3);
     }
@@ -514,7 +514,7 @@ public sealed class GpCliEndToEndTests
     {
         const string csv = "name,lon,lat\nfirst,0,0\nsecond,1,1\n";
 
-        var output = await RunWithInputFileAsync("source.csv", ".csv", Encoding.UTF8.GetBytes(csv));
+        var output = await RunWithInputFileAsync("source.csv", (".csv", Encoding.UTF8.GetBytes(csv)));
 
         output.GetProperty("features").GetArrayLength().Should().Be(2);
     }
@@ -525,7 +525,7 @@ public sealed class GpCliEndToEndTests
         const string csv = "lon,lat,name\n0,0,first\n1,1,second\n";
         var withByteOrderMark = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
 
-        var output = await RunWithInputFileAsync("source.csv", ".csv", withByteOrderMark);
+        var output = await RunWithInputFileAsync("source.csv", (".csv", withByteOrderMark));
 
         var features = output.GetProperty("features").EnumerateArray().ToList();
         features.Should().HaveCount(2);
@@ -542,7 +542,7 @@ public sealed class GpCliEndToEndTests
         var parcels = $$$"""{"type":"FeatureCollection","features":[{{{string.Join(',', features)}}}]}""";
 
         var output = await RunWithInputFileAsync(
-            "transform.dedup", ".geojson", Encoding.UTF8.GetBytes(parcels), "--param", "keys=id");
+            "transform.dedup", (".geojson", Encoding.UTF8.GetBytes(parcels)), "--param", "keys=id");
 
         output.GetProperty("type").GetString().Should().Be("FeatureCollection");
         output.GetProperty("features").GetArrayLength().Should().Be(featureCount);
@@ -571,13 +571,13 @@ public sealed class GpCliEndToEndTests
     }
 
     private static async Task<JsonElement> RunWithInputFileAsync(
-        string processId, string extension, byte[] content, params string[] extraArgs)
+        string processId, (string Extension, byte[] Content) input, params string[] extraArgs)
     {
-        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}{extension}");
+        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}{input.Extension}");
         var outPath = Path.Join(Path.GetTempPath(), $"gp-cli-out-{Guid.NewGuid():N}.geojson");
         try
         {
-            await File.WriteAllBytesAsync(inputPath, content);
+            await File.WriteAllBytesAsync(inputPath, input.Content);
 
             var (exit, stdout, stderr) = await InvokeAsync(
                 new[] { "run", processId, "--in-process", "--no-receipt", "--input", inputPath, "--out", outPath }

@@ -55,6 +55,28 @@ internal sealed partial class ConsoleJobService
         }
     }
 
+    private async Task<(bool Admitted, RetryProgressReset? Reopened)> AdmitRetryWithReopenedProgressAsync(
+        IExecutionJobStore jobStore,
+        (ExecutionJobRecord Terminal, ExecutionJobRecord Retried) attempt,
+        CancellationToken cancellationToken)
+    {
+        var reopened = await ReopenRetryProgressAsync(attempt.Retried, cancellationToken).ConfigureAwait(false);
+        var admitted = false;
+        try
+        {
+            admitted = await AdmitRetryAsync(jobStore, attempt.Retried, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!admitted)
+            {
+                await RestoreRetryProgressUnlessRetriedElsewhereAsync(jobStore, attempt.Terminal, reopened).ConfigureAwait(false);
+            }
+        }
+
+        return (admitted, reopened);
+    }
+
     // A concurrent retry request may have been admitted instead; its attempt needs the reopened entry.
     private async Task RestoreRetryProgressUnlessRetriedElsewhereAsync(
         IExecutionJobStore jobStore,

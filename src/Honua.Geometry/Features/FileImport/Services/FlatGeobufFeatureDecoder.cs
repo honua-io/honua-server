@@ -18,28 +18,29 @@ namespace Honua.Core.Features.FileImport.Services;
 // own property decoding rejects Json and Binary columns, which Honua's FlatGeobuf export writes.
 internal static class FlatGeobufFeatureDecoder
 {
+    private readonly record struct GeometryDecoding(
+        GeometryFactory Factory,
+        FlatGeobufCoordinateSequenceFactory SequenceFactory,
+        HeaderT Header);
+
     internal static IEnumerable<IFeature> ReadFeatures(Stream stream, long featuresStart)
     {
         var header = Helpers.ReadHeader(stream).UnPack();
         stream.Position = featuresStart;
 
         var sequenceFactory = new FlatGeobufCoordinateSequenceFactory();
-        var factory = new GeometryFactory(sequenceFactory);
+        var decoding = new GeometryDecoding(new GeometryFactory(sequenceFactory), sequenceFactory, header);
         var columns = header.Columns ?? [];
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         while (stream.Position < stream.Length)
         {
             var feature = FlatGeobufFeature.GetRootAsFeature(new ByteBuffer(ReadLengthPrefixed(reader)));
-            yield return new NtsFeature(ReadGeometry(feature, factory, sequenceFactory, header), ReadProperties(feature, columns));
+            yield return new NtsFeature(ReadGeometry(feature, decoding), ReadProperties(feature, columns));
         }
     }
 
     // A geometry the library cannot convert is kept as a feature without geometry, as the library itself does.
-    private static NtsGeometry? ReadGeometry(
-        FlatGeobufFeature feature,
-        GeometryFactory factory,
-        FlatGeobufCoordinateSequenceFactory sequenceFactory,
-        HeaderT header)
+    private static NtsGeometry? ReadGeometry(FlatGeobufFeature feature, GeometryDecoding decoding)
     {
         if (feature.Geometry is not { } geometry)
         {
@@ -48,7 +49,7 @@ internal static class FlatGeobufFeatureDecoder
 
         try
         {
-            return GeometryConversions.FromFlatbuf(factory, sequenceFactory, ref geometry, header);
+            return GeometryConversions.FromFlatbuf(decoding.Factory, decoding.SequenceFactory, ref geometry, decoding.Header);
         }
         catch (ArgumentException)
         {

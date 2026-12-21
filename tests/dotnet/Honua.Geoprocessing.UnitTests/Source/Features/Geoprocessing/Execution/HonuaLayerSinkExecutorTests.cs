@@ -429,16 +429,35 @@ public sealed class HonuaLayerSinkExecutorTests
     }
 
     [Theory]
-    [InlineData("append", new[] { AuthorizationOperation.Insert }, true)]
-    [InlineData("replace", new[] { AuthorizationOperation.Insert }, false)]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert }, false)]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update }, false)]
-    [InlineData("append", new[] { AuthorizationOperation.Update, AuthorizationOperation.Delete }, false)]
-    [InlineData("replace", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Delete }, true)]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete }, true)]
+    [InlineData("append", new[] { AuthorizationOperation.Insert })]
+    [InlineData("replace", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Delete })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete })]
     [Trait("Tier", "Fast")]
-    public async Task HonuaLayerSink_ExistingLayer_RequiresEveryOperationTheLoadModePerforms(
-        string loadMode, AuthorizationOperation[] granted, bool allowed)
+    public async Task HonuaLayerSink_ExistingLayerGrantCoversTheLoadMode_Loads(string loadMode, AuthorizationOperation[] granted)
+    {
+        var (status, message, request) = await LoadIntoPublishedLayerAsync(loadMode, granted);
+
+        status.Should().Be(ExecutionJobStatus.Succeeded, message);
+        request.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("replace", new[] { AuthorizationOperation.Insert })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update })]
+    [InlineData("append", new[] { AuthorizationOperation.Update, AuthorizationOperation.Delete })]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_ExistingLayerGrantMissesAnOperationOfTheLoadMode_Refuses(
+        string loadMode, AuthorizationOperation[] granted)
+    {
+        var (status, message, request) = await LoadIntoPublishedLayerAsync(loadMode, granted);
+
+        status.Should().Be(ExecutionJobStatus.Failed, message);
+        request.Should().BeNull();
+    }
+
+    private static async Task<(ExecutionJobStatus Status, string Message, HonuaLayerSinkRequest? Request)> LoadIntoPublishedLayerAsync(
+        string loadMode, AuthorizationOperation[] granted)
     {
         using var securityScope = BeginSubmitterScope(role: "grantee");
         var sink = new CapturingLayerSink();
@@ -453,8 +472,7 @@ public sealed class HonuaLayerSinkExecutorTests
             ("loadMode", loadMode),
             ("keyFields", "key"));
 
-        status.Should().Be(allowed ? ExecutionJobStatus.Succeeded : ExecutionJobStatus.Failed, message);
-        (sink.Request is not null).Should().Be(allowed);
+        return (status, message, sink.Request);
     }
 
     private static IServiceScopeFactory PublishedLayerScopeFactory(AuthorizationOperation[] granted)
@@ -480,21 +498,38 @@ public sealed class HonuaLayerSinkExecutorTests
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Fact]
     [Trait("Tier", "Fast")]
-    public async Task HonuaLayerSink_CommittedLoad_RefreshesLayersPublishedFromTheTable(bool refreshFails)
+    public async Task HonuaLayerSink_CommittedLoad_RefreshesLayersPublishedFromTheTable()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+
+        var result = await LoadWithPublishingAsync(publishing);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        result.Warnings.Should().BeNullOrEmpty();
+        await publishing.Received(1).RefreshMaterializedFeaturesForSourceTableAsync(
+            "Host=refresh", "etl", "parcels", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_CommittedLoadWhoseRefreshFails_SucceedsWithAWarning()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync(
+                Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("refresh failed"));
+
+        var result = await LoadWithPublishingAsync(publishing);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, "the rows are committed either way");
+        result.Warnings.Should().HaveCount(1);
+    }
+
+    private static async Task<JobExecutionResult> LoadWithPublishingAsync(ILayerPublishingService publishing)
     {
         using var securityScope = BeginAdminSubmitterScope();
-        var publishing = Substitute.For<ILayerPublishingService>();
-        if (refreshFails)
-        {
-            publishing.RefreshMaterializedFeaturesForSourceTableAsync(
-                    Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .ThrowsAsync(new InvalidOperationException("refresh failed"));
-        }
-
         var connections = Substitute.For<IDatabaseConnectionProvider>();
         connections.GetConnectionString().Returns("Host=refresh");
         var services = new ServiceCollection()
@@ -506,15 +541,10 @@ public sealed class HonuaLayerSinkExecutorTests
             Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, new CapturingLayerSink(),
             services.GetRequiredService<IServiceScopeFactory>());
 
-        var result = await executor.ExecuteAsync(
+        return await executor.ExecuteAsync(
             CreateRecord(("input", BuildInputUri(Feature(Point(1, 2)))), ("schema", "etl"), ("layer", "parcels")),
             Substitute.For<IJobExecutionContext>(),
             CancellationToken.None);
-
-        result.Status.Should().Be(ExecutionJobStatus.Succeeded, "the rows are committed either way");
-        result.Warnings.Should().HaveCount(refreshFails ? 1 : 0);
-        await publishing.Received(1).RefreshMaterializedFeaturesForSourceTableAsync(
-            "Host=refresh", "etl", "parcels", Arg.Any<CancellationToken>());
     }
 
     private static MetadataV2GraphSnapshot CatalogSnapshotWithRelationalLayer(int layerId, string schema, string table)
