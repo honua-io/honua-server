@@ -44,7 +44,7 @@ public sealed partial class NightlyImageCertificationTests
             "the selector proves its own certification rule before it chooses anything");
         select.Should().Contain("python3 " + SelectorPath);
         select.Should().Contain("--workflow .github/workflows/ci.yml");
-        select.Should().Contain("--limit 100", "the walk is bounded like the resolver's");
+        select.Should().Contain("--limit 300", "the walk over trunk's own commits is bounded");
         select.Should().Contain("--sha \"${REQUESTED_SHA:-}\"");
         select.Should().NotContain("\n    if:", "trunk selection must run on every schedule and dispatch");
 
@@ -54,7 +54,7 @@ public sealed partial class NightlyImageCertificationTests
         var branchGuard = select.IndexOf("if [ \"${GITHUB_REF}\" != \"refs/heads/trunk\" ]; then", StringComparison.Ordinal);
         branchGuard.Should().BeGreaterThan(-1);
         headPath.Should().BeGreaterThan(branchGuard, "github.sha may only be imaged uncertified off trunk");
-        var trunkSelection = select.IndexOf("--limit 100", branchGuard, StringComparison.Ordinal);
+        var trunkSelection = select.IndexOf("--limit 300", branchGuard, StringComparison.Ordinal);
         trunkSelection.Should().BeGreaterThan(branchGuard);
         select[branchGuard..trunkSelection]
             .Should().Contain("exit 0", "the trunk path must fall through to certification, never to HEAD");
