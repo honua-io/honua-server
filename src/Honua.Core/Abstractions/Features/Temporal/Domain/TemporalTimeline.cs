@@ -5,11 +5,14 @@ using System.Collections.Immutable;
 
 namespace Honua.Core.Features.Temporal.Domain;
 
+// A compacted baseline is the oldest revision kept for a feature: it holds the feature's state at the end of the
+// compacted history, whose earlier revisions were dropped.
 public sealed record TemporalRevision(
     long Generation,
     TemporalChangeKind Operation,
     DateTimeOffset ChangedAtUtc,
-    TemporalAttribution? Attribution);
+    TemporalAttribution? Attribution,
+    bool IsCompactedBaseline);
 
 public sealed record TemporalTimeline(
     string ServiceId,

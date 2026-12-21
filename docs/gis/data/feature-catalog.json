@@ -8235,6 +8235,7 @@
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_AttributeUpdate_ListsOnlyTheChangedFieldsWithBothValues",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_BetweenCheckpoints_ReturnsClassifiedChanges",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_ForNonTemporalLayer_ReturnsConflict",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_FromCheckpoint_RequiresRetainedHistory",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_GeometryOnlyUpdate_ReportsGeometryChangedWithoutFieldChanges",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_MissingFrom_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_UpdateWithoutRowImages_ReportsUpdatedWithUnknownGeometryAndNoFields",
@@ -25052,6 +25053,9 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_Approved_SubmitsJobThroughRunner",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ForLayerPublishedOverASourceTable_IsRefusedAndNotAdvertised",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ToCheckpointOlderThanRetainedHistory_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenHistoryCannotRestoreTheCheckpoint_IsBlockedAndNotSubmitted",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WithoutApproval_ReturnsConflict"
       ],
       "security_tests": [],

@@ -55,6 +55,7 @@ public sealed partial class TemporalHistoryService
         var rows = await _historyStore
             .GetChangesInWindowAsync(storageLayerId, from.Generation, to.Generation, afterObjectId, limit + 1, cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, from, cancellationToken).ConfigureAwait(false);
 
         var grouped = CollapseByObjectId(rows);
 
@@ -129,6 +130,7 @@ public sealed partial class TemporalHistoryService
             }, cancellationToken)
             .ConfigureAwait(false);
 
+        var compactedThrough = await _changeTracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
         var hasMore = rows.Count > limit;
         var pageRows = hasMore ? rows.Take(limit).ToList() : rows.ToList();
 
@@ -139,7 +141,8 @@ public sealed partial class TemporalHistoryService
                 Generation: row.Generation,
                 Operation: row.Operation,
                 ChangedAtUtc: row.ChangedAtUtc.ToUniversalTime(),
-                Attribution: row.Attribution));
+                Attribution: row.Attribution,
+                IsCompactedBaseline: row.Generation <= compactedThrough));
         }
 
         var nextCursor = hasMore && pageRows.Count > 0
@@ -163,16 +166,8 @@ public sealed partial class TemporalHistoryService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        var storageLayerId = resolved.StorageLayerId!.Value;
-
-        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
-        var target = await _checkpointResolver
-            .ResolveAsync(storageLayerId, request.TargetCheckpoint, currentGeneration, cancellationToken)
-            .ConfigureAwait(false);
-
-        return await BuildRollbackPlanAsync(serviceId, layerId, storageLayerId, target, currentGeneration, cancellationToken)
-            .ConfigureAwait(false);
+        var submission = await ResolveRollbackAsync(serviceId, layerId, request.TargetCheckpoint, cancellationToken).ConfigureAwait(false);
+        return await BuildRollbackPlanAsync(submission, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<TemporalRollbackJobHandle> ExecuteRollbackAsync(
@@ -183,21 +178,16 @@ public sealed partial class TemporalHistoryService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        var storageLayerId = resolved.StorageLayerId!.Value;
-
-        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
-        var target = await _checkpointResolver
-            .ResolveAsync(storageLayerId, request.TargetCheckpoint, currentGeneration, cancellationToken)
-            .ConfigureAwait(false);
-
-        var plan = await BuildRollbackPlanAsync(serviceId, layerId, storageLayerId, target, currentGeneration, cancellationToken)
-            .ConfigureAwait(false);
+        var submission = await ResolveRollbackAsync(serviceId, layerId, request.TargetCheckpoint, cancellationToken).ConfigureAwait(false);
+        var plan = await BuildRollbackPlanAsync(submission, cancellationToken).ConfigureAwait(false);
 
         if (plan.State != TemporalRollbackState.Supported)
         {
             throw new TemporalRollbackNotPermittedException(
-                $"Rollback for layer '{layerId}' is not runnable automatically (state: {plan.State}).");
+                $"Rollback for layer '{layerId}' is not runnable automatically (state: {plan.State}). "
+                + string.Join(" ", plan.CompatibilityFindings
+                    .Where(static finding => finding.Severity == TemporalRollbackFindingSeverity.Error)
+                    .Select(static finding => finding.Message)));
         }
 
         if (plan.RequiresApproval && !request.Approved)
@@ -207,80 +197,75 @@ public sealed partial class TemporalHistoryService
         }
 
         return await _rollbackRunner
-            .SubmitRollbackAsync(serviceId, layerId, storageLayerId, target, request.Reason, cancellationToken)
+            .SubmitRollbackAsync(submission with { Reason = request.Reason }, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<TemporalRollbackSubmission> ResolveRollbackAsync(
+        string serviceId,
+        int layerId,
+        TemporalCheckpoint checkpoint,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
+        if (resolved.IsSourceBacked)
+        {
+            throw new TemporalNotSupportedException(
+                $"Layer '{layerId}' is published over a source table. The change log does not record that table's changes, "
+                + "so the layer cannot be rolled back here.");
+        }
+
+        var storageLayerId = resolved.StorageLayerId!.Value;
+        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
+        return new TemporalRollbackSubmission
+        {
+            ServiceId = serviceId,
+            LayerId = layerId,
+            StorageLayerId = storageLayerId,
+            Publication = resolved.Publication,
+            Resource = resolved.Resource,
+            Target = await _checkpointResolver
+                .ResolveAsync(storageLayerId, checkpoint, currentGeneration, cancellationToken)
+                .ConfigureAwait(false)
+        };
     }
 
     private async Task<TemporalRollbackPlan> BuildRollbackPlanAsync(
-        string serviceId,
-        int layerId,
-        int storageLayerId,
-        ResolvedTemporalCheckpoint target,
-        long currentGeneration,
+        TemporalRollbackSubmission submission,
         CancellationToken cancellationToken)
     {
-        // The corrective operation re-applies the layer's state at the target checkpoint. The number of
-        // features changed between the target and the current generation is the count the corrective job
-        // must touch to restore that state.
-        var affected = await _historyStore
-            .CountChangedFeaturesAsync(storageLayerId, target.Generation, currentGeneration, cancellationToken)
+        var currentGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var scope = await _historyStore
+            .MeasureRollbackAsync(
+                new TemporalGenerationWindow(submission.StorageLayerId, submission.Target.Generation, currentGeneration),
+                cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, submission.Target, cancellationToken).ConfigureAwait(false);
 
-        var validation = ImmutableArray.CreateBuilder<TemporalRollbackFinding>();
-        var compatibility = ImmutableArray.CreateBuilder<TemporalRollbackFinding>();
-
-        var state = TemporalRollbackState.Supported;
-        var requiresApproval = false;
-
-        if (target.Generation >= currentGeneration)
-        {
-            // Nothing to roll back: the target is already the current state.
-            validation.Add(new TemporalRollbackFinding(
-                Code: "no-op",
-                Severity: TemporalRollbackFindingSeverity.Info,
-                Message: "The target checkpoint is already the current state; the rollback is a no-op."));
-        }
-        else if (affected == 0)
-        {
-            validation.Add(new TemporalRollbackFinding(
-                Code: "no-op",
-                Severity: TemporalRollbackFindingSeverity.Info,
-                Message: "No features changed since the target checkpoint; the rollback is a no-op."));
-        }
-
-        // The corrective path cannot reconstruct prior attribute/geometry snapshots from the DEFAULT
-        // change log alone (it records identity and operation only). Inserts since the target can be
-        // deleted and deletes can be re-created by id, but updates require the prior row image. We
-        // surface this as a compatibility finding and require operator approval whenever updates are in
-        // scope, classifying such rollbacks as Supported-with-approval (the corrective job restores what
-        // it can and reports the rest), keeping the path honest about the foundation's limits.
-        if (affected > 0 && target.Generation < currentGeneration)
-        {
-            compatibility.Add(new TemporalRollbackFinding(
-                Code: "snapshot-unavailable",
-                Severity: TemporalRollbackFindingSeverity.Warning,
-                Message: "Prior attribute/geometry snapshots are not retained by the change log; the "
-                    + "corrective operation restores feature presence and requires operator approval."));
-            requiresApproval = true;
-        }
-
-        if (validation.Any(f => f.Severity == TemporalRollbackFindingSeverity.Error)
-            || compatibility.Any(f => f.Severity == TemporalRollbackFindingSeverity.Error))
-        {
-            state = TemporalRollbackState.Blocked;
-        }
-
+        var blockers = TemporalRollbackBlockers.Find(scope, submission.Resource);
+        var changesLayer = scope.DifferingFeatures > 0;
         return new TemporalRollbackPlan(
-            ServiceId: serviceId,
-            LayerId: layerId,
-            TargetCheckpoint: target,
+            ServiceId: submission.ServiceId,
+            LayerId: submission.LayerId,
+            TargetCheckpoint: submission.Target,
             CurrentGeneration: currentGeneration,
-            State: state,
-            AffectedFeatureCount: affected,
-            ValidationFindings: validation.ToImmutable(),
-            CompatibilityFindings: compatibility.ToImmutable(),
-            RequiresApproval: requiresApproval);
+            State: blockers.IsEmpty ? TemporalRollbackState.Supported : TemporalRollbackState.Blocked,
+            AffectedFeatureCount: scope.DifferingFeatures,
+            ValidationFindings: changesLayer ? [] : [_alreadyAtCheckpoint],
+            CompatibilityFindings: changesLayer ? [_laterChangesUndone, .. blockers] : [],
+            RequiresApproval: changesLayer);
     }
+
+    private static readonly TemporalRollbackFinding _alreadyAtCheckpoint = new(
+        Code: "no-op",
+        Severity: TemporalRollbackFindingSeverity.Info,
+        Message: "The layer already matches the target checkpoint; the rollback is a no-op.");
+
+    private static readonly TemporalRollbackFinding _laterChangesUndone = new(
+        Code: "later-changes-undone",
+        Severity: TemporalRollbackFindingSeverity.Warning,
+        Message: "The rollback deletes features added after the checkpoint, re-creates features deleted after it and "
+            + "overwrites later edits, so it requires operator approval. Attachment changes are not rolled back.");
 
     private static TemporalUpdateImageQuery UpdatedIn(
         int storageLayerId, (long From, long To) window, IEnumerable<ObjectChangeGroup> pageGroups)

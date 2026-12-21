@@ -60,6 +60,20 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task SubmitAsync_WhenRollbackIsIncomplete_RecordsFailedStatusWithTheReason()
+    {
+        var store = new RecordingProgressStore();
+        var sink = CreateSink(store);
+
+        var (jobId, _) = await sink.SubmitAsync(
+            Job(3, _ => throw new TemporalRollbackIncompleteException("No feature was changed.")));
+
+        var failed = await WaitForStatusAsync(store, jobId, OperationStatus.Failed);
+        failed.ErrorMessage.Should().Be("No feature was changed.");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task SubmitAsync_WhenTerminalStateRecordedExternally_DoesNotOverwriteIt()
     {
         var store = new RecordingProgressStore();
