@@ -56,5 +56,5 @@ internal sealed record ProblemLimit
 
     public required long Maximum { get; init; }
 
-    public required long? Requested { get; init; }
+    public long? Requested { get; init; }
 }

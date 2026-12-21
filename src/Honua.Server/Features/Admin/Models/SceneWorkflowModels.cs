@@ -105,7 +105,7 @@ public sealed record SceneJobLimit
 
     public required long Maximum { get; init; }
 
-    public required long? Requested { get; init; }
+    public long? Requested { get; init; }
 }
 
 public sealed class SceneAssetLifecycleResponse
