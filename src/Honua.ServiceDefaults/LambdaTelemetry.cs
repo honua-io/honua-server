@@ -82,7 +82,7 @@ public static class LambdaTelemetry
         var tags = context.BuildTags();
         ColdStartCounter.Add(1, tags);
 
-        if (initDurationMs >= 0)
+        if (double.IsFinite(initDurationMs) && initDurationMs >= 0)
         {
             InitDurationHistogram.Record(initDurationMs, tags);
         }

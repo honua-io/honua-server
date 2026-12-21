@@ -215,15 +215,26 @@ jobs:
         run: |
           set -euo pipefail
           docker compose up -d postgres
-          for _ in $(seq 1 30); do
-            if docker compose exec -T postgres pg_isready -U honua_user -d honua_scale_test >/dev/null 2>&1; then
+          # Probe over TCP: the image's first-boot init server answers on the unix socket only and
+          # then shuts down, so a socket probe reports ready before the real server exists.
+          postgres_ready=0
+          for _ in $(seq 1 60); do
+            if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U honua_user -d honua_scale_test >/dev/null 2>&1; then
+              postgres_ready=1
               break
             fi
             sleep 2
           done
+          if [ "${postgres_ready}" != "1" ]; then
+            echo "::error::Scale stack PostgreSQL did not accept TCP connections within 120 seconds."
+            docker compose logs --tail=100 postgres || true
+            exit 1
+          fi
           # Ensure extensions exist before migrations run (same ordering as load-soak-nightly.yml).
+          # docker/init-db.sql puts the honua schema first on this role's search_path, and
+          # postgis_raster refuses any schema but the one holding postgis, so name it.
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U honua_user -d honua_scale_test \
-            -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; CREATE EXTENSION IF NOT EXISTS unaccent;"
+            -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;"
           docker compose up -d --build --scale honua=3
           for _ in $(seq 1 60); do
             if [ "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz/ready || true)" = "200" ]; then

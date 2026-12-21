@@ -277,7 +277,7 @@ internal sealed partial class JobReconciliationService(
                 ClaimedAt = null,
                 LastHeartbeatAt = null,
                 UpdatedAt = now,
-                CurrentPhase = $"Retrying (attempt {current.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
+                CurrentPhase = $"Retrying (attempt {preRetry.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
                 PercentComplete = null,
                 ErrorMessage = null,
                 ProviderOperationId = null,
