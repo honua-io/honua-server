@@ -17,22 +17,30 @@ public sealed class AuditLogChainNumberingMigrationTests(DatabaseFixtureAdapter 
     private const string Migration = "274_NumberAuditLogChain.sql";
 
     [IntegrationTest]
-    public async Task NumberingMigration_Replayed_KeepsExistingRows_AndRefusesTruncate()
+    public async Task NumberingMigration_OnPopulatedLog_KeepsRowsUnnumbered_AndRefusesTruncate()
     {
         var schema = await database.CreateIsolatedSchemaAsync(nameof(AuditLogChainNumberingMigrationTests));
         try
         {
-            foreach (var script in new[] { "033_CreateAuditLog.sql", "069_AddAuditLogHashChain.sql", "168_AddAgentAuditActor.sql", Migration, Migration })
+            foreach (var script in new[] { "033_CreateAuditLog.sql", "069_AddAuditLogHashChain.sql", "168_AddAgentAuditActor.sql" })
             {
                 await ApplyAsync(script, schema);
             }
 
-            await InsertAsync(schema, null);
+            await InsertBeforeNumberingAsync(schema, "before-1");
+            await InsertBeforeNumberingAsync(schema, "before-2");
+            var before = await ReadRowsAsync(schema);
+
+            await ApplyAsync(Migration, schema);
+            await ApplyAsync(Migration, schema);
+
+            (await ReadRowsAsync(schema)).Should().Equal(before);
+            (await CountNumberedAsync(schema)).Should().Be(0);
             await InsertAsync(schema, 1);
+            (await CountNumberedAsync(schema)).Should().Be(1);
             var emptying = () => database.ExecuteAsync($"TRUNCATE \"{schema}\".audit_log");
             await emptying.Should().ThrowAsync<PostgresException>();
-
-            (await CountAsync(schema)).Should().Be(2);
+            (await ReadRowsAsync(schema)).Should().HaveCount(3);
         }
         finally
         {
@@ -58,11 +66,34 @@ public sealed class AuditLogChainNumberingMigrationTests(DatabaseFixtureAdapter 
             VALUES (now(), 'AdminAction', 'principal', 'System', 'test', 'test', 'Success', 'migration-test', {sequence?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "NULL"})
             """);
 
-    private async Task<long> CountAsync(string schema)
+    private Task InsertBeforeNumberingAsync(string schema, string correlationId)
+        => database.ExecuteAsync($"""
+            INSERT INTO "{schema}".audit_log
+                (timestamp, event_type, actor, actor_type, resource_type, action, outcome, correlation_id, entry_hash)
+            VALUES (now(), 'AdminAction', 'principal', 'System', 'test', 'test', 'Success', '{correlationId}', encode(sha256('{correlationId}'::bytea), 'hex'))
+            """);
+
+    private async Task<long> CountNumberedAsync(string schema)
     {
         await using var connection = await database.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand($"SELECT COUNT(*) FROM \"{schema}\".audit_log", connection);
+        await using var command = new NpgsqlCommand($"SELECT COUNT(*) FROM \"{schema}\".audit_log WHERE chain_seq IS NOT NULL", connection);
         return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<List<string>> ReadRowsAsync(string schema)
+    {
+        await using var connection = await database.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT audit_id || ':' || correlation_id || ':' || coalesce(entry_hash, '') FROM \"{schema}\".audit_log ORDER BY audit_id",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(reader.GetString(0));
+        }
+
+        return rows;
     }
 
     private async Task ApplyAsync(string suffix, string schema)
