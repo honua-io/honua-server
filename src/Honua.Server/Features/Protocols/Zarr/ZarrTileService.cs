@@ -18,6 +18,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
+using Honua.Server.Features.Protocols.Zarr.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 

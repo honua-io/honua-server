@@ -142,7 +142,7 @@ internal static class MultidimensionalCoverageEndpoints
         var registrations = await store.ListByLayerAsync(layerId.Value, cancellationToken).ConfigureAwait(false);
         MultidimensionalCoverageLog.Listed(logger, registrations.Length, layerId.Value);
 
-        var responses = registrations.Select(ToResponse).ToArray();
+        var responses = registrations.Select(static r => ToResponse(r)).ToArray();
         return Results.Json(
             responses,
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageRegistrationResponseArray);

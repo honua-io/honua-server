@@ -123,11 +123,14 @@ internal static class GdalRasterExecutionTelemetry
 
     private static void RecordSignals(RasterExecutionTelemetrySummary summary)
     {
-        var durationTags = RasterExecutionTelemetry.CreateLifecycleMetricTags(
-            summary.Placement,
-            RasterTelemetryPhase.Run,
-            summary.Outcome);
-        PhaseDurationSeconds.Record(summary.Actual.RunSeconds, durationTags);
+        if (summary.Actual.RunSeconds is { } runSeconds)
+        {
+            var durationTags = RasterExecutionTelemetry.CreateLifecycleMetricTags(
+                summary.Placement,
+                RasterTelemetryPhase.Run,
+                summary.Outcome);
+            PhaseDurationSeconds.Record(runSeconds, durationTags);
+        }
 
         if (summary.Outcome == RasterTelemetryOutcome.Refused)
         {
