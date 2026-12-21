@@ -50,6 +50,8 @@ public static class GpCli
                 "publish" => await RunPublish(rest).ConfigureAwait(false),
                 "release" => GpReleaseCommand.Run(rest, Console.Out, Console.Error),
                 "reproduce" => await GpReproduceCommand.RunAsync(rest, Console.Out, Console.Error).ConfigureAwait(false),
+                "export-bundle" => await GpExportBundleCommand.RunAsync(
+                    rest, new GpExportBundleContext(CreateExportClient, Console.Out, Console.Error)).ConfigureAwait(false),
                 "-h" or "--help" or "help" => PrintUsageAndOk(),
                 _ => Fail($"Unknown command '{verb}'."),
             };
@@ -1303,10 +1305,7 @@ public static class GpCli
 
     private static WorkflowPackagePublishClient CreatePublishClient(GpPublishOptions options)
     {
-        if (!Uri.TryCreate(options.Server, UriKind.Absolute, out var baseAddress))
-        {
-            throw new GpCliUsageException($"Invalid --server URL: '{options.Server}'.");
-        }
+        var baseAddress = ParseServer(options.Server);
 
         // Publishing a workflow package can involve a non-trivial upload; use a generous
         // but bounded timeout rather than none (the CLI would otherwise hang indefinitely
@@ -1314,6 +1313,14 @@ public static class GpCli
         var http = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(5) };
         return new WorkflowPackagePublishClient(http, options.ApiKey, options.BearerToken);
     }
+
+    private static HttpClient CreateExportClient(GpExportBundleOptions options)
+        => new() { BaseAddress = ParseServer(options.Server), Timeout = TimeSpan.FromMinutes(5) };
+
+    private static Uri ParseServer(string server)
+        => Uri.TryCreate(server, UriKind.Absolute, out var baseAddress)
+            ? baseAddress
+            : throw new GpCliUsageException($"Invalid --server URL: '{server}'.");
 
     private static async Task InjectRegistrationAndCatalogAsync(
         string repoRoot,
@@ -1528,6 +1535,7 @@ public static class GpCli
         Console.WriteLine("  honua gp publish <id> [--server <url>] [--api-key <key>] [--message <m>] [--dry-run] [--publish]");
         Console.WriteLine("  honua gp release [--descriptor honua-gp.yaml] --output <dir> [--source-repository o/n] [--source-sha <sha>] [--runtime-image <ref@sha256:..>] [--json]");
         Console.WriteLine("  honua gp release verify <lock.json> [--artifacts <dir>] [--json]");
+        Console.WriteLine("  honua gp export-bundle <jobId> (--metadata-only | --input-id <id> ...) [--output <file>] [--server <url>] [--api-key <key>]");
         Console.WriteLine("  honua gp reproduce <bundle.json> [--lock <lock.json>] [--checkout <dir>] [--process <id>]");
         Console.WriteLine();
         Console.WriteLine("Run options:");
@@ -1562,11 +1570,13 @@ public static class GpCli
         Console.WriteLine("        working process, input schema, fixtures, expected artifacts, dependency lock, VS Code debugging.");
         Console.WriteLine("  --probe-container   list/describe: also check the GDAL worker image (shells out to the container runtime).");
         Console.WriteLine("  publish  Push an authored workflow to the WorkflowPackage store (GitOps approval-gated promotion).");
+        Console.WriteLine("  export-bundle  Save a job's diagnostic bundle for reproduce. Input data is included only for");
+        Console.WriteLine("        the inputs named with --input-id; the server records who authorized it.");
         Console.WriteLine("  reproduce  Run a diagnostic bundle locally from its exported inputs.");
         Console.WriteLine("        Does not replay production writes, reuse production paths, or move HEAD.");
         Console.WriteLine("        Exits 0 only when the local outcome matches the recorded one, including a recorded failure.");
         Console.WriteLine();
-        Console.WriteLine("Publish options:");
+        Console.WriteLine("Publish and export-bundle options:");
         Console.WriteLine("  --server, -s <url>  Console REST server root. Default http://localhost:8080.");
         Console.WriteLine("  --api-key, -k <key> Admin API key (X-API-Key). Defaults to $HONUA_ADMIN_PASSWORD.");
         Console.WriteLine("  --bearer <token>    Bearer token instead of an API key.");
