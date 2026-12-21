@@ -194,9 +194,11 @@ internal static partial class LayerValidationHelpers
         }
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
-            var msg = $"{requiredProtocol} is not enabled for this service.";
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
             var error = protocol switch
             {
                 ValidationProtocol.OData => CreateODataError(context, msg, StatusCodes.Status404NotFound),
@@ -279,10 +281,13 @@ internal static partial class LayerValidationHelpers
         if (accessError != null) return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
             return new MetadataV2ValidationResult(false, publication, resource, service,
-                StandardErrorHelpers.CreateNotFound(context, $"{requiredProtocol} is not enabled for this service."));
+                StandardErrorHelpers.CreateNotFound(context, msg));
         }
 
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
@@ -591,11 +596,12 @@ internal static partial class LayerValidationHelpers
         }
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
-            var error = StandardErrorHelpers.CreateNotFound(
-                context,
-                $"{requiredProtocol} is not enabled for this service.");
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
+            var error = StandardErrorHelpers.CreateNotFound(context, msg);
             return new MetadataV2ValidationResult(false, publication, resource, service, error);
         }
 
@@ -766,8 +772,8 @@ internal static partial class LayerValidationHelpers
             //   2. publication.IsPrimary
             //   3. lexicographically earliest service name
             var hasProtocolGate = !string.IsNullOrWhiteSpace(requiredProtocol);
-            var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, requiredProtocol!);
-            var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol!);
+            var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, existing.Publication, requiredProtocol!);
+            var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(service, pub, requiredProtocol!);
             if (candidateMatches && !existingMatches)
             {
                 byLayer[pub.LayerIndex.Value] = (pub, service);
@@ -1189,49 +1195,15 @@ internal static partial class LayerValidationHelpers
             return validation;
         }
 
-        // Per-operation authorization (BH3-001/BH3-014): when the caller supplies the specific
-        // CRUD operation (OData POST=Insert / PATCH/PUT=Update / DELETE=Delete), the RBAC
-        // data-editor gate bypass is narrowed to that operation so an insert-only grantee cannot
-        // Update or Delete and vice-versa. Absent an operation, any write grant satisfies the gate.
-        var rbacError = operation is { } op
-            ? await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                op,
-                cancellationToken).ConfigureAwait(false)
-            : await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                validation.Resource!,
-                validation.Service,
-                cancellationToken).ConfigureAwait(false);
-        if (rbacError != null)
+        validation = await AuthorizeDataEditorAsync(context, (validation, operation), cancellationToken).ConfigureAwait(false);
+        if (!validation.IsValid)
         {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                rbacError);
-        }
-
-        var canonicalError = await EnforceCanonicalServiceWriteAccessAsync(
-            context,
-            (validation, operation),
-            cancellationToken).ConfigureAwait(false);
-        if (canonicalError != null)
-        {
-            return new MetadataV2ValidationResult(
-                false,
-                validation.Publication,
-                validation.Resource,
-                validation.Service,
-                canonicalError);
+            return validation;
         }
 
         // Declared capabilities bound single-entity writes here exactly as they bound the
-        // OGC API Features surface above. Callers that pass no operation (for example
-        // the geoprocessing sink) keep the coarse any-write behaviour.
+        // OGC API Features surface above. Callers that pass no operation keep the
+        // coarse any-write behaviour.
         var capabilityError = ValidateDeclaredEditCapability(context, validation, operation);
         if (capabilityError != null)
         {

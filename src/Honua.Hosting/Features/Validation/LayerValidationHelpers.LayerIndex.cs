@@ -143,7 +143,7 @@ internal static partial class LayerValidationHelpers
 
         var matched = candidates
             .Where(p => snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var service) &&
-                        MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+                        MetadataV2ServiceProtocols.IsProtocolEnabled(service, p, requiredProtocol))
             .ToList();
         return matched.Count > 0 ? matched : candidates;
     }
@@ -404,8 +404,8 @@ internal static partial class LayerValidationHelpers
         string? requiredProtocol)
     {
         var hasProtocolGate = !string.IsNullOrWhiteSpace(requiredProtocol);
-        var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, requiredProtocol!);
-        var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(candidate.Service, requiredProtocol!);
+        var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, existing.Publication, requiredProtocol!);
+        var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(candidate.Service, candidate.Publication, requiredProtocol!);
         if (candidateMatches != existingMatches)
         {
             return candidateMatches;

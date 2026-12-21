@@ -37,6 +37,8 @@ internal static class AdminOperationLoopbackTls
 
     public static HttpMessageHandler CreateHandler() => new HttpClientHandler
     {
+        AllowAutoRedirect = false,
+        UseProxy = false,
         ServerCertificateCustomValidationCallback = (request, certificate, _, errors) => Validate(request, certificate, errors),
     };
 

@@ -18,14 +18,61 @@ internal static class BootstrapSecretResolver
             return new Lease(overrideResolver, owned: null);
         }
 
-        var loggerFactory = LoggerFactory.Create(static builder => builder.AddConsole());
-        var secretsClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        var metadataClient = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-        var resolver = new AwsSecretsManagerResolver(
-            secretsClient,
-            metadataClient,
-            loggerFactory.CreateLogger<AwsSecretsManagerResolver>());
-        return new Lease(resolver, [resolver, metadataClient, secretsClient, loggerFactory]);
+        return CreateDefaultLease();
+    }
+
+    internal static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false,
+    };
+
+    private static Lease CreateDefaultLease()
+    {
+        var owned = new List<IDisposable>(4);
+        try
+        {
+#pragma warning disable CA2000 // Ownership moves to the returned Lease; the catch block disposes partial allocations.
+            var loggerFactory = LoggerFactory.Create(static builder => builder.AddConsole());
+            owned.Add(loggerFactory);
+            var secretsClient = CreateClient(TimeSpan.FromSeconds(10));
+            owned.Add(secretsClient);
+            var metadataClient = CreateClient(TimeSpan.FromSeconds(2));
+            owned.Add(metadataClient);
+            var resolver = new AwsSecretsManagerResolver(
+                secretsClient,
+                metadataClient,
+                loggerFactory.CreateLogger<AwsSecretsManagerResolver>());
+            owned.Add(resolver);
+#pragma warning restore CA2000
+            owned.Reverse();
+            return new Lease(resolver, [.. owned]);
+        }
+        catch
+        {
+            for (var i = owned.Count - 1; i >= 0; i--)
+            {
+                owned[i].Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    private static HttpClient CreateClient(TimeSpan timeout)
+    {
+#pragma warning disable CA2000 // Ownership moves to the returned HttpClient; the catch block disposes it otherwise.
+        var handler = CreateHandler();
+        try
+        {
+            return new HttpClient(handler, disposeHandler: true) { Timeout = timeout };
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+#pragma warning restore CA2000
     }
 
     internal static IDisposable UseForTesting(IConnectionSecretResolver resolver)

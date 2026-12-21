@@ -106,6 +106,41 @@ public sealed class FeatureStreamSessionManagerTests : IDisposable
     }
 
     [UnitTest]
+    public async Task Dispose_RacingRemoveSession_DoesNotThrowObjectDisposedException()
+    {
+        for (var iteration = 0; iteration < 50; iteration++)
+        {
+            using var manager = new FeatureStreamSessionManager(
+                Options.Create(new FeatureStreamOptions { MaxBufferPerConnection = 4, MaxConcurrentSessions = 64 }),
+                NullLogger<FeatureStreamSessionManager>.Instance,
+                TestTelemetry.CreateFeatureStreamMetrics());
+            var sessions = Enumerable.Range(0, 32)
+                .Select(_ => manager.CreateSession("SSE", null))
+                .ToArray();
+
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var remover = Task.Run(async () =>
+            {
+                await start.Task;
+                foreach (var session in sessions)
+                {
+                    manager.RemoveSession(session.SessionId, FeatureStreamDisconnectReason.ClientClosed);
+                }
+            });
+            var disposer = Task.Run(async () =>
+            {
+                await start.Task;
+                manager.Dispose();
+            });
+            start.SetResult();
+
+            var ex = await Record.ExceptionAsync(() => Task.WhenAll(remover, disposer));
+            Assert.Null(ex);
+            Assert.Equal(0, manager.SessionCount);
+        }
+    }
+
+    [UnitTest]
     public async Task CreateSession_EnforcesConcurrentCapUnderLoad()
     {
         using var manager = new FeatureStreamSessionManager(

@@ -122,10 +122,10 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
     public async Task Offset_CurvesThatCrossTooOften_Returns400()
     {
-        // 1,000 thin teeth two units apart offset by 60: the teeth cross nothing, the curves drawn
-        // around them cross their neighbours'.
+        // 1,000 thin teeth two units apart offset outward by 60: the teeth cross nothing, the
+        // curves drawn around them cross their neighbours'.
         var body = $$"""
-        {"geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{Comb()}}]}, "offsetDistance": 60, "offsetUnit": "esriMeters", "sr": "3857"}
+        {"geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{Comb()}}]}, "offsetDistance": -60, "offsetUnit": "esriMeters", "sr": "3857"}
         """;
 
         await AssertRefusedAsync(await PostAsync("offset", body));

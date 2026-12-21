@@ -160,14 +160,16 @@ internal sealed partial class PostgresClientCertificateTrustStore(
         {
             anchors = [];
         }
+        var subjects = configured.AcceptedIssuerSubjects.Intersect(stored.AcceptedIssuerSubjects, StringComparer.OrdinalIgnoreCase).ToArray();
         var incompatibleRestrictions =
             (anchors.Length == 0 && (stored.CustomTrustAnchorCertificates.Count > 0 || configured.CustomTrustAnchorCertificates.Count > 0)) ||
-            (thumbprints.Length == 0 && (stored.AcceptedIssuerThumbprints.Count > 0 || configured.AcceptedIssuerThumbprints.Count > 0));
+            (thumbprints.Length == 0 && (stored.AcceptedIssuerThumbprints.Count > 0 || configured.AcceptedIssuerThumbprints.Count > 0)) ||
+            (subjects.Length == 0 && (stored.AcceptedIssuerSubjects.Count > 0 || configured.AcceptedIssuerSubjects.Count > 0));
         return configured with
         {
             Enabled = configured.Enabled && !incompatibleRestrictions,
             AcceptedIssuerThumbprints = thumbprints,
-            AcceptedIssuerSubjects = configured.AcceptedIssuerSubjects.Intersect(stored.AcceptedIssuerSubjects, StringComparer.OrdinalIgnoreCase).ToArray(),
+            AcceptedIssuerSubjects = subjects,
             CustomTrustAnchorCertificates = anchors
         };
     }

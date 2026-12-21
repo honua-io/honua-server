@@ -45,8 +45,10 @@ public sealed class CapabilityKeyCatalogTests
         // The entitlement vocabulary (FeatureCatalog) and the new Community keys
         // must be disjoint — each capability key has exactly one owner.
         var featureKeys = FeatureCatalog.All.Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-        var communityKeys = CapabilityKeyCatalog.CommunityKeys.Select(c => c.Key);
+        var communityKeys = CapabilityKeyCatalog.CommunityKeys.Select(c => c.Key).ToArray();
 
+        featureKeys.Should().NotBeEmpty();
+        communityKeys.Should().NotBeEmpty();
         communityKeys.Should().NotContain(key => featureKeys.Contains(key));
     }
 
@@ -63,6 +65,7 @@ public sealed class CapabilityKeyCatalogTests
     [Fact]
     public void CommunityKeys_EachHasRequiredProperties()
     {
+        CapabilityKeyCatalog.CommunityKeys.Should().NotBeEmpty();
         foreach (var capability in CapabilityKeyCatalog.CommunityKeys)
         {
             capability.Key.Should().NotBeNullOrWhiteSpace();
@@ -239,6 +242,7 @@ public sealed class CapabilityKeyCatalogTests
     public static TheoryData<string> AllCommunityKeys()
     {
         var data = new TheoryData<string>();
+        CapabilityKeyCatalog.CommunityKeys.Should().NotBeEmpty();
         foreach (var capability in CapabilityKeyCatalog.CommunityKeys)
         {
             data.Add(capability.Key);

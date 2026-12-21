@@ -68,28 +68,27 @@ internal sealed class ClientCertificateValidator(
         }
 
         var environmentId = _options.CurrentValue.EnvironmentId;
+        if (string.IsNullOrWhiteSpace(environmentId))
+        {
+            return ClientCertificateValidationResult.Failure(
+                ClientCertificateValidationErrorCode.UntrustedIssuer,
+                "No client-certificate environment is configured.",
+                fingerprintSha256: fingerprint,
+                issuerHash: issuerHash,
+                daysUntilExpiry: daysUntilExpiry);
+        }
+
         var profiles = await _trustStore.ListProfilesAsync(environmentId, cancellationToken).ConfigureAwait(false);
         var enabledProfiles = profiles
             .Where(static profile => profile.Enabled)
             .ToArray();
+        var failureContext = new UnmatchedProfileContext(
+            certificate,
+            environmentId,
+            new CertificateMetadata(fingerprint, issuerHash, daysUntilExpiry));
         if (enabledProfiles.Length == 0)
         {
-            var issuerMatchesAnotherEnvironment = await IssuerMatchesAnotherEnvironmentAsync(
-                certificate,
-                environmentId,
-                cancellationToken).ConfigureAwait(false);
-            var code = issuerMatchesAnotherEnvironment
-                ? ClientCertificateValidationErrorCode.WrongEnvironment
-                : ClientCertificateValidationErrorCode.UntrustedIssuer;
-            return ClientCertificateValidationResult.Failure(
-                code,
-                code == ClientCertificateValidationErrorCode.WrongEnvironment
-                    ? "The client certificate issuer is trusted for a different Honua environment."
-                    : "No enabled client-certificate trust profiles are configured.",
-                environmentId: environmentId,
-                fingerprintSha256: fingerprint,
-                issuerHash: issuerHash,
-                daysUntilExpiry: daysUntilExpiry);
+            return await CreateNoEnabledProfilesFailureAsync(failureContext, cancellationToken).ConfigureAwait(false);
         }
 
         var issuerMatchedAnyProfile = false;
@@ -123,27 +122,67 @@ internal sealed class ClientCertificateValidator(
             }
         }
 
-        var issuerMatchesOtherEnvironment = !issuerMatchedAnyProfile &&
-            await IssuerMatchesAnotherEnvironmentAsync(certificate, environmentId, cancellationToken).ConfigureAwait(false);
-        var errorCode = issuerMatchedAnyProfile
-            ? ClientCertificateValidationErrorCode.UnmappedIdentity
-            : issuerMatchesOtherEnvironment
-                ? ClientCertificateValidationErrorCode.WrongEnvironment
-                : ClientCertificateValidationErrorCode.UntrustedIssuer;
-        var detail = issuerMatchedAnyProfile
-            ? "The client certificate identity is not mapped to a Honua principal."
-            : issuerMatchesOtherEnvironment
-                ? "The client certificate issuer is trusted for a different Honua environment."
-                : "The client certificate issuer is not accepted by any enabled trust profile for this environment.";
-
-        return ClientCertificateValidationResult.Failure(
-            errorCode,
-            detail,
-            environmentId: environmentId,
-            fingerprintSha256: fingerprint,
-            issuerHash: issuerHash,
-            daysUntilExpiry: daysUntilExpiry);
+        return issuerMatchedAnyProfile
+            ? CreateUnmappedIdentityFailure(failureContext)
+            : await CreateUntrustedIssuerFailureAsync(failureContext, cancellationToken).ConfigureAwait(false);
     }
+
+    private readonly record struct CertificateMetadata(
+        string Fingerprint,
+        string IssuerHash,
+        int DaysUntilExpiry);
+
+    private readonly record struct UnmatchedProfileContext(
+        X509Certificate2 Certificate,
+        string EnvironmentId,
+        CertificateMetadata Metadata);
+
+    private Task<ClientCertificateValidationResult> CreateNoEnabledProfilesFailureAsync(
+        UnmatchedProfileContext context,
+        CancellationToken cancellationToken)
+        => CreateEnvironmentOrIssuerFailureAsync(
+            context,
+            "No enabled client-certificate trust profiles are configured.",
+            cancellationToken);
+
+    private Task<ClientCertificateValidationResult> CreateUntrustedIssuerFailureAsync(
+        UnmatchedProfileContext context,
+        CancellationToken cancellationToken)
+        => CreateEnvironmentOrIssuerFailureAsync(
+            context,
+            "The client certificate issuer is not accepted by any enabled trust profile for this environment.",
+            cancellationToken);
+
+    private async Task<ClientCertificateValidationResult> CreateEnvironmentOrIssuerFailureAsync(
+        UnmatchedProfileContext context,
+        string untrustedDetail,
+        CancellationToken cancellationToken)
+    {
+        var matchesOtherEnvironment = await IssuerMatchesAnotherEnvironmentAsync(
+            context.Certificate,
+            context.EnvironmentId,
+            cancellationToken).ConfigureAwait(false);
+        return ClientCertificateValidationResult.Failure(
+            matchesOtherEnvironment
+                ? ClientCertificateValidationErrorCode.WrongEnvironment
+                : ClientCertificateValidationErrorCode.UntrustedIssuer,
+            matchesOtherEnvironment
+                ? "The client certificate issuer is trusted for a different Honua environment."
+                : untrustedDetail,
+            environmentId: context.EnvironmentId,
+            fingerprintSha256: context.Metadata.Fingerprint,
+            issuerHash: context.Metadata.IssuerHash,
+            daysUntilExpiry: context.Metadata.DaysUntilExpiry);
+    }
+
+    private static ClientCertificateValidationResult CreateUnmappedIdentityFailure(UnmatchedProfileContext context)
+        => ClientCertificateValidationResult.Failure(
+            ClientCertificateValidationErrorCode.UnmappedIdentity,
+            "The client certificate identity is not mapped to a Honua principal.",
+            environmentId: context.EnvironmentId,
+            fingerprintSha256: context.Metadata.Fingerprint,
+            issuerHash: context.Metadata.IssuerHash,
+            daysUntilExpiry: context.Metadata.DaysUntilExpiry);
 
     private async Task<bool> IssuerMatchesAnotherEnvironmentAsync(
         X509Certificate2 certificate,
@@ -188,7 +227,7 @@ internal sealed class ClientCertificateValidator(
                 daysUntilExpiry);
         }
 
-        if (profile.RequireChainTrust)
+        if (profile.RequireChainTrust || profile.ChainRevocationMode != X509RevocationMode.NoCheck)
         {
             var chainOutcome = ValidateChain(profile, certificate);
             if (chainOutcome == ChainTrustOutcome.Revoked)
@@ -450,7 +489,7 @@ internal sealed class ClientCertificateValidator(
         // The build failed. If the only remaining blockers are that revocation status could not
         // be determined (responder/CRL offline or unreachable) and the profile tolerates that,
         // accept the otherwise-valid chain (best-effort revocation).
-        if (!revocationStatusUnknownIsFatal)
+        if (!revocationStatusUnknownIsFatal && aggregated != X509ChainStatusFlags.NoError)
         {
             const X509ChainStatusFlags unknownRevocation =
                 X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
@@ -738,7 +777,10 @@ internal sealed class ClientCertificateValidator(
 
             if (!_values.TryGetValue(type, out var values))
             {
-                values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var comparer = type == ClientCertificateIdentityType.SanUri
+                    ? StringComparer.Ordinal
+                    : StringComparer.OrdinalIgnoreCase;
+                values = new HashSet<string>(comparer);
                 _values[type] = values;
             }
 

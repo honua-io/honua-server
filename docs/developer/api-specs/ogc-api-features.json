@@ -404,6 +404,11 @@
               "schema": {
                 "$ref": "#/components/schemas/GeoJsonFeature"
               }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoJsonFeature"
+              }
             }
           }
         },
@@ -426,6 +431,9 @@
           },
           "409": {
             "description": "Conflict"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/geo+json or application/json"
           }
         }
       }
@@ -792,6 +800,9 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/json"
           }
         }
       }
@@ -1083,6 +1094,11 @@
               "schema": {
                 "$ref": "#/components/schemas/GeoJsonFeature"
               }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoJsonFeature"
+              }
             }
           }
         },
@@ -1097,14 +1113,23 @@
               }
             }
           },
-          "201": {
-            "description": "Feature created"
-          },
           "400": {
             "description": "Invalid request"
           },
           "404": {
             "description": "Feature not found"
+          },
+          "409": {
+            "description": "Concurrent modification conflict"
+          },
+          "412": {
+            "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/geo+json or application/json"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       },
@@ -1163,8 +1188,17 @@
           "404": {
             "description": "Feature not found"
           },
+          "409": {
+            "description": "Concurrent modification conflict"
+          },
           "412": {
             "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/merge-patch+json"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       },
@@ -1204,6 +1238,12 @@
           },
           "404": {
             "description": "Feature not found"
+          },
+          "412": {
+            "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       }
@@ -1237,7 +1277,10 @@
                 "properties": {
                   "algorithm": {
                     "type": "string",
-                    "enum": ["dbscan", "kmeans"],
+                    "enum": [
+                      "dbscan",
+                      "kmeans"
+                    ],
                     "default": "dbscan",
                     "description": "Clustering algorithm. When omitted, defaults to 'dbscan'."
                   },
@@ -1256,7 +1299,7 @@
                   "returnHullPerCluster": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Return per-cluster convex hulls instead of per-feature assignments. Must be true when outStatistics is supplied — aggregate columns are only emitted in the hull-per-cluster GROUP BY path."
+                    "description": "Return per-cluster convex hulls instead of per-feature assignments. Must be true when outStatistics is supplied \u2014 aggregate columns are only emitted in the hull-per-cluster GROUP BY path."
                   },
                   "outStatistics": {
                     "type": "array",
@@ -1335,14 +1378,14 @@
           "400": {
             "description": "Invalid clustering parameters or filter syntax"
           },
-          "403": {
+          "402": {
             "description": "Pro-tier license required"
           },
           "404": {
             "description": "Collection not found"
           },
           "501": {
-            "description": "Spatial analytics backend not available — the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
+            "description": "Spatial analytics backend not available \u2014 the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
           }
         }
       }
@@ -1373,7 +1416,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["joinLayerId"],
+                "required": [
+                  "joinLayerId"
+                ],
                 "properties": {
                   "joinLayerId": {
                     "type": "integer",
@@ -1382,7 +1427,12 @@
                   "predicate": {
                     "type": "string",
                     "default": "intersects",
-                    "enum": ["intersects", "contains", "within", "dwithin"]
+                    "enum": [
+                      "intersects",
+                      "contains",
+                      "within",
+                      "dwithin"
+                    ]
                   },
                   "distance": {
                     "type": "number",
@@ -1468,14 +1518,14 @@
           "400": {
             "description": "Invalid join parameters"
           },
-          "403": {
+          "402": {
             "description": "Pro-tier license required"
           },
           "404": {
             "description": "Collection not found"
           },
           "501": {
-            "description": "Spatial analytics backend not available — the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
+            "description": "Spatial analytics backend not available \u2014 the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
           }
         }
       }
@@ -1506,7 +1556,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["distance"],
+                "required": [
+                  "distance"
+                ],
                 "properties": {
                   "distance": {
                     "type": "number",
@@ -1515,13 +1567,18 @@
                   "unit": {
                     "type": "string",
                     "default": "meters",
-                    "enum": ["meters", "kilometers", "feet", "miles"],
+                    "enum": [
+                      "meters",
+                      "kilometers",
+                      "feet",
+                      "miles"
+                    ],
                     "description": "Unit of measure for distance. Aliases m/km/ft/mi are also accepted."
                   },
                   "dissolve": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Union overlapping buffers within each group. Must be true when outStatistics is supplied — the aggregate columns are only emitted in the dissolved GROUP BY path."
+                    "description": "Union overlapping buffers within each group. Must be true when outStatistics is supplied \u2014 the aggregate columns are only emitted in the dissolved GROUP BY path."
                   },
                   "groupByFields": {
                     "type": "string",
@@ -1603,14 +1660,14 @@
           "400": {
             "description": "Invalid buffer parameters"
           },
-          "403": {
+          "402": {
             "description": "Pro-tier license required"
           },
           "404": {
             "description": "Collection not found"
           },
           "501": {
-            "description": "Spatial analytics backend not available — the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
+            "description": "Spatial analytics backend not available \u2014 the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
           }
         }
       }
@@ -1641,12 +1698,17 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["cellSize"],
+                "required": [
+                  "cellSize"
+                ],
                 "properties": {
                   "mode": {
                     "type": "string",
                     "default": "hex",
-                    "enum": ["hex", "square"],
+                    "enum": [
+                      "hex",
+                      "square"
+                    ],
                     "description": "Grid type. Aliases 'hexgrid', 'hex-grid', 'squaregrid', 'square-grid' are also accepted."
                   },
                   "cellSize": {
@@ -1727,14 +1789,14 @@
           "400": {
             "description": "Invalid density parameters"
           },
-          "403": {
+          "402": {
             "description": "Pro-tier license required"
           },
           "404": {
             "description": "Collection not found"
           },
           "501": {
-            "description": "Spatial analytics backend not available — the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
+            "description": "Spatial analytics backend not available \u2014 the active feature-store provider does not ship a spatial analytics reader (for example, the DuckDB read-only provider). Permanent condition until providers are switched; not a transient failure."
           }
         }
       }
@@ -2024,14 +2086,20 @@
           },
           "id": {
             "oneOf": [
-              { "type": "string" },
-              { "type": "integer" }
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
             ]
           },
           "geometry": {
             "nullable": true,
             "oneOf": [
-              { "$ref": "#/components/schemas/GeoJsonGeometry" }
+              {
+                "$ref": "#/components/schemas/GeoJsonGeometry"
+              }
             ]
           },
           "properties": {
@@ -2061,7 +2129,9 @@
           "geometry": {
             "nullable": true,
             "oneOf": [
-              { "$ref": "#/components/schemas/GeoJsonGeometry" }
+              {
+                "$ref": "#/components/schemas/GeoJsonGeometry"
+              }
             ]
           },
           "properties": {
@@ -2136,7 +2206,9 @@
       },
       "GeoJsonGeometry": {
         "type": "object",
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
           "type": {
             "type": "string",

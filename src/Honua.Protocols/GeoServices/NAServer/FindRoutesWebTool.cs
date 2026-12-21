@@ -130,14 +130,7 @@ internal static class FindRoutesWebTool
                     "FindRoutes Measurement_Units supports only Minutes.");
             }
         }
-        if (translated.TryGetValue("impedanceAttributeName", out var impedance) &&
-            !impedance.Equals(NAServerMetadata.TimeAttributeName, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new NAServerParameterTranslation.NAServerParameterException(
-                "FindRoutes supports only the TravelTime impedance, reported in Minutes.");
-        }
-
-        foreach (var key in new[] { "Reorder_Stops_to_Find_Optimal_Routes", "Reorder_Stops_to_Find_Optimal_Route", "findBestSequence" })
+        foreach (var key in new[] { "Reorder_Stops_to_Find_Optimal_Routes", "Reorder_Stops_to_Find_Optimal_Route" })
         {
             if (translated.TryGetValue(key, out var value) && (!bool.TryParse(value, out var reorder) || reorder))
             {

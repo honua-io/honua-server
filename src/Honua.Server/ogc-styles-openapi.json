@@ -66,6 +66,8 @@
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "413": { "$ref": "#/components/responses/PayloadTooLarge" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" }
@@ -163,6 +165,8 @@
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "412": {
             "description": "The If-Match entity tag or X-Honua-Style-Impact review does not match the stored style",
@@ -183,8 +187,9 @@
         ],
         "responses": {
           "204": { "description": "Style deleted" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": {
-            "description": "The requested style is a protected per-layer default style",
+            "description": "Caller lacks administrator access or the requested style is a protected per-layer default style",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ProblemDetails" }
@@ -337,6 +342,18 @@
     "responses": {
       "BadRequest": {
         "description": "Invalid request",
+        "content": {
+          "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } }
+        }
+      },
+      "Unauthorized": {
+        "description": "Authentication required",
+        "content": {
+          "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } }
+        }
+      },
+      "Forbidden": {
+        "description": "Administrator authorization required",
         "content": {
           "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } }
         }

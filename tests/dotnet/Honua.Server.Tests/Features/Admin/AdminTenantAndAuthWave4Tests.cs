@@ -427,4 +427,30 @@ public sealed class AdminTenantAndAuthWave4Tests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }
+
+    [UnitTest]
+    public async Task AdminOidcSessionRefresher_AcquireLockEntry_RemovesRetiredEntryAndReplacesIt()
+    {
+        var refresher = new AdminOidcSessionRefresher(
+            new AdminAuthSessionStore(new InMemorySecurityTokenStore(), NullLogger<AdminAuthSessionStore>.Instance),
+            Options.Create(new OidcAuthenticationOptions()),
+            Substitute.For<IHttpClientFactory>());
+
+        var locksField = typeof(AdminOidcSessionRefresher).GetField(
+            "_sessionLocks", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var locks = locksField.GetValue(refresher)!;
+        var lockEntryType = typeof(AdminOidcSessionRefresher).GetNestedType(
+            "LockEntry", System.Reflection.BindingFlags.NonPublic)!;
+        var retired = Activator.CreateInstance(lockEntryType, nonPublic: true)!;
+        lockEntryType.GetMethod("TryIncrement")!.Invoke(retired, null);
+        lockEntryType.GetMethod("DecrementAndCheckLast")!.Invoke(retired, null);
+
+        locks.GetType().GetProperty("Item")!.SetValue(locks, retired, ["stale-key"]);
+        var acquire = typeof(AdminOidcSessionRefresher).GetMethod(
+            "AcquireLockEntry", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        var task = Task.Run(() => acquire.Invoke(refresher, ["stale-key"]));
+        var entry = await task.WaitAsync(TimeSpan.FromSeconds(2));
+        entry.Should().NotBeSameAs(retired);
+    }
 }

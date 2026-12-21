@@ -116,6 +116,9 @@ public sealed class SpatialReferenceExtensionsTests
         var sr = new SpatialReference { Wkid = 4269 };
         var uris = sr.GetSupportedCrsUris();
 
+        uris.Should().Equal(
+            "http://www.opengis.net/def/crs/EPSG/0/4269",
+            "http://www.opengis.net/def/crs/OGC/1.3/CRS84");
         uris.Should().NotContain("http://www.opengis.net/def/crs/EPSG/0/3857");
     }
 

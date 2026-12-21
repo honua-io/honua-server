@@ -146,6 +146,8 @@ public static partial class EndpointRegistry
         new("PUT", "/api/v1/admin/services/{serviceName}/timeinfo"),
         new("PUT", "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata"),
         new("GET", "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata"),
+        new("GET", "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols"),
+        new("PUT", "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols"),
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/display"),
         new("PUT", "/api/v1/admin/metadata/layers/{storageLayerId}/display"),
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/spatial"),

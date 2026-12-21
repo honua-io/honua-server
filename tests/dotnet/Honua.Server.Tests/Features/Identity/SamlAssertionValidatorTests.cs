@@ -335,4 +335,69 @@ public sealed class SamlAssertionValidatorTests
 
         Assert.Single(results, accepted => accepted);
     }
+
+    [UnitTest]
+    public void Validate_MultipleAssertionElements_IsRejected()
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = Decode(SamlTestAssertions.CreateSignedResponse(
+            cert, "user@example.com", "user@example.com", "Display Name", ["viewer"]));
+        const string extra = "<Assertion xmlns=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_evil\"/>";
+        var wrapped = response.Replace("</samlp:Response>", extra + "</samlp:Response>", StringComparison.Ordinal);
+
+        var result = validator.Validate(wrapped);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("single", result.FailureReason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public void Validate_SpoofedStatusCodeSuffix_IsRejected()
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = Decode(SamlTestAssertions.CreateSignedResponse(
+            cert, "user@example.com", "user@example.com", "Display Name", ["viewer"]));
+        var spoofed = response.Replace(
+            "urn:oasis:names:tc:SAML:2.0:status:Success",
+            "urn:evil:status:Success",
+            StringComparison.Ordinal);
+
+        var result = validator.Validate(spoofed);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("status", result.FailureReason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public void Validate_MalformedNotBeforeAttribute_IsRejected()
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var unsigned = Decode(SamlTestAssertions.CreateUnsignedResponse("user@example.com"))
+            .Replace("NotBefore=\"", "NotBefore=\"not-a-timestamp\" data-old=\"", StringComparison.Ordinal);
+        var signed = SamlTestAssertions.SignAssertionForTest(unsigned, cert);
+
+        var result = validator.Validate(signed);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("NotBefore", result.FailureReason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public void Verify_DuplicateSignatureElement_IsRejected()
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var doc = System.Xml.Linq.XDocument.Parse(Decode(SamlTestAssertions.CreateSignedResponse(
+            cert, "user@example.com", "user@example.com", "Display Name", ["viewer"])));
+        var assertion = doc.Descendants(System.Xml.Linq.XName.Get("Assertion", "urn:oasis:names:tc:SAML:2.0:assertion")).Single();
+        var signature = assertion.Element(System.Xml.Linq.XName.Get("Signature", "http://www.w3.org/2000/09/xmldsig#"))!;
+        assertion.Add(new System.Xml.Linq.XElement(signature));
+
+        var result = SamlSignatureVerifier.Verify(assertion, cert);
+
+        Assert.False(result.Verified);
+        Assert.Contains("multiple", result.Reason!, StringComparison.OrdinalIgnoreCase);
+    }
 }

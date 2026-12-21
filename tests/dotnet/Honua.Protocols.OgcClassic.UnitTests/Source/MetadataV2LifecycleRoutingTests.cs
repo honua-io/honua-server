@@ -143,7 +143,7 @@ public sealed class MetadataV2LifecycleRoutingTests
             // service lifecycle under test so a retired service is not confused with
             // that default.
             Status = new MetadataV2Status { Lifecycle = serviceLifecycle },
-            Protocols = ["WCS"]
+            Protocols = ["WCS", "Wms"]
         };
         var resource = new MetadataV2Object
         {

@@ -316,6 +316,9 @@ internal sealed class AdminOidcSessionRefresher(
             {
                 return entry;
             }
+
+            // Evict the retired entry so callers do not spin waiting for the releaser.
+            _sessionLocks.TryRemove(new KeyValuePair<string, LockEntry>(key, entry));
         }
     }
 

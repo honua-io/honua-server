@@ -1167,6 +1167,12 @@
       "path": "/services/{serviceName}/layers/{serviceLayerIndex}/metadata"
     },
     {
+      "operationId": "getLayerProtocols",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/services/{serviceName}/layers/{serviceLayerIndex}/protocols"
+    },
+    {
       "operationId": "getLayerPublishJobStatus",
       "catalogOperationId": null,
       "method": "GET",
@@ -2773,6 +2779,12 @@
       "catalogOperationId": "admin.services.layer-metadata.set",
       "method": "PUT",
       "path": "/services/{serviceName}/layers/{serviceLayerIndex}/metadata"
+    },
+    {
+      "operationId": "updateLayerProtocols",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/services/{serviceName}/layers/{serviceLayerIndex}/protocols"
     },
     {
       "operationId": "updateManagedUserRoles",

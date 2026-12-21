@@ -260,8 +260,13 @@ internal static class CoordinateTransformer
         int srid,
         double? linearUnitFactor = null)
     {
-        if (scaleDenominator <= 0 || imageWidth <= 0 || imageHeight <= 0 || dpi <= 0)
+        if (!double.IsFinite(scaleDenominator) || scaleDenominator <= 0
+            || !IsFiniteExtent(extent)
+            || imageWidth <= 0 || imageHeight <= 0 || dpi <= 0
+            || (linearUnitFactor.HasValue && !double.IsFinite(linearUnitFactor.Value)))
+        {
             return extent;
+        }
 
         var centerX = TryGetWrappedWorldWidth(extent, out _)
             ? extent.MinX + GetEffectiveWidth(extent) / 2.0
@@ -405,36 +410,40 @@ internal static class CoordinateTransformer
         SkiaMapRenderer.RenderExtent extent)
         => new(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY);
 
+    private static bool IsFiniteExtent(SkiaMapRenderer.RenderExtent extent)
+        => double.IsFinite(extent.MinX)
+           && double.IsFinite(extent.MinY)
+           && double.IsFinite(extent.MaxX)
+           && double.IsFinite(extent.MaxY);
+
+    private static double NormalizeLongitudeValue(double longitude)
+    {
+        var wrapped = (longitude + 180.0) % 360.0;
+        if (wrapped < 0.0)
+        {
+            wrapped += 360.0;
+        }
+
+        return wrapped - 180.0;
+    }
+
     private static SkiaMapRenderer.RenderExtent NormalizeGeographicExtent(SkiaMapRenderer.RenderExtent extent)
     {
         var minX = extent.MinX;
         var maxX = extent.MaxX;
 
-        if (maxX - minX >= 360.0)
+        if (!double.IsFinite(minX) || !double.IsFinite(maxX) || maxX - minX >= 360.0)
         {
             return new SkiaMapRenderer.RenderExtent(-180.0, extent.MinY, 180.0, extent.MaxY);
         }
 
-        while (minX < -180.0)
+        var normalizedMinX = NormalizeLongitudeValue(minX);
+        var normalizedMaxX = NormalizeLongitudeValue(maxX);
+        if (maxX > minX && normalizedMaxX <= -180.0 && Math.Abs(Math.Abs(maxX % 360.0) - 180.0) < 1e-12)
         {
-            minX += 360.0;
+            normalizedMaxX = 180.0;
         }
 
-        while (minX > 180.0)
-        {
-            minX -= 360.0;
-        }
-
-        while (maxX > 180.0)
-        {
-            maxX -= 360.0;
-        }
-
-        while (maxX < -180.0)
-        {
-            maxX += 360.0;
-        }
-
-        return new SkiaMapRenderer.RenderExtent(minX, extent.MinY, maxX, extent.MaxY);
+        return new SkiaMapRenderer.RenderExtent(normalizedMinX, extent.MinY, normalizedMaxX, extent.MaxY);
     }
 }

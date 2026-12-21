@@ -167,6 +167,41 @@ public static class ServiceRbacTestFixture
     {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(expected, body);
+        if (response.IsSuccessStatusCode)
+        {
+            HasTopLevelError(body).Should().BeFalse("a success status must not carry an error envelope: {0}", body);
+        }
+    }
+
+    public static async Task AssertOperationSucceededAsync(HttpResponseMessage response, string resultPath)
+    {
+        await AssertStatusAsync(response, HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var result = document.RootElement;
+        foreach (var segment in resultPath.Split('.'))
+        {
+            result = int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                ? result[index]
+                : result.GetProperty(segment);
+        }
+
+        var reportsSuccess = result.ValueKind == JsonValueKind.True
+            || (result.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(result.GetString()));
+        reportsSuccess.Should().BeTrue("{0} must report success or an identifier, not {1}", resultPath, result.GetRawText());
+    }
+
+    private static bool HasTopLevelError(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("error", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public static StringContent CreateOgcFeatureContent()

@@ -35,6 +35,14 @@ public static partial class OgcMapsEndpoints
         var group = app.MapGroup("/ogc/maps")
             .WithTags("OGC API - Maps");
 
+        MapMetadataEndpoints(group);
+        MapCollectionEndpoints(group);
+        MapCollectionMapEndpoints(group);
+        MapDatasetMapEndpoint(group);
+    }
+
+    private static void MapMetadataEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet(string.Empty, GetLandingPage)
             .WithDisplayName("Maps API Landing Page")
             .WithName("GetMapsLandingPage")
@@ -65,7 +73,10 @@ public static partial class OgcMapsEndpoints
             .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
             .Produces(StatusCodes.Status404NotFound)
             .CacheOutput("OgcMapsOpenApi");
+    }
 
+    private static void MapCollectionEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/collections", GetCollections)
             .WithDisplayName("Get Maps Collections")
             .WithName("GetMapsCollections")
@@ -81,32 +92,10 @@ public static partial class OgcMapsEndpoints
             .WithDescription("Returns the collection description with its extent and map links, for every collection that serves a map")
             .Produces<CollectionInfo>(StatusCodes.Status200OK, MediaTypes.Json)
             .Produces<string>(StatusCodes.Status200OK, MediaTypes.Html)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(401)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
-
-        // Collection maps - single collection rendering
-        group.MapGet("/collections/{collectionId}/map", GetCollectionMap)
-            .WithDisplayName("Get Collection Map")
-            .WithName("GetCollectionMap")
-            .WithSummary("Render map from a single collection")
-            .WithDescription("Returns a rendered map image from the specified collection with optional styling and spatial subsetting")
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/collections/{collectionId}/styles/{styleId}/map", GetStyledCollectionMap)
-            .WithDisplayName("Get Styled Collection Map")
-            .WithName("GetStyledCollectionMap")
-            .WithSummary("Render a styled map from a single collection")
-            .WithDescription("Returns a rendered map image from the specified collection with the requested style applied")
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
 
         // Map TileSets - integration with OGC API - Tiles
         group.MapGet("/collections/{collectionId}/map/tiles", GetCollectionMapTileSets)
@@ -124,7 +113,43 @@ public static partial class OgcMapsEndpoints
             .WithDescription("Returns the tile set metadata for maps generated from the specified collection and tile matrix set")
             .Produces<TileSet>()
             .Produces(404);
+    }
 
+    private static void MapCollectionMapEndpoints(RouteGroupBuilder group)
+    {
+        // Collection maps - single collection rendering
+        group.MapGet("/collections/{collectionId}/map", GetCollectionMap)
+            .WithDisplayName("Get Collection Map")
+            .WithName("GetCollectionMap")
+            .WithSummary("Render map from a single collection")
+            .WithDescription("Returns a rendered map image from the specified collection with optional styling and spatial subsetting")
+            .Produces(StatusCodes.Status200OK, contentType: "image/png")
+            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
+            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
+            .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(404);
+
+        group.MapGet("/collections/{collectionId}/styles/{styleId}/map", GetStyledCollectionMap)
+            .WithDisplayName("Get Styled Collection Map")
+            .WithName("GetStyledCollectionMap")
+            .WithSummary("Render a styled map from a single collection")
+            .WithDescription("Returns a rendered map image from the specified collection with the requested style applied")
+            .Produces(StatusCodes.Status200OK, contentType: "image/png")
+            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
+            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
+            .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(404)
+            .Produces(501);
+    }
+
+    private static void MapDatasetMapEndpoint(RouteGroupBuilder group)
+    {
         // Dataset-wide maps - multiple collections
         group.MapGet("/map", GetDatasetMap)
             .WithDisplayName("Get Dataset Map")
@@ -135,8 +160,10 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
             .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
             .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
-
     }
 
     private static async Task<IResult> GetLandingPage(HttpContext context, string? f)

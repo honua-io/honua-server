@@ -64,7 +64,8 @@ internal sealed class JwksAutoRefreshTokenHandler : JsonWebTokenHandler
         }
 
         var refreshedParameters = validationParameters.Clone();
-        refreshedParameters.IssuerSigningKeys = refresh.Configuration.SigningKeys;
+        refreshedParameters.IssuerSigningKeys = null;
+        _configurationManager.BindIssuerSigningKeys(refreshedParameters);
         return await base.ValidateTokenAsync(token, refreshedParameters).ConfigureAwait(false);
     }
 

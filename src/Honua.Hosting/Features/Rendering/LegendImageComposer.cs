@@ -119,12 +119,22 @@ internal static class LegendImageComposer
             }
         }
 
-        var imageWidth = (int)Math.Ceiling(
-            (OuterPadding * 2) + swatchWidth + (labelWidth > 0 ? SwatchLabelGap + labelWidth : 0));
-        var imageHeight = (int)Math.Ceiling(
-            (OuterPadding * 2) + (GetRowHeight(swatchHeight, font) * labels.Length));
+        var rawWidth = Math.Ceiling(
+            (OuterPadding * 2) + (double)swatchWidth + (labelWidth > 0 ? SwatchLabelGap + labelWidth : 0));
+        var rawHeight = Math.Ceiling(
+            (OuterPadding * 2) + ((double)GetRowHeight(swatchHeight, font) * labels.Length));
 
-        return (Math.Max(imageWidth, 1), Math.Max(imageHeight, 1));
+        return (ToBoundedPixelDimension(rawWidth), ToBoundedPixelDimension(rawHeight));
+    }
+
+    private static int ToBoundedPixelDimension(double dimension)
+    {
+        if (!double.IsFinite(dimension) || dimension > int.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dimension), "Legend image dimensions exceed supported bounds.");
+        }
+
+        return Math.Max((int)dimension, 1);
     }
 
     private static float GetRowHeight(int swatchHeight, SKFont? font)

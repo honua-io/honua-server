@@ -124,6 +124,26 @@ public sealed class InMemoryEmbedStoreTests
     }
 
     [UnitTest]
+    public async Task RecordRequest_AtIntMaxBoundary_ClampsInsteadOfOverflowing()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 26, 0, 0, 0, TimeSpan.Zero));
+        var store = new InMemoryEmbedKeyStore(clock);
+        var created = await store.CreateAsync("integration", Scope(), null, null, CancellationToken.None);
+        var id = created.Record.Id;
+        var window = TimeSpan.FromMinutes(1);
+
+        // Seed the private rate window right below int.MaxValue to test saturation deterministically.
+        var windowsField = typeof(InMemoryEmbedKeyStore).GetField("_windows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var windows = windowsField.GetValue(store)!;
+        var rateWindowType = typeof(InMemoryEmbedKeyStore).GetNestedType("RateWindow", System.Reflection.BindingFlags.NonPublic)!;
+        var nearCap = Activator.CreateInstance(rateWindowType, clock.GetUtcNow(), int.MaxValue - 1)!;
+        windows.GetType().GetProperty("Item")!.SetValue(windows, nearCap, [id]);
+
+        (await store.RecordRequestAsync(id, window, CancellationToken.None)).Should().Be(int.MaxValue);
+        (await store.RecordRequestAsync(id, window, CancellationToken.None)).Should().Be(int.MaxValue);
+    }
+
+    [UnitTest]
     public async Task AnalyticsStore_AggregatesByDimensionAndFilters()
     {
         var store = new InMemoryEmbedAnalyticsStore();

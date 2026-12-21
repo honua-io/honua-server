@@ -202,8 +202,10 @@ public sealed class CapabilityManifestRegistryProjectionTests
         // The KnownGap status is granted by maturity == Planned, so nothing else in the
         // roster may quietly acquire it.
         var gaps = KnownGapManifestCapabilityIds.ToHashSet(StringComparer.Ordinal);
+        var manifestDescriptors = Registry.All.Where(IsManifestCapability).ToArray();
+        manifestDescriptors.Should().NotBeEmpty();
 
-        foreach (var descriptor in Registry.All.Where(IsManifestCapability))
+        foreach (var descriptor in manifestDescriptors)
         {
             descriptor.ImplementationStatus.Should().Be(
                 gaps.Contains(descriptor.Id)
@@ -224,6 +226,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
         var experimental = ExperimentalManifestCapabilityIds.ToHashSet(StringComparer.Ordinal);
         var preview = PreviewManifestCapabilityIds.ToHashSet(StringComparer.Ordinal);
         var gaps = KnownGapManifestCapabilityIds.ToHashSet(StringComparer.Ordinal);
+        var checkedCount = 0;
 
         foreach (var descriptor in Registry.All.Where(IsManifestCapability))
         {
@@ -234,6 +237,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
                 continue;
             }
 
+            checkedCount++;
             descriptor.Maturity.Should().Be(
                 CapabilityMaturity.Implemented,
                 $"{descriptor.Id} ships in the first release");
@@ -242,6 +246,8 @@ public sealed class CapabilityManifestRegistryProjectionTests
             resolution.Enabled.Should().BeTrue($"{descriptor.Id} must resolve enabled while Implemented");
             resolution.ReasonCode.Should().BeNull();
         }
+
+        checkedCount.Should().BeGreaterThan(0);
     }
 
     [Trait("Tier", "Fast")]
@@ -266,6 +272,7 @@ public sealed class CapabilityManifestRegistryProjectionTests
     [Fact]
     public void Registry_NonPackageManifestDescriptors_HaveNullPackageSchemaVersion()
     {
+        var checkedCount = 0;
         foreach (var descriptor in Registry.All.Where(IsManifestCapability))
         {
             if (descriptor.Category == "packages")
@@ -273,8 +280,11 @@ public sealed class CapabilityManifestRegistryProjectionTests
                 continue;
             }
 
+            checkedCount++;
             descriptor.PackageSchemaVersion.Should().BeNull($"{descriptor.Id} is not a package family");
         }
+
+        checkedCount.Should().BeGreaterThan(0);
     }
 
     [Trait("Tier", "Fast")]
