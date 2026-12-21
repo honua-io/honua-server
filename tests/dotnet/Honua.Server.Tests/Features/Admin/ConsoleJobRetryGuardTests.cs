@@ -7,9 +7,12 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Infrastructure.Authentication;
+using Honua.Migration;
 using Honua.Server.Features.Admin.Jobs;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -83,6 +86,57 @@ public sealed class ConsoleJobRetryGuardTests
         retry.DisabledReason.Should().Contain("artifact reservation is invalid");
     }
 
+    [UnitTest]
+    public async Task RetryAsync_PreviousAttemptProgressFailed_ReopensProgressSoTheNextTerminalStateIsRecorded()
+    {
+        var job = CustomCodeJob([]);
+        var progressStore = new UniversalProgressStore();
+        await progressStore.SetProgressAsync(job.OperationId, FailedAttemptProgress(job.OperationId));
+        var store = CreateJobStore(job, _ => { });
+        using var services = BuildServices(store, Substitute.For<IJobQueue>(), [], progressStore);
+
+        await CreateConsole(services).RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        var progress = await progressStore.GetProgressAsync<GeoprocessingProgress>(job.OperationId);
+        progress.Should().NotBeNull();
+        progress!.WorkflowStatus.Should().Be(GeoprocessingWorkflowStatus.AwaitingExecution);
+        progress.Status.Should().Be(OperationStatus.Queued);
+        progress.ErrorMessage.Should().BeNull();
+        progress.CompletedAt.Should().BeNull();
+        progress.StepsCompleted.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task RetryAsync_RetryNotAdmitted_RestoresPreviousAttemptProgress()
+    {
+        var job = CustomCodeJob([]);
+        var failedAttempt = FailedAttemptProgress(job.OperationId);
+        var progressStore = new UniversalProgressStore();
+        await progressStore.SetProgressAsync(job.OperationId, failedAttempt);
+        var store = CreateJobStore(job, _ => { });
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+        using var services = BuildServices(store, Substitute.For<IJobQueue>(), [], progressStore);
+
+        var act = async () => await CreateConsole(services)
+            .RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConsoleJobConflictException>();
+        (await progressStore.GetProgressAsync<GeoprocessingProgress>(job.OperationId)).Should().Be(failedAttempt);
+    }
+
+    private static GeoprocessingProgress FailedAttemptProgress(string jobId)
+        => GeoprocessingProgress.CreateForSubmittedJob(jobId) with
+        {
+            WorkflowStatus = GeoprocessingWorkflowStatus.Failed,
+            CurrentStageStatus = GeoprocessingStageStatus.Failed,
+            StepsCompleted = 3,
+            TotalSteps = 3,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "previous attempt failed",
+            CurrentPhase = "Failed"
+        };
+
     private static IExecutionJobStore CreateJobStore(ExecutionJobRecord job, Action<ExecutionJobRecord> onSaved)
     {
         var store = Substitute.For<IExecutionJobStore>();
@@ -99,11 +153,17 @@ public sealed class ConsoleJobRetryGuardTests
     private static ServiceProvider BuildServices(
         IExecutionJobStore store,
         IJobQueue queue,
-        IEnumerable<IExecutionJobRetryGuard> guards)
+        IEnumerable<IExecutionJobRetryGuard> guards,
+        IUniversalProgressStore? progressStore = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(queue);
+        if (progressStore is not null)
+        {
+            services.AddSingleton(progressStore);
+        }
+
         foreach (var guard in guards)
         {
             services.AddSingleton(guard);
