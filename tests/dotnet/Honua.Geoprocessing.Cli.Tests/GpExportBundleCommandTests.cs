@@ -82,11 +82,11 @@ public sealed class GpExportBundleCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData(new[] { "job-42" })]
-    [InlineData(new[] { "job-42", "--metadata-only", "--input-id", "parcels" })]
-    public void ParseOptions_InputChoiceMissingOrAmbiguous_Refuses(string[] args)
+    [InlineData("job-42")]
+    [InlineData("job-42 --metadata-only --input-id parcels")]
+    public void ParseOptions_InputChoiceMissingOrAmbiguous_Refuses(string commandLine)
     {
-        var parse = () => GpExportBundleCommand.ParseOptions(args);
+        var parse = () => GpExportBundleCommand.ParseOptions(commandLine.Split(' '));
 
         parse.Should().Throw<GpCliUsageException>().WithMessage("*--metadata-only*--input-id*");
     }
