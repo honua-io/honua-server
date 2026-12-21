@@ -63,8 +63,73 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
         }
         finally
         {
-            await fixture.DropSchemaAsync(schemaName);
+            await DropAsync(schemaName);
         }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_TargetFilledFromAnotherSource_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyTargetOwner");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                CREATE TABLE {schemaName}.eu_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.us_roads (road_name) VALUES ('Route 66');
+                INSERT INTO {schemaName}.eu_roads (road_name) VALUES ('E40');
+                """);
+
+            var first = await CopyAsync(schemaName, "us_roads", "roads");
+            var sameSource = await CopyAsync(schemaName, "us_roads", "roads");
+            var otherSource = await CopyAsync(schemaName, "eu_roads", "roads");
+
+            first.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            sameSource.Status.Should().Be(MigrationFeatureCopyStatus.AlreadyApplied);
+            otherSource.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+            (await ScalarAsync(schemaName, $"SELECT string_agg(road_name, ',') FROM {schemaName}.roads;"))
+                .Should().Be("Route 66");
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_TargetCreatedOutsideTheCopy_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyForeignTarget");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                CREATE TABLE {schemaName}.roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                """);
+
+            var outcome = await CopyAsync(schemaName, "us_roads", "roads");
+
+            outcome.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    private Task<MigrationFeatureCopyOutcome> CopyAsync(string schemaName, string sourceTable, string targetTable)
+        => _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
+        {
+            SourceSchema = schemaName,
+            SourceTable = sourceTable,
+            TargetSchema = schemaName,
+            TargetTable = targetTable
+        });
+
+    private async Task DropAsync(string schemaName)
+    {
+        await ExecuteAsync(schemaName, $"DELETE FROM honua.migration_feature_copies WHERE target_schema = '{schemaName}';");
+        await fixture.DropSchemaAsync(schemaName);
     }
 
     private async Task ExecuteAsync(string schemaName, string sql)
