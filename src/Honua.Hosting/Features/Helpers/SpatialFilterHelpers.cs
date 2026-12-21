@@ -21,7 +21,10 @@ internal static class SpatialFilterHelpers
     public static SpatialFilter CreateBboxSpatialFilter(
         double minX, double minY, double maxX, double maxY, int srid)
     {
-        var wkb = CreateEnvelopeWkb(minX, minY, maxX, maxY, srid);
+        // Match NTS ToGeometry's clockwise ring. Leave split or degenerate extents to NTS.
+        var wkb = minX < maxX && minY < maxY && double.IsFinite(maxX - minX) && double.IsFinite(maxY - minY)
+            ? EnvelopeWkb.Polygon(BoundingBox.Create(minX, minY, maxX, maxY, srid), EnvelopeWkb.Winding.Clockwise)
+            : CreateEnvelopeWkb(minX, minY, maxX, maxY, srid);
         return SpatialFilter.Create(
             wkb,
             SpatialRelationship.Intersects,
