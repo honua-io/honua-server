@@ -17,6 +17,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Primitives;
@@ -387,30 +388,16 @@ internal static partial class FeatureServerEndpoints
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, whereClause);
-        if (!parseResult.IsSuccess)
+        var translation = GeoServicesWhereClause.Translate(filterService, resource, whereClause);
+        if (!translation.IsSuccess)
         {
             errorResult = StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid where clause",
-                [parseResult.ErrorMessage ?? "Invalid filter syntax."]);
+                [translation.Error ?? "Invalid filter syntax."]);
             return false;
         }
 
-        if (parseResult.Expression != null)
-        {
-            // The caller's where may not name a hidden field; it is refused like an undeclared one.
-            var translationResult = filterService.Translate(parseResult.Expression, resource.WithoutHiddenSchemaFields());
-            if (!translationResult.IsSuccess)
-            {
-                errorResult = StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid where clause",
-                    [translationResult.ErrorMessage ?? "Invalid filter syntax."]);
-                return false;
-            }
-
-            query = query with { SqlFilter = translationResult.SqlFilter };
-        }
-
+        query = query with { SqlFilter = translation.SqlFilter };
         return true;
     }
 

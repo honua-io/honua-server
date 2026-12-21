@@ -12,6 +12,8 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
@@ -150,6 +152,36 @@ public sealed class GeoServicesWithheldFieldsTests
     }
 
     [UnitTest]
+    public void TranslateCallerWhere_NonBooleanExpression_ReturnsBadRequest()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterExpressionService>(new NonBooleanFilterService())
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "status");
+
+        sqlFilter.Should().BeNull();
+        error.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    public void TranslateCallerWhere_HiddenField_ReturnsBadRequest()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterExpressionService>(new SchemaValidatingFilterService())
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "salary = 1");
+
+        sqlFilter.Should().BeNull();
+        error.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
     public void TryBuildLayerSqlFilter_WhereNamingHiddenField_IsRejected()
     {
         var filterService = new SchemaValidatingFilterService();
@@ -273,5 +305,19 @@ public sealed class GeoServicesWithheldFieldsTests
 
             return FilterTranslationResult.Success(expression, new SqlFragment("1 = 1", []));
         }
+    }
+
+    private sealed class NonBooleanFilterService : IFilterExpressionService
+    {
+        public FilterParseResult Parse(FilterLanguage language, string? filter)
+            => FilterParseResult.Success(new PropertyReference(filter ?? "status"));
+
+        public FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource)
+            => Parse(language, filter);
+
+        public FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource) => expression;
+
+        public FilterTranslationResult Translate(FilterExpression? expression, MetadataV2Object resource)
+            => FilterTranslationResult.Success(expression, new SqlFragment("1 = 1", []));
     }
 }
