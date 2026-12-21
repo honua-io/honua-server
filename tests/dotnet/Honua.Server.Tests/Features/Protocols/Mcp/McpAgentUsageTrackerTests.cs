@@ -8,6 +8,8 @@ using Honua.Ai.Protocols.Mcp;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -202,6 +204,26 @@ public sealed class McpAgentUsageTrackerTests
     {
         var classified = McpAgentUsageTracker.ClassifyRefusal(code);
         McpAgentUsageTracker.RefusalValue(classified).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData(null, false)]
+    [InlineData("true", true)]
+    public void AddMcpAgentUsage_InstallSetting_ControlsIntentCapture(string? captureSetting, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Mcp:AgentUsage:CaptureAgentIntent"] = captureSetting,
+                ["Mcp:AgentUsage:DefaultWindowMinutes"] = "15",
+            })
+            .Build();
+        using var provider = new ServiceCollection().AddMcpAgentUsage(configuration).BuildServiceProvider();
+
+        var snapshot = provider.GetRequiredService<McpAgentUsageTracker>().Snapshot();
+
+        snapshot.IntentCaptureEnabled.Should().Be(expected);
+        snapshot.Window.Should().Be(TimeSpan.FromMinutes(15));
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

@@ -63,13 +63,13 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = json.RootElement;
 
-        root.GetProperty("schemaVersion").GetString().Should().Be("1.1");
+        root.GetProperty("schemaVersion").GetString().Should().Be("1.2");
         root.TryGetProperty("generatedAt", out _).Should().BeTrue();
         root.GetProperty("status").GetString().Should().BeOneOf("healthy", "degraded", "unhealthy");
         root.GetProperty("reasons").ValueKind.Should().Be(JsonValueKind.Array);
 
         var domains = root.GetProperty("domains");
-        foreach (var domain in new[] { "deploys", "jobs", "alerts", "migrations", "findings", "telemetryBackends" })
+        foreach (var domain in new[] { "deploys", "jobs", "alerts", "migrations", "findings", "telemetryBackends", "agentUsage" })
         {
             domains.TryGetProperty(domain, out var view).Should().BeTrue($"domain '{domain}' must be present");
             view.GetProperty("source").GetString().Should().NotBeNullOrWhiteSpace(
@@ -80,6 +80,11 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         var findings = domains.GetProperty("findings");
         findings.TryGetProperty("total", out _).Should().BeTrue();
         findings.GetProperty("bySeverity").TryGetProperty("critical", out _).Should().BeTrue();
+
+        var agentUsage = domains.GetProperty("agentUsage");
+        agentUsage.GetProperty("scope").GetString().Should().Be("replica-local");
+        agentUsage.GetProperty("intentCaptureEnabled").GetBoolean().Should().BeFalse();
+        agentUsage.GetProperty("topByRefusals").ValueKind.Should().Be(JsonValueKind.Array);
 
         // A platform SLO needs a distributed source. The old reservoir is explicitly local-only.
         var slo = root.GetProperty("slo");
