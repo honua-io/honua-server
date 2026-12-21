@@ -462,35 +462,17 @@ internal static partial class GpReproduceCommand
         var output = Path.Join(root, "output");
         for (var i = 0; i < result.Artifacts.Count; i++)
         {
-            var bytes = DecodeArtifact(result.Artifacts[i]);
+            var bytes = GpRunArtifactWriter.DecodeInlineArtifact(result.Artifacts[i]);
             await File.WriteAllBytesAsync(Path.Join(output, "artifact-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)), bytes, cancellationToken)
                 .ConfigureAwait(false);
         }
-    }
-
-    private static byte[] DecodeArtifact(string artifact)
-    {
-        var comma = artifact.IndexOf(',', StringComparison.Ordinal);
-        if (artifact.StartsWith("data:", StringComparison.Ordinal) && comma > 0)
-        {
-            try
-            {
-                return Convert.FromBase64String(artifact[(comma + 1)..]);
-            }
-            catch (FormatException)
-            {
-                return Encoding.UTF8.GetBytes(artifact);
-            }
-        }
-
-        return Encoding.UTF8.GetBytes(artifact);
     }
 
     internal static string ToParameter(string processId, GpDiagnosticInput input, byte[] bytes)
     {
         var parameter = ProcessCatalog.GetProcess(processId)?.Parameters
             .FirstOrDefault(candidate => string.Equals(candidate.Name, input.Id, StringComparison.Ordinal));
-        if (parameter is not null && IsDocumentParameter(parameter))
+        if (parameter is not null && parameter.IsDocumentParameter())
         {
             return DecodeTextOrBase64(bytes);
         }
@@ -502,10 +484,6 @@ internal static partial class GpReproduceCommand
 
         return FromMediaType(input, bytes);
     }
-
-    private static bool IsDocumentParameter(ProcessParameterSpec parameter)
-        => parameter.AcceptsGeoJsonDataUri
-            || string.Equals(parameter.Name, "inline", StringComparison.Ordinal);
 
     private static bool IsBase64Payload(ProcessParameterSpec parameter)
         => parameter.ValueType == ProcessParameterValueType.Text
