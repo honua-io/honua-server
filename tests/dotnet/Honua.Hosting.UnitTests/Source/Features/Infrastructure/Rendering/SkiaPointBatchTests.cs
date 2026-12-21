@@ -13,24 +13,35 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 [Trait("Component", "MapServer")]
 public class SkiaPointBatchTests
 {
-    [UnitTest]
-    public void DrawCircles_ShortFillOnlyPage_SubmitsGroupsOfPoints()
+    [UnitTheory]
+    [InlineData(6, 1)]
+    [InlineData(15, 1)]
+    [InlineData(16, 1)]
+    [InlineData(17, 2)]
+    [InlineData(257, 16)]
+    public void DrawCircles_ShortFillOnlyPage_SubmitsGroupsOfPoints(int count, int maxOperations)
     {
         using var recorder = new SKPictureRecorder();
         var canvas = recorder.BeginRecording(new SKRect(0, 0, 256, 256));
         using var batch = new PointDrawBatch(10_000, Transform);
-        for (var i = 0; i < 257; i++)
+        for (var i = 0; i < count; i++)
         {
             batch.AddPoint(i % 16 * 10, i / 16 * 10);
         }
 
-        batch.DrawCircles(canvas, 257, new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Green });
+        batch.DrawCircles(canvas, count, new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Green });
         using var picture = recorder.EndRecording();
-        picture.ApproximateOperationCount.Should().BeInRange(1, 16);
+        picture.ApproximateOperationCount.Should().BeInRange(1, maxOperations);
     }
 
     [UnitTheory]
+    [InlineData(1, 3f, 1f)]
+    [InlineData(5, 3f, 1f)]
+    [InlineData(6, 3f, 1f)]
+    [InlineData(15, 3f, 1f)]
     [InlineData(16, 3f, 1f)]
+    [InlineData(17, 3f, 1f)]
+    [InlineData(31, 3f, 1f)]
     [InlineData(64, 3f, 1f)]
     [InlineData(65, 3f, 1f)]
     [InlineData(93, 1f, 1f)]
