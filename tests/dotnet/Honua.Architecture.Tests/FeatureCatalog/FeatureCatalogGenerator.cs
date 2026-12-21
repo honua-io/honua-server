@@ -268,6 +268,45 @@ internal static class FeatureCatalogGenerator
             return "sync.offline";
         }
 
+        if (SceneDescriptorIdForRoute(route) is { } sceneDescriptorId)
+        {
+            return sceneDescriptorId;
+        }
+
+        // Realtime feature streaming remains opt-in Preview until exact-candidate
+        // transport qualification passes.
+        if (route.StartsWith("/api/v1/streaming/features", StringComparison.OrdinalIgnoreCase) ||
+            route.StartsWith("/api/v1/admin/streaming/features", StringComparison.OrdinalIgnoreCase))
+        {
+            return "realtime.feature-streams";
+        }
+
+        // SensorThings API is GA (Implemented).
+        if (route.StartsWith("/sta/v1.1", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.sensorthings";
+        }
+
+        // OGC API - EDR is Preview in release 2026.1; remaining functional
+        // query corrections are deferred to release/2026.2.
+        if (route.StartsWith("/edr", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.ogc-api-edr";
+        }
+
+        // Branch versioning (VMS REST surface) — /rest/services/{serviceId}/VersionManagementServer/*
+        // Gated Preview (ADR-0058).
+        if (route.StartsWith("/rest/services/", StringComparison.OrdinalIgnoreCase) &&
+            route.Contains("/VersionManagementServer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "versioning.branch";
+        }
+
+        return null;
+    }
+
+    private static string? SceneDescriptorIdForRoute(string route)
+    {
         // Scene ingest is built-experimental and registered only when its named flag is enabled.
         if (route.StartsWith("/api/v1/admin/scenes/ingest/citygml", StringComparison.OrdinalIgnoreCase))
         {
@@ -299,35 +338,6 @@ internal static class FeatureCatalogGenerator
             || route.StartsWith("/api/v1/admin/scenes/usage", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.3d-tiles-scene";
-        }
-
-        // Realtime feature streaming remains opt-in Preview until exact-candidate
-        // transport qualification passes.
-        if (route.StartsWith("/api/v1/streaming/features", StringComparison.OrdinalIgnoreCase) ||
-            route.StartsWith("/api/v1/admin/streaming/features", StringComparison.OrdinalIgnoreCase))
-        {
-            return "realtime.feature-streams";
-        }
-
-        // SensorThings API is GA (Implemented).
-        if (route.StartsWith("/sta/v1.1", StringComparison.OrdinalIgnoreCase))
-        {
-            return "serve.sensorthings";
-        }
-
-        // OGC API - EDR is Preview in release 2026.1; remaining functional
-        // query corrections are deferred to release/2026.2.
-        if (route.StartsWith("/edr", StringComparison.OrdinalIgnoreCase))
-        {
-            return "serve.ogc-api-edr";
-        }
-
-        // Branch versioning (VMS REST surface) — /rest/services/{serviceId}/VersionManagementServer/*
-        // Gated Preview (ADR-0058).
-        if (route.StartsWith("/rest/services/", StringComparison.OrdinalIgnoreCase) &&
-            route.Contains("/VersionManagementServer", StringComparison.OrdinalIgnoreCase))
-        {
-            return "versioning.branch";
         }
 
         return null;
