@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.IO;
@@ -11,6 +12,58 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(MetadataV2GeometryType.LineString)]
+    [InlineData(MetadataV2GeometryType.MultiPolygon)]
+    public async Task QueryAsync_NonPointPage_ReusesBoundsWithoutLosingMixedOrInvalidRows(MetadataV2GeometryType type)
+    {
+        _geometryType = type;
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.mixed (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.mixed VALUES
+                (1, 'line', ST_GeomFromText('LINESTRING Z (0 1 2, 3 4 5)', 4326)),
+                (2, 'polygon', ST_GeomFromText('MULTIPOLYGON (((0 0, 0 2, 2 2, 0 0)))', 4326)),
+                (3, 'empty', ST_GeomFromText('LINESTRING EMPTY', 4326)),
+                (4, 'measured', ST_GeomFromText('POINT ZM (1 2 3 4)', 4326)),
+                (5, 'late nan', ST_GeomFromText('LINESTRING (1 1, 2 NaN, 3 3)', 4326)),
+                (6, 'infinite', ST_SetSRID(ST_MakeLine(ST_Point(0, 1), ST_Point(0, 'Infinity'::float8)), 4326)),
+                (7, 'missing', NULL);
+            """);
+
+        var reader = CreateReader("mixed", Reads.OnePass);
+        var page = await reader.QueryAsync(1, new FeatureQuery { Limit = 100, IncludeZ = true, IncludeM = true });
+
+        page.TotalCount.Should().Be(7);
+        page.Items.Select(item => item.Id).Should().Equal(1L, 2L, 3L, 4L, 5L, 6L, 7L);
+        var wkb = new WKBReader();
+        wkb.Read(page.Items[0].Geometry!).Coordinates[1].Z.Should().Be(5);
+        wkb.Read(page.Items[1].Geometry!).Area.Should().Be(2);
+        wkb.Read(page.Items[2].Geometry!).IsEmpty.Should().BeTrue();
+        wkb.Read(page.Items[3].Geometry!).Coordinate.M.Should().Be(4);
+        page.Items.Skip(4).Should().OnlyContain(item => item.Geometry == null);
+        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsEWKB(", StringComparison.Ordinal));
+        sql.Split("::box3d", StringSplitOptions.None).Should().HaveCount(2, "all six extrema use one box per geometry");
+    }
+
+    [IntegrationTheory]
+    [InlineData(100)]
+    [InlineData(1000)]
+    [InlineData(1001)]
+    public async Task QueryAsync_QueuedPolygonFilter_SharesBoundsOnlyOnBoundedPages(int limit)
+    {
+        var query = await CreateSpatialQueryAsync(MetadataV2GeometryType.Polygon);
+        SetAdmissionPressure(1);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var page = await reader.QueryAsync(1, query with { Limit = limit });
+
+        page.TotalCount.Should().Be(153);
+        page.Items.Should().HaveCount(Math.Min(limit, 153));
+        page.Items.Should().OnlyContain(item => item.Id > 10 && item.Geometry != null);
+        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsBinary(", StringComparison.Ordinal));
+        sql.Contains(OnePass, StringComparison.Ordinal).Should().Be(limit == 100);
+        sql.Contains("::box3d", StringComparison.Ordinal).Should().Be(limit <= 1000);
+    }
+
     [IntegrationTest]
     public async Task QueryAsync_WebMercator_ChecksFiniteCoordinatesOnceBeforeClamping()
     {
@@ -40,6 +93,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsEWKB(", StringComparison.Ordinal));
         var guardCount = sql.Split("ST_3DPerimeter(", StringSplitOptions.None).Length - 1;
+        sql.Should().NotContain("::box3d", "point sources should avoid a correlated subquery");
         guardCount.Should().Be(1,
             "the clamp reads the source many times but only needs one finite-geometry guard");
     }

@@ -16,13 +16,22 @@ internal static class FiniteGeometrySql
     // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
     // empty geometry sums to NULL and is kept.
     public static string IsFinite(string column)
-        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
-            + $"ELSE {IsFiniteNonPoint(column)} END";
+        => IsFinite(column, IsFiniteNonPoint(column, column));
 
-    private static string IsFiniteNonPoint(string column)
+    // Each extremum implicitly casts the entire geometry to box3d. OFFSET 0 keeps PostgreSQL
+    // from inlining the cast six times. Use the correlated projection only on bounded pages.
+    public static string IsFiniteWithSharedBounds(string column)
+        => IsFinite(column, $"(SELECT {IsFiniteNonPoint("checked.shape", "checked.bounds")} "
+            + $"FROM (SELECT {column} AS shape, {column}::box3d AS bounds OFFSET 0) AS checked)");
+
+    private static string IsFinite(string column, string nonPoint)
+        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
+            + $"ELSE {nonPoint} END";
+
+    private static string IsFiniteNonPoint(string column, string bounds)
         => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
-            + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
-            + $"+ ST_ZMin({column}) + ST_ZMax({column}) "
+            + $"+ ST_XMin({bounds}) + ST_XMax({bounds}) + ST_YMin({bounds}) + ST_YMax({bounds}) "
+            + $"+ ST_ZMin({bounds}) + ST_ZMax({bounds}) "
             + $"+ CASE ST_GeometryType({column}) "
             + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
             + "ELSE 0 END) * 0, 0) = 0";
