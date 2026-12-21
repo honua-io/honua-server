@@ -153,8 +153,17 @@ public sealed class GpExportBundleCommandTests : IDisposable
         }
 
         var exit = await GpExportBundleCommand.RunAsync(args, new GpExportBundleContext(Factory, output, error));
-        return new ExportResult(exit, output.ToString(), error.ToString(), handler);
+        return new ExportResult { Exit = exit, Out = output.ToString(), Err = error.ToString(), Handler = handler };
     }
 
-    private sealed record ExportResult(int Exit, string Out, string Err, RecordingHttpMessageHandler? Handler);
+    private sealed record ExportResult
+    {
+        public required int Exit { get; init; }
+
+        public required string Out { get; init; }
+
+        public required string Err { get; init; }
+
+        public RecordingHttpMessageHandler? Handler { get; init; }
+    }
 }

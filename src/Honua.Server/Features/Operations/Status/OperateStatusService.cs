@@ -35,16 +35,15 @@ internal sealed class OperateStatusService
         IOptionsMonitor<OperateSloOptions> sloOptions,
         IOptionsMonitor<ControlPlaneOptions> controlPlaneOptions,
         IConfiguration configuration,
-        IWorkflowOperationStore? workflowStore = null,
-        McpAgentUsageTracker? agentUsage = null)
+        OperateOptionalSources optionalSources)
     {
         _alertsServed = GeofenceAlertsCapability.IsEnabled(configuration);
         _healthSnapshot = healthSnapshot;
         _findings = findings;
         _sloOptions = sloOptions;
         _controlPlaneOptions = controlPlaneOptions;
-        _workflowStore = workflowStore;
-        _agentUsage = agentUsage;
+        _workflowStore = optionalSources.WorkflowStore;
+        _agentUsage = optionalSources.AgentUsage;
     }
 
     public async Task<OperateStatusResponse> GetAsync(CancellationToken cancellationToken = default)
@@ -276,3 +275,6 @@ internal sealed class OperateStatusService
         };
     }
 }
+
+// Sources an install may not register: no deploy workflow store, or MCP turned off.
+internal sealed record OperateOptionalSources(IWorkflowOperationStore? WorkflowStore, McpAgentUsageTracker? AgentUsage);

@@ -171,16 +171,15 @@ def requirements_context(*rows: dict) -> dict:
     }
 
 
-def executed_geoparquet_cell(observations, _validator, _path, args, *_rest):
-    if not observations:
-        observations.append(VALIDATOR._observation(
-            "geoparquet", "feature-read", "GDAL", "gdal-geoparquet",
-            "2026-10-26T01:00:00Z", args, "3.14.0"))
+def executed_geoparquet_cell(args) -> list[dict]:
+    return [VALIDATOR._observation(
+        "geoparquet", "feature-read", "GDAL", "gdal-geoparquet",
+        "2026-10-26T01:00:00Z", args, "3.14.0")]
 
 
 class ValidatorProducerRunTests(unittest.TestCase):
     def run_validator(self, env: dict[str, str], *extra: str, context: dict | None = None,
-                      collect=lambda *a, **k: None) -> tuple[int, dict | None]:
+                      executed=lambda _args: []) -> tuple[int, dict | None]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "artifacts").mkdir()
@@ -205,12 +204,19 @@ class ValidatorProducerRunTests(unittest.TestCase):
             # No cell executes: the contract under test is the fragment identity.
             with unittest.mock.patch.object(sys, "argv", argv), \
                     unittest.mock.patch.dict("os.environ", env, clear=True), \
-                    unittest.mock.patch.object(VALIDATOR, "_collect", collect):
+                    unittest.mock.patch.object(VALIDATOR, "_collect", lambda *a, **k: None), \
+                    unittest.mock.patch.object(VALIDATOR, "_normalize_observations",
+                                               self._with_executed(executed)):
                 try:
                     code = VALIDATOR.main()
                 except SystemExit as error:
                     return error.code, None
             return code, json.loads(output.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _with_executed(executed):
+        normalize = VALIDATOR._normalize_observations
+        return lambda observations, args: normalize([*observations, *executed(args)], args)
 
     def test_dispatched_fragment_states_the_exact_producer_run(self):
         _code, fragment = self.run_validator(dispatch_env(), "--nightly-dispatch-id", DISPATCH)
@@ -239,7 +245,7 @@ class ValidatorProducerRunTests(unittest.TestCase):
     def test_dispatched_run_with_context_binds_a_v2_receipt_to_each_executed_cell(self):
         code, fragment = self.run_validator(
             dispatch_env(), "--nightly-dispatch-id", DISPATCH,
-            context=requirements_context(GOVERNED_ROW), collect=executed_geoparquet_cell)
+            context=requirements_context(GOVERNED_ROW), executed=executed_geoparquet_cell)
         self.assertIsNotNone(fragment, code)
         rows = {(row["surface"], row["operation"], row["canonical_client"]): row
                 for row in fragment["observations"]}
@@ -275,7 +281,7 @@ class ValidatorProducerRunTests(unittest.TestCase):
             with self.subTest(rows=rows):
                 code, fragment = self.run_validator(
                     dispatch_env(), "--nightly-dispatch-id", DISPATCH,
-                    context=requirements_context(*rows), collect=executed_geoparquet_cell)
+                    context=requirements_context(*rows), executed=executed_geoparquet_cell)
                 self.assertNotEqual(0, code)
                 self.assertIsNone(fragment)
 

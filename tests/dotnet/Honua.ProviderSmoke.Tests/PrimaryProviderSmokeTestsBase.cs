@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
-
 namespace Honua.ProviderSmoke.Tests;
 
 public abstract class PrimaryProviderSmokeTestsBase
@@ -13,61 +11,22 @@ public abstract class PrimaryProviderSmokeTestsBase
     [Protocol(ProtocolNames.FeatureServer)]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures()
-    {
-        var response = await Client.GetAsync(
-            $"/rest/services/{ProviderSmokeGraph.ServiceName}/FeatureServer/{ProviderSmokeGraph.LayerId}/query" +
-            $"?where={Uri.EscapeDataString("type='commercial'")}&outFields=*&f=json");
+    public Task FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures()
+        => ProviderSmokeProtocolChecks.AssertFeatureServerWhereAsync(Client);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
-
-        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
-        foreach (var feature in features)
-        {
-            feature.GetProperty("attributes").GetProperty("type").GetString().Should().Be("commercial");
-        }
-    }
-
-    // Shared across providers: spatial filter geometries are translated to each
-    // provider's expected WKB flavor, so the same bbox assertion runs for real against
-    // every primary provider.
     [IntegrationTest]
     [Protocol(ProtocolNames.FeatureServer)]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task FeatureServer_QueryWithBbox_ReturnsWindowedFeatures()
-    {
-        var (west, south, east, north) = ProviderSmokeData.NarrowBbox;
-        var response = await Client.GetAsync(
-            $"/rest/services/{ProviderSmokeGraph.ServiceName}/FeatureServer/{ProviderSmokeGraph.LayerId}/query" +
-            $"?where=1%3D1&geometry={west},{south},{east},{north}&geometryType=esriGeometryEnvelope" +
-            "&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=json");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
-
-        features.Should().HaveCount(ProviderSmokeData.NarrowBboxCount);
-    }
+    public Task FeatureServer_QueryWithBbox_ReturnsWindowedFeatures()
+        => ProviderSmokeProtocolChecks.AssertFeatureServerBboxAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task OgcFeatures_Items_ReturnsAllSeededFeatures()
-    {
-        var response = await Client.GetAsync($"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
-        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
-    }
+    public Task OgcFeatures_Items_ReturnsAllSeededFeatures()
+        => ProviderSmokeProtocolChecks.AssertOgcFeaturesItemsAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiFeatures)]
@@ -80,15 +39,8 @@ public abstract class PrimaryProviderSmokeTestsBase
     [Protocol(ProtocolNames.ODataV4)]
     [Operation(Operations.Query)]
     [Endpoint("GET /odata/Features({layerId})")]
-    public async Task OData_Features_ReturnsAllSeededFeatures()
-    {
-        var response = await Client.GetAsync($"/odata/Features({ProviderSmokeGraph.LayerId})");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        document.RootElement.GetProperty("value").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
-    }
+    public Task OData_Features_ReturnsAllSeededFeatures()
+        => ProviderSmokeProtocolChecks.AssertODataFeaturesAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]

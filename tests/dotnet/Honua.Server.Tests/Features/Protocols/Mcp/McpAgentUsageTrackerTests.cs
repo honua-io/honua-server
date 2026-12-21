@@ -206,10 +206,20 @@ public sealed class McpAgentUsageTrackerTests
         McpAgentUsageTracker.RefusalValue(classified).Should().Be(expected);
     }
 
-    [UnitTheory]
-    [InlineData(null, false)]
-    [InlineData("true", true)]
-    public void AddMcpAgentUsage_InstallSetting_ControlsIntentCapture(string? captureSetting, bool expected)
+    [UnitTest]
+    public void AddMcpAgentUsage_NoInstallSetting_LeavesIntentCaptureOff()
+        => SnapshotFromInstallSettings(captureSetting: null).IntentCaptureEnabled.Should().BeFalse();
+
+    [UnitTest]
+    public void AddMcpAgentUsage_InstallSettingOn_CapturesIntentForConfiguredWindow()
+    {
+        var snapshot = SnapshotFromInstallSettings(captureSetting: "true");
+
+        snapshot.IntentCaptureEnabled.Should().BeTrue();
+        snapshot.Window.Should().Be(TimeSpan.FromMinutes(15));
+    }
+
+    private static McpAgentUsageSnapshot SnapshotFromInstallSettings(string? captureSetting)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -219,11 +229,7 @@ public sealed class McpAgentUsageTrackerTests
             })
             .Build();
         using var provider = new ServiceCollection().AddMcpAgentUsage(configuration).BuildServiceProvider();
-
-        var snapshot = provider.GetRequiredService<McpAgentUsageTracker>().Snapshot();
-
-        snapshot.IntentCaptureEnabled.Should().Be(expected);
-        snapshot.Window.Should().Be(TimeSpan.FromMinutes(15));
+        return provider.GetRequiredService<McpAgentUsageTracker>().Snapshot();
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

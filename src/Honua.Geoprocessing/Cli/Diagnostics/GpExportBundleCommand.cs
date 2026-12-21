@@ -29,6 +29,11 @@ internal sealed record GpExportBundleContext(
     TextWriter Output,
     TextWriter Error);
 
+internal sealed record ExportedBundle(
+    GpExportBundleOptions Options,
+    GpDiagnosticBundleDocument Document,
+    string? CorrelationId);
+
 // Exports one job's diagnostic bundle so `reproduce` can run it locally. Input data is
 // included only when the caller names each input; the server records who authorized it.
 internal static class GpExportBundleCommand
@@ -74,7 +79,8 @@ internal static class GpExportBundleCommand
         }
 
         await File.WriteAllTextAsync(options.OutputPath, body, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-        WriteSummary(context.Output, options, document, response);
+        var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? string.Join(",", values) : null;
+        WriteSummary(context.Output, new ExportedBundle(options, document, correlationId));
         return 0;
     }
 
@@ -87,9 +93,10 @@ internal static class GpExportBundleCommand
 
         var jobId = args[0];
         var parsed = new ParsedArguments();
-        for (var i = 1; i < args.Length; i++)
+        var remaining = new Queue<string>(args[1..]);
+        while (remaining.Count > 0)
         {
-            parsed.Apply(args, ref i);
+            parsed.Apply(remaining.Dequeue(), remaining);
         }
 
         var includesInputData = parsed.InputIds.Count > 0;
@@ -160,20 +167,17 @@ internal static class GpExportBundleCommand
         }
     }
 
-    private static void WriteSummary(
-        TextWriter output,
-        GpExportBundleOptions options,
-        GpDiagnosticBundleDocument document,
-        HttpResponseMessage response)
+    private static void WriteSummary(TextWriter output, ExportedBundle exported)
     {
+        var options = exported.Options;
         output.WriteLine($"job          : {options.JobId}");
         output.WriteLine($"bundle       : {options.OutputPath}");
-        output.WriteLine($"schema       : {document.SchemaVersion}");
-        output.WriteLine($"gp evidence  : {(document.Evidence is null ? "absent" : "present")}");
+        output.WriteLine($"schema       : {exported.Document.SchemaVersion}");
+        output.WriteLine($"gp evidence  : {(exported.Document.Evidence is null ? "absent" : "present")}");
         output.WriteLine($"input data   : {(options.InputIds.Count == 0 ? "not included" : string.Join(", ", options.InputIds))}");
-        if (response.Headers.TryGetValues(CorrelationHeader, out var correlation))
+        if (exported.CorrelationId is not null)
         {
-            output.WriteLine($"correlation  : {string.Join(",", correlation)}");
+            output.WriteLine($"correlation  : {exported.CorrelationId}");
         }
 
         output.WriteLine($"next         : honua-gp-devkit reproduce {options.OutputPath}");
@@ -217,43 +221,36 @@ internal static class GpExportBundleCommand
 
         public List<string> InputIds { get; } = [];
 
-        public void Apply(string[] args, ref int index)
+        public void Apply(string option, Queue<string> remaining)
         {
-            switch (args[index])
+            switch (option)
             {
                 case "--metadata-only":
                     MetadataOnly = true;
                     break;
                 case "--input-id":
-                    InputIds.Add(NextValue(args, ref index));
+                    InputIds.Add(NextValue(option, remaining));
                     break;
                 case "--output" or "-o":
-                    OutputPath = NextValue(args, ref index);
+                    OutputPath = NextValue(option, remaining);
                     break;
                 case "--server" or "-s":
-                    Server = NextValue(args, ref index);
+                    Server = NextValue(option, remaining);
                     break;
                 case "--api-key" or "-k":
-                    ApiKey = NextValue(args, ref index);
+                    ApiKey = NextValue(option, remaining);
                     break;
                 case "--bearer" or "--token":
-                    BearerToken = NextValue(args, ref index);
+                    BearerToken = NextValue(option, remaining);
                     break;
                 default:
-                    throw new GpCliUsageException($"Unknown option '{args[index]}'. " + Usage);
+                    throw new GpCliUsageException($"Unknown option '{option}'. " + Usage);
             }
         }
 
-        private static string NextValue(string[] args, ref int index)
-        {
-            var option = args[index];
-            if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]))
-            {
-                throw new GpCliUsageException($"{option} requires a value. " + Usage);
-            }
-
-            index++;
-            return args[index];
-        }
+        private static string NextValue(string option, Queue<string> remaining)
+            => remaining.TryDequeue(out var value) && !string.IsNullOrWhiteSpace(value)
+                ? value
+                : throw new GpCliUsageException($"{option} requires a value. " + Usage);
     }
 }

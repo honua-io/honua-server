@@ -17,7 +17,7 @@ from pmtiles_http import HttpRangeSource, load_source
 from derived_zarr import has_derived_binding, observe_array
 from derived_fsspec import observe_fsspec
 from producer_run import DISPATCH_ENV, producer_run
-from cng_receipts import Candidate, ReceiptRun, attach_receipt, load_requirements
+from cng_receipts import Candidate, ReceiptRun, load_requirements, with_receipt
 from flatgeobuf_readback import read_flatgeobuf
 
 CLIENTS = {
@@ -1597,20 +1597,24 @@ def _load_requirements(args: argparse.Namespace) -> dict[tuple, dict] | None:
     return load_requirements(args.requirements_context, candidate, GOVERNED_ASSIGNMENTS)
 
 
-def _attach_receipts(observations: list[dict], args: argparse.Namespace) -> None:
+def _attach_receipts(observations: list[dict], args: argparse.Namespace) -> list[dict]:
     """Give every executed cell the governed context names a producer-strict v2 receipt.
 
     Without a context every cell keeps `evidence_receipt = None`, which certification
     consumers reject; the run identity is bound inside each receipt before it is hashed.
     """
     if args.requirements is None:
-        return
+        return observations
     run = ReceiptRun(args.producer_run, args.candidate_cut_at, args.evidence_digest)
-    for observation in observations:
-        requirement = args.requirements.get(
-            (observation["surface"], observation["operation"], observation["canonical_client"]))
-        if requirement is not None and observation.get("executed"):
-            attach_receipt(observation, requirement, run)
+    return [_with_governed_receipt(observation, args.requirements, run) for observation in observations]
+
+
+def _with_governed_receipt(observation: dict, requirements: dict, run: ReceiptRun) -> dict:
+    requirement = requirements.get(
+        (observation["surface"], observation["operation"], observation["canonical_client"]))
+    if requirement is None or not observation.get("executed"):
+        return observation
+    return with_receipt(observation, requirement, run)
 
 
 def _cell_name(observation: dict) -> str:
@@ -1697,7 +1701,7 @@ def main() -> int:
     _collect(observations, validate_stac, args.base_url, args)
     _collect(observations, validate_javascript, args.artifacts, args)
     observations = _append_unexecuted_cells(_normalize_observations(observations, args), args)
-    _attach_receipts(observations, args)
+    observations = _attach_receipts(observations, args)
     fragment = {
         "schema": "honua.protocol-certification-fragment/v1",
         "producer": "honua-server-cng",

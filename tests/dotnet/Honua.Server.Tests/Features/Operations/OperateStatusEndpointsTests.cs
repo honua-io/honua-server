@@ -81,11 +81,6 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         findings.TryGetProperty("total", out _).Should().BeTrue();
         findings.GetProperty("bySeverity").TryGetProperty("critical", out _).Should().BeTrue();
 
-        var agentUsage = domains.GetProperty("agentUsage");
-        agentUsage.GetProperty("scope").GetString().Should().Be("replica-local");
-        agentUsage.GetProperty("intentCaptureEnabled").GetBoolean().Should().BeFalse();
-        agentUsage.GetProperty("topByRefusals").ValueKind.Should().Be(JsonValueKind.Array);
-
         // A platform SLO needs a distributed source. The old reservoir is explicitly local-only.
         var slo = root.GetProperty("slo");
         slo.GetProperty("configured").GetBoolean().Should().BeFalse();
@@ -94,6 +89,21 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         retainedTail.GetProperty("scope").GetString().Should().Be("replica-local");
         retainedTail.GetProperty("isPlatformSli").GetBoolean().Should().BeFalse();
         retainedTail.GetProperty("configuredTarget").GetDouble().Should().Be(0.995);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/operate/status")]
+    public async Task GetStatus_AgentUsage_IsReplicaLocalWithIntentCaptureOffByDefault()
+    {
+        using var status = JsonDocument.Parse(await (await _client.GetAsync("/api/v1/operate/status")).Content.ReadAsStringAsync());
+        var agentUsage = status.RootElement.GetProperty("domains").GetProperty("agentUsage");
+
+        agentUsage.GetProperty("available").GetBoolean().Should().BeTrue();
+        agentUsage.GetProperty("scope").GetString().Should().Be("replica-local");
+        agentUsage.GetProperty("windowMinutes").GetInt32().Should().Be(60);
+        agentUsage.GetProperty("intentCaptureEnabled").GetBoolean().Should().BeFalse();
+        agentUsage.GetProperty("topByRequests").ValueKind.Should().Be(JsonValueKind.Array);
+        agentUsage.GetProperty("topByRefusals").ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]

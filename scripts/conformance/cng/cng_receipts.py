@@ -102,8 +102,8 @@ def _admit_row(row: Any, candidate: Candidate, assignments: dict) -> tuple:
     return identity
 
 
-def attach_receipt(observation: dict, requirement: dict, run: ReceiptRun) -> None:
-    """Bind one executed cell to its v2 receipt and point its evidence at that receipt."""
+def with_receipt(observation: dict, requirement: dict, run: ReceiptRun) -> dict:
+    """Return the executed cell bound to its v2 receipt, its evidence pointing at that receipt."""
     if _instant(observation["started_at"]) < _instant(run.candidate_cut_at):
         raise ValueError(f"{observation['surface']}/{observation['operation']}/"
                          f"{observation['canonical_client']} started before the candidate cut")
@@ -127,12 +127,16 @@ def attach_receipt(observation: dict, requirement: dict, run: ReceiptRun) -> Non
         "payload_base64": base64.b64encode(_canonical(payload)).decode("ascii"),
     }
     digest = f"sha256:{hashlib.sha256(_canonical(receipt)).hexdigest()}"
-    observation.update(governed, producer_run=dict(run.producer_run))
-    observation["evidence_receipt"] = receipt
-    observation["evidence_digest"] = digest
-    observation["evidence_uri"] = EVIDENCE_URI + digest.removeprefix("sha256:")
-    observation["facet_results"] = {
-        facet: {"result": result, "evidence_digest": digest} for facet in requirement["scenario_facets"]
+    return {
+        **observation,
+        **governed,
+        "producer_run": dict(run.producer_run),
+        "evidence_receipt": receipt,
+        "evidence_digest": digest,
+        "evidence_uri": EVIDENCE_URI + digest.removeprefix("sha256:"),
+        "facet_results": {
+            facet: {"result": result, "evidence_digest": digest} for facet in requirement["scenario_facets"]
+        },
     }
 
 
