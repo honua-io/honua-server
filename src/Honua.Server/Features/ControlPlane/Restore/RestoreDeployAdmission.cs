@@ -115,7 +115,11 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
                 }
             }
         }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+            // Expected when the admission lease is disposed or cancelled while renewing.
+            return;
+        }
         catch (Exception)
         {
             await _cancellation.CancelAsync().ConfigureAwait(false);
