@@ -16,6 +16,8 @@ internal static class SceneTileCatalog
 {
     private const int Wgs84 = 4326;
     private const double RadiansToDegrees = 180d / Math.PI;
+    private const int BoxComponentCount = 12;
+    private const int SphereComponentCount = 4;
 
     public static IReadOnlyList<SceneTileEntry> Build(Domain.TilesetDocument document)
     {
@@ -77,11 +79,42 @@ internal static class SceneTileCatalog
 
     public static Proto.BoundingVolume? ToBoundingVolume(Domain.BoundingVolume? volume)
     {
-        if (!TryDecodeRegion(volume?.Region, out var decoded) || !decoded.HasHeight)
+        if (volume is null)
         {
             return null;
         }
 
+        if (TryDecodeRegion(volume.Region, out var decoded) && decoded.HasHeight)
+        {
+            return ToRegionVolume(decoded);
+        }
+
+        if (volume.Box is { Length: BoxComponentCount } box)
+        {
+            var boxVolume = new Proto.BoxVolume();
+            boxVolume.Components.AddRange(box);
+            return new Proto.BoundingVolume { Box = boxVolume };
+        }
+
+        if (volume.Sphere is { Length: SphereComponentCount } sphere)
+        {
+            return new Proto.BoundingVolume
+            {
+                Sphere = new Proto.SphereVolume
+                {
+                    CenterX = sphere[0],
+                    CenterY = sphere[1],
+                    CenterZ = sphere[2],
+                    Radius = sphere[3],
+                },
+            };
+        }
+
+        return null;
+    }
+
+    private static Proto.BoundingVolume ToRegionVolume(DecodedRegion decoded)
+    {
         return new Proto.BoundingVolume
         {
             Region = new Proto.Extent3D

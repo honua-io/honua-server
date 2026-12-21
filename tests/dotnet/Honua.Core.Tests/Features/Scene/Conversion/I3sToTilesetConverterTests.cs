@@ -37,7 +37,7 @@ public sealed class I3sToTilesetConverterTests
         tileset.Asset.Generator.Should().Be("honua-i3s-converter");
 
         // Root region is in radians (west, south, east, north, minH, maxH).
-        var region = tileset.Root.BoundingVolume.Region;
+        var region = tileset.Root.BoundingVolume.Region!;
         region.Should().HaveCount(6);
         region[0].Should().BeApproximately(-122.5 * Math.PI / 180.0, 1e-9);
         region[3].Should().BeApproximately(37.8 * Math.PI / 180.0, 1e-9);
