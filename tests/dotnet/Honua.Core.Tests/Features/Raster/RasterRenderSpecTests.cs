@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.TestKit.Attributes;
@@ -282,23 +281,92 @@ public sealed class RasterRenderSpecTests
     {
         var rng = new Random(6911);
         var tokens = new[] { "b1", "b2", "b3", "1", "2.5", "pi", "+", "-", "*", "/", "**", "%", "<", "==", "&", "|", "~", "(", ")", ",", ";", "abs(", "where(", "clip(" };
-        var sw = new Stopwatch();
         for (var i = 0; i < 1000; i++)
         {
             var len = rng.Next(1, 16);
             var input = string.Concat(Enumerable.Range(0, len).Select(_ => tokens[rng.Next(tokens.Length)]));
-            sw.Restart();
             try
             {
-                _ = RasterExpression.Parse(input);
+                var expression = RasterExpression.Parse(input);
+                AssertExpressionWithinLimits(expression, input);
             }
             catch (RasterExpressionException)
             {
                 // Expected for invalid generated strings.
             }
+        }
+    }
 
-            sw.Stop();
-            sw.ElapsedMilliseconds.Should().BeLessThan(50, "parse time must stay bounded for '{0}'", input);
+    private static void AssertExpressionWithinLimits(RasterExpression expression, string input)
+    {
+        expression.Outputs.Count.Should().BeInRange(
+            1, RasterExpressionLimits.MaxOutputBands, "output band count must stay bounded for '{0}'", input);
+
+        var walk = new AstWalk();
+        foreach (var output in expression.Outputs)
+        {
+            walk.Visit(output, nestedDepth: 0);
+        }
+
+        walk.NodeCount.Should().BeLessThanOrEqualTo(
+            RasterExpressionLimits.MaxNodes, "AST node count must stay bounded for '{0}'", input);
+        walk.MaxNestedDepth.Should().BeLessThanOrEqualTo(
+            RasterExpressionLimits.MaxDepth, "nesting depth must stay bounded for '{0}'", input);
+        walk.DistinctBands.Count.Should().BeLessThanOrEqualTo(
+            RasterExpressionLimits.MaxDistinctBands, "distinct band count must stay bounded for '{0}'", input);
+    }
+
+    private sealed class AstWalk
+    {
+        public int NodeCount { get; private set; }
+
+        public int MaxNestedDepth { get; private set; }
+
+        public HashSet<string> DistinctBands { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Visit(RasterExpressionNode node, int nestedDepth)
+        {
+            NodeCount++;
+            MaxNestedDepth = Math.Max(MaxNestedDepth, nestedDepth);
+            VisitChildren(node, nestedDepth);
+        }
+
+        private void VisitChildren(RasterExpressionNode node, int nestedDepth)
+        {
+            switch (node)
+            {
+                case RasterLiteralNode:
+                    break;
+                case RasterBandNode band:
+                    DistinctBands.Add($"b{band.Band}");
+                    break;
+                case RasterAssetBandNode assetBand:
+                    DistinctBands.Add($"{assetBand.Asset}_b{assetBand.Band}");
+                    break;
+                case RasterUnaryNode unary:
+                    Visit(unary.Operand, nestedDepth + 1);
+                    break;
+                case RasterBinaryNode binary:
+                    Visit(binary.Left, nestedDepth);
+                    var rightDepth = string.Equals(binary.Operator, "**", StringComparison.Ordinal)
+                        ? nestedDepth + 1
+                        : nestedDepth;
+                    Visit(binary.Right, rightDepth);
+                    break;
+                case RasterCallNode call:
+                    VisitArguments(call.Arguments, nestedDepth + 1);
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unhandled node type '{node.GetType().Name}'.");
+            }
+        }
+
+        private void VisitArguments(IReadOnlyList<RasterExpressionNode> arguments, int nestedDepth)
+        {
+            foreach (var argument in arguments)
+            {
+                Visit(argument, nestedDepth);
+            }
         }
     }
 
