@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 433,
-      "provingTestCount": 2293,
+      "entryCount": 434,
+      "provingTestCount": 2307,
       "maturity": {
-        "implemented": 431,
+        "implemented": 432,
         "experimental": 2
       },
       "noSurface": null,
@@ -1101,7 +1101,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 25,
-      "provingTestCount": 137,
+      "provingTestCount": 138,
       "maturity": {
         "implemented": 25
       },
@@ -1279,7 +1279,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 22,
-      "provingTestCount": 106,
+      "provingTestCount": 107,
       "maturity": {
         "implemented": 22
       },
@@ -1843,7 +1843,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 143,
-      "provingTestCount": 500,
+      "provingTestCount": 501,
       "maturity": {
         "implemented": 139,
         "preview": 4
@@ -2069,7 +2069,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 30,
-      "provingTestCount": 320,
+      "provingTestCount": 319,
       "maturity": {
         "implemented": 30
       },
@@ -2160,7 +2160,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 523,
+      "provingTestCount": 522,
       "maturity": {
         "implemented": 20
       },
@@ -2292,7 +2292,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 92,
+      "provingTestCount": 91,
       "maturity": {
         "implemented": 13
       },
@@ -2410,7 +2410,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 11,
-      "provingTestCount": 158,
+      "provingTestCount": 157,
       "maturity": {
         "implemented": 11
       },
@@ -2754,7 +2754,7 @@
       "edition": "Pro",
       "status": "experimental",
       "entryCount": 7,
-      "provingTestCount": 178,
+      "provingTestCount": 179,
       "maturity": {
         "experimental": 7
       },
