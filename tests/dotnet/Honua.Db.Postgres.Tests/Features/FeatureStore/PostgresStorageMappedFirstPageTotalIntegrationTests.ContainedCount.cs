@@ -28,10 +28,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var reader = CreateReader("lines", Reads.OnePass);
         var query = OrderedViewport(2, 2);
         (await reader.CountAsync(1, query)).Should().Be(2);
-        (await PreparedStatementsAsync()).Should().Contain(sql =>
-            sql.Contains("COUNT(*)", StringComparison.Ordinal) &&
-            sql.Contains("OR ST_Intersects(", StringComparison.Ordinal) &&
-            sql.Contains(" && ST_MakeEnvelope(", StringComparison.Ordinal));
+        await AssertIntersectionCountsAsync();
 
         // After DDL a sequential scan must still raise the mixed-SRID error
         // even for a row outside the viewport.
@@ -61,7 +58,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             INSERT INTO {_schema}.areas VALUES (5, 'bad hole', ST_GeomFromText(
                 'POLYGON((0 0,2 0,2 2,0 2,0 0),(0.5 0.5,0.5 1.5,NaN NaN,1.5 0.5,0.5 0.5))', 4326));
             """);
-        await AssertNonFiniteCountAsync("areas", "WHEN 'POLYGON' THEN ST_Perimeter(");
+        await AssertNonFiniteCountAsync("areas");
     }
 
     [IntegrationTest]
@@ -103,9 +100,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             ids.Add(feature.Id);
         }
         ids.Should().Equal(1L, 2L, 3L);
-        var statements = await PreparedStatementsAsync();
-        var optimized = statements.Single(statement => statement.Contains(" @ ST_MakeEnvelope(", StringComparison.Ordinal));
-        optimized.Should().Contain("COUNT(*)").And.Contain("OR ST_Intersects(");
+        await AssertIntersectionCountsAsync();
     }
 
     [IntegrationTest]
@@ -131,6 +126,80 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task CountAsync_WideViewportAfterSridConstraintRemoved_MatchesPostgis()
+    {
+        _geometryType = MetadataV2GeometryType.Polygon;
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.areas (id serial, name text, geom geometry(Polygon, 4326));
+            INSERT INTO {_schema}.areas (name, geom)
+            SELECT 'local', ST_Buffer(ST_SetSRID(ST_MakePoint(x / 10.0, y / 10.0), 4326), 0.02, 16)
+            FROM generate_series(-9, 30) x, generate_series(-9, 30) y;
+            CREATE INDEX ON {_schema}.areas USING gist (geom);
+            ANALYZE {_schema}.areas;
+            """);
+        var reader = CreateReader("areas", Reads.OnePass);
+        var query = OrderedViewport(2, 2);
+        (await reader.CountAsync(1, query)).Should().Be(31 * 31);
+
+        // With this selectivity the shortcut can switch a GiST bitmap scan to
+        // a sequential scan, exposing a disjoint row to the SRID check.
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.areas ALTER COLUMN geom TYPE geometry;
+            ANALYZE {_schema}.areas;
+            INSERT INTO {_schema}.areas (name, geom) VALUES ('other', ST_MakeEnvelope(8, 8, 9, 9, 3857));
+            """);
+        await AssertWideViewportCountAsync(reader);
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_WideViewportWithNonFiniteEndpoint_MatchesPostgis()
+    {
+        _geometryType = MetadataV2GeometryType.LineString;
+        // A fixed SRID still allows a non-finite endpoint. The GiST bounding
+        // box can exclude this row even when a sequential scan would match it.
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.areas (id serial, name text, geom geometry(LineString, 4326));
+            INSERT INTO {_schema}.areas (name, geom)
+            SELECT 'local', ST_ExteriorRing(ST_Buffer(ST_SetSRID(ST_MakePoint(x / 10.0, y / 10.0), 4326), 0.02, 16))
+            FROM generate_series(-9, 30) x, generate_series(-9, 30) y;
+            CREATE INDEX ON {_schema}.areas USING gist (geom);
+            ANALYZE {_schema}.areas;
+            INSERT INTO {_schema}.areas (name, geom) VALUES ('other', ST_GeomFromText('LINESTRING(1 1,NaN NaN)', 4326));
+            """);
+        await AssertWideViewportCountAsync(CreateReader("areas", Reads.OnePass));
+    }
+
+    private async Task AssertWideViewportCountAsync(PostgresStorageMappedFeatureReader reader)
+    {
+        var query = OrderedViewport(2, 2);
+        SetAdmissionPressure(1);
+        var queued = CreateReader("areas", Reads.OnePass);
+        // Let this database choose its normal scan. A sequential scan can
+        // encounter the extra row, while GiST can reject it before intersection.
+        long expected;
+        try
+        {
+            await using var connection = await _source.OpenConnectionAsync();
+            await using var reference = new NpgsqlCommand($"""
+                SELECT COUNT(1) FROM {_schema}.areas
+                WHERE ST_Intersects(geom, ST_MakeEnvelope(-0.5, -0.5, 2.5, 2.5, 4326))
+                """, connection);
+            expected = (long)(await reference.ExecuteScalarAsync())!;
+        }
+        catch (PostgresException ex)
+        {
+            await AssertMatchingErrorAsync(() => reader.CountAsync(1, query), ex);
+            await AssertMatchingErrorAsync(() => queued.CountAsync(1, query), ex);
+            return;
+        }
+
+        expected.Should().BeInRange(31 * 31, 31 * 31 + 1);
+        (await reader.CountAsync(1, query)).Should().Be(expected);
+        (await queued.CountAsync(1, query)).Should().Be(expected);
+        await AssertIntersectionCountsAsync();
+    }
+
+    [IntegrationTest]
     public async Task CountAsync_MixedSridWithGist_MatchesIntersectionOutsideAndInsideViewport()
     {
         _geometryType = MetadataV2GeometryType.LineString;
@@ -151,9 +220,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var original = await reader.CountAsync(1, query with { Offset = 1 });
         original.Should().Be(1);
         (await reader.CountAsync(1, query)).Should().Be(original);
-        (await PreparedStatementsAsync()).Should().Contain(sql =>
-            sql.Contains(" @ ST_MakeEnvelope(", StringComparison.Ordinal) &&
-            sql.Contains("OR ST_Intersects(", StringComparison.Ordinal));
+        await AssertIntersectionCountsAsync();
 
         await fixture.ExecuteAsync($"UPDATE {_schema}.lines SET geom = ST_Translate(geom, -4, -4) WHERE id = 2");
         await AssertMixedSridErrorAsync(reader);
@@ -191,7 +258,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await fixture.ExecuteAsync($"""
             UPDATE {_schema}.lines SET geom = ST_GeomFromText('LINESTRING(NaN NaN,NaN NaN)', 4326) WHERE id = 2;
             """);
-        await AssertNonFiniteCountAsync("lines", "WHEN 'LINESTRING' THEN ST_Length(");
+        await AssertNonFiniteCountAsync("lines");
     }
 
     [IntegrationTest]
@@ -220,10 +287,9 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
     private async Task AssertEndpointCountAsync()
     {
-        const string measure = "WHEN 'LINESTRING' THEN ST_Length(";
-        await AssertNonFiniteCountAsync("lines", measure);
+        await AssertNonFiniteCountAsync("lines");
         SetAdmissionPressure(1);
-        await AssertNonFiniteCountAsync("lines", measure);
+        await AssertNonFiniteCountAsync("lines");
     }
 
     [IntegrationTest]
@@ -234,7 +300,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             CREATE TABLE {_schema}.lines AS
             SELECT 1 AS id, 'bad' AS name, ST_GeomFromText('LINESTRING(NaN NaN,1 1)', 4326) AS geom;
             """);
-        await AssertNonFiniteCountAsync("lines", "WHEN 'LINESTRING' THEN ST_Length(");
+        await AssertNonFiniteCountAsync("lines");
     }
 
     [IntegrationTest]
@@ -255,14 +321,14 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             (await guard.ExecuteScalarAsync()).Should().Be(true, "the hole must make the perimeter non-finite inside a finite box");
         }
 
-        await AssertNonFiniteCountAsync("areas", "WHEN 'POLYGON' THEN ST_Perimeter(");
+        await AssertNonFiniteCountAsync("areas");
     }
 
-    private async Task AssertNonFiniteCountAsync(string table, string measure)
+    private async Task AssertNonFiniteCountAsync(string table)
     {
         var reader = CreateReader(table, Reads.OnePass);
         // Different GEOS versions can reject the NaN or return a result.
-        // Compare with the unoptimized predicate on this same database.
+        // Compare with a count outside the ordered viewport path on this database.
         var query = OrderedViewport(2, 2);
         long expected;
         try
@@ -276,8 +342,16 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         (await reader.CountAsync(1, query)).Should().Be(expected);
-        (await PreparedStatementsAsync()).Should().Contain(sql =>
-            sql.Contains(measure, StringComparison.Ordinal) && sql.Contains("OR ST_Intersects(", StringComparison.Ordinal));
+        await AssertIntersectionCountsAsync();
+    }
+
+    private async Task AssertIntersectionCountsAsync()
+    {
+        var counts = (await PreparedStatementsAsync()).Where(sql => sql.Contains("COUNT(*)", StringComparison.Ordinal));
+        counts.Should().NotBeEmpty().And.OnlyContain(sql =>
+            sql.Contains("ST_Intersects(", StringComparison.Ordinal) &&
+            !sql.Contains(" @ ", StringComparison.Ordinal) &&
+            !sql.Contains(" && ", StringComparison.Ordinal));
     }
 
     [IntegrationTest]
@@ -288,6 +362,6 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var query = OrderedViewport(2, 2);
         var filter = query.SpatialFilter!.Value with { EnvelopeMinX = -0.01, EnvelopeMaxX = -0.00999999999 };
         (await reader.CountAsync(1, query with { SpatialFilter = filter })).Should().Be(3);
-        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains(" @ ST_MakeEnvelope(", StringComparison.Ordinal));
+        await AssertIntersectionCountsAsync();
     }
 }

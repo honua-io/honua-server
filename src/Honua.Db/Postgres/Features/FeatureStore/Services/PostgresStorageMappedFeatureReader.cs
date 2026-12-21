@@ -358,7 +358,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private SqlBuilder BuildCountSql(FeatureQuery query)
     {
-        var sql = new SqlBuilder { IsCount = true };
+        var sql = new SqlBuilder();
         if (!query.Distinct)
         {
             AppendFilteredCount(sql, query);
@@ -1531,8 +1531,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"{geometryColumn} IS NOT NULL";
         }
 
-        var predicate = (sql.IsCount ? TryBuildContainedCountFilter(query, sql, geometryColumn) : null)
-            ?? TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
+        // Keep the same intersection predicate for counts and rows. Even an
+        // extra OR branch can change which geometries GiST filters out.
+        var predicate = TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
             ?? BuildSpatialRelationshipPredicate(query, sql, geometryColumn);
         return query.IncludeNullGeometry ? $"({predicate} OR {_geometryColumn} IS NULL)" : predicate;
     }
