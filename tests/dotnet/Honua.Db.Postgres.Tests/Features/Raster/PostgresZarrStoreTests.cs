@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using FluentAssertions;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
@@ -10,6 +12,8 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using TestOperations = Honua.TestKit.Constants.Operations;
@@ -109,6 +113,51 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task Migration_AppliedTwiceOnFreshSchema_IsIdempotentAndCreatesRootVersionColumn()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var command = new NpgsqlCommand("""
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_schema = @schema AND table_name = 'zarr_store_catalog' AND column_name = 'root_version'
+                """, connection);
+            command.Parameters.AddWithValue("schema", schema);
+            ((long)(await command.ExecuteScalarAsync())!).Should().Be(1);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeTrue();
+            (await store.GetAsync(created.Id))!.RootVersion.Should().Be("etag-v1");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.TestInfrastructure)]
+    public void AddPostgresRasterStore_ResolvingZarrStore_LogsActivePostgresImplementation()
+    {
+        var logs = new RecordingLoggerProvider();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs));
+        services.AddSingleton(fixture.DataSource);
+        services.AddPostgresRasterStore();
+
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<IZarrStore>().Should().BeOfType<PostgresZarrStore>();
+        logs.Messages.Should().Contain("Active IZarrStore implementation: PostgresZarrStore");
     }
 
     [IntegrationTest]
@@ -255,6 +304,33 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var sql = (await File.ReadAllTextAsync(path))
             .Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal);
         await ExecuteAsync(schema, sql);
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Messages);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class RecordingLogger(ConcurrentQueue<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+                => messages.Enqueue(formatter(state, exception));
+        }
     }
 
     private async Task ExecuteAsync(string schema, string sql)

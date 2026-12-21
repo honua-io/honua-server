@@ -224,17 +224,20 @@ internal static class ZarrEndpoints
             registration.Bucket,
             registration.RootPath);
 
+        var scan = new ZarrRefreshScan(registration, reader, store, metadataReader) { Logger = logger };
+        return await RescanWithErrorMappingAsync(scan, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> RescanWithErrorMappingAsync(
+        ZarrRefreshScan scan,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        var (id, logger) = (scan.Registration.Id, scan.Logger);
         try
         {
-            var metadata = await metadataReader
-                .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
-                .ConfigureAwait(false);
-            await store.UpdateMetadataAsync(id, metadata, cancellationToken).ConfigureAwait(false);
-
-            ZarrLog.MetadataScanCompleted(logger, id, metadata.Arrays.Length, metadata.Srid);
-
-            var updated = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
-            return Results.Json(ToResponse(updated!), ZarrJsonContext.Default.ZarrRegistrationResponse);
+            var updated = await RescanAsync(scan, cancellationToken).ConfigureAwait(false);
+            return Results.Json(ToResponse(updated), ZarrJsonContext.Default.ZarrRegistrationResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -257,6 +260,36 @@ internal static class ZarrEndpoints
             ZarrLog.MetadataScanFailed(logger, ex, id);
             return StandardErrorHelpers.CreateInternalServerError(context, "Metadata scan failed for the specified Zarr store.");
         }
+    }
+
+    // Cached metadata from an older root version is dropped before scanning, so a failed rescan of a
+    // rewritten root leaves the store unservable rather than serving the previous root's layout.
+    private static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
+    {
+        var (registration, reader, store, extractor) = scan;
+        var rootVersion = await ZarrRootVersion
+            .ResolveAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
+            .ConfigureAwait(false);
+        await store.InvalidateMetadataIfRootVersionChangedAsync(registration.Id, rootVersion, cancellationToken)
+            .ConfigureAwait(false);
+
+        var metadata = await extractor
+            .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
+            .ConfigureAwait(false);
+        await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
+        ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+
+        return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
+    }
+
+    private sealed record ZarrRefreshScan(
+        ZarrRegistration Registration,
+        ICloudRangeReader Reader,
+        IZarrStore Store,
+        ZarrMetadataExtractor Extractor)
+    {
+        public required ILogger Logger { get; init; }
     }
 
     private static async Task<bool> LayerPublicationExistsAsync(
