@@ -83,7 +83,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
         var root = page.RootElement;
         root.GetProperty("numberMatched").GetInt64().Should().Be(3);
         root.GetProperty("numberReturned").GetInt32().Should().Be(2);
-        AssertPageTimestamps(root.GetProperty("features"), projection == "&PROPERTYNAME=name");
+        AssertProjectedPage(root.GetProperty("features"), projection);
         root.GetProperty("timeStamp").GetDateTimeOffset().Offset.Should().Be(TimeSpan.Zero);
         var link = root.GetProperty("links").EnumerateArray().Single();
         link.GetProperty("rel").GetString().Should().Be("next");
@@ -109,19 +109,20 @@ public sealed partial class WfsWmsStorageBoundReadTests
         length.Should().Be(bytes.Length, "a bounded exact page has a known size before sending");
     }
 
-    private static void AssertPageTimestamps(JsonElement features, bool nameOnly)
+    private static void AssertProjectedPage(JsonElement features, string projection)
     {
         features[0].GetProperty("id").GetString().Should().Be($"{ServiceName}.{TypeName}.1");
-        var properties = features[0].GetProperty("properties");
-        if (nameOnly)
+        var first = features[0].GetProperty("properties");
+        var second = features[1].GetProperty("properties");
+        if (projection == "&PROPERTYNAME=name")
         {
-            properties.TryGetProperty("observed", out _).Should().BeFalse();
+            first.TryGetProperty("observed", out _).Should().BeFalse();
+            second.TryGetProperty("observed", out _).Should().BeFalse();
             return;
         }
 
-        properties.GetProperty("observed").GetString().Should().Be("2024-02-29T22:30:00Z");
-        features[1].GetProperty("properties").GetProperty("observed").GetString()
-            .Should().Be("2024-02-29T22:30:00.1234000Z");
+        first.GetProperty("observed").GetString().Should().Be("2024-02-29T22:30:00Z");
+        second.GetProperty("observed").GetString().Should().Be("2024-02-29T22:30:00.1234000Z");
     }
 
     private async Task SeedExactPageOverflowAsync()
