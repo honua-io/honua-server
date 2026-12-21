@@ -18,6 +18,7 @@ public sealed class ProgramMiddlewareOrderGuardTests
         var limits = source.IndexOf("app.UseLimitsEnforcement();", StringComparison.Ordinal);
         var auth = source.IndexOf("app.UseAuthentication();", StringComparison.Ordinal);
         var clamp = source.IndexOf("app.UseAnonymousImportPayloadClamp();", StringComparison.Ordinal);
+        var mcpBearer = source.IndexOf("UseMcpBearerAuthentication(app);", StringComparison.Ordinal);
         var rateLimit = source.LastIndexOf("app.UseRateLimiting();", StringComparison.Ordinal);
         var authorization = source.IndexOf("app.UseAuthorization();", StringComparison.Ordinal);
         var inputValidation = source.IndexOf("app.UseInputValidation();", StringComparison.Ordinal);
@@ -25,6 +26,7 @@ public sealed class ProgramMiddlewareOrderGuardTests
         limits.Should().BeGreaterThan(0);
         auth.Should().BeGreaterThan(limits, "request body limits and timeouts must run before authentication");
         clamp.Should().BeGreaterThan(auth, "unauthenticated payload clamping must run after authentication");
+        clamp.Should().BeGreaterThan(mcpBearer, "an MCP bearer caller must not be clamped as anonymous");
         rateLimit.Should().BeGreaterThan(clamp);
         authorization.Should().BeGreaterThan(rateLimit);
         inputValidation.Should().BeGreaterThan(

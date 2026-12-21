@@ -1545,10 +1545,6 @@ app.UseWhen(ScopedJobAuthentication.HasFailure, invalidJobCapability =>
     invalidJobCapability.UseScopedJobAuthenticationRejection();
 });
 
-// Anonymous callers must not keep the multipart import ceiling that limits
-// enforcement granted before authentication could run.
-app.UseAnonymousImportPayloadClamp();
-
 // MCP bearer credentials must be fully validated before tenant context, schema
 // routing, or tenant status observes the request. The endpoint filter remains
 // defense-in-depth for non-standard hosting pipelines.
@@ -1558,6 +1554,10 @@ if (mcpSurfaceEnabled)
     Honua.Ai.Protocols.Mcp.McpBearerAuthenticationEndpointExtensions.UseMcpBearerAuthentication(app);
 }
 #endif
+
+// Anonymous callers must not keep the edit or import ceiling that limits enforcement granted before
+// authentication could run. MCP bearer callers have their identity by now, so they keep theirs.
+app.UseAnonymousImportPayloadClamp();
 
 // Audit enters after the bearer has been validated, so its actor context is the
 // canonical validated principal. Invalid bearer responses are deferred until the

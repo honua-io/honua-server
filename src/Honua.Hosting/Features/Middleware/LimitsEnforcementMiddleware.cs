@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Caching;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -25,7 +26,7 @@ internal sealed class LimitsEnforcementMiddleware(
     public async Task InvokeAsync(HttpContext context)
     {
         // 1. Apply request body size limits early across every HTTP method (covers chunked uploads and GET/DELETE bodies)
-        var maxPayloadSize = ResolveMaxPayloadSize(context);
+        var maxPayloadSize = ResolveMaxPayloadSize(context, _limits);
         ApplyRequestBodyLimit(context, maxPayloadSize);
 
         // 2. Validate request payload size early when Content-Length is present
@@ -36,7 +37,9 @@ internal sealed class LimitsEnforcementMiddleware(
         }
 
         // 3. Set up request timeout cancellation token and link it into RequestAborted for non-streamed routes
-        using var timeoutCts = new CancellationTokenSource(_limits.Connections.RequestTimeout);
+        using var requestTimeout = new TransferAwareRequestTimeout(ResolveRequestTimeout(context.GetEndpoint()));
+        context.Response.OnStarting(TransferAwareRequestTimeout.StopOnceOnlyTransferRemains, (context.Response, requestTimeout));
+        var timeoutCts = requestTimeout.Source;
         var originalRequestAborted = context.RequestAborted;
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(originalRequestAborted, timeoutCts.Token);
 
@@ -77,6 +80,13 @@ internal sealed class LimitsEnforcementMiddleware(
             context.RequestAborted = originalRequestAborted;
         }
     }
+
+    // A live stream runs until the client leaves, and a download runs as long as the client's connection needs.
+    private TimeSpan ResolveRequestTimeout(Endpoint? endpoint)
+        => HeadRequestSupport.IsLongLivedStreamEndpoint(endpoint)
+           || endpoint?.Metadata.GetMetadata<StreamedDownloadEndpointMetadata>() is not null
+            ? Timeout.InfiniteTimeSpan
+            : _limits.Connections.RequestTimeout;
 
     private async Task HandleRequestTimeoutAsync(HttpContext context, string requestPath)
     {
@@ -124,11 +134,11 @@ internal sealed class LimitsEnforcementMiddleware(
         return true;
     }
 
-    private long ResolveMaxPayloadSize(HttpContext context)
+    internal static long ResolveMaxPayloadSize(HttpContext context, LimitsOptions limits)
     {
         if (!HasRequestBody(context))
         {
-            return ResolveReadOnlyCeiling(_limits);
+            return ResolveReadOnlyCeiling(limits);
         }
 
         // Implicit routing has already run, so a missing endpoint is a path that
@@ -137,17 +147,18 @@ internal sealed class LimitsEnforcementMiddleware(
         var endpoint = context.GetEndpoint();
         if (endpoint is null)
         {
-            return _limits.Edits.MaxPayloadSize;
+            return limits.Edits.MaxPayloadSize;
         }
 
         if (endpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>() is not null
             || IsAnonymousNonEditEndpoint(context, endpoint))
         {
-            return ResolveReadOnlyCeiling(_limits);
+            return ResolveReadOnlyCeiling(limits);
         }
 
-        var classified = ImportPayloadSize.Resolve(context.Request.Path.Value, _limits);
-        if (classified <= _limits.Edits.MaxPayloadSize)
+        var classified = endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>()?.MaxRequestBytes
+            ?? ImportPayloadSize.Resolve(context.Request.Path.Value, limits);
+        if (classified <= limits.Edits.MaxPayloadSize)
         {
             return classified;
         }
@@ -155,10 +166,10 @@ internal sealed class LimitsEnforcementMiddleware(
         // The larger ceiling belongs to the matched upload route, so a raw-body upload gets the same
         // ceiling as a multipart one. Urlencoded bodies are buffered whole by form parsing and no
         // upload route accepts one, so they keep the edit ceiling. Anonymous callers are clamped
-        // back to the edit ceiling after authentication.
+        // after authentication.
         return IsStreamedUpload(context, endpoint)
             ? classified
-            : _limits.Edits.MaxPayloadSize;
+            : limits.Edits.MaxPayloadSize;
     }
 
     private static bool IsStreamedUpload(HttpContext context, Endpoint? endpoint)
@@ -229,6 +240,32 @@ internal sealed class LimitsEnforcementMiddleware(
     }
 }
 
+internal sealed class TransferAwareRequestTimeout(TimeSpan timeout) : IDisposable
+{
+    private bool _disposed;
+
+    public CancellationTokenSource Source { get; } = new(timeout);
+
+    // A response whose length is known when it starts is already produced, so the time left is the client's
+    // transfer, which the request timeout does not bound.
+    public static Task StopOnceOnlyTransferRemains(object state)
+    {
+        var (response, requestTimeout) = ((HttpResponse, TransferAwareRequestTimeout))state;
+        if (response.ContentLength is > 0 && !requestTimeout._disposed)
+        {
+            requestTimeout.Source.CancelAfter(Timeout.InfiniteTimeSpan);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Source.Dispose();
+    }
+}
+
 public static class LimitsEnforcementMiddlewareExtensions
 {
     public static IApplicationBuilder UseLimitsEnforcement(this IApplicationBuilder app)
@@ -254,7 +291,7 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (context.User?.Identity?.IsAuthenticated == true)
+        if (context.User?.Identity?.IsAuthenticated == true || HandlerValidatesUploadCredential(context.GetEndpoint()))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -282,6 +319,11 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
         await _next(context).ConfigureAwait(false);
     }
+
+    // The upload's own credential is checked by its handler before it reads the body, so the caller has no identity yet.
+    private static bool HandlerValidatesUploadCredential(Endpoint? endpoint)
+        => endpoint?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is not null
+           && endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null;
 
     private (long Ceiling, bool RejectImmediately)? ResolveClampedCeiling(HttpContext context)
     {

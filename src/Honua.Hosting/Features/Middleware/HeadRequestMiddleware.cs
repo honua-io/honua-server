@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.IO.Pipelines;
+using Grpc.AspNetCore.Server;
+using Grpc.Core;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing.Matching;
@@ -112,7 +114,9 @@ internal static class HeadRequestSupport
             return false;
         }
 
-        if (metadata.GetMetadata<LongLivedStreamEndpointMetadata>() is not null)
+        if (metadata.GetMetadata<LongLivedStreamEndpointMetadata>() is not null
+            || metadata.GetMetadata<GrpcMethodMetadata>()?.Method.Type is MethodType.ServerStreaming
+                or MethodType.ClientStreaming or MethodType.DuplexStreaming)
         {
             return true;
         }

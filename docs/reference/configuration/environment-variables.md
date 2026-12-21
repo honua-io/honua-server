@@ -376,7 +376,7 @@ Database connection pool and query admission:
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
-| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
+| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. Live streams and declared streamed downloads are exempt. Once a response with a known length starts, such as a rendered map or coverage, the transfer is no longer timed. |
 | `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Maximum wait for a query admission slot before Honua returns HTTP 503. Npgsql connection checkout follows admission. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | PostgreSQL statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | PostgreSQL idle-in-transaction timeout. |
