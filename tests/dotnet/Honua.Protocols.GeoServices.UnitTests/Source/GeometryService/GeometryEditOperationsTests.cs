@@ -114,6 +114,34 @@ public sealed class GeometryEditOperationsTests
         extended.Coordinates[^1].Y.Should().BeApproximately(0, 1e-9);
     }
 
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_MultipartPolylineCrossingTrimLine_TrimsEachPathSeparately()
+    {
+        var polyline = Factory.CreateMultiLineString([Line((0, 0), (10, 0)), Line((0, 5), (10, 5))]);
+        var trim = Line((3, -9), (3, 9));
+
+        var trimmed = GeometryServiceHandler.TrimOrExtend(polyline, trim);
+
+        trimmed.Should().BeOfType<MultiLineString>();
+        trimmed.EqualsTopologically(Factory.CreateMultiLineString([Line((0, 0), (3, 0)), Line((0, 5), (3, 5))]))
+            .Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_MultipartPolylineDisjointFromTrimLine_ExtendsEachPathSeparately()
+    {
+        var polyline = Factory.CreateMultiLineString([Line((0, 0), (2, 0)), Line((0, 5), (2, 5))]);
+        var trim = Line((5, -9), (5, 9));
+
+        var extended = GeometryServiceHandler.TrimOrExtend(polyline, trim);
+
+        extended.Should().BeOfType<MultiLineString>();
+        extended.EqualsTopologically(Factory.CreateMultiLineString([Line((0, 0), (5, 0)), Line((0, 5), (5, 5))]))
+            .Should().BeTrue();
+    }
+
     private static Polygon Square()
         => Factory.CreatePolygon(
         [

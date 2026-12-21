@@ -2509,31 +2509,51 @@ internal sealed class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
     }
 
-    // Trims a polyline at its intersection with the trim line, or extends the polyline's
-    // terminal segment to reach the trim line when they do not currently intersect.
-    // GSR keeps the part to the left of the oriented trim line.
+    // Trims a polyline at its intersection with the trim line, or extends the terminal
+    // segment of each path to reach the trim line when they do not currently intersect.
+    // GSR keeps the part to the left of the oriented trim line. Each path is trimmed or
+    // extended on its own so no segment joins the end of one path to the start of the next.
     internal static Geometry TrimOrExtend(Geometry polyline, Geometry trimLine)
     {
-        var factory = polyline.Factory;
-        var coords = polyline.Coordinates;
-        if (coords.Length < 2)
+        if (polyline.Coordinates.Length < 2)
         {
             return polyline;
         }
 
-        if (polyline.Intersects(trimLine) && trimLine.Coordinates.Length >= 2)
+        if (!polyline.Intersects(trimLine) || trimLine.Coordinates.Length < 2)
         {
-            return TrimToLeftOfLine(polyline, trimLine, factory, coords);
+            return MapPaths(polyline, path => ExtendToTrimLine(path, trimLine, path.Factory, path.Coordinates));
         }
 
-        return ExtendToTrimLine(polyline, trimLine, factory, coords);
+        var trimmed = MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
+        return trimmed.IsEmpty ? polyline : trimmed;
     }
 
-    private static Geometry TrimToLeftOfLine(
-        Geometry polyline,
-        Geometry trimLine,
-        GeometryFactory factory,
-        Coordinate[] coords)
+    private static Geometry MapPaths(Geometry polyline, Func<Geometry, Geometry> mapPath)
+    {
+        if (polyline.NumGeometries == 1)
+        {
+            return mapPath(polyline.GetGeometryN(0));
+        }
+
+        var paths = new List<LineString>();
+        for (var part = 0; part < polyline.NumGeometries; part++)
+        {
+            var path = polyline.GetGeometryN(part);
+            var mapped = path.Coordinates.Length < 2 ? path : mapPath(path);
+            for (var piece = 0; piece < mapped.NumGeometries; piece++)
+            {
+                if (mapped.GetGeometryN(piece) is LineString { IsEmpty: false } line)
+                {
+                    paths.Add(line);
+                }
+            }
+        }
+
+        return polyline.Factory.CreateMultiLineString(paths.ToArray());
+    }
+
+    private static Geometry TrimToLeftOfLine(Geometry trimLine, GeometryFactory factory, Coordinate[] coords)
     {
         var trimCoords = trimLine.Coordinates;
         var kept = new List<List<Coordinate>>();
@@ -2568,7 +2588,7 @@ internal sealed class GeometryServiceHandler(
             kept.Add(current);
         }
 
-        return AssembleKeptPieces(kept, factory, polyline);
+        return AssembleKeptPieces(kept, factory);
     }
 
     // Extend: project the final segment forward until it meets the trim line.
@@ -2773,10 +2793,7 @@ internal sealed class GeometryServiceHandler(
         return (trim[best - 1], trim[best]);
     }
 
-    private static Geometry AssembleKeptPieces(
-        List<List<Coordinate>> kept,
-        GeometryFactory factory,
-        Geometry original)
+    private static Geometry AssembleKeptPieces(List<List<Coordinate>> kept, GeometryFactory factory)
     {
         var merged = new List<List<Coordinate>>();
         foreach (var piece in kept)
@@ -2801,7 +2818,7 @@ internal sealed class GeometryServiceHandler(
 
         if (merged.Count == 0)
         {
-            return original;
+            return factory.CreateLineString();
         }
 
         if (merged.Count == 1)
