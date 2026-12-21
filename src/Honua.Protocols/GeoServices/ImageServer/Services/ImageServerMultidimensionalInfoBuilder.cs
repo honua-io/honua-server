@@ -182,7 +182,7 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
             return null;
         }
 
-        if (!double.IsFinite(min) || !double.IsFinite(max))
+        if (!double.IsFinite(min) || !double.IsFinite(max) || !double.IsFinite(max - min))
         {
             return null;
         }
