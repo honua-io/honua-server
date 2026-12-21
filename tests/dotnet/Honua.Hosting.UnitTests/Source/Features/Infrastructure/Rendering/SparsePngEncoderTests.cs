@@ -57,6 +57,30 @@ public class SparsePngEncoderTests
     }
 
     [UnitTest]
+    public void TryEncode_ScatteredEdgePixels_PreservesEmptyRowsAndPartialAlpha()
+    {
+        foreach (var width in new[] { 64, 257, 512 })
+        {
+            var info = new SKImageInfo(width, 511, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var surface = SKSurface.Create(info);
+            surface.Canvas.Clear(SKColors.Transparent);
+            using var pixels = surface.PeekPixels();
+            var rgba = pixels.GetPixelSpan<uint>();
+            for (var y = 0; y < info.Height; y += 3)
+            {
+                if (y is < 90 or > 420)
+                {
+                    rgba[y * width] = 0x80402010;
+                    rgba[(y + 1) * width - 1] = 0xff234567;
+                }
+            }
+
+            SparsePngEncoder.TryEncode(pixels).Should().NotBeNull();
+            AssertSparsePng(surface, info);
+        }
+    }
+
+    [UnitTest]
     public void TryEncode_BlankMapsOfDifferentSizes_RechecksTheWholeSurface()
     {
         AssertBlankThenLastPixel(257, 253);

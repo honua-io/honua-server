@@ -45,30 +45,84 @@ internal static class SparsePngEncoder
             return (byte[])blank.Bytes.Clone();
         }
 
-        // Unfiltered rows keep both the zero filter byte and transparent pixels in the same run.
-        var length = (info.RowBytes + 1) * info.Height;
-        using var buffer = new PooledByteBuffer(length);
-        var rows = buffer.GetSpan(length)[..length];
-        rows.Clear();
-        if (offsets.IsEmpty)
-        {
-            var bytes = Encode(rows, size);
-            Volatile.Write(ref _lastTransparent, new TransparentPng(size, (byte[])bytes.Clone()));
-            return bytes;
-        }
-
-        if (StraightChannels.Value is not { } channels)
+        var channels = offsets.IsEmpty ? Array.Empty<byte>() : StraightChannels.Value;
+        if (channels is null)
         {
             return null;
         }
 
-        foreach (var index in offsets)
+        var bytes = Encode(new SparseRows(rgba, offsets, channels), size);
+        if (offsets.IsEmpty)
         {
-            var offset = index * 4 + index / info.Width + 1;
-            WriteStraightRgba(rows.Slice(offset, 4), rgba[index], channels);
+            Volatile.Write(ref _lastTransparent, new TransparentPng(size, (byte[])bytes.Clone()));
         }
 
-        return Encode(rows, size);
+        return bytes;
+    }
+
+    private readonly ref struct SparseRows(ReadOnlySpan<uint> rgba, ReadOnlySpan<int> offsets, byte[] channels)
+    {
+        private readonly ReadOnlySpan<uint> _rgba = rgba;
+        private readonly ReadOnlySpan<int> _offsets = offsets;
+
+        internal void Compress(Stream output, SKSizeI size)
+        {
+            // Keep a single write for small images. Prepare the rows before starting zlib.
+            if (_rgba.Length > 256 * 256)
+            {
+                using var encoder = CreateEncoder(output);
+                WriteBlocks(encoder, size);
+                return;
+            }
+
+            var length = (size.Width * 4 + 1) * size.Height;
+            using var buffer = new PooledByteBuffer(length);
+            var rows = buffer.GetSpan(length)[..length];
+            rows.Clear();
+            foreach (var index in _offsets)
+            {
+                var offset = index * 4 + index / size.Width + 1;
+                WriteStraightRgba(rows.Slice(offset, 4), _rgba[index], channels);
+            }
+
+            using var zlib = CreateEncoder(output);
+            zlib.Write(rows);
+        }
+
+        private void WriteBlocks(Stream stream, SKSizeI size)
+        {
+            // Include each row's zero filter byte in the block budget. Otherwise a
+            // 512 x 512 image just exceeds 1 MiB and rents a 2 MiB array from the pool.
+            var stride = size.Width * 4 + 1;
+            var rowsPerBlock = (32 * 1024) / stride;
+            var capacity = rowsPerBlock * stride;
+            using var buffer = new PooledByteBuffer(capacity);
+            var block = buffer.GetSpan(capacity);
+            var next = 0;
+            var needsClear = true;
+            for (var y = 0; y < size.Height; y += rowsPerBlock)
+            {
+                var count = Math.Min(rowsPerBlock, size.Height - y);
+                var rows = block[..(count * stride)];
+                if (needsClear)
+                {
+                    rows.Clear();
+                    needsClear = false;
+                }
+
+                var end = (y + count) * size.Width;
+                while (next < _offsets.Length && _offsets[next] < end)
+                {
+                    var index = _offsets[next++];
+                    var local = index - y * size.Width;
+                    var offset = local * 4 + local / size.Width + 1;
+                    WriteStraightRgba(rows.Slice(offset, 4), _rgba[index], channels);
+                    needsClear = true;
+                }
+
+                stream.Write(rows);
+            }
+        }
     }
 
     private static int FindSparsePixels(ReadOnlySpan<uint> pixels, Span<int> offsets)
@@ -147,18 +201,20 @@ internal static class SparsePngEncoder
         return table;
     }
 
-    private static byte[] Encode(ReadOnlySpan<byte> rows, SKSizeI size)
+    private static ZLibStream CreateEncoder(Stream output)
     {
-        using var compressed = new PooledByteBuffer(4096);
         var options = new ZLibCompressionOptions
         {
             CompressionLevel = 1,
             CompressionStrategy = ZLibCompressionStrategy.RunLengthEncoding
         };
-        using (var zlib = new ZLibStream(compressed, options, leaveOpen: true))
-        {
-            zlib.Write(rows);
-        }
+        return new ZLibStream(output, options, leaveOpen: true);
+    }
+
+    private static byte[] Encode(SparseRows rows, SKSizeI size)
+    {
+        using var compressed = new PooledByteBuffer(4096);
+        rows.Compress(compressed, size);
 
         // Signature, IHDR, sBIT, IDAT framing and IEND total 73 bytes.
         using var output = new MemoryStream(compressed.WrittenSpan.Length + 73);
