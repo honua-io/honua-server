@@ -148,10 +148,11 @@ public sealed class SceneAuditWave21Tests
         };
 
         var range = new SceneByteRange(0, (long)int.MaxValue + 100);
-        using var result = await reader.OpenReadAsync(scene, "tileset.json", range, CancellationToken.None);
+        var metadata = await reader.GetMetadataAsync(scene, "tileset.json", CancellationToken.None);
+        using var result = await reader.OpenReadAsync(scene, metadata!, range, CancellationToken.None);
 
         result.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
-        await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default);
+        await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default!, default);
     }
 
     private static I3sSceneLayerDocument BuildLayer(double? zmin, double? zmax) => new()
