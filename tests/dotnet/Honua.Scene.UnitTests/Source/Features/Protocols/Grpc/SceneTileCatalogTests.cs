@@ -61,14 +61,15 @@ public sealed class SceneTileCatalogTests
     }
 
     [UnitTest]
-    public void ToBoundingVolume_ConvertsRadiansToDegrees()
+    public void ToBoundingVolume_Region_KeepsRadiansAsTheContractRequires()
     {
-        var volume = SceneTileCatalog.ToBoundingVolume(new Domain.BoundingVolume { Region = [0, 0, Math.PI, Math.PI / 2, 5, 25] });
+        var volume = SceneTileCatalog.ToBoundingVolume(new Domain.BoundingVolume { Region = [-2.1, 0.6, -2.0, 0.7, 5, 25] });
 
         volume.Should().NotBeNull();
-        volume!.Region.Extent.Xmin.Should().BeApproximately(0, 1e-9);
-        volume.Region.Extent.Xmax.Should().BeApproximately(180, 1e-9);
-        volume.Region.Extent.Ymax.Should().BeApproximately(90, 1e-9);
+        volume!.Region.Extent.Xmin.Should().Be(-2.1);
+        volume.Region.Extent.Ymin.Should().Be(0.6);
+        volume.Region.Extent.Xmax.Should().Be(-2.0);
+        volume.Region.Extent.Ymax.Should().Be(0.7);
         volume.Region.MinHeight.Should().Be(5);
         volume.Region.MaxHeight.Should().Be(25);
     }
