@@ -209,6 +209,21 @@ public sealed class Wps20ExceptionMappingTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
 
+    [UnitTest]
+    public async Task WfsPostXml_AnonymousTransactionOverElementLimit_Returns413NamingTheLimit()
+    {
+        var elements = string.Concat(Enumerable.Repeat("<x/>", BoundedDepthXmlReader.DefaultMaxElementCount));
+        var xml = $"<wfs:Transaction xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" service=\"WFS\" version=\"2.0.0\">{elements}</wfs:Transaction>";
+
+        var context = await DispatchWfsPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        (await reader.ReadToEndAsync()).Should()
+            .Contain($"element count exceeds the maximum allowed count of {BoundedDepthXmlReader.DefaultMaxElementCount}");
+    }
+
     private static async Task<DefaultHttpContext> DispatchWfsPostXmlAsync(string xml)
     {
         var bytes = Encoding.UTF8.GetBytes(xml);

@@ -3,7 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Diagnostics;
-using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -64,7 +63,7 @@ internal sealed partial class FeatureDataAccess
                 {
                     row[fieldNames[i]] = reader.IsDBNull(i)
                         ? null
-                        : ConvertStatisticsValue(reader.GetValue(i));
+                        : StatisticsValueConverter.Convert(reader.GetValue(i));
                 }
 
                 rows.Add(row);
@@ -108,27 +107,5 @@ internal sealed partial class FeatureDataAccess
             await transaction.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-    }
-
-    private static object? ConvertStatisticsValue(object value)
-    {
-        return value switch
-        {
-            decimal d => Convert.ToDouble(d, CultureInfo.InvariantCulture),
-            long l => l,
-            int i => (long)i,
-            double d => d,
-            float f => (double)f,
-            string s => s,
-            DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt,
-                dt.Kind == DateTimeKind.Unspecified ? DateTimeKind.Utc : dt.Kind)),
-            DateTimeOffset dto => dto,
-            // Pass arrays through untouched so spatial-join carry fields
-            // (array_agg(text) → string[]) reach the JSON serializer as real
-            // collections instead of getting stringified to "System.String[]".
-            Array arr => arr,
-            _ => value.ToString()
-        };
     }
 }

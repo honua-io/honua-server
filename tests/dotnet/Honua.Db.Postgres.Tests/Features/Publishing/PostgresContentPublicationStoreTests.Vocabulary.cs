@@ -12,18 +12,21 @@ namespace Honua.Db.Postgres.Tests.Features.Publishing;
 
 public sealed partial class PostgresContentPublicationStoreTests
 {
+    private const string PayloadMigration = "*_StoreContentPublicationPayloads.sql";
+
     [IntegrationTest]
     public async Task VocabularyMigration_PreservesHistoryAndReadsCanonicalReferences()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("PublicationVocabulary");
         try
         {
-            await ApplyVocabularySqlAsync(schema, "036_CreateContentPublications.sql");
+            await ApplyMigrationAsync(schema, "036_CreateContentPublications.sql");
             await SeedLegacyPublicationAsync(schema);
             var before = await ReadPublicationHistoryAsync(schema);
-            await ApplyVocabularySqlAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
-            await ApplyVocabularySqlAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
+            await ApplyMigrationAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
+            await ApplyMigrationAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
             (await ReadPublicationHistoryAsync(schema)).Should().Be(before);
+            await ApplyMigrationAsync(schema, PayloadMigration);
             var store = new PostgresContentPublicationStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
             var version = await store.GetVersionByRevisionAsync(PublicationVocabularyId, 1);
             version!.Kind.ToString().Should().Be("App");
@@ -42,8 +45,9 @@ public sealed partial class PostgresContentPublicationStoreTests
         var schema = await fixture.CreateIsolatedSchemaAsync("PublicationVocabularyWrites");
         try
         {
-            await ApplyVocabularySqlAsync(schema, "036_CreateContentPublications.sql");
-            await ApplyVocabularySqlAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
+            await ApplyMigrationAsync(schema, "036_CreateContentPublications.sql");
+            await ApplyMigrationAsync(schema, "*_AdoptContentPublicationVocabulary.sql");
+            await ApplyMigrationAsync(schema, PayloadMigration);
             var store = new PostgresContentPublicationStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
             var (version, route, audit) = BuildPublish(PublicationVocabularyId, "canonical-app", "hash-stable");
             var kind = Enum.Parse<ContentPublicationKind>("App");
@@ -67,7 +71,7 @@ public sealed partial class PostgresContentPublicationStoreTests
         }
     }
 
-    private async Task ApplyVocabularySqlAsync(string schema, string pattern)
+    private async Task ApplyMigrationAsync(string schema, string pattern)
     {
         var path = Directory.EnumerateFiles(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations"), pattern).Single();
         await using var connection = await OpenSchemaConnectionAsync(schema);

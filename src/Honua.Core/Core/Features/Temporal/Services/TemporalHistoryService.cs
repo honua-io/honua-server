@@ -77,7 +77,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
                 SupportsDiff: historyCapable,
                 SupportsTimeline: historyCapable,
                 SupportsAttribution: historyCapable,
-                SupportsRollback: historyCapable));
+                SupportsRollback: historyCapable && !resolved.IsSourceBacked));
     }
 
     public async Task<TemporalAsOfResult> ReadAsOfAsync(
@@ -280,7 +280,10 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             storageLayerId = storageBinding.StorageLayerId;
         }
 
-        return new ResolvedLayer(service, publication, resource!, storageMapping, storageLayerId);
+        return new ResolvedLayer(service, publication, resource!, storageMapping, storageLayerId)
+        {
+            IsSourceBacked = ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null
+        };
     }
 
     // Read-only providers (DuckDB, MySQL/MariaDB) register a no-op change tracker so DI activation
@@ -293,5 +296,8 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
         MetadataV2Layer Publication,
         MetadataV2Object Resource,
         FeatureStorageMapping? StorageMapping,
-        int? StorageLayerId);
+        int? StorageLayerId)
+    {
+        public bool IsSourceBacked { get; init; }
+    }
 }

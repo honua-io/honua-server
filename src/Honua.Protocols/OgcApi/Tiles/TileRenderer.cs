@@ -11,7 +11,7 @@ using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
 
-internal static class TileRenderer
+internal sealed class TileRenderer : IDisposable
 {
     internal const int TileSize = 256;
 
@@ -31,6 +31,21 @@ internal static class TileRenderer
     }
 
     internal readonly record struct TileCanvas(TileBounds Bounds, RenderZoom Zoom);
+
+    private readonly TileCanvas _tile;
+    private readonly SKSurface _surface;
+
+    internal TileRenderer(TileCanvas tile)
+    {
+        _tile = tile;
+        _surface = SKSurface.Create(
+            new SKImageInfo(TileSize, TileSize, SKColorType.Rgba8888, SKAlphaType.Premul));
+        _surface.Canvas.Clear(SKColors.Transparent);
+    }
+
+    internal RenderZoom Zoom => _tile.Zoom;
+
+    internal int FeatureCount { get; private set; }
 
     internal static async Task<TileCanvas> CreateCanvasAsync(
         HttpContext context,
@@ -68,55 +83,47 @@ internal static class TileRenderer
             : buffered;
     }
 
-    internal static byte[] RenderTilePng(IReadOnlyList<TileRenderLayer> layers, TileCanvas tile)
+    internal void Draw(TileRenderLayer layer)
     {
-        using var surface = SKSurface.Create(
-            new SKImageInfo(TileSize, TileSize, SKColorType.Rgba8888, SKAlphaType.Premul));
-        var canvas = surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-
-        var bounds = tile.Bounds;
+        FeatureCount += layer.Features.Length;
+        var bounds = _tile.Bounds;
         var extentWidth = bounds.XMax - bounds.XMin;
         var extentHeight = bounds.YMax - bounds.YMin;
-        if (layers.Count == 0 || extentWidth <= 0 || extentHeight <= 0)
+        if (extentWidth <= 0 || extentHeight <= 0)
         {
-            return EncodePng(surface);
+            return;
         }
 
         var scaleX = TileSize / extentWidth;
         var scaleY = TileSize / extentHeight;
-        var zoom = tile.Zoom;
-        foreach (var layer in layers)
-        {
-            SKPoint Transform(double x, double y)
-            {
-                if (layer.SourceSrid is { } sourceSrid &&
-                    layer.TargetSrid is { } targetSrid)
-                {
-                    (x, y) = CoordinateTransformer.TransformPoint(x, y, sourceSrid, targetSrid);
-                }
+        RasterMapRenderingPipeline.RenderLayerToCanvas(
+            _surface.Canvas,
+            layer.Features,
+            layer.StyleLayers,
+            Transform,
+            layer.GeometryType,
+            _tile.Zoom);
 
-                return new SKPoint(
-                    (float)((x - bounds.XMin) * scaleX),
-                    (float)((bounds.YMax - y) * scaleY));
+        SKPoint Transform(double x, double y)
+        {
+            if (layer.SourceSrid is { } sourceSrid &&
+                layer.TargetSrid is { } targetSrid)
+            {
+                (x, y) = CoordinateTransformer.TransformPoint(x, y, sourceSrid, targetSrid);
             }
 
-            RasterMapRenderingPipeline.RenderLayerToCanvas(
-                canvas,
-                layer.Features,
-                layer.StyleLayers,
-                Transform,
-                layer.GeometryType,
-                zoom);
+            return new SKPoint(
+                (float)((x - bounds.XMin) * scaleX),
+                (float)((bounds.YMax - y) * scaleY));
         }
-
-        return EncodePng(surface);
     }
 
-    private static byte[] EncodePng(SKSurface surface)
+    internal byte[] EncodePng()
     {
-        using var image = surface.Snapshot();
+        using var image = _surface.Snapshot();
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }
+
+    public void Dispose() => _surface.Dispose();
 }

@@ -83,6 +83,7 @@ public sealed class InMemoryContentPublicationStore : IContentPublicationStore
             var result = versions
                 .OrderByDescending(v => v.Revision)
                 .Take(Math.Max(0, limit))
+                .Select(static version => version with { ContentPayload = null })
                 .ToArray();
             return Task.FromResult<IReadOnlyList<ContentPublicationVersion>>(result);
         }
@@ -114,6 +115,7 @@ public sealed class InMemoryContentPublicationStore : IContentPublicationStore
                 var page = versions
                     .OrderByDescending(version => version.Revision)
                     .Take(bounded)
+                    .Select(static version => version with { ContentPayload = null })
                     .ToArray();
                 if (page.Length > 0)
                 {

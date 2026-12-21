@@ -38,6 +38,7 @@ internal static class StreamingOperationsEndpoints
             .WithDisplayName("Stream Alert Notifications")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
             .WithMetadata(WebSocketEndpointMetadata.Instance)
+            .WithMetadata(LongLivedStreamEndpointMetadata.Instance)
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
         group.MapDelete("/subscribers/{subscriberId:guid}", HandleDisconnectSubscriber)

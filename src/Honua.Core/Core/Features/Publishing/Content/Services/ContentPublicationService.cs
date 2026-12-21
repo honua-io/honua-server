@@ -112,6 +112,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             SourceContentId = request.SourceContentId,
             SourcePackageId = request.SourcePackageId,
             ContentHash = contentHash,
+            ContentPayload = request.ContentPayload,
             ContentVersionId = request.ContentVersionId,
             SourceMetadataRevision = request.SourceMetadataRevision,
             SourceMetadataEtag = request.SourceMetadataEtag,
@@ -248,7 +249,8 @@ public sealed class ContentPublicationService : IContentPublicationService
         var maxRevision = await _store.GetMaxRevisionAsync(publicationId, cancellationToken).ConfigureAwait(false);
         var newRevision = maxRevision + 1;
         var versionId = Guid.NewGuid().ToString("D");
-        var contentHash = ResolveContentHash(request.ContentPayload, request.ContentHash);
+        var active = await _store.GetVersionByIdAsync(publicationId, route.ActiveVersionId, cancellationToken).ConfigureAwait(false);
+        var content = CarryForwardKeptContent(request, active);
 
         var version = new ContentPublicationVersion
         {
@@ -258,15 +260,16 @@ public sealed class ContentPublicationService : IContentPublicationService
             Kind = route.Kind,
             RouteSlug = route.RouteSlug,
             RoutePath = route.RoutePath,
-            Title = request.Title ?? await ActiveTitleAsync(route, cancellationToken).ConfigureAwait(false),
-            SourceContentId = request.SourceContentId,
-            SourcePackageId = request.SourcePackageId,
-            ContentHash = contentHash,
-            ContentVersionId = request.ContentVersionId,
+            Title = request.Title ?? active?.Title,
+            SourceContentId = content.SourceContentId,
+            SourcePackageId = content.SourcePackageId,
+            ContentHash = ResolveContentHash(content.ContentPayload, content.ContentHash),
+            ContentPayload = content.ContentPayload,
+            ContentVersionId = content.ContentVersionId,
             SourceMetadataRevision = request.SourceMetadataRevision,
             SourceMetadataEtag = request.SourceMetadataEtag,
-            AppManifestId = request.AppManifestId,
-            AppBundleArtifactId = request.AppBundleArtifactId,
+            AppManifestId = content.AppManifestId,
+            AppBundleArtifactId = content.AppBundleArtifactId,
             DefaultViewBbox = request.DefaultViewBbox,
             Policy = route.Policy,
             Dependencies = request.Dependencies ?? [],
@@ -298,11 +301,38 @@ public sealed class ContentPublicationService : IContentPublicationService
         return new ContentPublicationDetail { Route = updatedRoute, Versions = versions };
     }
 
-    private async Task<string?> ActiveTitleAsync(ContentPublicationRouteState route, CancellationToken cancellationToken)
-    {
-        var active = await _store.GetVersionByIdAsync(route.PublicationId, route.ActiveVersionId, cancellationToken).ConfigureAwait(false);
-        return active?.Title;
-    }
+    private static RepublishContentRequest CarryForwardKeptContent(
+        RepublishContentRequest request,
+        ContentPublicationVersion? active)
+        => active is { ContentPayload: not null } && KeepsActiveContent(request, active)
+            ? request with
+            {
+                ContentPayload = active.ContentPayload,
+                SourceContentId = RequestedOrActive(request.SourceContentId, active.SourceContentId),
+                SourcePackageId = RequestedOrActive(request.SourcePackageId, active.SourcePackageId),
+                ContentVersionId = RequestedOrActive(request.ContentVersionId, active.ContentVersionId),
+                AppManifestId = RequestedOrActive(request.AppManifestId, active.AppManifestId),
+                AppBundleArtifactId = RequestedOrActive(request.AppBundleArtifactId, active.AppBundleArtifactId),
+            }
+            : request;
+
+    private static bool KeepsActiveContent(RepublishContentRequest request, ContentPublicationVersion active)
+        => string.IsNullOrEmpty(request.ContentPayload)
+            && IsCompatible(request.ContentHash, active.ContentHash)
+            && IsCompatible(request.SourceContentId, active.SourceContentId)
+            && IsCompatible(request.SourcePackageId, active.SourcePackageId)
+            && IsCompatible(request.ContentVersionId, active.ContentVersionId)
+            && IsCompatible(request.AppManifestId, active.AppManifestId)
+            && IsCompatible(request.AppBundleArtifactId, active.AppBundleArtifactId);
+
+    // Naming a reference the active version never recorded annotates the kept document; only a different value replaces it.
+    private static bool IsCompatible(string? requested, string? active)
+        => string.IsNullOrWhiteSpace(requested)
+            || string.IsNullOrWhiteSpace(active)
+            || string.Equals(requested, active, StringComparison.Ordinal);
+
+    private static string? RequestedOrActive(string? requested, string? active)
+        => string.IsNullOrWhiteSpace(requested) ? active : requested;
 
     public async Task<ContentPublicationDetail> RollbackAsync(
         string publicationId,

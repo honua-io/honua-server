@@ -329,7 +329,7 @@ An applied style with no style layers draws nothing for that layer. The caption 
 
 ### Compose Studio drafts
 
-The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)).
+The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)). Pass the document as `contentPayload`; it is stored with the immutable version and returned as a string in `contentPayload` by the published route. Without it, only the publication metadata is registered.
 
 Two rules matter when driving them:
 
