@@ -7,6 +7,7 @@ is produced at all. honua-evidence then authenticates the run by its display tit
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -82,6 +83,15 @@ class WorkflowContractTests(unittest.TestCase):
         # The admission check precedes the toolchain install and the lane itself.
         self.assertLess(WORKFLOW.index("producer_run.py"), WORKFLOW.index("Install validator toolchain"))
 
+    def test_requirements_context_is_declared_and_plumbed_to_the_validator(self):
+        dispatch = WORKFLOW.split("workflow_dispatch:", 1)[1].split("workflow_call:", 1)[0]
+        call = WORKFLOW.split("workflow_call:", 1)[1].split("permissions:", 1)[0]
+        self.assertIn("      requirements_context:\n", dispatch)
+        self.assertIn("      requirements_context:\n", call)
+        self.assertIn("CNG_REQUIREMENTS_CONTEXT: ${{ inputs.requirements_context || '' }}", WORKFLOW)
+        self.assertIn('context_args=(--requirements-context "$RUNNER_TEMP/cng-requirements-context.json")', WORKFLOW)
+        self.assertIn('"${context_args[@]}" || client_exit=$?', WORKFLOW)
+
     def test_artifact_keeps_its_prefix_and_names_the_exact_run_attempt(self):
         self.assertIn("name: cng-conformance-results-${{ github.run_id }}-${{ github.run_attempt }}\n", WORKFLOW)
         self.assertNotIn("cng-conformance-results-${{ github.run_number }}", WORKFLOW)
@@ -139,17 +149,46 @@ class ProducerRunTests(unittest.TestCase):
             self.assertEqual(0, PRODUCER_RUN.main())
 
 
-class ValidatorProducerRunTests(unittest.TestCase):
-    def setUp(self):
-        self.assertTrue(hasattr(VALIDATOR, "_bind_producer_run"),
-                        "validator does not bind producer_run into receipts")
+GOVERNED_ROW = {
+    "capability_key": "format.geoparquet", "surface": "geoparquet", "operation": "feature-read",
+    "canonical_client": "GDAL", "client_version": "3.14.0", "client_lane": "gdal-geoparquet",
+    "deployment_target": "local-docker", "fixture_revision": "fixture-v1",
+    "contract_revision": "geoparquet-1.1", "auth_policy_revision": "anonymous-v1",
+    "scenario_facets": ["positive", "metadata", "media-schema"],
+    "maturity": "preview", "required_tier": "nightly",
+}
 
-    def run_validator(self, env: dict[str, str], *extra: str) -> tuple[int, dict | None]:
+
+def requirements_context(*rows: dict) -> dict:
+    return {
+        "schema": "honua.protocol-producer-context/v1",
+        "requirements_revision": "cng-requirements-7",
+        "producer": "honua-server-cng",
+        "producer_source_sha": "a" * 40,
+        "candidate": {"source_sha": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+                      "cut_at": "2026-10-26T00:00:00Z"},
+        "requirements": list(rows),
+    }
+
+
+def executed_geoparquet_cell(observations, _validator, _path, args, *_rest):
+    if not observations:
+        observations.append(VALIDATOR._observation(
+            "geoparquet", "feature-read", "GDAL", "gdal-geoparquet",
+            "2026-10-26T01:00:00Z", args, "3.14.0"))
+
+
+class ValidatorProducerRunTests(unittest.TestCase):
+    def run_validator(self, env: dict[str, str], *extra: str, context: dict | None = None,
+                      collect=lambda *a, **k: None) -> tuple[int, dict | None]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "artifacts").mkdir()
             (root / "native").mkdir()
             output = root / "fragment.json"
+            if context is not None:
+                (root / "context.json").write_text(json.dumps(context), encoding="utf-8")
+                extra = (*extra, "--requirements-context", str(root / "context.json"))
             argv = [
                 "validate-canonical-artifacts.py",
                 "--artifacts", str(root / "artifacts"),
@@ -166,7 +205,7 @@ class ValidatorProducerRunTests(unittest.TestCase):
             # No cell executes: the contract under test is the fragment identity.
             with unittest.mock.patch.object(sys, "argv", argv), \
                     unittest.mock.patch.dict("os.environ", env, clear=True), \
-                    unittest.mock.patch.object(VALIDATOR, "_collect", lambda *a, **k: None):
+                    unittest.mock.patch.object(VALIDATOR, "_collect", collect):
                 try:
                     code = VALIDATOR.main()
                 except SystemExit as error:
@@ -197,23 +236,56 @@ class ValidatorProducerRunTests(unittest.TestCase):
                 self.assertNotEqual(0, code)
                 self.assertIsNone(fragment)
 
-    def test_executed_receipt_identity_carries_producer_run(self):
-        receipt = {"schema": "honua.certification-evidence-receipt/v2",
-                   "identity": {"capability_key": "cng.cog.read"}}
-        rows = [
-            {"surface": "cog", "operation": "read", "canonical_client": "Rasterio",
-             "result": "pass", "evidence_receipt": receipt},
-            {"surface": "zarr", "operation": "read", "canonical_client": "zarr",
-             "result": "skip", "evidence_receipt": None},
-        ]
-        VALIDATOR._bind_producer_run(rows, dict(EXPECTED_RUN))
-        self.assertEqual(EXPECTED_RUN, receipt["identity"]["producer_run"])
-        self.assertIsNone(rows[1]["evidence_receipt"])
-        VALIDATOR._bind_producer_run(rows, None)  # not dispatched: nothing to bind
-        with self.assertRaises(ValueError):
-            VALIDATOR._bind_producer_run(
-                [{**rows[0], "evidence_receipt": {"identity": None}}], dict(EXPECTED_RUN))
+    def test_dispatched_run_with_context_binds_a_v2_receipt_to_each_executed_cell(self):
+        code, fragment = self.run_validator(
+            dispatch_env(), "--nightly-dispatch-id", DISPATCH,
+            context=requirements_context(GOVERNED_ROW), collect=executed_geoparquet_cell)
+        self.assertIsNotNone(fragment, code)
+        rows = {(row["surface"], row["operation"], row["canonical_client"]): row
+                for row in fragment["observations"]}
+        cell = rows[("geoparquet", "feature-read", "GDAL")]
+        receipt = cell["evidence_receipt"]
+        self.assertEqual("honua.certification-evidence-receipt/v2", receipt["schema"])
+        identity = receipt["identity"]
+        self.assertEqual(("preview", "nightly", "cng-requirements-7"),
+                         (identity["maturity"], identity["required_tier"], identity["requirements_revision"]))
+        self.assertEqual(EXPECTED_RUN, identity["producer_run"])
+        self.assertEqual("2026-10-26T00:00:00Z", identity["candidate_cut_at"])
+        self.assertEqual("format.geoparquet", identity["capability_key"])
+        digest = "sha256:" + hashlib.sha256(json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual(digest, cell["evidence_digest"])
+        self.assertEqual({digest}, {facet["evidence_digest"] for facet in cell["facet_results"].values()})
+        unexecuted = [row for key, row in rows.items() if key != ("geoparquet", "feature-read", "GDAL")]
+        self.assertTrue(all(row["evidence_receipt"] is None for row in unexecuted))
 
+    def test_context_is_refused_without_a_nightly_dispatch(self):
+        code, fragment = self.run_validator(
+            dispatch_env(GITHUB_EVENT_NAME="schedule"), context=requirements_context(GOVERNED_ROW))
+        self.assertNotEqual(0, code)
+        self.assertIsNone(fragment)
+
+    def test_altered_unknown_or_duplicated_rows_fail_closed_before_any_cell(self):
+        for rows in (
+                ({**GOVERNED_ROW, "client_version": "3.13.0"},),
+                ({**GOVERNED_ROW, "canonical_client": "OGR"},),
+                ({**GOVERNED_ROW, "maturity": ""},),
+                (GOVERNED_ROW, GOVERNED_ROW),
+                ()):
+            with self.subTest(rows=rows):
+                code, fragment = self.run_validator(
+                    dispatch_env(), "--nightly-dispatch-id", DISPATCH,
+                    context=requirements_context(*rows), collect=executed_geoparquet_cell)
+                self.assertNotEqual(0, code)
+                self.assertIsNone(fragment)
+
+    def test_context_for_another_candidate_fails_closed(self):
+        context = requirements_context(GOVERNED_ROW)
+        context["candidate"]["image_digest"] = "sha256:" + "d" * 64
+        code, fragment = self.run_validator(
+            dispatch_env(), "--nightly-dispatch-id", DISPATCH, context=context)
+        self.assertNotEqual(0, code)
+        self.assertIsNone(fragment)
 
 if __name__ == "__main__":
     unittest.main()
