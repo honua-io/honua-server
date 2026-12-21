@@ -19,7 +19,7 @@ Import geospatial data from file uploads (GeoJSON, Shapefile, GeoPackage).
 | Status | ga |
 | Surface maturity | 90 implemented |
 | Registry entries | 90 |
-| Proving tests | 437 |
+| Proving tests | 442 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

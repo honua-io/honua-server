@@ -813,6 +813,7 @@
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Abort_Repeated_Returns204AndClosesTheSession",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_OneSessionFails_CleansTheOthersAndRetriesIt",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_StorageFailure_RetriesUntilTheFilesAreGone",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_TombstoneEnded_RemovesLateFilesAndTheSession"
       ],
@@ -5643,6 +5644,13 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Claim_SceneRegisteredAfterTheOutputWasListed_KeepsItsObjects",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_DeactivatedPublishedScene_KeepsItsObjectsForReactivation",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_FailedJobWhoseSceneWasDeactivated_DeletesItsObjects",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_JobWhoseCloseWasLost_DeletesItsObjectsAndCountsThemReclaimed",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_OutputServedAgain_RestartsItsGrace",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_OutputUnservedOnlyRecently_WaitsForTheGraceFromWhenItStoppedBeingServed",
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.Sweep_ReclaimedStorage_IsRefusedToEveryLaterScene",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_JobCrashedAfterRegistration_CountsTheSceneAsActiveOnce",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_PublishThenRetryThenDeactivate_CountsStoredBytesOnce",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_WithoutCredentials_IsUnauthorized",
@@ -10232,6 +10240,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.Scenes.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Capabilities.ExperimentalCapabilityGatingIntegrationTests.GeoVolumesEndpoint_WhenSwitchIsOff_IsNotMapped",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.LandingPage_Links_ResolveAndDeclareExperimentalStatus"
       ],
       "security_tests": [],
@@ -10247,6 +10256,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.Scenes.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Capabilities.ExperimentalCapabilityGatingIntegrationTests.GeoVolumesEndpoint_WhenSwitchIsOff_IsNotMapped",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.LandingPage_Links_ResolveAndDeclareExperimentalStatus",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Anonymous_ContainsOnlyReadableRepresentableScenes",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_AntimeridianBbox_SelectsVolumesNearTheAntimeridian",
@@ -10274,6 +10284,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.Collection_BboxParameter_IsValidatedWithoutHidingTheContainer",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.Collection_HostedScene_HasThreeDimensionalExtentAndWorkingTilesetLink",
+        "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.Collection_Html_SelfIsHtmlAndTilesetLinkKeepsItsEncoding",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.Collection_UnknownInactiveOrNotRepresentable_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.EnterpriseHost_AppliesEditionGateAndOmitsI3sForPointClouds",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.I3sLink_AppearsOnlyWhenTheEntitlementIsActive",
@@ -10294,6 +10305,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.Scenes.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Capabilities.ExperimentalCapabilityGatingIntegrationTests.GeoVolumesEndpoint_WhenSwitchIsOff_IsNotMapped",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.Conformance_ClaimsCoreAndThreeDTilesOnly",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.LandingPage_Links_ResolveAndDeclareExperimentalStatus"
       ],
@@ -17325,6 +17337,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneCopc_ValidEnvelopeRange_Returns206AndIsNeverShared",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneCopc_RangeItCannotHonour_StaysRefused",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneCopcEndpointTests.GetCopc_BoundedOpenEndedOrSuffixRange_Returns206WithExactBytes",
         "Honua.Server.Tests.Features.Protocols.Scene.SceneCopcEndpointTests.GetCopc_InvalidRange_Returns416RangeNotSatisfiable",
@@ -17410,8 +17423,10 @@
         "Honua.Protocols.Scene.ComponentTests.SceneComponentTests.PublicAsset_ConditionalAndRangeRequests_PreserveWireContract",
         "Honua.Protocols.Scene.ComponentTests.SceneGenerationETagTests.GetAsset_GenerationChangesWithIdenticalContent_ReturnsNewValidator",
         "Honua.Protocols.Scene.ComponentTests.SceneGenerationETagTests.GetAsset_GzipAcceptedForBinaryAsset_PreservesStrongIfRangeValidator",
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_ClientAbandonsTheBody_ReleasesTheProviderStream",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_SuccessMissingAndFailedReads_DiscloseNoCredentialOrBucket",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_UnusableEnvelope_NeverReachesTheStore",
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_ValidEnvelopeNotModifiedOrUnsatisfiable_IsNeverShared",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_ValidEnvelope_IsProxiedAndNeverShared",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_ConditionalAndHeadRequests_ReadNoContent",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_FreshReplica_ServesOnlyTheRequestedObject",
@@ -24057,6 +24072,7 @@
         "Honua.Server.Tests.Features.Admin.SceneGenerationAssetStoreDeniedTests.Generate_AssetStoreRefusesWrites_Returns500NamingStoragePermissions",
         "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_AgentAdministrator_RequiresHumanAndLeavesSceneAbsent",
         "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_LayerIdMissingOrZero_Returns400",
+        "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_LayerNamedByFieldMaskPolicy_Returns400WithoutRegisteringScene",
         "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_NegativeCacheMaxAgeSeconds_Returns400",
         "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_NonPositiveMaxFeatureCount_Returns400",
         "Honua.Server.Tests.Features.Admin.SceneGenerationEndpointsTests.Generate_Unauthenticated_Returns401",
@@ -24119,6 +24135,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.SceneStorageReclaimTests.IngestModel_TwoConcurrentWithOneSceneId_LoserLeavesNoStoredBytes",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_DeploymentStorageFull_Returns507WithTheLimit",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_OutputOverLimit_Returns413WithTheLimit",
         "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_PastItsDuration_Returns422WithTheLimit",
@@ -24146,6 +24163,7 @@
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_InvalidSourceEpsg_Returns400",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_LazCompressed_WithDecompressor_Returns201AndServesTileset",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_LazCompressed_WithoutWorker_Returns400",
+        "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_LazDeclaringMorePointsThanTheBudget_Returns413WithoutDecompressing",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_LiteralRoute_AcceptsValidUpload",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_MalformedDocument_Returns400",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_NonEnterpriseEdition_Returns402",
@@ -24483,6 +24501,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_TakesNoBody_SoOnlyThePartRouteGetsTheUploadCeiling",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_WrongDigestOrForbiddenContent_IsRejected",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_AfterAPermanentFailure_ClosesTheSessionWithoutAssemblingAgain",
@@ -24490,8 +24509,10 @@
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_ConcurrentReplicas_ReturnOneReferenceAndOneFile",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashAfterTheCommit_KeepsTheContentAndReplaysTheReference",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashBeforeTheCommit_CanBeRetried",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_DeadlinePassesDuringTheJoin_StillPublishes",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_MissingPartsOrWrongDigest_LeavesNoContent",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_PartFileLost_FailsAsLostAndLeavesTheSessionToTheCaller",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_SweptWhileJoining_IsExpiredAndKeepsNoCopy",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_HeldPastExpiry_KeepsTheArtifactReadable",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_InvalidReferenceOrDuration_IsRefused",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.InterruptedUpload_AfterServerRestart_ResumesAndReplaysTheReference",
@@ -32057,6 +32078,7 @@
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Symbology_RuleCountAndValueLength_AreLimited",
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Symbology_Set_MatchesTheAttributesSceneGenerationReads",
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Symbology_Set_RoundTrips",
+        "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Update_HeightFieldHidden_Returns422",
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Update_InvalidSection_Returns422WithItsCodeAndStoresNothing",
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Update_MalformedRequest_Returns400AndStoresNothing",
         "Honua.Server.Tests.Features.Admin.AdminLayerExtrusionTests.Update_ManyInvalidRules_ReportsOnlyTheFirstErrors",
@@ -32757,6 +32779,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.PutPart_InvalidOrConflictingContent_ReturnsTheStableCode",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_OrphanSweep_RemovesOnlyOldFoldersThatNoSessionNames",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.UploadPart_CrashAfterTheAcknowledgement_IsReplayedWithoutASecondFile",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.InterruptedUpload_AfterServerRestart_ResumesAndReplaysTheReference"
       ],

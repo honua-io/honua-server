@@ -19,7 +19,7 @@ Discover published 3D scenes as OGC API - 3D GeoVolumes containers with three-di
 | Status | experimental |
 | Surface maturity | 5 experimental |
 | Registry entries | 5 |
-| Proving tests | 20 |
+| Proving tests | 24 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

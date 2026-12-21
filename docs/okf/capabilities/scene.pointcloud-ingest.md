@@ -19,7 +19,7 @@ Ingest LAS point clouds into a servable 3D Tiles point tileset preserving per-po
 | Status | experimental |
 | Surface maturity | 1 experimental |
 | Registry entries | 1 |
-| Proving tests | 13 |
+| Proving tests | 14 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
