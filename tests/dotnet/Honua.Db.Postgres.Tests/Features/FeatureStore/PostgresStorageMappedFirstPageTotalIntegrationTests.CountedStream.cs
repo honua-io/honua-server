@@ -131,6 +131,32 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task CanResolveEmptyPageFromCount_OffsetViewport_MatchesSecuredRead()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.LineString);
+        using var gate = CreateCountGate();
+        using var provider = CreateGatedProvider(gate);
+        _provider = provider;
+        _rowPolicy = Substitute.For<IRowLevelSecurityFilterSource>();
+        _rowPolicy.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("\"id\" > @p0", [140L]));
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 4) with { Limit = 1000, Offset = 110 };
+
+        reader.CanResolveEmptyPageFromCount(query).Should().BeTrue();
+        reader.CanResolveEmptyPageFromCount(query with { Offset = 0 }).Should().BeFalse();
+        reader.CanResolveEmptyPageFromCount(query with { IncludeReadStateToken = true }).Should().BeFalse();
+        reader.CanResolveEmptyPageFromCount(query with { SpatialFilter = null }).Should().BeFalse();
+        var total = await reader.CountAsync(1, query);
+        total.Should().Be(110);
+        var page = await reader.QueryAsync(1, query);
+        page.Items.Should().BeEmpty();
+        page.TotalCount.Should().Be(total);
+        page.HasMoreResults.Should().BeFalse();
+        gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    [IntegrationTest]
     public async Task TryOpenCountedPageAsync_ResolvedRowPolicy_DeclinesAndPreservesFilteredCount()
     {
         await CreateShapesAsync(MetadataV2GeometryType.LineString);

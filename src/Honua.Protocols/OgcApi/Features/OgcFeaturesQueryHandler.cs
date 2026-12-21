@@ -248,19 +248,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 }, cancellationToken);
             }
 
+            long? exhaustedTotal = null;
             if (useStreaming)
             {
-                // Count at the start of the read. Derive next links from the extra
-                // row because writes can occur between this count and the page.
-                var countedPage = cacheableFormat && resolvedStreamingFeatureStore is ICountedFeatureStreamReader counted
-                    ? await counted.TryOpenCountedPageAsync(layerId, query, cancellationToken).ConfigureAwait(false)
-                    : null;
-                var snapshotCount = countedPage?.TotalCount ??
-                    await featureReader.CountAsync(layerId, query, cancellationToken).ConfigureAwait(false);
-                if (countedPage is not null)
-                {
-                    await AttachCountedPageAsync(context.Response, countedPage).ConfigureAwait(false);
-                }
+                var countRequest = new StreamingCountRequest(featureReader, layerId, query);
+                var preflight = await countRequest.ReadAsync(context.Response,
+                    cacheableFormat ? resolvedStreamingFeatureStore as ICountedFeatureStreamReader : null,
+                    cancellationToken).ConfigureAwait(false);
+                var snapshotCount = preflight.Total;
 
                 // Avoid streaming for small result sets even when the requested limit is large.
                 if (snapshotCount > StreamingThreshold)
@@ -318,9 +313,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         outputCrsUri,
                         cancellationToken)
                     {
-                        CountedPage = countedPage
+                        CountedPage = preflight.Page
                     };
                 }
+
+                exhaustedTotal = preflight.ExhaustedTotal;
             }
 
             var useNativeGeoJson = string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) ||
@@ -349,7 +346,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var canUseRawPointGeoJsonFastPath = canUseRawGeoJsonFastPath &&
                                                 CanUseRawPointGeoJsonFastPath(resource, query);
 
-            if (canUseRawPointGeoJsonFastPath &&
+            if (exhaustedTotal is long exactTotal)
+            {
+                featureResult = QueryResult<Feature>.Create(exactTotal, []);
+            }
+            else if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
             {
                 pagedRawPointResult = await rawPointFeatureStore.QueryGeoServicesRawPointPageAsync(
@@ -458,7 +459,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             // SQL Server, Oracle, Redshift, and Snowflake report the page length as TotalCount.
             // numberMatched must be the match count or be omitted, never the page size.
-            if (queryTotalCount is long reportedTotal
+            if (exhaustedTotal is null && queryTotalCount is long reportedTotal
                 && IsPageSizedTotal(reportedTotal, numberReturned, queryHasMoreResults, effectiveOffset))
             {
                 queryTotalCount = omitExactNumberMatched
@@ -1343,27 +1344,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
         foreach (var link in links.Where(link => !string.IsNullOrEmpty(link.Href)))
         {
             context.Response.Headers.Append("Link", $"<{link.Href}>; rel=\"{link.Rel}\"");
-        }
-    }
-
-    internal static async ValueTask AttachCountedPageAsync(HttpResponse response, ICountedFeaturePage page)
-    {
-        if (page.TotalCount <= StreamingThreshold)
-        {
-            // The buffered query needs its own admission, even with a pool of one.
-            await page.DisposeAsync().ConfigureAwait(false);
-            return;
-        }
-
-        try
-        {
-            // Filters can replace a result without executing it.
-            response.RegisterForDisposeAsync(page);
-        }
-        catch
-        {
-            await page.DisposeAsync().ConfigureAwait(false);
-            throw;
         }
     }
 

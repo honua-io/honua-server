@@ -10,6 +10,11 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
+    // These offset reads already stop after the count in ReadCountThenPageAsync.
+    public bool CanResolveEmptyPageFromCount(FeatureQuery query) =>
+        query.Offset is > 0 && query.Limit is > 0 && !query.IncludeReadStateToken &&
+        CanUseScopedViewportPlan(query) && HasDefaultPlannerOrder(query);
+
     public async ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {

@@ -9,6 +9,10 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 // the same reader. Return null before taking ownership of an unsupported request.
 public interface ICountedFeatureStreamReader
 {
+    // Only opt in when the authorized CountAsync result alone can establish an
+    // empty page without skipping any validation normally performed by QueryAsync.
+    bool CanResolveEmptyPageFromCount(FeatureQuery query) => false;
+
     ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId,
         FeatureQuery query,
