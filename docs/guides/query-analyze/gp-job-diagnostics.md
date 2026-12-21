@@ -119,10 +119,22 @@ credentials, connection strings or output paths, and does not check out another
 commit or move HEAD. It refuses to run when an input or artifact is missing or
 its bytes do not match the recorded hash, and it says which one.
 
-Read the job with `honua_diagnose_job` (above) and keep the diagnostic bundle
-that was exported with `gpEvidence`. Input bytes are present only when that
-export was explicitly authorized. From the checkout that should match a recorded
-source SHA:
+Read the job with `honua_diagnose_job` (above), then export its diagnostic
+bundle. The export must say whether input data is included: `--metadata-only`
+exports identities, hashes and events without input bytes; `--input-id` names
+each input whose bytes are included. Including input data needs Job Execute
+permission and an attributable operator, and the bundle records who authorized
+it and which inputs it carries. The command refuses to overwrite an existing
+file.
+
+```bash
+honua-gp-devkit export-bundle <jobId> --metadata-only --server https://honua.example.com
+honua-gp-devkit export-bundle <jobId> --input-id parcels --output ./job-diagnostic-bundle.json \
+  --server https://honua.example.com
+```
+
+The API key comes from `--api-key` or `HONUA_ADMIN_PASSWORD`; `--bearer` sends a
+bearer token instead. From the checkout that should match a recorded source SHA:
 
 ```bash
 honua-gp-devkit reproduce ./job-diagnostic-bundle.json

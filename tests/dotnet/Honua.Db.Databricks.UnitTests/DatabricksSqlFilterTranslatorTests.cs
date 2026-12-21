@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
-using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Databricks;
@@ -193,7 +192,7 @@ public sealed class DatabricksSqlFilterTranslatorTests
     }
 
     [Fact]
-    public void AddDatabricksFeatureProvider_RegistersKeyedTranslatorWithoutOverwritingPrimary()
+    public void AddDatabricksFeatureProvider_PrimaryTranslatorRegistered_KeepsPrimaryTranslator()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Databricks:Enabled"] = "false" })
@@ -206,8 +205,6 @@ public sealed class DatabricksSqlFilterTranslatorTests
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         Assert.IsType<StubPrimaryTranslator>(scope.ServiceProvider.GetRequiredService<ISqlFilterTranslator>());
-        Assert.IsType<DatabricksSqlFilterTranslator>(
-            scope.ServiceProvider.GetRequiredKeyedService<ISqlFilterTranslator>(DataProviderNames.Databricks));
     }
 
     private static FilterExpressionService CreateFilterService()

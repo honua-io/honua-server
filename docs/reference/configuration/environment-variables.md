@@ -208,6 +208,20 @@ These settings bind from the `Mcp` section. See [Harden the MCP endpoint](../../
 
 With a system database, MCP session records are shared through the `mcp_sessions` table. A session negotiated on any instance is then honoured by every instance. Without one, a single instance keeps sessions in memory, and a multi-instance host (AWS Lambda, `Deployment__Mode=MultiNode`) issues signed stateless session ids that any instance can validate. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]`.
 
+## MCP agent usage
+
+These install-level settings bind from `Mcp:AgentUsage`. They shape the agent
+usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Mcp__AgentUsage__CaptureAgentIntent` | `false` | Keep short, sanitized intent hints per layer and tool, taken from the tool call's own `intent` argument. No request or response payload is kept. |
+| `Mcp__AgentUsage__DefaultWindowMinutes` | `60` | Window the operate status counts cover. |
+| `Mcp__AgentUsage__MaxRetentionMinutes` | `1440` | How long per-minute counts are kept in memory. |
+| `Mcp__AgentUsage__MaxTrackedBuckets` | `512` | Most layer and tool pairs tracked at once; new pairs past the cap are counted as dropped. |
+| `Mcp__AgentUsage__MaxIntentLength` | `240` | Longest intent hint kept, in characters. |
+| `Mcp__AgentUsage__MaxIntentSamplesPerBucket` | `5` | Most intent hints kept per layer and tool. |
+
 ## File storage
 
 | Variable | Default | Purpose |
