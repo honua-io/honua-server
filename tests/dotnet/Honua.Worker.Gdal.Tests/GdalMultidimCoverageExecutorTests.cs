@@ -204,29 +204,7 @@ public sealed class GdalMultidimCoverageExecutorTests
     {
         const string zarrRoot = "/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr";
         const string dataArray = "ZARR:\"" + zarrRoot + "\":/sea_surface_temperature";
-        const string rootInfo = """
-            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr\":/sea_surface_temperature","SUBDATASET_1_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
-            """;
-        const string arrayInfo =
-            """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"hours since 2024-01-01 00:00:00"}}}]}""";
-        const string structure =
-            """{"arrays":{"sea_surface_temperature":{"datatype":"Float32"}}}""";
-        var runner = new FakeGdalCommandRunner((tool, args, _) =>
-        {
-            // The real runners disable the object-store handlers unless the executor trusted the path.
-            if (args.Any(argument => argument.Contains("/vsis3/", StringComparison.Ordinal)) &&
-                !GdalRemoteInputScope.Classify(args).S3)
-            {
-                return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 4: No such file or directory" };
-            }
-
-            if (tool == "gdalinfo")
-            {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = args.Contains(dataArray) ? arrayInfo : rootInfo };
-            }
-
-            return new GdalCommandResult { ExitCode = 0, StandardOutput = structure };
-        });
+        var runner = TrustEnforcingZarrRunner(dataArray);
         var executor = NewExecutor(runner, out _);
         var job = GdalJobFactory.Job(
             GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
@@ -243,6 +221,33 @@ public sealed class GdalMultidimCoverageExecutorTests
         runner.Invocations.Should().Contain(invocation => invocation.Tool == "gdalinfo" && invocation.Arguments.Contains(dataArray));
         runner.Invocations.Should().NotContain(invocation => invocation.Tool == "gdalmanage");
         DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject).Should().Contain("DIM_time_VALUE");
+    }
+
+    // Like the real runners, refuses an object-store path the executor has not trusted.
+    private static FakeGdalCommandRunner TrustEnforcingZarrRunner(string dataArray)
+    {
+        const string rootInfo = """
+            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr\":/sea_surface_temperature","SUBDATASET_1_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
+            """;
+        const string arrayInfo =
+            """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"hours since 2024-01-01 00:00:00"}}}]}""";
+        const string structure =
+            """{"arrays":{"sea_surface_temperature":{"datatype":"Float32"}}}""";
+        return new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (args.Any(argument => argument.Contains("/vsis3/", StringComparison.Ordinal)) &&
+                !GdalRemoteInputScope.Classify(args).S3)
+            {
+                return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 4: No such file or directory" };
+            }
+
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = args.Contains(dataArray) ? arrayInfo : rootInfo };
+            }
+
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = structure };
+        });
     }
 
     [UnitTest]

@@ -359,8 +359,8 @@ class SelectionTests(unittest.TestCase):
             choose(recording)
 
     def test_merged_branch_commits_do_not_spend_the_window(self) -> None:
-        # 2026-12-20: the certified sha was 80 trunk merges back but 317 listed commits back, so a
-        # 100-commit window never reached it and the nightly refused for want of a candidate.
+        # A certified sha a few merges back sits hundreds of listed commits back, because the listing
+        # interleaves every merge's branch commits; the window counts trunk's own commits only.
         merges = [f"{index:040x}" for index in range(1, 4)]
         certified = sha("b")
         branches = {merge: [f"{index:02x}{merge[2:]}" for index in range(0xa0, 0xa0 + 60)] for merge in merges}
