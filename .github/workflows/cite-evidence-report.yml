@@ -1,4 +1,5 @@
 name: CITE Evidence Report
+run-name: "CITE Evidence Report${{ inputs.candidate_id && format(' candidate {0}', inputs.candidate_id) || '' }}"
 
 on:
   schedule:
@@ -23,6 +24,9 @@ on:
       candidate_cut:
         description: 'RFC 3339 candidate cut timestamp'
         required: false
+      candidate_id:
+        description: 'Release candidate ID (sha256 of its platform-lock.json). With server_image set to the candidate image index, the run uploads the cite release promise receipt.'
+        required: false
   workflow_call:
     inputs:
       publish_pages:
@@ -36,6 +40,9 @@ on:
         required: false
         type: string
       candidate_cut:
+        required: false
+        type: string
+      candidate_id:
         required: false
         type: string
 
@@ -375,6 +382,30 @@ jobs:
           path: artifacts/cite-receipt/cite.json
           retention-days: 90
           if-no-files-found: warn
+
+      - name: Write the release promise receipt
+        if: always() && inputs.candidate_id
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+          VERDICT_OUTCOME: ${{ steps.verdict.outcome }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_promise_receipt.py cite --candidate-id "${CANDIDATE_ID}" \
+            --summary artifacts/cite-evidence/conformance-summary.json --verdict-outcome "${VERDICT_OUTCOME}" \
+            --server-image "${SERVER_IMAGE}" --source-sha "${SOURCE_SHA}" \
+            --out-dir "${RUNNER_TEMP}/release-promise-receipts" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the release promise receipt
+        if: always() && inputs.candidate_id
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-promise-receipts
+          path: ${{ runner.temp }}/release-promise-receipts/cite.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
 
       - name: Upload reviewed CITE status snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
