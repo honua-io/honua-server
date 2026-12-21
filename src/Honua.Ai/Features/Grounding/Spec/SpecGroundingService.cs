@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using Honua.Ai.Discovery;
 using System.Diagnostics;
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -89,6 +88,7 @@ internal sealed partial class SpecGroundingService
         }
 
         var normalizedContext = context ?? new SpecGroundingContext();
+        var answers = new SpecClarificationAnswers(clarificationAnswer);
         var workingDocument = currentSpec;
         var mutations = new List<SpecMutation>();
         var handledAnyClause = false;
@@ -116,7 +116,7 @@ internal sealed partial class SpecGroundingService
                 workingDocument,
                 clause,
                 normalizedContext,
-                clarificationAnswer,
+                answers,
                 layers,
                 principal,
                 cancellationToken).ConfigureAwait(false);
@@ -125,15 +125,7 @@ internal sealed partial class SpecGroundingService
 
             if (clauseResult.Clarification is not null)
             {
-                SpecGroundingTelemetry.RecordMutateTurn(clarified: true, retried: retried, errorKind: "ambiguous");
-                SpecGroundingLog.MutateCompleted(_logger, mutations.Count, clauseResult.Clarification.Request.Questions.Count, "ambiguous");
-                return new SpecGroundingResult
-                {
-                    Clarification = clauseResult.Clarification,
-                    ErrorKind = SpecGroundingErrorKind.Ambiguous,
-                    ErrorMessage = "Clarification is required before the turn can be applied.",
-                    Warnings = warnings
-                };
+                return RequestClarification(clauseResult.Clarification, warnings, retried);
             }
 
             if (clauseResult.ErrorKind is not null)
@@ -169,6 +161,11 @@ internal sealed partial class SpecGroundingService
             {
                 return RejectInvalidMutation(ex, warnings, clarificationAnswer);
             }
+        }
+
+        if (answers.FirstUnconfirmedCard is { } unconfirmedCard)
+        {
+            return RequestClarification(unconfirmedCard, warnings, retried);
         }
 
         if (!handledAnyClause || mutations.Count == 0)
@@ -246,6 +243,22 @@ internal sealed partial class SpecGroundingService
         return summary;
     }
 
+    private SpecGroundingResult RequestClarification(
+        SpecClarificationEnvelope clarification,
+        List<SpecDiagnostic> warnings,
+        bool retried)
+    {
+        SpecGroundingTelemetry.RecordMutateTurn(clarified: true, retried: retried, errorKind: "ambiguous");
+        SpecGroundingLog.MutateCompleted(_logger, 0, clarification.Request.Questions.Count, "ambiguous");
+        return new SpecGroundingResult
+        {
+            Clarification = clarification,
+            ErrorKind = SpecGroundingErrorKind.Ambiguous,
+            ErrorMessage = "Clarification is required before the turn can be applied.",
+            Warnings = warnings
+        };
+    }
+
     private SpecGroundingResult RejectInvalidMutation(
         InvalidOperationException exception,
         List<SpecDiagnostic> warnings,
@@ -272,7 +285,7 @@ internal sealed partial class SpecGroundingService
         SpecDocument document,
         string clause,
         SpecGroundingContext context,
-        ClarificationResponse? clarificationAnswer,
+        SpecClarificationAnswers answers,
         IReadOnlyList<GroundingCatalogLayer> layers,
         ClaimsPrincipal? principal,
         CancellationToken cancellationToken)
@@ -309,7 +322,7 @@ internal sealed partial class SpecGroundingService
                 sourceSummary.SourcePhrase,
                 sourceSummary.SourceId,
                 layers,
-                clarificationAnswer).ConfigureAwait(false);
+                answers).ConfigureAwait(false);
         }
 
         if (TryParseUseDataset(clause, out var useDataset))
@@ -319,7 +332,7 @@ internal sealed partial class SpecGroundingService
                 useDataset.SourcePhrase,
                 useDataset.SourceId,
                 layers,
-                clarificationAnswer).ConfigureAwait(false);
+                answers).ConfigureAwait(false);
         }
 
         if (TryParseSummaryScope(clause, out var summaryScope))
@@ -342,7 +355,7 @@ internal sealed partial class SpecGroundingService
 
         if (TryParseOnlyClause(clause, out var onlyTail))
         {
-            return ResolveOnlyClause(document, onlyTail, context, layers, clarificationAnswer);
+            return ResolveOnlyClause(document, onlyTail, context, layers, answers);
         }
 
         if (TryParseSummaryCompute(clause, out var summaryCompute))
@@ -356,9 +369,9 @@ internal sealed partial class SpecGroundingService
             {
                 var binding = BuildHeavyConfirmationBinding(document, step, principal);
                 var clarification = CreateHeavyConfirmation(step.OperatorName, binding);
-                if (!IsConfirmed(clarificationAnswer, clarification.Request.IntentId, "heavy.confirm"))
+                if (!answers.TryTake(clarification, IsAffirmative, out _))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -378,10 +391,9 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(unit))
             {
                 var clarification = CreateUnitClarification();
-                unit = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "unit.selection");
-                if (string.IsNullOrWhiteSpace(unit))
+                if (!answers.TryTake(clarification, IsAnyAnswer, out unit))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -389,10 +401,9 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                crs = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "crs.selection");
-                if (string.IsNullOrWhiteSpace(crs))
+                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -413,10 +424,9 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(unit))
             {
                 var clarification = CreateUnitClarification();
-                unit = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "unit.selection");
-                if (string.IsNullOrWhiteSpace(unit))
+                if (!answers.TryTake(clarification, IsAnyAnswer, out unit))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -424,10 +434,9 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                crs = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "crs.selection");
-                if (string.IsNullOrWhiteSpace(crs))
+                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -436,7 +445,7 @@ internal sealed partial class SpecGroundingService
                 within.LeftPhrase,
                 sourceIdHint: null,
                 layers,
-                clarificationAnswer).ConfigureAwait(false);
+                answers).ConfigureAwait(false);
             if (!leftResolution.IsSuccess)
             {
                 return leftResolution.ToClauseResult();
@@ -454,7 +463,7 @@ internal sealed partial class SpecGroundingService
                 within.RightPhrase,
                 sourceIdHint: null,
                 layers,
-                clarificationAnswer).ConfigureAwait(false);
+                answers).ConfigureAwait(false);
             if (!rightResolution.IsSuccess)
             {
                 return rightResolution.ToClauseResult();
@@ -566,10 +575,9 @@ internal sealed partial class SpecGroundingService
             if (string.IsNullOrWhiteSpace(crs))
             {
                 var clarification = CreateCrsClarification();
-                crs = GetSingleAnswer(clarificationAnswer, clarification.Request.IntentId, "crs.selection");
-                if (string.IsNullOrWhiteSpace(crs))
+                if (!answers.TryTake(clarification, IsAnyAnswer, out crs))
                 {
-                    return ClausePlanResult.FromClarification(clarification);
+                    return ClausePlanResult.FromClarification(answers.Issue(clarification));
                 }
             }
 
@@ -639,7 +647,7 @@ internal sealed partial class SpecGroundingService
         string tail,
         SpecGroundingContext context,
         IReadOnlyList<GroundingCatalogLayer> layers,
-        ClarificationResponse? clarificationAnswer)
+        SpecClarificationAnswers answers)
 #pragma warning restore CA1822
     {
         var targetId = ResolveScopeTarget(document, context, tail);
@@ -694,14 +702,12 @@ internal sealed partial class SpecGroundingService
         if (valueCandidates.Length > 1)
         {
             var clarification = CreateValueClarification(valueCandidates);
-            if (!TryGetSelectedValue(
-                    clarificationAnswer,
-                    clarification.Request.IntentId,
-                    valueCandidates,
-                    out var selectedValue))
+            if (!answers.TryTake(clarification, value => valueCandidates.Contains(value, StringComparer.OrdinalIgnoreCase), out var selection))
             {
-                return ClausePlanResult.FromClarification(clarification);
+                return ClausePlanResult.FromClarification(answers.Issue(clarification));
             }
+
+            var selectedValue = valueCandidates.First(value => string.Equals(value, selection, StringComparison.OrdinalIgnoreCase));
 
             resolvedValue = selectedValue;
         }
@@ -714,13 +720,9 @@ internal sealed partial class SpecGroundingService
         if (fieldCandidates.Length > 1)
         {
             var clarification = CreateColumnClarification(fieldCandidates);
-            if (!TryGetSelectedField(
-                    clarificationAnswer,
-                    clarification.Request.IntentId,
-                    fieldCandidates,
-                    out var selectedField))
+            if (!TryGetSelectedField(answers, clarification, fieldCandidates, out var selectedField))
             {
-                return ClausePlanResult.FromClarification(clarification);
+                return ClausePlanResult.FromClarification(answers.Issue(clarification));
             }
 
             field = selectedField;
@@ -736,13 +738,9 @@ internal sealed partial class SpecGroundingService
         else
         {
             var clarification = CreateColumnClarification(stringFields);
-            if (!TryGetSelectedField(
-                    clarificationAnswer,
-                    clarification.Request.IntentId,
-                    stringFields,
-                    out var selectedFallbackField))
+            if (!TryGetSelectedField(answers, clarification, stringFields, out var selectedFallbackField))
             {
-                return ClausePlanResult.FromClarification(clarification);
+                return ClausePlanResult.FromClarification(answers.Issue(clarification));
             }
 
             field = selectedFallbackField;
@@ -809,14 +807,14 @@ internal sealed partial class SpecGroundingService
         string sourcePhrase,
         string? sourceIdHint,
         IReadOnlyList<GroundingCatalogLayer> layers,
-        ClarificationResponse? clarificationAnswer)
+        SpecClarificationAnswers answers)
     {
         var resolution = await ResolveSourceReferenceAsync(
             document,
             sourcePhrase,
             sourceIdHint,
             layers,
-            clarificationAnswer).ConfigureAwait(false);
+            answers).ConfigureAwait(false);
 
         return resolution.ToClauseResult();
     }
@@ -827,7 +825,7 @@ internal sealed partial class SpecGroundingService
         string sourcePhrase,
         string? sourceIdHint,
         IReadOnlyList<GroundingCatalogLayer> layers,
-        ClarificationResponse? clarificationAnswer)
+        SpecClarificationAnswers answers)
 #pragma warning restore CA1822
     {
         var existing = TryMatchExistingSource(document, sourcePhrase);
@@ -854,13 +852,9 @@ internal sealed partial class SpecGroundingService
         if (candidates.Length > 1)
         {
             var clarification = CreateDatasetClarification(candidates);
-            if (!TryGetSelectedLayer(
-                    clarificationAnswer,
-                    clarification.Request.IntentId,
-                    candidates,
-                    out var selectedLayer))
+            if (!TryGetSelectedLayer(answers, clarification, candidates, out var selectedLayer))
             {
-                return SourceResolution.FromClarification(clarification);
+                return SourceResolution.FromClarification(answers.Issue(clarification));
             }
 
             return AddCatalogSource(document, sourceIdHint, selectedLayer);
@@ -1243,104 +1237,42 @@ internal sealed partial class SpecGroundingService
     }
 
     private static bool TryGetSelectedLayer(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
+        SpecClarificationAnswers answers,
+        SpecClarificationEnvelope clarification,
         IReadOnlyList<LayerMatch> candidates,
         out GroundingCatalogLayer layer)
     {
         layer = null!;
-        return TryGetSingleAnswer(clarificationAnswer, expectedIntentId, "dataset.selection", out var selection) &&
-               TryResolveLayerBySelection(candidates.Select(static candidate => candidate.Layer).ToArray(), selection, out layer);
+        var candidateLayers = candidates.Select(static candidate => candidate.Layer).ToArray();
+        return answers.TryTake(clarification, selection => TryResolveLayerBySelection(candidateLayers, selection, out _), out var chosen) &&
+               TryResolveLayerBySelection(candidateLayers, chosen, out layer);
     }
 
     private static bool TryGetSelectedField(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
+        SpecClarificationAnswers answers,
+        SpecClarificationEnvelope clarification,
         IReadOnlyList<GroundingCatalogField> candidates,
         out GroundingCatalogField field)
     {
         field = null!;
-        if (!TryGetSingleAnswer(clarificationAnswer, expectedIntentId, "column.selection", out var selection))
+        if (!answers.TryTake(clarification, selection => FindField(candidates, selection) is not null, out var chosen))
         {
             return false;
         }
 
-        field = candidates.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, selection, StringComparison.OrdinalIgnoreCase))!;
-        return field is not null;
-    }
-
-    private static bool TryGetSelectedValue(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
-        IReadOnlyList<string> candidates,
-        out string value)
-    {
-        value = string.Empty;
-        if (!TryGetSingleAnswer(clarificationAnswer, expectedIntentId, "value.selection", out var selection))
-        {
-            return false;
-        }
-
-        var match = candidates.FirstOrDefault(candidate =>
-            string.Equals(candidate, selection, StringComparison.OrdinalIgnoreCase));
-        if (match is null)
-        {
-            return false;
-        }
-
-        value = match;
+        field = FindField(candidates, chosen)!;
         return true;
     }
 
-    private static bool TryGetSingleAnswer(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
-        string questionId,
-        out string value)
-    {
-        value = string.Empty;
-        var response = clarificationAnswer;
-        if (response is null || !HasMatchingClarificationIntent(response, expectedIntentId))
-        {
-            return false;
-        }
+    private static GroundingCatalogField? FindField(IReadOnlyList<GroundingCatalogField> candidates, string name)
+        => candidates.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
 
-        if (!response.Answers.TryGetValue(questionId, out var values) || values.Count == 0)
-        {
-            return false;
-        }
+    private static bool IsAnyAnswer(string answer) => answer.Length > 0;
 
-        value = values[0];
-        return !string.IsNullOrWhiteSpace(value);
-    }
-
-    private static string GetSingleAnswer(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
-        string questionId)
-    {
-        return TryGetSingleAnswer(clarificationAnswer, expectedIntentId, questionId, out var value)
-            ? value
-            : string.Empty;
-    }
-
-    private static bool IsConfirmed(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId,
-        string questionId)
-    {
-        var value = GetSingleAnswer(clarificationAnswer, expectedIntentId, questionId);
-        return string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(value, "confirm", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool HasMatchingClarificationIntent(
-        ClarificationResponse? clarificationAnswer,
-        string expectedIntentId)
-        => clarificationAnswer is not null &&
-           string.Equals(clarificationAnswer.IntentId, expectedIntentId, StringComparison.Ordinal);
+    private static bool IsAffirmative(string answer)
+        => string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(answer, "true", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(answer, "confirm", StringComparison.OrdinalIgnoreCase);
 
     private static SpecClarificationEnvelope CreateDatasetClarification(IEnumerable<LayerMatch> candidates)
     {
@@ -1695,8 +1627,7 @@ internal sealed partial class SpecGroundingService
                 .Append(candidate.OperatorName ?? string.Empty).Append('\n');
         }
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
-        return $"spec-grounding-{Convert.ToHexString(hash.AsSpan(0, 12)).ToLowerInvariant()}";
+        return SpecClarificationAnswers.IntentIdFor(builder.ToString());
     }
 
     private static bool MentionsZonalStatistics(string value)
