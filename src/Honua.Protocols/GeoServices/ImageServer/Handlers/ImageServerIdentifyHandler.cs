@@ -440,20 +440,28 @@ internal sealed class ImageServerIdentifyHandler
             return false;
         }
 
-        // BandArithmetic addresses source bands by index, so a band selection would make its
-        // inputs ambiguous; exportImage refuses the same combination.
-        if (mapping.BandArithmetic is not null && mapping.Bands is { Length: > 0 })
-        {
-            error = "BandArithmetic cannot be combined with an ExtractBand selection.";
-            return false;
-        }
+        error = UnsupportedIdentifyCombination(mapping);
+        rendering = error is null ? ToIdentifyRendering(mapping) : null;
+        return error is null;
+    }
 
-        // An Identity-only / StretchType=0 chain is an executable no-op: preserve the raw-value
-        // contract by leaving rendering null so the store samples the source pixel.
+    // BandArithmetic addresses source bands by index, so a band selection would make its
+    // inputs ambiguous; exportImage refuses the same combination.
+    private static string? UnsupportedIdentifyCombination(RenderingRuleMapping mapping)
+        => mapping.BandArithmetic is not null && mapping.Bands is { Length: > 0 }
+            ? "BandArithmetic cannot be combined with an ExtractBand selection."
+            : null;
+
+    // An Identity-only / StretchType=0 chain is an executable no-op: preserve the raw-value
+    // contract by leaving rendering null so the store samples the source pixel.
+    private static RasterIdentifyRendering? ToIdentifyRendering(RenderingRuleMapping mapping)
+    {
         var resolved = new RasterIdentifyRendering(
-            mapping.Stretch, mapping.Colormap, mapping.ClipRegion, mapping.BandArithmetic, mapping.Terrain, mapping.Bands);
-        rendering = resolved.HasRendering ? resolved : null;
-        return true;
+            mapping.Stretch, mapping.Colormap, mapping.ClipRegion, mapping.BandArithmetic, mapping.Terrain)
+        {
+            Bands = mapping.Bands
+        };
+        return resolved.HasRendering ? resolved : null;
     }
 
     private static bool IsSupportedGeometryType(string geometryType)

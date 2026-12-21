@@ -329,22 +329,16 @@ internal static partial class ImageServerSoapEndpoints
         return true;
     }
 
-    private static bool TryReadImageDescriptionRenderingRule(XElement description, out string? renderingRule, out string? error)
+    private static (string? Json, string? Error) ReadImageDescriptionRenderingRule(XElement description)
     {
-        renderingRule = null;
-        error = null;
         if (!IsPresent(description, "RenderingRule"))
         {
-            return true;
+            return (null, null);
         }
 
-        if (!TrySerializeSoapRenderingRule(DirectChild(description, "RenderingRule")!, out var json, out error))
-        {
-            return false;
-        }
-
-        renderingRule = json;
-        return true;
+        return TrySerializeSoapRenderingRule(DirectChild(description, "RenderingRule")!, out var json, out var error)
+            ? (json, null)
+            : (null, error);
     }
 
     private static RenderingRuleMapping MapSerializedRenderingRule(string json)

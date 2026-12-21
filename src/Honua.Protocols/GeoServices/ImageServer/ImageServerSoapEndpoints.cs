@@ -585,7 +585,7 @@ internal static partial class ImageServerSoapEndpoints
             }
 
             var outputBandCount = selectedBands is { Length: > 0 } ? selectedBands.Length : serviceBandCount;
-            // A rendering rule changes the output samples, so stored sentinels no longer prove equivalence.
+            // Stored sentinels prove equivalence only for unrendered output; a rendering rule changes the samples.
             var rasters = request.RenderingRule is null && referenceRaster.HasValue && IsStoredNoDataOverride(request, referenceRaster.Value, serviceBandCount, outputBandCount)
                 ? await rasterStore.ListRastersAsync(current.LayerId, cancellationToken).ConfigureAwait(false)
                 : Array.Empty<RasterInfo>();
@@ -1039,9 +1039,15 @@ internal static partial class ImageServerSoapEndpoints
             .FirstOrDefault(static element => element.Name.LocalName == "SpatialReference");
         var wkid = FindDescendantValue(spatialReference, "LatestWKID")
             ?? FindDescendantValue(spatialReference, "WKID");
-        if (!TrySerializeSoapMosaicRule(operation, out var mosaicRule, out error) ||
-            !TryReadImageDescriptionRenderingRule(description, out var renderingRule, out error))
+        if (!TrySerializeSoapMosaicRule(operation, out var mosaicRule, out error))
         {
+            return false;
+        }
+
+        var renderingRule = ReadImageDescriptionRenderingRule(description);
+        if (renderingRule.Error is not null)
+        {
+            error = renderingRule.Error;
             return false;
         }
 
@@ -1061,7 +1067,7 @@ internal static partial class ImageServerSoapEndpoints
             CompressionQuality = TryReadInt(description, "CompressionQuality", out var quality) ? quality : 75,
             BandIds = ReadImageDescriptionBandIds(description),
             MosaicRule = mosaicRule,
-            RenderingRule = renderingRule,
+            RenderingRule = renderingRule.Json,
             F = "json"
         };
         return true;

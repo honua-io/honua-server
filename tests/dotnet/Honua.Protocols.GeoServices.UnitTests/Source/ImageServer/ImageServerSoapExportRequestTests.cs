@@ -38,9 +38,8 @@ public sealed class ImageServerSoapExportRequestTests
     [UnitTest]
     public void TryCreateExportRequest_KeepsTheRenderingRule()
     {
-        var parsed = TryParseGetImage(
-            "<RenderingRule><Function><FunctionName>Hillshade</FunctionName></Function><Arguments><Azimuth>90</Azimuth></Arguments></RenderingRule>",
-            out var request, out var error);
+        var (parsed, request, error) = ParseGetImage(
+            "<RenderingRule><Function><FunctionName>Hillshade</FunctionName></Function><Arguments><Azimuth>90</Azimuth></Arguments></RenderingRule>");
 
         parsed.Should().BeTrue(error);
         using var rule = JsonDocument.Parse(request.RenderingRule!);
@@ -51,16 +50,18 @@ public sealed class ImageServerSoapExportRequestTests
     [UnitTest]
     public void TryCreateExportRequest_NilRenderingRule_LeavesTheRequestUnrendered()
     {
-        TryParseGetImage("""<RenderingRule xsi:nil="true" />""", out var request, out var error).Should().BeTrue(error);
+        var (parsed, request, error) = ParseGetImage("""<RenderingRule xsi:nil="true" />""");
 
+        parsed.Should().BeTrue(error);
         request.RenderingRule.Should().BeNull();
     }
 
     [UnitTest]
     public void TryCreateExportRequest_RenderingRuleWithoutAFunctionName_IsRefused()
     {
-        TryParseGetImage("<RenderingRule><Arguments /></RenderingRule>", out _, out var error).Should().BeFalse();
+        var (parsed, _, error) = ParseGetImage("<RenderingRule><Arguments /></RenderingRule>");
 
+        parsed.Should().BeFalse();
         error.Should().Contain("function name");
     }
 
@@ -77,7 +78,7 @@ public sealed class ImageServerSoapExportRequestTests
         ImageServerSoapEndpoints.ResolveGetImageBandCount(mapping, bandIds: "0,1", serviceBandCount: 4).Should().Be(expected);
     }
 
-    private static bool TryParseGetImage(string renderingRule, out ExportImageRequest request, out string? error)
+    private static (bool Parsed, ExportImageRequest Request, string? Error) ParseGetImage(string renderingRule)
     {
         var operation = XElement.Parse($"""
             <GetImage xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -88,7 +89,8 @@ public sealed class ImageServerSoapExportRequestTests
               </ImageDescription>
             </GetImage>
             """);
-        return ImageServerSoapEndpoints.TryCreateExportRequest(
-            operation, out request, out _, out _, out error, requireImageType: false);
+        var parsed = ImageServerSoapEndpoints.TryCreateExportRequest(
+            operation, out var request, out _, out _, out var error, requireImageType: false);
+        return (parsed, request, error);
     }
 }

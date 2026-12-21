@@ -197,22 +197,22 @@ public sealed partial class PostgresRasterStoreQueryTests
                 Entries = [new(10, 40, 60, 80, 255), new(20, 80, 90, 100, 255)]
             };
             var stretch = new RasterStretch { StretchType = RasterStretchType.MinMax };
-            var reversed = new RasterIdentifyRendering(null, null, null, Bands: [2, 1]);
+            var reversed = new RasterIdentifyRendering(null, null, null) { Bands = [2, 1] };
 
             var selected = await store.IdentifyAsync(LayerId, rasterId, 0.5, 1.5, 4326, reversed);
             selected.BandValues.Should().BeEquivalentTo(new Dictionary<int, object?> { [1] = 20d, [2] = 10d });
 
             var colored = await store.IdentifyAsync(
-                LayerId, rasterId, 0.5, 1.5, 4326, new RasterIdentifyRendering(null, colormap, null, Bands: [2]));
+                LayerId, rasterId, 0.5, 1.5, 4326, new RasterIdentifyRendering(null, colormap, null) { Bands = [2] });
             colored.BandValues.Should().BeEquivalentTo(
                 new Dictionary<int, object?> { [1] = 80d, [2] = 90d, [3] = 100d, [4] = 255d });
 
             var stretched = await store.IdentifyAsync(
-                LayerId, rasterId, 0.5, 1.5, 4326, new RasterIdentifyRendering(stretch, null, null, Bands: [2]));
+                LayerId, rasterId, 0.5, 1.5, 4326, new RasterIdentifyRendering(stretch, null, null) { Bands = [2] });
             stretched.BandValues.Should().ContainSingle();
 
             var outside = await store.IdentifyAsync(
-                LayerId, rasterId, 9, 9, 4326, new RasterIdentifyRendering(null, null, null, Bands: [2]));
+                LayerId, rasterId, 9, 9, 4326, new RasterIdentifyRendering(null, null, null) { Bands = [2] });
             outside.BandValues.Should().BeEquivalentTo(new Dictionary<int, object?> { [1] = null });
         }
         finally
