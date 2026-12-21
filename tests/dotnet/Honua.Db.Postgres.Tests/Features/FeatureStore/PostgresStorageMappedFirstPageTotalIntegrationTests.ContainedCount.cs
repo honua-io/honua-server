@@ -30,11 +30,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await reader.CountAsync(1, query)).Should().Be(2);
         (await PreparedStatementsAsync()).Should().Contain(sql =>
             sql.Contains("COUNT(*)", StringComparison.Ordinal) &&
-            sql.Contains("postgis_typmod_type(", StringComparison.Ordinal) &&
+            sql.Contains("OR ST_Intersects(", StringComparison.Ordinal) &&
             sql.Contains(" && ST_MakeEnvelope(", StringComparison.Ordinal));
 
-        // Dropping the SRID constraint must disable the prepared statement's
-        // disjoint prefilter, including on a sequential scan.
+        // After DDL a sequential scan must still raise the mixed-SRID error
+        // even for a row outside the viewport.
         await fixture.ExecuteAsync($"""
             ALTER TABLE {_schema}.lines ALTER COLUMN geom TYPE geometry;
             INSERT INTO {_schema}.lines VALUES (7, 'other', ST_GeomFromText('LINESTRING(4 4,5 5)', 3857));
@@ -144,11 +144,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             """);
         // This fixture uses one private backend. A sequential scan would visit the
         // disjoint row and raise a mixed-SRID error before checking its bounds.
-        await using (var connection = await _source.OpenConnectionAsync())
-        {
-            await using var setting = new NpgsqlCommand("SET enable_seqscan = off", connection);
-            await setting.ExecuteNonQueryAsync();
-        }
+        await DisableSequentialScanAsync();
 
         var reader = CreateReader("lines", Reads.OnePass);
         var query = OrderedViewport(2, 2);
@@ -161,6 +157,13 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         await fixture.ExecuteAsync($"UPDATE {_schema}.lines SET geom = ST_Translate(geom, -4, -4) WHERE id = 2");
         await AssertMixedSridErrorAsync(reader);
+    }
+
+    private async Task DisableSequentialScanAsync()
+    {
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var setting = new NpgsqlCommand("SET enable_seqscan = off", connection);
+        await setting.ExecuteNonQueryAsync();
     }
 
     private static async Task AssertMixedSridErrorAsync(PostgresStorageMappedFeatureReader reader)
@@ -177,6 +180,50 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var actual = (await count.Should().ThrowAsync<PostgresException>()).Which;
         actual.SqlState.Should().Be(expected.SqlState);
         actual.MessageText.Should().Be(expected.MessageText);
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_LineWithNonFiniteEndpoint_MatchesSequentialIntersection()
+    {
+        await CreateNonFiniteEndpointAsync();
+        await AssertEndpointCountAsync();
+
+        await fixture.ExecuteAsync($"""
+            UPDATE {_schema}.lines SET geom = ST_GeomFromText('LINESTRING(NaN NaN,NaN NaN)', 4326) WHERE id = 2;
+            """);
+        await AssertNonFiniteCountAsync("lines", "WHEN 'LINESTRING' THEN ST_Length(");
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_LineWithNonFiniteEndpointAndGist_MatchesIndexedIntersection()
+    {
+        await CreateNonFiniteEndpointAsync();
+        await fixture.ExecuteAsync($"""
+            CREATE INDEX ON {_schema}.lines USING gist (geom);
+            ANALYZE {_schema}.lines;
+            """);
+        await DisableSequentialScanAsync();
+
+        await AssertEndpointCountAsync();
+    }
+
+    private async Task CreateNonFiniteEndpointAsync()
+    {
+        _geometryType = MetadataV2GeometryType.LineString;
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.lines (id bigint, name text, geom geometry(LineString, 4326));
+            INSERT INTO {_schema}.lines VALUES
+                (1, 'inside', ST_GeomFromText('LINESTRING(0 0,1 1)', 4326)),
+                (2, 'nonfinite', ST_GeomFromText('LINESTRING(1 1,NaN NaN)', 4326));
+            """);
+    }
+
+    private async Task AssertEndpointCountAsync()
+    {
+        const string measure = "WHEN 'LINESTRING' THEN ST_Length(";
+        await AssertNonFiniteCountAsync("lines", measure);
+        SetAdmissionPressure(1);
+        await AssertNonFiniteCountAsync("lines", measure);
     }
 
     [IntegrationTest]
