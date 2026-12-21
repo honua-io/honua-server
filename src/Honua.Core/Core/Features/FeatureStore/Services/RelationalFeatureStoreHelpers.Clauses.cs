@@ -126,6 +126,12 @@ internal static partial class RelationalFeatureStoreHelpers
         }
     }
 
+    // Rows have no defined order without ORDER BY, so a page with no caller sort is ordered by
+    // the primary key; otherwise consecutive pages can repeat or skip rows.
+    public static bool RequiresPrimaryKeyPageOrder(FeatureQuery query)
+        => (query.Limit.HasValue || query.Offset is > 0)
+           && query.OrderBy is not { IsDefaultOrEmpty: false };
+
     public static void AppendDeclaredOrderBy(DeclaredOrderByRequest request)
     {
         if (!request.Query.OrderBy.HasValue || request.Query.OrderBy.Value.IsDefaultOrEmpty)

@@ -58,7 +58,7 @@ internal sealed class OracleFeatureDataAccess
             await using var command = CreateCommand(connection, query);
 
             var features = ImmutableArray.CreateBuilder<Feature>();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 // Do not fabricate a 0 object id for a NULL primary key: that silently collapses
@@ -164,7 +164,7 @@ internal sealed class OracleFeatureDataAccess
             await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 return null;
@@ -219,7 +219,7 @@ internal sealed class OracleFeatureDataAccess
             await using var command = CreateCommand(connection, query);
 
             var ids = ImmutableArray.CreateBuilder<long>();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (!reader.IsDBNull(0))
@@ -241,6 +241,16 @@ internal sealed class OracleFeatureDataAccess
             throw new InvalidOperationException(
                 $"Oracle objectids query failed for layer {mapping.LayerId}.", ex);
         }
+    }
+
+    // An unconstrained NUMBER can hold up to 40 significant digits, more than System.Decimal.
+    // Without suppression the driver throws on such a value and fails the whole page; with it
+    // the value is rounded to the nearest decimal.
+    private static async Task<OracleDataReader> ExecuteReaderAsync(OracleCommand command, CancellationToken cancellationToken)
+    {
+        var reader = (OracleDataReader)await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        reader.SuppressGetDecimalInvalidCastException = true;
+        return reader;
     }
 
     private OracleCommand CreateCommand(OracleConnection connection, ParameterizedQuery query)

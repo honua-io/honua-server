@@ -381,7 +381,11 @@ internal static partial class RedshiftFeatureQueryBuilder
     {
         // Prefer the canonical Where text. SqlFilter on FeatureQuery is produced by the shared
         // PostGIS translator, which emits fragments Redshift's spatial layer does not implement.
-        if (context.Query.SqlFilterSupplementsWhere)
+        var query = NonPostgresObjectIdConstraintNormalizer.LiftSupplementalObjectIds(
+            context.Query, "Redshift provider", context.Mapping.PrimaryKeyColumn);
+        var objectIdsWereLifted = context.Query.SqlFilterSupplementsWhere && !query.SqlFilterSupplementsWhere;
+
+        if (query.SqlFilterSupplementsWhere)
         {
             throw new NotSupportedException(
                 "Translated FeatureQuery.SqlFilter fragments are not executable against the Redshift provider. " +
@@ -390,14 +394,19 @@ internal static partial class RedshiftFeatureQueryBuilder
                 "dropped if Where were re-parsed alone.");
         }
 
-        if (!string.IsNullOrWhiteSpace(context.Query.Where))
+        if (objectIdsWereLifted)
         {
-            var parameterized = ParseAndParameterizeWhereClause(context.Query.Where!.Trim(), context);
-            context.Sql.Append(" AND (").Append(parameterized).Append(')');
+            AppendWhereText(context, query.Where);
+            AppendObjectIdsFilter(context.Sql, context.Mapping, query, context.Parameters);
             return;
         }
 
-        if (context.Query.SqlFilter is not null)
+        if (AppendWhereText(context, query.Where))
+        {
+            return;
+        }
+
+        if (query.SqlFilter is not null)
         {
             throw new NotSupportedException(
                 "Translated FeatureQuery.SqlFilter fragments are not executable against the Redshift provider. " +
@@ -406,6 +415,18 @@ internal static partial class RedshiftFeatureQueryBuilder
                 "Where text (FeatureServer 'where'), or restrict CQL2/FES/OData $filter usage to providers that " +
                 "register their own ISqlFilterTranslator.");
         }
+    }
+
+    private static bool AppendWhereText(RedshiftQueryContext context, string? where)
+    {
+        if (string.IsNullOrWhiteSpace(where))
+        {
+            return false;
+        }
+
+        var parameterized = ParseAndParameterizeWhereClause(where.Trim(), context);
+        context.Sql.Append(" AND (").Append(parameterized).Append(')');
+        return true;
     }
 
     private static void AppendObjectIdsFilter(StringBuilder sb, RedshiftLayerMapping mapping, FeatureQuery query, List<object> parameters)
@@ -518,13 +539,21 @@ internal static partial class RedshiftFeatureQueryBuilder
     }
 
     private static void AppendOrderByClause(RedshiftQueryContext context)
-        => RelationalFeatureStoreHelpers.AppendDeclaredOrderBy(new DeclaredOrderByRequest
+    {
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(context.Query))
+        {
+            context.Sql.Append(" ORDER BY ").Append(context.Mapping.QuotedPrimaryKeyColumn);
+            return;
+        }
+
+        RelationalFeatureStoreHelpers.AppendDeclaredOrderBy(new DeclaredOrderByRequest
         {
             Sql = context.Sql,
             FieldScope = context.CreateFieldScope(),
             Query = context.Query,
             QuoteAttribute = RedshiftIdentifier.QuoteAttribute,
         });
+    }
 
     private static void AppendPagination(StringBuilder sb, FeatureQuery query, List<object> parameters)
     {
@@ -533,9 +562,6 @@ internal static partial class RedshiftFeatureQueryBuilder
             return;
         }
 
-        // Redshift uses standard PostgreSQL LIMIT / OFFSET syntax. Unlike SQL Server, ORDER BY is
-        // not required for OFFSET, but callers that paginate without an ORDER BY accept the same
-        // undefined-order caveat documented on the other providers.
         if (query.Limit.HasValue)
         {
             sb.Append(" LIMIT @p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture));

@@ -187,6 +187,18 @@ public class DatabricksFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelect_PagedWithoutOrderBy_OrdersByPrimaryKey()
+    {
+        var query = new FeatureQuery { Limit = 50, Offset = 100 };
+
+        var select = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+        var objectIds = DatabricksFeatureQueryBuilder.BuildObjectIds(Mapping(), query);
+
+        Assert.Contains("ORDER BY `id` LIMIT 50", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `id` LIMIT 50", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelect_AppliesLimitOffsetAndOrderBy()
     {
         var query = new FeatureQuery
@@ -337,6 +349,21 @@ public class DatabricksFeatureQueryBuilderTests
                 allowEnvelopeOnly: true)
         };
         Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), withoutCoordinates));
+    }
+
+    [Fact]
+    public void BuildSelect_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'id', '')::bigint IN (@p0, @p1)", new object?[] { 10L, 20L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var statement = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+
+        Assert.Contains("`id` IN (:oid0, :oid1)", statement.Sql, StringComparison.Ordinal);
+        Assert.Equal(new string?[] { "10", "20" }, statement.Parameters.Select(parameter => parameter.Value));
     }
 
     [Fact]

@@ -142,6 +142,26 @@ public class RedshiftFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelectQuery_PagedWithoutOrderBy_OrdersByPrimaryKey()
+    {
+        var query = new FeatureQuery { Limit = 10, Offset = 20 };
+
+        var select = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes);
+        var objectIds = RedshiftFeatureQueryBuilder.BuildObjectIdsQuery(Mapping(), query, _attributes);
+
+        Assert.Contains("ORDER BY \"id\" LIMIT @p0", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"id\" LIMIT @p0", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_UnpagedWithoutOrderBy_LeavesRowsUnordered()
+    {
+        var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), new FeatureQuery(), _attributes);
+
+        Assert.DoesNotContain("ORDER BY", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelectQuery_WithObjectIds_GeneratesInClause()
     {
         var query = new FeatureQuery { ObjectIds = ImmutableArray.Create(1L, 2L, 3L) };
@@ -194,6 +214,21 @@ public class RedshiftFeatureQueryBuilderTests
         var ex = Assert.Throws<NotSupportedException>(
             () => RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes));
         Assert.Contains("PostGIS-flavored", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new Honua.Core.Queries.Filters.SqlFragment("\"objectid\" IN (@p0)", new object?[] { 5L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes);
+
+        Assert.Contains("\"id\" IN (@p0)", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(new object[] { 5L }, result.WhereParameters.ToArray());
     }
 
     [Fact]
