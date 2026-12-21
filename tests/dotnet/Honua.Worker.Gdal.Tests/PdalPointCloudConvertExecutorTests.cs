@@ -1,12 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -111,6 +113,38 @@ public sealed class PdalPointCloudConvertExecutorTests
             args.Should().Contain("reprojection");
             args.Should().Contain("--filters.reprojection.in_srs=EPSG:32610");
             args.Should().Contain("--filters.reprojection.out_srs=EPSG:4979");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTheory]
+    [InlineData(0, 6)]
+    [InlineData(1, 6)]
+    [InlineData(6, 6)]
+    [InlineData(2, 7)]
+    [InlineData(3, 7)]
+    [InlineData(7, 7)]
+    [InlineData(8, 8)]
+    public async Task Translate_SourcePointFormat_WritesAFormatWithTheSameColourChannels(byte sourceFormat, byte outputFormat)
+    {
+        var runner = SucceedingWritingOutput(Encoding.UTF8.GetBytes("fake-uncompressed-las"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                PdalPointCloudConvertJobExecutor.HandledProcessId,
+                ("source", Convert.ToBase64String(CompressedLasHeader(sourceFormat))),
+                ("sourceSrs", "EPSG:32610"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Single().Arguments.Should()
+                .Contain($"--writers.las.dataformat_id={outputFormat}")
+                .And.Contain("--writers.las.minor_version=4");
         }
         finally
         {
@@ -321,6 +355,19 @@ public sealed class PdalPointCloudConvertExecutorTests
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private static byte[] CompressedLasHeader(byte pointFormat)
+    {
+        const ushort headerSize = 375;
+        const byte compressedFlag = 0x80;
+        var header = new byte[headerSize];
+        "LASF"u8.CopyTo(header);
+        header[24] = 1;
+        header[25] = 4;
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(94), headerSize);
+        header[104] = (byte)(pointFormat | compressedFlag);
+        return header;
+    }
 
     private static PdalPointCloudConvertJobExecutor NewExecutor(IGdalCommandRunner runner, out string scratch)
     {
