@@ -33,6 +33,7 @@ public class SparsePngEncoderTests
         var png = SparsePngEncoder.TryEncode(pixels)!;
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
+        first[0].Should().Be(0, "a later encode must not overwrite an earlier response");
         png[0].Should().Be(0x89);
         png.AsSpan()[^8..^4].SequenceEqual("IEND"u8).Should().BeTrue("the response ends at the IEND checksum");
         allocated.Should().BeLessThan(png.Length * 2L, "the encoded response should not be copied into a second array");
