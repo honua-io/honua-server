@@ -46,7 +46,9 @@ public static partial class Extensions
         LoggingAttachmentOrphanLedger.MeterName,
         // Raster admission counters gate ImageServer, WMS/WMTS/WCS, and COG traffic;
         // export them so operators observe admissions, rejections, and promotions.
-        InMemoryRasterAdmissionPolicy.MeterName
+        InMemoryRasterAdmissionPolicy.MeterName,
+        // GDAL worker raster execution metrics (placement, phase duration, rejections).
+        "Honua.Worker.Gdal.RasterExecution"
     ];
     private static readonly string[] _activitySourceNames =
     [
