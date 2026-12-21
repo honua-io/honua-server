@@ -1,3 +1,8 @@
+---
+type: reference
+title: "Tile matrix sets"
+description: "Configure built-in catalogue grids, OGC Two Dimensional Tile Matrix Set JSON files, and custom tile matrix sets."
+---
 # Tile matrix sets
 
 Honua always serves two tile matrix sets: `WebMercatorQuad` (EPSG:3857) and `WorldCRS84Quad` (CRS84).
