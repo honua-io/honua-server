@@ -307,11 +307,17 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         return Convert.ToDouble(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
-    [IntegrationTheory]
-    [InlineData(false, 3)]
-    [InlineData(true, 4)]
-    public async Task RenderCollectionMapAsync_FourBandPng_KeepsFourthBandOnlyWhenRecordedAsAlpha(
-        bool fourthBandIsAlpha, int expectedBands)
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_FourBandPng_DropsFourthBandNotRecordedAsAlpha()
+        => (await CountFourBandCollectionMapBandsAsync()).Should().Be(3);
+
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_FourBandPng_KeepsFourthBandRecordedAsAlpha()
+        => (await CountFourBandCollectionMapBandsAsync(RecordFourthBandAsAlphaSql)).Should().Be(4);
+
+    private const string RecordFourthBandAsAlphaSql = "UPDATE raster_data SET fourth_band_is_alpha = TRUE";
+
+    private async Task<int> CountFourBandCollectionMapBandsAsync(params string[] rasterUpdates)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
         try
@@ -322,9 +328,9 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
                     ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
                     ARRAY(SELECT ROW(NULL, '8BUI', n * 10, NULL)::addbandarg FROM generate_series(1, 4) n ORDER BY n)));
                 """, schemaName);
-            if (fourthBandIsAlpha)
+            foreach (var update in rasterUpdates)
             {
-                await fixture.ExecuteAsync("UPDATE raster_data SET fourth_band_is_alpha = TRUE", schemaName);
+                await fixture.ExecuteAsync(update, schemaName);
             }
 
             var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, WorldPngRequest());
@@ -333,7 +339,7 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT ST_NumBands(ST_FromGDALRaster(@png))";
             command.Parameters.AddWithValue("png", map.Data);
-            (await command.ExecuteScalarAsync()).Should().Be(expectedBands);
+            return Convert.ToInt32(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
         }
         finally
         {

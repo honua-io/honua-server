@@ -10,6 +10,7 @@ namespace Honua.Db.Postgres.Tests.Features.Raster;
 public sealed partial class PostgresRasterStoreGridTileIntegrationTests
 {
     private const int FourBandSide = 4;
+    private const string RecordFourthBandAsAlphaSql = "UPDATE raster_data SET fourth_band_is_alpha = TRUE";
 
     public enum PictureRequest
     {
@@ -30,7 +31,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
     [InlineData(PictureRequest.StretchedMosaicExport)]
     public async Task RenderPng_FourthBandNotRecordedAsAlpha_DrawsOpaqueRgb(PictureRequest request)
     {
-        var (bright, dark) = await RenderFourBandPngAsync(request, fourthBandIsAlpha: false);
+        var (bright, dark) = await RenderFourBandPngAsync(request);
 
         bright.Should().Equal(255, 255, 255);
         dark.Should().Equal(0, 0, 0);
@@ -45,14 +46,14 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
     [InlineData(PictureRequest.StretchedMosaicExport)]
     public async Task RenderPng_FourthBandRecordedAsAlpha_KeepsAbsoluteOpacity(PictureRequest request)
     {
-        var (bright, dark) = await RenderFourBandPngAsync(request, fourthBandIsAlpha: true);
+        var (bright, dark) = await RenderFourBandPngAsync(request, RecordFourthBandAsAlphaSql);
 
         bright.Should().Equal(255, 255, 255, 128);
         dark.Should().Equal(0, 0, 0, 255);
     }
 
     private async Task<(double[] Bright, double[] Dark)> RenderFourBandPngAsync(
-        PictureRequest request, bool fourthBandIsAlpha)
+        PictureRequest request, params string[] rasterUpdates)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
         try
@@ -63,9 +64,9 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
                 await SeedSixteenBitFourBandRasterAsync(schemaName, upperLeftX: 0),
                 await SeedSixteenBitFourBandRasterAsync(schemaName, upperLeftX: FourBandSide)
             ];
-            if (fourthBandIsAlpha)
+            foreach (var update in rasterUpdates)
             {
-                await fixture.ExecuteAsync("UPDATE raster_data SET fourth_band_is_alpha = TRUE", schemaName);
+                await fixture.ExecuteAsync(update, schemaName);
             }
 
             var png = await RequestPngAsync(schemaName, rasterIds, request);

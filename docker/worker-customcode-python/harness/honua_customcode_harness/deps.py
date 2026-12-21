@@ -44,6 +44,13 @@ def restore_requirements(
     if not deps_manifest:
         return None
 
+    manifest = _resolve_manifest(source_root, deps_manifest)
+    deps_root = _create_environment(source_root.resolve().with_name(DEPS_DIRECTORY_NAME))
+    _install_requirements(manifest, deps_root, runner)
+    return Path(sysconfig.get_path("purelib", "venv", vars={"base": str(deps_root)}))
+
+
+def _resolve_manifest(source_root: Path, deps_manifest: str) -> Path:
     manifest = (source_root / deps_manifest).resolve()
     root = source_root.resolve()
     if root != manifest and root not in manifest.parents:
@@ -52,15 +59,20 @@ def restore_requirements(
         )
     if not manifest.is_file():
         raise DepsRestoreError(f"deps_manifest not found: {manifest}")
+    return manifest
 
-    deps_root = root.with_name(DEPS_DIRECTORY_NAME)
+
+def _create_environment(deps_root: Path) -> Path:
     try:
         venv.create(deps_root, system_site_packages=True, clear=True, symlinks=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise DepsRestoreError(
             f"could not create the dependency environment {deps_root}: {exc}"
         ) from exc
+    return deps_root
 
+
+def _install_requirements(manifest: Path, deps_root: Path, runner) -> None:
     cmd = [
         sys.executable,
         "-m",
@@ -84,7 +96,6 @@ def restore_requirements(
             f"pip install -r {manifest} failed ({proc.returncode}): "
             f"{proc.stderr.strip()[-2000:]}"
         )
-    return Path(sysconfig.get_path("purelib", "venv", vars={"base": str(deps_root)}))
 
 
 def activate_dependencies(site_packages: Path) -> None:

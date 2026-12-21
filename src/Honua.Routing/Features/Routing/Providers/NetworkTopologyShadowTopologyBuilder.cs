@@ -79,10 +79,12 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             .ConfigureAwait(false);
         await ApplyStatementBudgetAsync(transaction, cancellationToken).ConfigureAwait(false);
 
+        var draftParameters = new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation };
         var build = new ShadowBuild(transaction, edgeTable, vertexTable)
         {
-            BaseNetwork = await ReadBaseNetworkAsync(transaction, datasetId, generation, cancellationToken).ConfigureAwait(false),
-            DraftParameters = new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation },
+            BaseNetwork = await ReadBaseNetworkAsync(transaction, draftParameters, cancellationToken).ConfigureAwait(false)
+                ?? throw new NetworkTopologyGenerationNotFoundException(datasetId, generation),
+            DraftParameters = draftParameters,
         };
         var draftEdgesSql = await BuildDraftEdgesSqlAsync(build, cancellationToken).ConfigureAwait(false);
 
@@ -109,10 +111,9 @@ public sealed class NetworkTopologyShadowTopologyBuilder
     }
 
     // A generation names its base tables until its rebuild completes.
-    private static async Task<NetworkTopologyBaseNetwork> ReadBaseNetworkAsync(
+    private static async Task<NetworkTopologyBaseNetwork?> ReadBaseNetworkAsync(
         IDatabaseSession transaction,
-        string datasetId,
-        long generation,
+        IReadOnlyDictionary<string, object?> draftParameters,
         CancellationToken cancellationToken)
         => await transaction.QuerySingleOrDefaultAsync(
                 """
@@ -121,16 +122,15 @@ public sealed class NetworkTopologyShadowTopologyBuilder
                 WHERE dataset_id = @dataset_id AND generation = @generation;
                 """,
                 static row => new NetworkTopologyBaseNetwork(row.GetFieldValue<string>(0), row.GetFieldValue<string>(1)),
-                new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation },
+                draftParameters,
                 cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new NetworkTopologyGenerationNotFoundException(datasetId, generation);
+            .ConfigureAwait(false);
 
     private static async Task<string> BuildDraftEdgesSqlAsync(ShadowBuild build, CancellationToken cancellationToken)
     {
         var baseNetwork = build.BaseNetwork;
         var costColumns = await NetworkDatasetRegistry.ReadNumericCostColumnsAsync(
-                build.Transaction, baseNetwork.EdgeTable, [RoutingTravelProfile.Driving], cancellationToken)
+                build.Transaction, new CostColumnLookup(baseNetwork.EdgeTable, [RoutingTravelProfile.Driving]), cancellationToken)
             .ConfigureAwait(false);
         var cost = costColumns.Contains("cost") ? NetworkEdgeCost.ClosedWhenNull("e.cost") : UnspecifiedCost;
         var reverseCost = costColumns.Contains("reverse_cost") ? NetworkEdgeCost.ClosedWhenNull("e.reverse_cost") : cost;

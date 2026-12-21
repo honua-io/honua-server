@@ -18,11 +18,29 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
     // The three sources together hold 12288 samples, so a merged full-resolution scan is refused.
     private const int SampleBudgetBelowMosaic = 1000;
 
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetMosaicImageTileAsync_SourcesExceedStatisticsBudget_RendersTileStretchedOverSourceRanges(
-        bool explicitGrid)
+    [IntegrationTest]
+    public Task GetMosaicImageTileAsync_SourcesExceedStatisticsBudget_RendersTileStretchedOverSourceRanges()
+        => AssertMosaicTileStretchedOverSourceRangesAsync((store, rasterIds) => store.GetMosaicImageTileAsync(
+            LayerId, rasterIds, RasterMergeStrategy.Newest, 0, 0, 0, RasterFormat.TIFF));
+
+    [IntegrationTest]
+    public Task GetMosaicImageTileAsync_GridWindowSourcesExceedStatisticsBudget_RendersTileStretchedOverSourceRanges()
+        => AssertMosaicTileStretchedOverSourceRangesAsync((store, rasterIds) => store.GetMosaicImageTileAsync(
+            LayerId, rasterIds, RasterMergeStrategy.Newest, WorldTileWindow, RasterFormat.TIFF));
+
+    private static readonly RasterTileWindow WorldTileWindow = new()
+    {
+        MinX = -20037508.342789244,
+        MinY = -20037508.342789244,
+        MaxX = 20037508.342789244,
+        MaxY = 20037508.342789244,
+        Srid = 3857,
+        TileWidth = 256,
+        TileHeight = 256
+    };
+
+    private async Task AssertMosaicTileStretchedOverSourceRangesAsync(
+        Func<PostgresRasterStore, long[], Task<RasterResult?>> requestTile)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
         try
@@ -36,22 +54,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
             var readMergedStatistics = () => store.GetMosaicStatisticsAsync(LayerId, rasterIds, RasterMergeStrategy.Newest);
             await readMergedStatistics.Should().ThrowAsync<RasterStatisticsBudgetExceededException>();
 
-            var tile = explicitGrid
-                ? await store.GetMosaicImageTileAsync(LayerId, rasterIds, RasterMergeStrategy.Newest,
-                    new RasterTileWindow
-                    {
-                        MinX = -20037508.342789244,
-                        MinY = -20037508.342789244,
-                        MaxX = 20037508.342789244,
-                        MaxY = 20037508.342789244,
-                        Srid = 3857,
-                        TileWidth = 256,
-                        TileHeight = 256
-                    }, RasterFormat.TIFF)
-                : await store.GetMosaicImageTileAsync(
-                    LayerId, rasterIds, RasterMergeStrategy.Newest, 0, 0, 0, RasterFormat.TIFF);
-
-            var image = tile ?? throw new InvalidOperationException("Expected a mosaic tile.");
+            var image = await requestTile(store, rasterIds) ?? throw new InvalidOperationException("Expected a mosaic tile.");
             (await SampleGeoTiffAtWorldPointAsync(schemaName, image.Data, lon: -20, lat: 10)).Should().BeApproximately(127.5, 0.5);
             (await SampleGeoTiffAtWorldPointAsync(schemaName, image.Data, lon: 20, lat: 10)).Should().Be(255);
         }

@@ -147,12 +147,29 @@ public class ImageServerMultidimensionalInfoHandlerTests
         variable.Dimensions[0].DimensionSize.Should().Be(2);
     }
 
-    [Theory]
-    [InlineData("1000,850,500", false)]
-    [InlineData("1000,750,500", true)]
+    [Fact]
     [Trait("Tier", "Fast")]
     [Operation(Operations.GetServiceInfo)]
-    public async Task GetMultidimensionalInfoAsync_DescendingLevels_AdvertisesTheStoredValues(string levels, bool regular)
+    public async Task GetMultidimensionalInfoAsync_EvenlySpacedDescendingLevels_AdvertisesRegularStoredValues()
+    {
+        var dimension = await ReadAdvertisedLevelDimensionAsync("1000,750,500");
+
+        dimension.Values.Should().Equal(1000, 750, 500);
+        dimension.HasRegularIntervals.Should().BeTrue();
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_UnevenlySpacedDescendingLevels_AdvertisesIrregularStoredValues()
+    {
+        var dimension = await ReadAdvertisedLevelDimensionAsync("1000,850,500");
+
+        dimension.Values.Should().Equal(1000, 850, 500);
+        dimension.HasRegularIntervals.Should().BeFalse();
+    }
+
+    private async Task<ImageServerMultidimensionalDimension> ReadAdvertisedLevelDimensionAsync(string levels)
     {
         var gdalInfo = """
             {"metadata":{"":{"NETCDF_DIM_EXTRA":"{level}","level#units":"hPa","NETCDF_DIM_level_VALUES":"{LEVELS}"}}}
@@ -172,9 +189,8 @@ public class ImageServerMultidimensionalInfoHandlerTests
             .Dimensions.Should().ContainSingle().Subject;
         dimension.Name.Should().Be("StdZ");
         dimension.Extent.Should().Equal(500, 1000);
-        dimension.Values.Should().Equal(levels.Split(',').Select(double.Parse));
-        dimension.HasRegularIntervals.Should().Be(regular);
         dimension.DimensionSize.Should().Be(3);
+        return dimension;
     }
 
     private static MultidimensionalCoverageMetadata CreateSeaSurfaceMetadata() => new()

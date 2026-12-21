@@ -163,12 +163,17 @@ internal static class PostgresRasterMapSqlBuilder
             : BuildTemporalWindowCtes(request, filter, parameters);
 
     private static string BuildUnfilteredWindowCtes((string SelectionPredicate, string RasterExpr) filter)
+        => BuildFilteredAndWindowedCtes("TRUE", filter);
+
+    private static string BuildFilteredAndWindowedCtes(
+        string sourcePredicate,
+        (string SelectionPredicate, string RasterExpr) filter)
         => $$"""
             filtered AS MATERIALIZED (
                 SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
                        fourth_band_is_alpha
                 FROM source
-                WHERE TRUE{{filter.SelectionPredicate}}
+                WHERE {{sourcePredicate}}{{filter.SelectionPredicate}}
             ),
             windowed AS (
                 SELECT {{filter.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
@@ -199,22 +204,13 @@ internal static class PostgresRasterMapSqlBuilder
             parameters.Add(("@timestampFrom", request.DateTimeFrom!.Value.UtcDateTime));
         }
 
-        return $$"""
+        return $"""
             selected_time AS (
                 SELECT MAX(effective_acquisition) AS target_acquisition
                 FROM source
-                WHERE {{rangePredicate}}
+                WHERE {rangePredicate}
             ),
-            filtered AS MATERIALIZED (
-                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
-                       fourth_band_is_alpha
-                FROM source
-                WHERE effective_acquisition = (SELECT target_acquisition FROM selected_time){{filter.SelectionPredicate}}
-            ),
-            windowed AS (
-                SELECT {{filter.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
-                FROM filtered
-            )
+            {BuildFilteredAndWindowedCtes("effective_acquisition = (SELECT target_acquisition FROM selected_time)", filter)}
             """;
     }
 

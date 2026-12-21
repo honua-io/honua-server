@@ -511,19 +511,18 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         var rasterId = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
         if (RasterFileAlpha.FourthBandIsAlpha(ingest.FileBytes))
         {
-            await RecordFourthBandAlphaAsync(connection, transaction, rasterId, cancellationToken).ConfigureAwait(false);
+            await RecordFourthBandAlphaAsync(transaction, rasterId, cancellationToken).ConfigureAwait(false);
         }
 
         return rasterId;
     }
 
     private async Task RecordFourthBandAlphaAsync(
-        DbConnection connection,
         DbTransaction transaction,
         long rasterId,
         CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateCommand();
+        await using var command = transaction.Connection!.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"UPDATE {_rasterDataTable} SET fourth_band_is_alpha = TRUE WHERE id = @rasterId";
         command.AddParameter("@rasterId", rasterId);

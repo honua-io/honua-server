@@ -91,14 +91,16 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTheory]
-    [InlineData(1, false, false)]
-    [InlineData(3, true, false)]
-    [InlineData(5, false, true)]
-    [InlineData(7, true, true)]
-    public void Open_GeometryDescriptorDomains_AreReadFromTheirOwnFlagsInStoredOrder(byte geometryFlags, bool hasM, bool hasZ)
+    [InlineData(1)]
+    [InlineData(1 | GeometryOnlyTable.MDomainFlag)]
+    [InlineData(1 | GeometryOnlyTable.ZDomainFlag)]
+    [InlineData(1 | GeometryOnlyTable.MDomainFlag | GeometryOnlyTable.ZDomainFlag)]
+    public void Open_GeometryDescriptorDomains_AreReadFromTheirOwnFlagsInStoredOrder(byte geometryFlags)
     {
-        using var table = GeometryOnlyTable.Write(geometryFlags, hasM, hasZ);
+        using var table = GeometryOnlyTable.Write(geometryFlags);
         using var reader = GdbTableReader.Open(table.Path);
+        var hasM = GeometryOnlyTable.HasMDomain(geometryFlags);
+        var hasZ = GeometryOnlyTable.HasZDomain(geometryFlags);
 
         reader.GetGeometryDef().Should().BeEquivalentTo(new GdbGeometryDef
         {
@@ -290,6 +292,8 @@ public sealed class FileGdbReaderFidelityTests
         public const double MScale = 100;
         public const double ZOrigin = -500;
         public const double ZScale = 2000;
+        public const byte MDomainFlag = 2;
+        public const byte ZDomainFlag = 4;
 
         private const int HeaderPaddingLength = 24;
         private const long FieldDescriptionOffset = 40;
@@ -299,8 +303,14 @@ public sealed class FileGdbReaderFidelityTests
 
         public string Path { get; }
 
-        public static GeometryOnlyTable Write(byte geometryFlags, bool hasM, bool hasZ)
+        public static bool HasMDomain(byte geometryFlags) => (geometryFlags & MDomainFlag) != 0;
+
+        public static bool HasZDomain(byte geometryFlags) => (geometryFlags & ZDomainFlag) != 0;
+
+        public static GeometryOnlyTable Write(byte geometryFlags)
         {
+            var hasM = HasMDomain(geometryFlags);
+            var hasZ = HasZDomain(geometryFlags);
             var table = new GeometryOnlyTable(
                 System.IO.Path.Join(System.IO.Path.GetTempPath(), $"honua-gdb-descriptor-{Guid.NewGuid():N}.gdbtable"));
             using var writer = new BinaryWriter(File.Create(table.Path));

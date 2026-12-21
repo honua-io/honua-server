@@ -321,7 +321,12 @@ internal static class FileGdbReader
 
         public void Add(string tablePath, string tableName, int fileNumber)
         {
-            if (!TryReadLayer(tablePath, tableName, fileNumber, out var layer))
+            FileGdbLayerInfo? layer;
+            try
+            {
+                layer = ReadLayer(tablePath, tableName, fileNumber);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException)
             {
                 _unreadableTables.Add(tableName);
                 return;
@@ -342,24 +347,13 @@ internal static class FileGdbReader
         }
 
         // A readable table without a geometry column yields no layer.
-        private static bool TryReadLayer(string tablePath, string tableName, int fileNumber, out FileGdbLayerInfo? layer)
+        private static FileGdbLayerInfo? ReadLayer(string tablePath, string tableName, int fileNumber)
         {
-            layer = null;
-            try
-            {
-                using var tableReader = GdbTableReader.Open(tablePath);
-                if (tableReader.GetGeometryDef() is { } geometryDef)
-                {
-                    layer = new FileGdbLayerInfo(
-                        tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference);
-                }
-
-                return true;
-            }
-            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException)
-            {
-                return false;
-            }
+            using var tableReader = GdbTableReader.Open(tablePath);
+            return tableReader.GetGeometryDef() is { } geometryDef
+                ? new FileGdbLayerInfo(
+                    tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference)
+                : null;
         }
 
         public FileGdbDiscovery ToDiscovery() => new([.. _layers], [.. _unreadableTables]);

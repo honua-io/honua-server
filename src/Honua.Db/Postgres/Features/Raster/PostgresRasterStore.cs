@@ -2485,6 +2485,47 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         };
     }
 
+    private sealed record MosaicTilePlan
+    {
+        public required string TileFormat { get; init; }
+
+        public required string TileCreationOptions { get; init; }
+
+        public required string TileExpression { get; init; }
+
+        public required IReadOnlyList<StretchBounds>? StretchBounds { get; init; }
+    }
+
+    private async Task<MosaicTilePlan> PlanMosaicTileAsync(
+        SourceRangeRequest source,
+        RasterFormat format,
+        CancellationToken cancellationToken)
+    {
+        var formatName = format.ToGdalDriverName();
+        if (!_allowedOutputFormats.Contains(formatName))
+        {
+            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
+        }
+
+        var tileFormat = formatName;
+        var tileCreationOptions = "";
+        if (formatName == "COG")
+        {
+            (tileFormat, tileCreationOptions) = await ResolveCogOptionsAsync(
+                source.Connection, blockSize: 256,
+                includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
+        }
+
+        var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
+        return new MosaicTilePlan
+        {
+            TileFormat = tileFormat,
+            TileCreationOptions = tileCreationOptions,
+            TileExpression = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)"),
+            StretchBounds = BuildAutoTileStretchBounds(stats),
+        };
+    }
+
     public async Task<RasterResult?> GetMosaicImageTileAsync(
         int layerId,
         long[] rasterIds,
@@ -2501,27 +2542,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        var formatName = format.ToGdalDriverName();
-        if (!_allowedOutputFormats.Contains(formatName))
-        {
-            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
-        }
-
-        var effectiveTileFormat = formatName;
-        var tileCreationOptions = "";
-        if (formatName == "COG")
-        {
-            (effectiveTileFormat, tileCreationOptions) = await ResolveCogOptionsAsync(
-                connection, blockSize: 256,
-                includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
-        }
-
-        var mosaicTileExpr = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)");
-        var mosaicTileStats = await ReadSourceRangeAsync(
+        var plan = await PlanMosaicTileAsync(
             new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds },
+            format,
             cancellationToken).ConfigureAwait(false);
-        var mosaicTileBounds = BuildAutoTileStretchBounds(mosaicTileStats);
 
         await using var command = connection.CreateCommand();
         // Same tile-envelope-aligned approach as GetImageTileAsync: build a 256Ã—256
@@ -2568,7 +2592,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source
                 WHERE rast IS NOT NULL
             )
-            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(mosaicTileExpr, "(SELECT rast FROM tile_ref)", format, mosaicTileBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{effectiveTileFormat}'{tileCreationOptions}) AS data
+            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
             FROM merged
             WHERE rast IS NOT NULL
             """;
@@ -2667,27 +2691,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        var formatName = format.ToGdalDriverName();
-        if (!_allowedOutputFormats.Contains(formatName))
-        {
-            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
-        }
-
-        var effectiveTileFormat = formatName;
-        var tileCreationOptions = "";
-        if (formatName == "COG")
-        {
-            (effectiveTileFormat, tileCreationOptions) = await ResolveCogOptionsAsync(
-                connection, blockSize: 256,
-                includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
-        }
-
-        var mosaicTileExpr = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)");
-        var mosaicTileStats = await ReadSourceRangeAsync(
+        var plan = await PlanMosaicTileAsync(
             new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds },
+            format,
             cancellationToken).ConfigureAwait(false);
-        var mosaicTileBounds = BuildAutoTileStretchBounds(mosaicTileStats);
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -2717,7 +2724,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source
                 WHERE rast IS NOT NULL
             )
-            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(mosaicTileExpr, "(SELECT rast FROM tile_ref)", format, mosaicTileBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{effectiveTileFormat}'{tileCreationOptions}) AS data
+            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
             FROM merged
             WHERE rast IS NOT NULL
             """;

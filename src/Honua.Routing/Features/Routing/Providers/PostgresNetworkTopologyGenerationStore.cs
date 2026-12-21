@@ -98,12 +98,14 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
                 WHERE dataset_id = @dataset_id AND state = 'active'
                 LIMIT 1;
                 """,
-                static row => new ActiveGenerationSeed(
-                    row.GetFieldValue<long>(0),
-                    row.GetFieldValue<long>(1),
-                    row.GetFieldValue<string>(2),
-                    row.GetFieldValue<string>(3),
-                    row.GetFieldValue<int>(4)),
+                static row => new ActiveGenerationSeed
+                {
+                    Generation = row.GetFieldValue<long>(0),
+                    SourceRevision = row.GetFieldValue<long>(1),
+                    EdgeTable = row.GetFieldValue<string>(2),
+                    VertexTable = row.GetFieldValue<string>(3),
+                    Srid = row.GetFieldValue<int>(4),
+                },
                 new Dictionary<string, object?> { ["dataset_id"] = datasetId },
                 cancellationToken)
             .ConfigureAwait(false);
@@ -148,7 +150,7 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("Draft topology generation allocation could not be read back.");
 
-        await CopyRestrictionsAsync(transaction, active.Generation, saved, cancellationToken).ConfigureAwait(false);
+        await CopyRestrictionsAsync(transaction, saved, cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return saved;
@@ -156,7 +158,6 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
 
     private static async Task CopyRestrictionsAsync(
         IDatabaseSession transaction,
-        long activeGeneration,
         NetworkTopologyGeneration draft,
         CancellationToken cancellationToken)
         => await transaction.ExecuteAsync(
@@ -173,13 +174,23 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
                 {
                     ["dataset_id"] = draft.DatasetId,
                     ["generation"] = draft.Generation,
-                    ["active_generation"] = activeGeneration,
+                    ["active_generation"] = draft.BaseGeneration,
                 },
                 cancellationToken)
             .ConfigureAwait(false);
 
-    private sealed record ActiveGenerationSeed(
-        long Generation, long SourceRevision, string EdgeTable, string VertexTable, int Srid);
+    private sealed record ActiveGenerationSeed
+    {
+        public required long Generation { get; init; }
+
+        public required long SourceRevision { get; init; }
+
+        public required string EdgeTable { get; init; }
+
+        public required string VertexTable { get; init; }
+
+        public required int Srid { get; init; }
+    }
 
     internal static NetworkTopologyGeneration MapGeneration(IDatabaseRow row) => new(
         row.GetFieldValue<string>(0),

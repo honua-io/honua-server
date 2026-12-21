@@ -14,7 +14,7 @@
       "producer": {"repo": "honua-io/honua-release", "workflows": ["candidate-round.yml"], "state": "planned"},
       "receipt": "install.json",
       "observes": ["serverDigest", "installerSha", "templateSha256", "qualificationTemplateSha256", "consoleBundleSha256"],
-      "criterion": "CREATE_COMPLETE on the first attempt from the candidate qualification package URL with only required parameters (template defaults: Small, ARM64) and the gate test identity provider (IdentityProvider=External); deployed template body equals the lock's qualificationTemplateSha256 while the distinct customer package (templateSha256) and matching Console bundle are verified; hardened profile, no Redis; running task image equals the lock digest and is within the size budget; health not degraded ten minutes after ready."
+      "criterion": "CREATE_COMPLETE on the first attempt from the candidate qualification package URL with only required parameters (template defaults: Small, ARM64) and the gate test identity provider (IdentityProvider=External); deployed template body equals the lock's qualificationTemplateSha256 while the distinct customer package (templateSha256) and matching Console bundle are verified; hardened profile, no external cache; running task image equals the lock digest and is within the size budget; health not degraded ten minutes after ready."
     },
     {
       "id": "journey-installed",

@@ -106,7 +106,7 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
             ValidateIdentifier(dataset.EdgeTable, nameof(NetworkDataset.EdgeTable));
             ValidateIdentifier(dataset.VertexTable, nameof(NetworkDataset.VertexTable));
             var numericCostColumns = await ReadNumericCostColumnsAsync(
-                    session, dataset.EdgeTable, dataset.TravelProfiles, cancellationToken)
+                    session, new CostColumnLookup(dataset.EdgeTable, dataset.TravelProfiles), cancellationToken)
                 .ConfigureAwait(false);
             return dataset with { TravelProfiles = FilterProfilesByColumns(dataset.TravelProfiles, numericCostColumns) };
         }
@@ -178,14 +178,13 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
 
     internal static async Task<IReadOnlySet<string>> ReadNumericCostColumnsAsync(
         IDatabaseSession session,
-        string edgeTable,
-        IReadOnlyList<RoutingTravelProfile> travelProfiles,
+        CostColumnLookup lookup,
         CancellationToken cancellationToken)
     {
-        var tableParts = edgeTable.Split('.', 2);
+        var tableParts = lookup.EdgeTable.Split('.', 2);
         var schema = tableParts.Length == 2 ? tableParts[0] : "public";
         var table = tableParts.Length == 2 ? tableParts[1] : tableParts[0];
-        var requestedColumns = travelProfiles
+        var requestedColumns = lookup.TravelProfiles
             .SelectMany(profile => new[] { profile.ForwardCostColumn, profile.ReverseCostColumn })
             .Distinct(StringComparer.Ordinal)
             .ToArray();
@@ -258,3 +257,5 @@ internal sealed partial class NetworkDatasetRegistry : INetworkDatasetResolver
         public static partial void TransientRegistryFailure(ILogger logger, string datasetId, Exception exception);
     }
 }
+
+internal sealed record CostColumnLookup(string EdgeTable, IReadOnlyList<RoutingTravelProfile> TravelProfiles);

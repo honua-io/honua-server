@@ -122,10 +122,21 @@ def test_activation_ranks_restored_packages_between_stdlib_and_preinstalled(
     assert sys.path == ["/stdlib", str(restored), "/preinstalled"]
 
 
-def test_job_imports_restored_dependency_without_touching_the_system_interpreter(
-    tmp_path, monkeypatch, isolated_imports
-) -> None:
-    wheel = _write_wheel(
+_PROBE_TOOL = (
+    "import json, os\n"
+    "import honua_probe_extra\n"
+    "def execute(context):\n"
+    "    (context.workdir / 'probe.json').write_text(json.dumps({\n"
+    "        'value': honua_probe_extra.VALUE,\n"
+    "        'file': honua_probe_extra.__file__,\n"
+    "        'saw_token': os.environ['PROBE_SAW_TOKEN'],\n"
+    "    }))\n"
+)
+
+
+def _write_probe_wheel(tmp_path: Path) -> Path:
+    """A wheel whose .pth file records whether the job token was visible at import."""
+    return _write_wheel(
         tmp_path,
         "honua_probe_extra",
         {
@@ -135,29 +146,17 @@ def test_job_imports_restored_dependency_without_touching_the_system_interpreter
             ),
         },
     )
-    tool = (
-        "import json, os\n"
-        "import honua_probe_extra\n"
-        "def execute(context):\n"
-        "    (context.workdir / 'probe.json').write_text(json.dumps({\n"
-        "        'value': honua_probe_extra.VALUE,\n"
-        "        'file': honua_probe_extra.__file__,\n"
-        "        'saw_token': os.environ['PROBE_SAW_TOKEN'],\n"
-        "    }))\n"
-    )
 
-    def clone_fn(_repo_url, _git_ref, dest: Path) -> None:
-        dest.mkdir()
-        (dest / "probe_tool.py").write_text(tool, encoding="utf-8")
-        (dest / "requirements.txt").write_text(f"{wheel}\n", encoding="utf-8")
 
-    class DiscardingUploader:
-        def __init__(self, _output_prefix: str) -> None:
-            pass
+class _DiscardingUploader:
+    def __init__(self, _output_prefix: str) -> None:
+        pass
 
-        def upload(self, _artifacts) -> list:
-            return []
+    def upload(self, _artifacts) -> list:
+        return []
 
+
+def _set_probe_job_environment(monkeypatch) -> None:
     monkeypatch.setenv("PROBE_SAW_TOKEN", "unset")
     for name, value in {
         "HONUA_BASE_URL": "https://api.honua.test",
@@ -171,11 +170,24 @@ def test_job_imports_restored_dependency_without_touching_the_system_interpreter
     }.items():
         monkeypatch.setenv(name, value)
 
+
+def test_job_imports_restored_dependency_without_touching_the_system_interpreter(
+    tmp_path, monkeypatch, isolated_imports
+) -> None:
+    wheel = _write_probe_wheel(tmp_path)
+
+    def clone_fn(_repo_url, _git_ref, dest: Path) -> None:
+        dest.mkdir()
+        (dest / "probe_tool.py").write_text(_PROBE_TOOL, encoding="utf-8")
+        (dest / "requirements.txt").write_text(f"{wheel}\n", encoding="utf-8")
+
+    _set_probe_job_environment(monkeypatch)
+
     exit_code = run(
         source_root=tmp_path / "src",
         workdir=tmp_path / "out",
         client_factory=lambda _base_url, _token: object(),
-        uploader_factory=DiscardingUploader,
+        uploader_factory=_DiscardingUploader,
         clone_fn=clone_fn,
     )
 

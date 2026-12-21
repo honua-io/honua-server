@@ -73,21 +73,34 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         return id;
     }
 
-    private static EdgeEditDto EdgeDto(string edgeId, string sourceVertex = "v1", string targetVertex = "v2", string cost = "1.5") => new(
-        edgeId,
-        sourceVertex,
-        targetVertex,
-        """{"type":"LineString","coordinates":[[0,0],[1,1]]}""",
-        Srid: 4326,
-        new Dictionary<string, string?> { ["cost"] = cost });
+    private static EdgeEditDto EdgeDto(string edgeId) => EdgeDto(edgeId, ("v1", "v2"), cost: "1.5");
 
-    private sealed record EdgeEditDto(
-        string EdgeId,
-        string SourceVertexId,
-        string TargetVertexId,
-        string GeometryGeoJson,
-        int Srid,
-        IReadOnlyDictionary<string, string?> Attributes);
+    private static EdgeEditDto EdgeDto(string edgeId, (string Source, string Target) vertices, string cost) => new()
+    {
+        EdgeId = edgeId,
+        SourceVertexId = vertices.Source,
+        TargetVertexId = vertices.Target,
+        GeometryGeoJson = """{"type":"LineString","coordinates":[[0,0],[1,1]]}""",
+        Srid = 4326,
+        Attributes = new Dictionary<string, string?> { ["cost"] = cost },
+    };
+
+    private sealed record EdgeEditDto
+    {
+        public required string EdgeId { get; init; }
+
+        public required string SourceVertexId { get; init; }
+
+        public required string TargetVertexId { get; init; }
+
+        public required string GeometryGeoJson { get; init; }
+
+        public required int Srid { get; init; }
+
+        public required IReadOnlyDictionary<string, string?> Attributes { get; init; }
+    }
+
+    private sealed record DraftGeneration(string DatasetId, long Generation, long RowVersion);
 
     private Task<long> BuildReadyGenerationAsync(string datasetId)
         => BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto($"e-{Guid.NewGuid():N}") } });
@@ -99,16 +112,19 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         var allocateResponse = await _client.PostAsync($"/api/v1/admin/network-datasets/{datasetId}/generations", content: null);
         Assert.Equal(HttpStatusCode.Created, allocateResponse.StatusCode);
         using var allocateDoc = JsonDocument.Parse(await allocateResponse.Content.ReadAsStringAsync());
-        var generation = allocateDoc.RootElement.GetProperty("generation").GetInt64();
-        var rowVersion = allocateDoc.RootElement.GetProperty("rowVersion").GetInt64();
+        var draft = new DraftGeneration(
+            datasetId,
+            allocateDoc.RootElement.GetProperty("generation").GetInt64(),
+            allocateDoc.RootElement.GetProperty("rowVersion").GetInt64());
 
         foreach (var edits in editBatches)
         {
-            rowVersion = await ApplyEditBatchAsync(datasetId, generation, rowVersion, edits);
+            draft = await ApplyEditBatchAsync(draft, edits);
         }
 
+        var generation = draft.Generation;
         using var submitMessage = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/rebuild");
-        submitMessage.Headers.Add("If-Match", $"\"{rowVersion}\"");
+        submitMessage.Headers.Add("If-Match", $"\"{draft.RowVersion}\"");
         var submitResponse = await _client.SendAsync(submitMessage);
         Assert.Equal(HttpStatusCode.Accepted, submitResponse.StatusCode);
         var submission = await submitResponse.Content.ReadFromJsonAsync<NetworkTopologyRebuildSubmissionDto>(_jsonOptions);
@@ -124,18 +140,19 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         return generation;
     }
 
-    private async Task<long> ApplyEditBatchAsync(string datasetId, long generation, long rowVersion, object edits)
+    private async Task<DraftGeneration> ApplyEditBatchAsync(DraftGeneration draft, object edits)
     {
-        using var editMessage = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/edits")
+        using var editMessage = new HttpRequestMessage(
+            HttpMethod.Post, $"/api/v1/admin/network-datasets/{draft.DatasetId}/generations/{draft.Generation}/edits")
         {
             Content = JsonContent.Create(edits, options: _jsonOptions),
         };
         editMessage.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        editMessage.Headers.Add("If-Match", $"\"{rowVersion}\"");
+        editMessage.Headers.Add("If-Match", $"\"{draft.RowVersion}\"");
         var editResponse = await _client.SendAsync(editMessage);
         Assert.Equal(HttpStatusCode.OK, editResponse.StatusCode);
         using var editDoc = JsonDocument.Parse(await editResponse.Content.ReadAsStringAsync());
-        return editDoc.RootElement.GetProperty("rowVersion").GetInt64();
+        return draft with { RowVersion = editDoc.RootElement.GetProperty("rowVersion").GetInt64() };
     }
 
     private async Task<(long ActiveGeneration, long ActiveRowVersion)> GetActiveGenerationAsync(string datasetId)
@@ -194,7 +211,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         var datasetId = await RegisterDatasetAsync("keepedges", edgeCount: 4);
 
         var expandedCandidate = await BuildReadyGenerationAsync(
-            datasetId, new { AddEdges = new[] { EdgeDto("bypass", "1", "4", cost: "9") } });
+            datasetId, new { AddEdges = new[] { EdgeDto("bypass", ("1", "4"), cost: "9") } });
         Assert.Equal(["bypass"], await ReadStagedEdgeIdsAsync(datasetId, expandedCandidate));
         await PromoteActiveToAsync(datasetId, expandedCandidate);
 
@@ -204,7 +221,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
 
         var revisedCandidate = await BuildReadyGenerationAsync(datasetId, new
         {
-            UpdateEdges = new[] { EdgeDto("2", "2", "3", cost: "20") },
+            UpdateEdges = new[] { EdgeDto("2", ("2", "3"), cost: "20") },
             DeleteEdgeIds = new[] { "4" },
         });
         await PromoteActiveToAsync(datasetId, revisedCandidate);
@@ -226,7 +243,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         {
             AddEdges = new[]
             {
-                EdgeDto("ferry", "2", "island", cost: "9") with
+                EdgeDto("ferry", ("2", "island"), cost: "9") with
                 {
                     GeometryGeoJson = """{"type":"MultiLineString","coordinates":[[[2,0],[3,3]],[[4,4],[5,5]]]}""",
                 },
@@ -249,7 +266,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         var candidate = await BuildReadyGenerationAsync(
             datasetId,
             new { DeleteEdgeIds = new[] { "1", "2" } },
-            new { AddEdges = new[] { EdgeDto("1", "2", "1", cost: "7"), EdgeDto("2", "3", "2", cost: "8") } },
+            new { AddEdges = new[] { EdgeDto("1", ("2", "1"), cost: "7"), EdgeDto("2", ("3", "2"), cost: "8") } },
             new { DeleteEdgeIds = new[] { "2" } });
         await PromoteActiveToAsync(datasetId, candidate);
 
@@ -267,7 +284,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         await sourceTables.ClearCostAsync(_fixture, edgeGid: 2, "cost");
 
         var candidate = await BuildReadyGenerationAsync(
-            datasetId, new { AddEdges = new[] { EdgeDto("bypass", "1", "3", cost: "9") } });
+            datasetId, new { AddEdges = new[] { EdgeDto("bypass", ("1", "3"), cost: "9") } });
         await PromoteActiveToAsync(datasetId, candidate);
 
         Assert.Equal(
@@ -286,8 +303,8 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         {
             AddEdges = new[]
             {
-                EdgeDto("no-reverse", "2", "1", cost: "4"),
-                EdgeDto("two-way", "2", "1", cost: "4") with
+                EdgeDto("no-reverse", ("2", "1"), cost: "4"),
+                EdgeDto("two-way", ("2", "1"), cost: "4") with
                 {
                     Attributes = new Dictionary<string, string?> { ["cost"] = "4", ["reverse_cost"] = "5" },
                 },
@@ -311,15 +328,15 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         {
             AddRestrictions = new[]
             {
-                PenaltyDto("turn-a", "1", "2", "2", penalty: 5),
-                PenaltyDto("turn-b", "2", "3", "3", penalty: 6),
+                PenaltyDto("turn-a", ("1", "2", "2"), penalty: 5),
+                PenaltyDto("turn-b", ("2", "3", "3"), penalty: 6),
             },
         });
         await PromoteActiveToAsync(datasetId, restrictedCandidate);
 
         var revisedCandidate = await BuildReadyGenerationAsync(datasetId, new
         {
-            UpdateRestrictions = new[] { PenaltyDto("turn-a", "1", "2", "2", penalty: 50) },
+            UpdateRestrictions = new[] { PenaltyDto("turn-a", ("1", "2", "2"), penalty: 50) },
         });
 
         Assert.Equal(
@@ -327,12 +344,13 @@ public class NetworkTopologyPromotionAdminEndpointsTests
             await ReadStagedRestrictionsAsync(datasetId, revisedCandidate));
     }
 
-    private static object PenaltyDto(string restrictionId, string fromEdge, string viaVertex, string toEdge, double penalty) => new
+    private static object PenaltyDto(
+        string restrictionId, (string FromEdge, string ViaVertex, string ToEdge) turn, double penalty) => new
     {
         RestrictionId = restrictionId,
-        FromEdgeId = fromEdge,
-        ViaVertexId = viaVertex,
-        ToEdgeId = toEdge,
+        FromEdgeId = turn.FromEdge,
+        ViaVertexId = turn.ViaVertex,
+        ToEdgeId = turn.ToEdge,
         Kind = "penalty",
         Penalty = penalty,
     };
@@ -428,8 +446,8 @@ public class NetworkTopologyPromotionAdminEndpointsTests
     public async Task Promote_DraftAllocatedBeforeAnotherPromotion_Returns409AndKeepsTheOtherDraftsEdges()
     {
         var datasetId = await RegisterDatasetAsync("superseded", edgeCount: 2);
-        var draftB = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-b", "1", "3", cost: "5") } });
-        var draftC = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-c", "3", "1", cost: "6") } });
+        var draftB = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-b", ("1", "3"), cost: "5") } });
+        var draftC = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-c", ("3", "1"), cost: "6") } });
         await PromoteActiveToAsync(datasetId, draftC);
 
         using var response = await RequestPromotionOverActiveAsync(datasetId, draftB);
