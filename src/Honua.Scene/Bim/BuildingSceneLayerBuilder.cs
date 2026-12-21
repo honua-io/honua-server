@@ -23,7 +23,8 @@ public static class BuildingSceneLayerBuilder
     public static BuildingSceneLayerResult Build(
         CityGmlModel model,
         CityGmlGeoTransform transform,
-        string? generatorTag = null)
+        string? generatorTag = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(transform);
@@ -54,6 +55,7 @@ public static class BuildingSceneLayerBuilder
             {
                 foreach (var surface in storey.Surfaces)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (surface.Ring.Count < 3)
                     {
                         continue;
@@ -104,6 +106,8 @@ public static class BuildingSceneLayerBuilder
                 "CityGML model contains no boundary surfaces with at least three vertices.",
                 nameof(model));
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         // 2. Build the metadata schema: fixed BSL columns first (stable order),
         //    then a STRING column per discovered generic attribute. The keys are

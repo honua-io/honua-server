@@ -51,7 +51,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_CityGmlIngest_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var executor = new CityGmlScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<CityGmlScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<CityGmlScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         var outcome = await executor.IngestAsync(
             new CityGmlSceneIngestRequest(CityGmlSceneFixtures.SingleBuildingGeographic(), SceneId: "rt-citygml"),
@@ -153,6 +153,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             new TestHostEnvironment(),
             _options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -179,7 +180,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_ObjAndGlbModelIngest_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         const string obj = "v -10 0 -10\nv 10 0 -10\nv 10 0 10\nv -10 0 10\nv 0 20 0\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n";
         var placement = new ModelPlacement(-157.8581, 21.3069, 12.0, HeadingDegrees: 45.0);
@@ -202,7 +203,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_ReplacementLods_RootAliasUsesCoarsestMesh()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget());
         var outcome = await executor.IngestAsync(
             new ModelSceneIngestRequest(
                 "v 0 0 0\nv 15 0 0\nv 0 15 0\nf 1 2 3\n"u8.ToArray(),
@@ -234,7 +235,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_PreTiledZipArchive_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var modelExecutor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget());
         const string obj = "v 0 0 0\nv 15 0 0\nv 0 15 0\nf 1 2 3\n";
         var staged = await modelExecutor.IngestAsync(
             new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "seed.obj", new ModelPlacement(-122.4194, 37.7749, 5.0), SceneId: "rt-archive-seed"),
@@ -258,7 +259,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         }
 
         var importer = new SceneTilesetArchiveImporter(
-            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
         var imported = await importer.ImportAsync(
             new SceneTilesetArchiveImportRequest(archiveBytes, SceneId: "rt-archive"),
             CancellationToken.None);
@@ -273,7 +274,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_LasPointCloudIngest_ServesValid3DTilesAndPntsAsset()
     {
         var executor = new PointCloudScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<PointCloudScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<PointCloudScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         var las = PointCloudSceneFixtures.ColoredGridGeographic();
         var outcome = await executor.IngestAsync(
@@ -296,7 +297,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task AssetLifecycleProjector_ProjectsRegisteredSceneAndJobMetadata()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
         const string obj = "v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n";
         await executor.IngestAsync(
             new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "asset.obj", new ModelPlacement(-157.85, 21.30), SceneId: "lifecycle-scene"),

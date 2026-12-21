@@ -34,9 +34,18 @@ internal class InMemoryCloudFileStorage : ICloudFileStorage
     // When set, every upload is refused with this result instead of being stored.
     public UploadResult? UploadFailure { get; set; }
 
+    // Runs before each write, so a test can fail or cancel part way through a scene.
+    public Action<FileUploadRequest>? BeforeUpload { get; set; }
+
+    public bool RefuseDeletes { get; set; }
+
+    // Runs before each delete, so a test can make one slow or fail it.
+    public Func<string, Task>? BeforeDelete { get; set; }
+
     public async Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        BeforeUpload?.Invoke(request);
         if (UploadFailure is { } failure)
         {
             return failure;
@@ -85,6 +94,17 @@ internal class InMemoryCloudFileStorage : ICloudFileStorage
 
     public Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
         => Task.FromResult(_objects.ContainsKey(fileId));
+
+    public async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
+    {
+        if (BeforeDelete is { } beforeDelete)
+        {
+            await beforeDelete(fileId).ConfigureAwait(false);
+        }
+
+        return !RefuseDeletes && _objects.TryRemove(fileId, out _);
+    }
+
     // Unused by the scene asset path.
     public Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
@@ -96,9 +116,6 @@ internal class InMemoryCloudFileStorage : ICloudFileStorage
         => throw new NotSupportedException();
 
     public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
-
-    public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
     public Task<BatchUploadResult> UploadBatchAsync(BatchUploadRequest request, CancellationToken cancellationToken = default)

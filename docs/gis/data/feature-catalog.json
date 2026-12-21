@@ -5569,8 +5569,29 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetJob_StoppedByALimit_CarriesTheLimit",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.GenerateScene_AsyncFlag_Returns202WithStatusLocation",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestModel_AsyncSubmission_Returns202AndCompletesWithLifecycleView"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "experimental",
+      "capability": "serve.3d-tiles-scene"
+    },
+    {
+      "id": "get-api-v1-admin-scenes-usage",
+      "route": "/api/v1/admin/scenes/usage",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_JobCrashedAfterRegistration_CountsTheSceneAsActiveOnce",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_PublishThenRetryThenDeactivate_CountsStoredBytesOnce",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.GetUsage_WithoutCredentials_IsUnauthorized",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.Ledger_ConcurrentReservations_NeverPassTheDeploymentLimits",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.Ledger_ExpiredLease_FreesCapacityAndCannotReserveOutput",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.Ledger_ReplayedReservationAndClose_CountOnce"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23855,6 +23876,10 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_DeploymentStorageFull_Returns507WithTheLimit",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_OutputOverLimit_Returns413WithTheLimit",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_PastItsDuration_Returns422WithTheLimit",
+        "Honua.Server.Tests.Features.Admin.SceneUsageEndpointsTests.IngestModel_SynchronousRequestWhileTheDeploymentIsFull_Returns429UntilTheJobCloses",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.AsyncJobs_WithoutExperimentalOptIn_ReturnServiceUnavailable",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestModel_AsyncSubmission_Returns202AndCompletesWithLifecycleView"
       ],

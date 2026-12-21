@@ -23,5 +23,17 @@ public static class SceneGenerationErrorCodes
 
     public const string AssetStoreUnwritable = "SCENE_ASSET_STORE_UNWRITABLE";
 
+    public const string SourceTooLarge = "SCENE_SOURCE_TOO_LARGE";
+
+    public const string OutputLimitExceeded = "SCENE_OUTPUT_LIMIT_EXCEEDED";
+
+    public const string PointLimitExceeded = "SCENE_POINT_LIMIT_EXCEEDED";
+
+    public const string DurationLimitExceeded = "SCENE_DURATION_LIMIT_EXCEEDED";
+
+    public const string CapacityExhausted = "SCENE_CAPACITY_EXHAUSTED";
+
+    public const string StorageExhausted = "SCENE_STORAGE_EXHAUSTED";
+
     public const string OptionsInvalid = "SCENE_OPTIONS_INVALID";
 }

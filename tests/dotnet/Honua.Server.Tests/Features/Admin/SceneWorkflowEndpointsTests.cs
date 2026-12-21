@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Models;
@@ -122,14 +123,15 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
     {
         EnableExperimentalAsyncJobs();
         var coordinator = _fixture.Services.GetRequiredService<SceneJobCoordinator>();
+        var admission = _fixture.Services.GetRequiredService<SceneJobAdmissionControl>();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             for (var index = 0; index < 8; index++)
             {
-                using var admission = coordinator.TryReserve();
-                Assert.NotNull(admission);
-                admission.Submit("test", null, null, "https://example.test", async (_, token) =>
+                var lease = await admission.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, Bytes: 0), CancellationToken.None);
+                var submission = new SceneJobSubmission(SceneSourceKind.Archive, null, null, "https://example.test");
+                coordinator.Submit(lease, submission, async (_, token) =>
                 {
                     await release.Task.WaitAsync(token);
                     return new SceneJobExecutionResult("test", null, null, null, []);
@@ -152,18 +154,17 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
     public async Task IngestArchive_AsyncUploadBudgetFull_ReturnsRetryAfter()
     {
         EnableExperimentalAsyncJobs();
-        var coordinator = _fixture.Services.GetRequiredService<SceneJobCoordinator>();
-        using (var admission = coordinator.TryReserve(512L * 1024 * 1024))
-        {
-            Assert.NotNull(admission);
-            using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("async", "true"));
-            using var response = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
-            Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-            Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
-        }
+        var admission = _fixture.Services.GetRequiredService<SceneJobAdmissionControl>();
+        var wholeBudget = new SceneJobSource(SceneSourceKind.Archive, admission.Budgets.MaxAdmittedBytes);
+        var lease = await admission.AdmitAsync(wholeBudget, CancellationToken.None);
+        using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("async", "true"));
+        using var response = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
 
-        using var released = coordinator.TryReserve(512L * 1024 * 1024);
-        Assert.NotNull(released);
+        await lease.CloseAsync(SceneJobOutcome.Cancelled);
+        var released = await admission.AdmitAsync(wholeBudget, CancellationToken.None);
+        await released.CloseAsync(SceneJobOutcome.Cancelled);
     }
 
     [IntegrationTest]

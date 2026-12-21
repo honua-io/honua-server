@@ -34,7 +34,35 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
             new TestHostEnvironment(),
             options,
             NullLogger<SceneTilesetArchiveImporter>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
+    }
+
+    private SceneTilesetArchiveImporter CreateImporter(SceneBudgetOptions budgets)
+        => new(
+            new TestHostEnvironment(),
+            Options.Create(new SceneGenerationServerOptions { OutputRoot = _outputRoot, Budgets = budgets }),
+            NullLogger<SceneTilesetArchiveImporter>.Instance,
+            SceneJobTestSupport.CreateBudget(budgets),
+            _registration);
+
+    private static ArchiveCopyContext CreateCopyContext(Stream entry, string destinationPath, SceneJobLease job) => new()
+    {
+        EntryStream = entry,
+        RelativePath = Path.GetFileName(destinationPath),
+        CompressedLength = 1024,
+        DestinationPath = destinationPath,
+        FileCount = 1,
+        TotalBytes = 0,
+        Limits = SceneTilesetArchiveImportOptions.Default,
+        Job = job,
+        Buffer = new byte[8192]
+    };
+
+    private static void WriteEntry(ZipArchive archive, string name, byte[] bytes)
+    {
+        using var entry = archive.CreateEntry(name).Open();
+        entry.Write(bytes);
     }
 
     public void Dispose()
@@ -134,25 +162,25 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
     }
 
     [UnitTest]
-    public async Task ImportAsync_ExceedsEntryCountCap_RejectsArchive()
+    public async Task ImportAsync_ExceedsFileBudget_IsAnOutputLimit()
     {
         var zip = CreateZip(
             ("tileset.json", Encoding.UTF8.GetBytes(BuildSampleTilesetJson("0.glb"))),
             ("0.glb", BuildSampleGlb()),
             ("extra.bin", new byte[] { 1 }));
 
-        var limits = new SceneTilesetArchiveImportOptions(MaxEntryCount: 2);
-        var act = async () => await _importer.ImportAsync(
-            new SceneTilesetArchiveImportRequest(zip, SceneId: "too-many", Limits: limits),
-            CancellationToken.None);
+        var importer = CreateImporter(new SceneBudgetOptions { MaxOutputObjects = 2 });
+        var act = () => importer.ImportAsync(
+            new SceneTilesetArchiveImportRequest(zip, SceneId: "too-many"), CancellationToken.None);
 
-        var ex = await act.Should().ThrowAsync<ValidationException>();
-        ex.Which.Message.Should().Contain("entry cap");
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputObjects);
+        refusal.Requested.Should().Be(3);
         _registration.Records.Should().BeEmpty();
     }
 
     [UnitTest]
-    public async Task ImportAsync_DirectoryEntriesExceedingCap_RejectsArchive()
+    public async Task ImportAsync_FolderEntriesOverFileBudget_IsAnOutputLimit()
     {
         using var memory = new MemoryStream();
         using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
@@ -168,13 +196,13 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
             stream.Write(bytes, 0, bytes.Length);
         }
 
-        var limits = new SceneTilesetArchiveImportOptions(MaxEntryCount: 4);
-        var act = async () => await _importer.ImportAsync(
-            new SceneTilesetArchiveImportRequest(memory.ToArray(), SceneId: "too-many-dirs", Limits: limits),
-            CancellationToken.None);
+        var importer = CreateImporter(new SceneBudgetOptions { MaxOutputObjects = 4 });
+        var act = () => importer.ImportAsync(
+            new SceneTilesetArchiveImportRequest(memory.ToArray(), SceneId: "too-many-dirs"), CancellationToken.None);
 
-        var ex = await act.Should().ThrowAsync<ValidationException>();
-        ex.Which.Message.Should().Contain("entry cap");
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputObjects);
+        refusal.Requested.Should().Be(6);
         _registration.Records.Should().BeEmpty();
     }
 
@@ -201,16 +229,7 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
         Directory.CreateDirectory(_outputRoot);
         var destination = Path.Join(_outputRoot, "bomb.bin");
         await using var stream = new MemoryStream(new byte[32 * 1024]);
-        var copyContext = new ArchiveCopyContext
-        {
-            EntryStream = stream,
-            RelativePath = "bomb.bin",
-            CompressedLength = 100,
-            DestinationPath = destination,
-            TotalBytes = 0,
-            Limits = SceneTilesetArchiveImportOptions.Default,
-            Buffer = new byte[8192]
-        };
+        var copyContext = CreateCopyContext(stream, destination, await SceneJobTestSupport.AdmitAsync()) with { CompressedLength = 100 };
 
         var act = () => SceneTilesetArchiveEntryCopier.CopyBoundedAsync(copyContext, CancellationToken.None);
 
@@ -219,16 +238,60 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
     }
 
     [UnitTest]
-    public async Task ImportAsync_ExceedsUncompressedByteBudget_RejectsZipBomb()
+    public async Task ImportAsync_FileBudgetRaised_AcceptsMoreEntriesThanTheDefault()
+    {
+        using var memory = new MemoryStream();
+        using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var i = 0; i <= new SceneBudgetOptions().MaxOutputObjects; i++)
+            {
+                archive.CreateEntry($"dir{i}/");
+            }
+
+            WriteEntry(archive, "tileset.json", Encoding.UTF8.GetBytes(BuildSampleTilesetJson("0.glb")));
+            WriteEntry(archive, "0.glb", BuildSampleGlb());
+        }
+
+        var importer = CreateImporter(new SceneBudgetOptions { MaxOutputObjects = 20_000 });
+        var outcome = await importer.ImportAsync(
+            new SceneTilesetArchiveImportRequest(memory.ToArray(), SceneId: "many-entries"), CancellationToken.None);
+
+        outcome.SceneId.Should().Be("many-entries");
+    }
+
+    [UnitTheory]
+    [InlineData(1024, true)]
+    [InlineData(512, false)]
+    public async Task CopyBoundedAsync_RunningTotal_IsHeldToTheConfiguredByteBudget(long budgetMebibytes, bool expectAccepted)
+    {
+        const long mebibyte = 1024 * 1024;
+        Directory.CreateDirectory(_outputRoot);
+        await using var stream = new MemoryStream(new byte[1024]);
+        var job = await SceneJobTestSupport.AdmitAsync(new SceneBudgetOptions { MaxOutputBytes = budgetMebibytes * mebibyte });
+        var copyContext = CreateCopyContext(stream, Path.Join(_outputRoot, "tile.bin"), job) with { TotalBytes = 600 * mebibyte };
+
+        var act = () => SceneTilesetArchiveEntryCopier.CopyBoundedAsync(copyContext, CancellationToken.None);
+
+        if (expectAccepted)
+        {
+            await act.Should().NotThrowAsync();
+        }
+        else
+        {
+            (await act.Should().ThrowAsync<SceneLimitExceededException>())
+                .Which.Diagnostic.Limit.Should().Be(SceneLimit.OutputBytes);
+        }
+    }
+
+    [UnitTest]
+    public async Task ImportAsync_ExceedsSingleEntryCap_RejectsZipBomb()
     {
         var compressiblePayload = new byte[64 * 1024];
         var zip = CreateZip(
             ("tileset.json", Encoding.UTF8.GetBytes(BuildSampleTilesetJson("big.bin"))),
             ("big.bin", compressiblePayload));
 
-        var limits = new SceneTilesetArchiveImportOptions(
-            MaxUncompressedBytes: 4096,
-            MaxSingleEntryBytes: 4096);
+        var limits = new SceneTilesetArchiveImportOptions(MaxSingleEntryBytes: 4096);
         var act = async () => await _importer.ImportAsync(
             new SceneTilesetArchiveImportRequest(zip, SceneId: "zip-bomb", Limits: limits),
             CancellationToken.None);
@@ -310,16 +373,17 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
         Directory.CreateDirectory(_outputRoot);
         await File.WriteAllTextAsync(Path.Join(_outputRoot, "tileset.json"), "{}");
         var storage = new InMemoryCloudFileStorage();
-        var first = Guid.NewGuid();
-        var second = Guid.NewGuid();
+        var upload = new SceneAssetUpload(storage, _outputRoot, OutputDirectory: _outputRoot, "publish-race");
+        var first = await SceneJobTestSupport.AdmitAsync();
+        var second = await SceneJobTestSupport.AdmitAsync();
 
         var prefixes = await Task.WhenAll(
-            SceneAssetStorageUploader.UploadTreeAsync(storage, _outputRoot, "publish-race", CancellationToken.None, first),
-            SceneAssetStorageUploader.UploadTreeAsync(storage, _outputRoot, "publish-race", CancellationToken.None, second));
+            SceneAssetStorageUploader.UploadTreeAsync(upload, first, CancellationToken.None),
+            SceneAssetStorageUploader.UploadTreeAsync(upload, second, CancellationToken.None));
 
-        prefixes.Should().Equal($"scenes/publish-race/{first:N}", $"scenes/publish-race/{second:N}");
-        storage.Keys.Should().Contain($"scenes/publish-race/{first:N}/tileset.json");
-        storage.Keys.Should().Contain($"scenes/publish-race/{second:N}/tileset.json");
+        prefixes.Should().Equal($"scenes/publish-race/{first.DatasetId:N}", $"scenes/publish-race/{second.DatasetId:N}");
+        storage.Keys.Should().Contain($"scenes/publish-race/{first.DatasetId:N}/tileset.json");
+        storage.Keys.Should().Contain($"scenes/publish-race/{second.DatasetId:N}/tileset.json");
     }
 
     private static byte[] BuildSampleGlb()

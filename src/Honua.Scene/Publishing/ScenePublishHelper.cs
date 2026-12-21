@@ -133,14 +133,15 @@ internal static class ScenePublishHelper
         ScenePublishCommitContext commit,
         CancellationToken cancellationToken)
     {
-        var newDatasetId = Guid.NewGuid();
         var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            commit.Storage, commit.StagingDirectory, commit.SceneId, cancellationToken, newDatasetId).ConfigureAwait(false);
+            new SceneAssetUpload(commit.Storage, commit.StagingDirectory, commit.OutputDirectory, commit.SceneId),
+            commit.Job,
+            cancellationToken).ConfigureAwait(false);
         if (storagePrefix is not null)
         {
             await SceneOutputGuard.RunAsync(() => SceneAssetHydration.WriteMarkerAsync(
                 commit.StagingDirectory,
-                SceneAssetHydration.BuildToken(newDatasetId, storagePrefix),
+                SceneAssetHydration.BuildToken(commit.Job.DatasetId, storagePrefix),
                 cancellationToken)).ConfigureAwait(false);
         }
 
@@ -149,7 +150,7 @@ internal static class ScenePublishHelper
         {
             var record = new SceneDatasetRecord
             {
-                DatasetId = newDatasetId,
+                DatasetId = commit.Job.DatasetId,
                 Id = commit.SceneId,
                 Name = commit.DisplayName,
                 Description = commit.Description,
@@ -258,6 +259,7 @@ internal static class ScenePublishHelper
 internal sealed record ScenePublishCommitContext(
     ISceneRegistrationService? Registration,
     ICloudFileStorage? Storage,
+    SceneJobLease Job,
     string SceneId,
     string DisplayName,
     string? Description,

@@ -23,11 +23,13 @@ internal sealed partial class PointCloudScenePublishExecutor
     private readonly ILogger<PointCloudScenePublishExecutor> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public PointCloudScenePublishExecutor(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<PointCloudScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -36,15 +38,27 @@ internal sealed partial class PointCloudScenePublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
-    public async Task<PointCloudSceneIngestOutcome> IngestAsync(
+    public Task<PointCloudSceneIngestOutcome> IngestAsync(
         PointCloudSceneIngestRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Source);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.PointCloud, request.Source.LongLength),
+            (job, token) => IngestAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<PointCloudSceneIngestOutcome> IngestAdmittedAsync(
+        PointCloudSceneIngestRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         var serverOptions = _options.Value;
         var intentId = Guid.NewGuid().ToString("N");
 
@@ -63,8 +77,9 @@ internal sealed partial class PointCloudScenePublishExecutor
         //    for compressed/unsupported inputs; the transform throws a
         //    ValidationException for projected/unknown CRS.
         var header = LasPointCloudReader.ReadHeader(request.Source);
+        job.EnsurePointCount(header.PointCount);
         var transform = BuildGeoTransform(request.SourceCrs);
-        var points = LasPointCloudReader.ReadPoints(request.Source, header).ToList();
+        var points = LasPointCloudReader.ReadPoints(request.Source, header, cancellationToken).ToList();
         if (points.Count == 0)
         {
             throw new ValidationException(
@@ -77,8 +92,9 @@ internal sealed partial class PointCloudScenePublishExecutor
             tileset = PointCloudTilesetBuilder.Build(
                 points,
                 transform,
-                BuildTilingOptions(serverOptions),
-                serverOptions.GeneratorTag);
+                BuildTilingOptions(serverOptions, job),
+                serverOptions.GeneratorTag,
+                cancellationToken);
         }
         catch (LasFormatException)
         {
@@ -120,6 +136,7 @@ internal sealed partial class PointCloudScenePublishExecutor
                 CreatedBy = request.CreatedBy ?? "publisher",
                 Registration = _registration,
                 Storage = _storage,
+                Job = job,
                 Activity = activity,
                 OnOverwroteStaleFinalDir = stale => PointCloudIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
                 OnStagingCleanupFailed = (dir, ex) => PointCloudIngestLog.StagingCleanupFailed(_logger, dir, ex),
@@ -143,12 +160,14 @@ internal sealed partial class PointCloudScenePublishExecutor
             header.HasColor);
     }
 
-    private static PointCloudTilingOptions BuildTilingOptions(SceneGenerationServerOptions serverOptions)
+    private static PointCloudTilingOptions BuildTilingOptions(SceneGenerationServerOptions serverOptions, SceneJobLease job)
         => new()
         {
             MaxPointsPerTile = serverOptions.MaxFeaturesPerTile,
             MaxDepth = serverOptions.MaxLodDepth,
-            InteriorSampleCount = serverOptions.InteriorSampleCount
+            InteriorSampleCount = serverOptions.InteriorSampleCount,
+            MaxPointCount = job.MaxPointCount,
+            OnTileBuilt = (tileCount, totalBytes) => job.EnsureOutputFits(new SceneOutputSize(totalBytes, tileCount))
         };
 
     private static PointCloudGeoTransform BuildGeoTransform(PointCloudSourceCrs sourceCrs)

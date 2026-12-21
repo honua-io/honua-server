@@ -34,11 +34,19 @@ internal static class SceneGenerationServiceCollectionExtensions
             return services;
         }
 
-        services.Configure<SceneGenerationServerOptions>(
-            configuration.GetSection(SceneGenerationServerOptions.SectionName));
+        services.AddOptions<SceneGenerationServerOptions>()
+            .Bind(configuration.GetSection(SceneGenerationServerOptions.SectionName))
+            .Validate(
+                options => options.Budgets.IsValid(),
+                $"{SceneBudgetOptions.SectionName} limits must be positive, {nameof(SceneBudgetOptions.MaxPreparationDuration)} and {nameof(SceneBudgetOptions.MaxJobDuration)} from one second to one day, "
+                + $"and {nameof(SceneBudgetOptions.MaxAdmittedJobs)} at least {nameof(SceneBudgetOptions.MaxRunningJobs)}.")
+            .ValidateOnStart();
 
         services.TryAddScoped<ISceneFeatureSource>(sp => CreateSceneFeatureSource(sp, configuration));
+        services.TryAddSingleton<SceneJobAdmissionControl>();
+        services.TryAddScoped<SceneJobBudget>();
         services.TryAddSingleton<SceneJobCoordinator>();
+        services.AddHostedService<SceneUsageSampler>();
         if (scene3dTilesEnabled)
         {
             services.TryAddScoped<SceneTilesPublishExecutor>();

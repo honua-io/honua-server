@@ -23,11 +23,13 @@ internal sealed partial class CopcScenePublishExecutor
     private readonly ILogger<CopcScenePublishExecutor> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public CopcScenePublishExecutor(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<CopcScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -36,20 +38,34 @@ internal sealed partial class CopcScenePublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
-    public async Task<CopcSceneIngestOutcome> IngestAsync(
+    public Task<CopcSceneIngestOutcome> IngestAsync(
         CopcSceneIngestRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Source);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.Copc, request.Source.LongLength),
+            (job, token) => IngestAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<CopcSceneIngestOutcome> IngestAdmittedAsync(
+        CopcSceneIngestRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         var copcInfo = LasPointCloudReader.ReadCopcInfo(request.Source);
         if (!copcInfo.TryValidateFileLength(request.Source.LongLength, out var lengthError))
         {
             throw new ValidationException($"{SceneGenerationErrorCodes.ModelAssetInvalid}: {lengthError}");
         }
+
+        job.EnsurePointCount(copcInfo.PointCount);
 
         var intentId = Guid.NewGuid().ToString("N");
         var sceneId = ResolveSceneId(request.SceneId, intentId);
@@ -72,20 +88,19 @@ internal sealed partial class CopcScenePublishExecutor
             await File.WriteAllBytesAsync(Path.Join(stagingDirectory, fileName), request.Source, cancellationToken)
                 .ConfigureAwait(false);
 
-            var newDatasetId = Guid.NewGuid();
             var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-                _storage, stagingDirectory, sceneId, cancellationToken, newDatasetId).ConfigureAwait(false);
+                new SceneAssetUpload(_storage, stagingDirectory, outputDirectory, sceneId), job, cancellationToken).ConfigureAwait(false);
             if (storagePrefix is not null)
             {
                 await SceneAssetHydration.WriteMarkerAsync(
                     stagingDirectory,
-                    SceneAssetHydration.BuildToken(newDatasetId, storagePrefix),
+                    SceneAssetHydration.BuildToken(job.DatasetId, storagePrefix),
                     cancellationToken).ConfigureAwait(false);
             }
 
             var record = new SceneDatasetRecord
             {
-                DatasetId = newDatasetId,
+                DatasetId = job.DatasetId,
                 Id = sceneId,
                 Name = displayName,
                 Description = request.Description,

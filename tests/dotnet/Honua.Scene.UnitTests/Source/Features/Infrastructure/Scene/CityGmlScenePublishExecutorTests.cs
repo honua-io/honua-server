@@ -36,6 +36,7 @@ public sealed class CityGmlScenePublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             options,
             NullLogger<CityGmlScenePublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 

@@ -23,11 +23,13 @@ internal sealed partial class CityGmlScenePublishExecutor
     private readonly ILogger<CityGmlScenePublishExecutor> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public CityGmlScenePublishExecutor(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<CityGmlScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -36,15 +38,27 @@ internal sealed partial class CityGmlScenePublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
-    public async Task<CityGmlSceneIngestOutcome> IngestAsync(
+    public Task<CityGmlSceneIngestOutcome> IngestAsync(
         CityGmlSceneIngestRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Document);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.CityGml, request.Document.LongLength),
+            (job, token) => IngestAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<CityGmlSceneIngestOutcome> IngestAdmittedAsync(
+        CityGmlSceneIngestRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         var serverOptions = _options.Value;
         var intentId = Guid.NewGuid().ToString("N");
 
@@ -59,13 +73,13 @@ internal sealed partial class CityGmlScenePublishExecutor
 
         // 1. Parse + tile before any I/O so a malformed document or unsupported
         //    CRS fails fast without creating a staging directory.
-        var model = CityGmlReader.Read(request.Document);
+        var model = CityGmlReader.Read(request.Document, cancellationToken);
         var transform = BuildGeoTransform(model);
 
         BuildingSceneLayerResult tileset;
         try
         {
-            tileset = BuildingSceneLayerBuilder.Build(model, transform, serverOptions.GeneratorTag);
+            tileset = BuildingSceneLayerBuilder.Build(model, transform, serverOptions.GeneratorTag, cancellationToken);
         }
         catch (ArgumentException ex)
         {
@@ -102,6 +116,7 @@ internal sealed partial class CityGmlScenePublishExecutor
                 CreatedBy = request.CreatedBy ?? "publisher",
                 Registration = _registration,
                 Storage = _storage,
+                Job = job,
                 Activity = activity,
                 OnOverwroteStaleFinalDir = stale => CityGmlIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
                 OnStagingCleanupFailed = (dir, ex) => CityGmlIngestLog.StagingCleanupFailed(_logger, dir, ex),

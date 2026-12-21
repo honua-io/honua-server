@@ -29,7 +29,7 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
             UploadFailure = UploadResult.CreateFailure("File upload failed.") with { IsAccessDenied = true }
         };
 
-        var act = () => SceneAssetStorageUploader.UploadTreeAsync(storage, _stagingDir, "denied", CancellationToken.None);
+        var act = () => UploadAsync(storage, "denied", SceneJobTestSupport.AdmitAsync());
 
         var failure = await act.Should().ThrowAsync<SceneOutputUnwritableException>();
         failure.Which.Code.Should().Be(SceneGenerationErrorCodes.AssetStoreUnwritable);
@@ -41,10 +41,145 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
     {
         var storage = new InMemoryCloudFileStorage { UploadFailure = UploadResult.CreateFailure("File upload failed.") };
 
-        var act = () => SceneAssetStorageUploader.UploadTreeAsync(storage, _stagingDir, "transient", CancellationToken.None);
+        var act = () => UploadAsync(storage, "transient", SceneJobTestSupport.AdmitAsync());
 
         (await act.Should().ThrowAsync<InvalidOperationException>())
             .Which.Should().NotBeOfType<SceneOutputUnwritableException>();
+    }
+
+    [UnitTest]
+    public async Task UploadTreeAsync_OutputOverBudget_UploadsNothing()
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var ledger = new RecordingSceneJobLedger();
+
+        var act = () => UploadAsync(
+            storage, "large", SceneJobTestSupport.AdmitAsync(new SceneBudgetOptions { MaxOutputBytes = 1 }, ledger));
+
+        (await act.Should().ThrowAsync<SceneLimitExceededException>())
+            .Which.Diagnostic.Limit.Should().Be(SceneLimit.OutputBytes);
+        storage.Keys.Should().BeEmpty();
+        ledger.Outputs.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task UploadTreeAsync_DeploymentStorageFull_UploadsNothing()
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var ledger = new RecordingSceneJobLedger
+        {
+            OutputRefusal = new SceneLimitDiagnostic(SceneLimit.StoredBytes, Maximum: 10, Requested: 27)
+        };
+
+        var act = () => UploadAsync(storage, "full", SceneJobTestSupport.AdmitAsync(ledger: ledger));
+
+        (await act.Should().ThrowAsync<SceneLimitExceededException>())
+            .Which.Diagnostic.Code.Should().Be(SceneGenerationErrorCodes.StorageExhausted);
+        storage.Keys.Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task UploadTreeAsync_CancelledBeforeTheManifest_ReportsWhetherTheObjectsAreGone(
+        bool refuseDeletes, bool expectReclaimed)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var storage = new InMemoryCloudFileStorage { RefuseDeletes = refuseDeletes };
+        var ledger = new RecordingSceneJobLedger();
+        storage.BeforeUpload = request =>
+        {
+            if (request.FileName != "tileset.json")
+            {
+                cancellation.Cancel();
+            }
+        };
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+
+        var act = () => UploadAsync(storage, "cancelled", Task.FromResult(job), cancellation.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        await job.CloseAsync(SceneJobOutcome.Cancelled);
+
+        storage.Keys.Should().HaveCount(expectReclaimed ? 0 : 1);
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().Be(expectReclaimed);
+    }
+
+    [UnitTest]
+    public async Task UploadTreeAsync_RollbackOfManyObjects_DeletesSeveralAtOnce()
+    {
+        AddTiles(count: 40);
+        var running = 0;
+        var mostRunning = 0;
+        var gate = new object();
+        var storage = new InMemoryCloudFileStorage
+        {
+            BeforeUpload = FailOnManifest,
+            BeforeDelete = async _ =>
+            {
+                lock (gate)
+                {
+                    mostRunning = Math.Max(mostRunning, ++running);
+                }
+
+                await Task.Delay(20);
+                lock (gate)
+                {
+                    running--;
+                }
+            }
+        };
+        var ledger = new RecordingSceneJobLedger();
+
+        await FailUploadAndCloseAsync(storage, ledger);
+
+        storage.Keys.Should().BeEmpty();
+        mostRunning.Should().BeInRange(2, 16);
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task UploadTreeAsync_OneDeleteFails_CountsOnlyThatObjectAsRemaining()
+    {
+        AddTiles(count: 5);
+        var storage = new InMemoryCloudFileStorage
+        {
+            BeforeUpload = FailOnManifest,
+            BeforeDelete = key => key.EndsWith("tile_3.glb", StringComparison.Ordinal)
+                ? throw new IOException("delete failed")
+                : Task.CompletedTask
+        };
+        var ledger = new RecordingSceneJobLedger();
+
+        await FailUploadAndCloseAsync(storage, ledger);
+
+        storage.Keys.Should().ContainSingle();
+        var closure = ledger.Closures.Should().ContainSingle().Subject;
+        closure.OutputReclaimed.Should().BeFalse();
+        closure.OutputRemaining.Should().Be(new SceneUsageTotal(Count: 1, Bytes: 4));
+    }
+
+    private void AddTiles(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            File.WriteAllText(Path.Join(_stagingDir, $"tile_{i}.glb"), new string('x', i + 1));
+        }
+    }
+
+    private static void FailOnManifest(FileUploadRequest request)
+    {
+        if (request.FileName == "tileset.json")
+        {
+            throw new IOException("upload failed");
+        }
+    }
+
+    private async Task FailUploadAndCloseAsync(InMemoryCloudFileStorage storage, RecordingSceneJobLedger ledger)
+    {
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+        await FluentActions.Awaiting(() => UploadAsync(storage, "rollback", Task.FromResult(job)))
+            .Should().ThrowAsync<IOException>();
+        await job.CloseAsync(SceneJobOutcome.Failed);
     }
 
     [UnitTest]
@@ -53,4 +188,14 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
         new SceneOutputUnwritableException(new IOException("disk full")).Code
             .Should().Be(SceneGenerationErrorCodes.OutputUnwritable);
     }
+
+    private async Task<string?> UploadAsync(
+        InMemoryCloudFileStorage storage,
+        string sceneId,
+        Task<SceneJobLease> admission,
+        CancellationToken cancellationToken = default)
+        => await SceneAssetStorageUploader.UploadTreeAsync(
+            new SceneAssetUpload(storage, _stagingDir, OutputDirectory: $"/scenes/{sceneId}", sceneId),
+            await admission,
+            cancellationToken);
 }

@@ -1491,6 +1491,12 @@
       "path": "/scenes/jobs/{jobId}"
     },
     {
+      "operationId": "getSceneUsage",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/scenes/usage"
+    },
+    {
       "operationId": "getServiceReplica",
       "catalogOperationId": null,
       "method": "GET",

@@ -247,6 +247,11 @@
     },
     {
       "family": "Admin API",
+      "routePrefix": "/api/v1/admin/scenes/usage",
+      "capability": "serve.3d-tiles-scene"
+    },
+    {
+      "family": "Admin API",
       "routePrefix": "/api/v1/admin/scenes",
       "capability": "scene.catalog"
     },

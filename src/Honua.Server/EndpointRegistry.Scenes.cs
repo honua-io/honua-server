@@ -98,6 +98,9 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/scenes/assets"),
         new("GET", "/api/v1/admin/scenes/assets/{sceneId}"),
 
+        // Scene job limits, capacity in use and stored scene bytes.
+        new("GET", "/api/v1/admin/scenes/usage"),
+
         // Network-dataset registry editing admin endpoints.
         new("GET", "/api/v1/admin/network-datasets"),
         new("POST", "/api/v1/admin/network-datasets"),

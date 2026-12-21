@@ -47,12 +47,11 @@ internal static partial class SceneGenerationEndpoints
             .Accepts<GenerateSceneRequest>("application/json")
             .Produces<GenerateSceneResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .EnforceSceneJobBudget()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status500InternalServerError)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         return endpoints;
     }
@@ -89,34 +88,24 @@ internal static partial class SceneGenerationEndpoints
                 return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
             }
 
-            var coordinator = context.RequestServices.GetService<SceneJobCoordinator>();
-            if (coordinator is not null)
-            {
-                using var admission = coordinator.TryReserve();
-                if (admission is null)
+            await context.RequestServices.GetRequiredService<SceneJobBudget>().AdmitAsync(
+                new SceneJobSource(SceneSourceKind.FeatureLayer, Bytes: 0), cancellationToken).ConfigureAwait(false);
+            var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
+            var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
+                context,
+                new SceneJobSubmission(SceneSourceKind.FeatureLayer, request.SceneId, request.DisplayName, asyncBaseUrl),
+                work: async (services, ct) =>
                 {
-                    return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-                }
-
-                var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
-                var job = admission.Submit(
-                    sourceKind: "feature_layer",
-                    requestedSceneId: request.SceneId,
-                    displayName: request.DisplayName,
-                    baseUrl: asyncBaseUrl,
-                    work: async (services, ct) =>
-                    {
-                        var scopedExecutor = services.GetRequiredService<SceneTilesPublishExecutor>();
-                        var asyncOutcome = await scopedExecutor.RunDirectAsync(intent, ct).ConfigureAwait(false);
-                        return new SceneJobExecutionResult(
-                            asyncOutcome.Result.SceneId,
-                            TileCount: asyncOutcome.Result.Summary.TileCount,
-                            FileCount: null,
-                            ByteSize: null,
-                            Warnings: asyncOutcome.Result.Warnings);
-                    });
-                return SceneIngestRequestHelpers.CreateAcceptedJobResult(context, job);
-            }
+                    var scopedExecutor = services.GetRequiredService<SceneTilesPublishExecutor>();
+                    var asyncOutcome = await scopedExecutor.RunDirectAsync(intent, ct).ConfigureAwait(false);
+                    return new SceneJobExecutionResult(
+                        asyncOutcome.Result.SceneId,
+                        TileCount: asyncOutcome.Result.Summary.TileCount,
+                        FileCount: null,
+                        ByteSize: null,
+                        Warnings: asyncOutcome.Result.Warnings);
+                });
+            return SceneIngestRequestHelpers.CreateAcceptedJobResult(context, job);
         }
 
         try
@@ -175,7 +164,7 @@ internal static partial class SceneGenerationEndpoints
         {
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             // Intentional catch-all request-handling boundary: the exception filters above
             // handle known error types; anything else is logged and mapped to a generic
