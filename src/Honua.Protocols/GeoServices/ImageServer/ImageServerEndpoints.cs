@@ -535,12 +535,27 @@ internal static class ImageServerEndpoints
             cancellationToken,
             resolution.PublicationId));
 
+    private sealed class ExportImagePostCall
+    {
+        public required int LayerId { get; init; }
+        public required HttpContext Context { get; init; }
+        public required ImageServerExportHandler Handler { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+        public string? PublicationId { get; init; }
+    }
+
     private static Task<IResult> ExportImagePost(
         int id,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-        => ExecuteExportImagePostAsync(id, context, handler, cancellationToken);
+        => ExecuteExportImagePostAsync(new()
+        {
+            LayerId = id,
+            Context = context,
+            Handler = handler,
+            CancellationToken = cancellationToken
+        });
 
     private static Task<IResult> ExportImagePostByService(
         string serviceId,
@@ -549,23 +564,31 @@ internal static class ImageServerEndpoints
         CancellationToken cancellationToken = default)
         => ResolveServiceAndRunAsync(
             new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
-            resolution => ExecuteExportImagePostAsync(resolution.LayerId, context, handler, cancellationToken, resolution.PublicationId));
+            resolution => ExecuteExportImagePostAsync(new()
+            {
+                LayerId = resolution.LayerId,
+                Context = context,
+                Handler = handler,
+                CancellationToken = cancellationToken,
+                PublicationId = resolution.PublicationId
+            }));
 
-    private static async Task<IResult> ExecuteExportImagePostAsync(
-        int id,
-        HttpContext context,
-        ImageServerExportHandler handler,
-        CancellationToken cancellationToken,
-        string? publicationId = null)
+    private static async Task<IResult> ExecuteExportImagePostAsync(ExportImagePostCall call)
     {
-        var bodyValues = await ReadPostValuesAsync(context, cancellationToken);
+        var bodyValues = await ReadPostValuesAsync(call.Context, call.CancellationToken);
         if (bodyValues.Error != null)
         {
             return bodyValues.Error;
         }
 
-        var request = CreateExportImageRequest(MergeQueryAndBodyValues(context, bodyValues.Values!));
-        return await ExecuteExportImageAsync(id, request, context, handler, cancellationToken, publicationId);
+        var request = CreateExportImageRequest(MergeQueryAndBodyValues(call.Context, bodyValues.Values!));
+        return await ExecuteExportImageAsync(
+            call.LayerId,
+            request,
+            call.Context,
+            call.Handler,
+            call.CancellationToken,
+            call.PublicationId);
     }
 
     private static async Task<IResult> ExecuteExportImageAsync(
@@ -2365,6 +2388,18 @@ internal static class ImageServerEndpoints
             new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
             resolution => ComputeClassStatisticsPost(resolution.LayerId, context, handler, cancellationToken));
 
+    private sealed class ImageTileCall
+    {
+        public required ImageServerLayerResolution Resolution { get; init; }
+        public required int Level { get; init; }
+        public required int Row { get; init; }
+        public required int Col { get; init; }
+        public required HttpContext Context { get; init; }
+        public required ImageServerTileHandler Handler { get; init; }
+        public required string Format { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+    }
+
     private static Task<IResult> GetImageTile(
         int id,
         int level,
@@ -2376,29 +2411,31 @@ internal static class ImageServerEndpoints
         CancellationToken cancellationToken = default)
         => ResolveLayerAndRunAsync(
             new() { LayerId = id, Context = context, CancellationToken = cancellationToken },
-            resolution => ExecuteImageTileAsync(resolution, level, row, col, context, handler, format, cancellationToken));
+            resolution => ExecuteImageTileAsync(new()
+            {
+                Resolution = resolution,
+                Level = level,
+                Row = row,
+                Col = col,
+                Context = context,
+                Handler = handler,
+                Format = format,
+                CancellationToken = cancellationToken
+            }));
 
-    private static Task<IResult> ExecuteImageTileAsync(
-        ImageServerLayerResolution resolution,
-        int level,
-        int row,
-        int col,
-        HttpContext context,
-        ImageServerTileHandler handler,
-        string format,
-        CancellationToken cancellationToken)
-        => ImageServerTileHandler.RefuseLevelOutsideTileInfo(context, level) is { } error
+    private static Task<IResult> ExecuteImageTileAsync(ImageTileCall call)
+        => ImageServerTileHandler.RefuseLevelOutsideTileInfo(call.Context, call.Level) is { } error
             ? Task.FromResult(error)
-            : handler.GetImageTileAsync(
-                context,
-                resolution.LayerId,
-                level,
-                row,
-                col,
-                format,
-                resolution.PublicationId,
-                resolution.PublicationLayerIndex,
-                cancellationToken);
+            : call.Handler.GetImageTileAsync(
+                call.Context,
+                call.Resolution.LayerId,
+                call.Level,
+                call.Row,
+                call.Col,
+                call.Format,
+                call.Resolution.PublicationId,
+                call.Resolution.PublicationLayerIndex,
+                call.CancellationToken);
 
     private static Task<IResult> GetImageTileByService(
         string serviceId,
@@ -2411,7 +2448,17 @@ internal static class ImageServerEndpoints
         CancellationToken cancellationToken = default)
         => ResolveServiceAndRunAsync(
             new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
-            resolution => ExecuteImageTileAsync(resolution, level, row, col, context, handler, format, cancellationToken));
+            resolution => ExecuteImageTileAsync(new()
+            {
+                Resolution = resolution,
+                Level = level,
+                Row = row,
+                Col = col,
+                Context = context,
+                Handler = handler,
+                Format = format,
+                CancellationToken = cancellationToken
+            }));
 
     private static async Task<IResult> GetWmts(
         int id,
