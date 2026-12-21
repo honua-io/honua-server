@@ -110,31 +110,32 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         else if (!reader.IsDBNull(2))
         {
             var point = reader.GetFieldValue<NpgsqlPoint>(2);
+            // Classify in the viewport CRS before projecting either callback's coordinates.
+            var exterior = state.Window?.ExteriorCallback(point);
+            var addPoint = exterior ?? state.Batch.AddPoint;
             if (state.ProjectToWebMercator)
             {
-                AddWebMercatorPoint(point, state.Batch);
-            }
-            else if (state.Window?.DrawExterior(point) == true)
-            {
-                return false;
+                AddWebMercatorPoint(point, addPoint);
             }
             else
             {
-                state.Batch.AddPoint(point.X, point.Y);
+                addPoint(point.X, point.Y);
             }
+
+            return exterior is null;
         }
 
         return true;
     }
 
-    private static void AddWebMercatorPoint(NpgsqlPoint point, RasterPointBatch batch)
+    private static void AddWebMercatorPoint(NpgsqlPoint point, Action<double, double> addPoint)
     {
         // SQL supplies only ordinary WGS84 points within Mercator's latitude limits.
         // Use the spherical PROJ formula so zero latitude stays exactly on the equator.
         const double RadiansPerDegree = Math.PI / 180;
         var x = point.X * RadiansPerDegree * SpatialConstants.EarthRadius;
         var y = Math.Asinh(Math.Tan(point.Y * RadiansPerDegree)) * SpatialConstants.EarthRadius;
-        batch.AddPoint(x, y);
+        addPoint(x, y);
     }
 
     private SqlBuilder BuildRasterSelect(FeatureQuery query, FeatureReadOpenOptions options, SmallintComparison? comparison)

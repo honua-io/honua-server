@@ -204,6 +204,54 @@ public class RasterFeaturePagingTests
         actual.GetPixel(20, 20).Should().Be(SKColors.Red);
     }
 
+    [UnitTheory]
+    [InlineData(8_000_000d)]
+    [InlineData(19_000_000d)]
+    public async Task DrawAllLayerFeaturesAsync_MercatorMap_ExpandsGeographicSearchAndDrawsInMetres(double southY)
+    {
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
+            Arg.Any<FeatureQuery>(), Arg.Any<RasterPointBatch>(), Arg.Any<CancellationToken>())
+            .Returns(call => MercatorMarginPage(call.Arg<RasterPointBatch>(), southY));
+        using var actual = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(actual);
+        canvas.Clear(SKColors.Transparent);
+        var extent = new SkiaMapRenderer.RenderExtent(0, southY, 1_000_000, southY + 1_000_000);
+        var viewport = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
+        var draw = CreatePointDraw(reader, canvas, RedCircleStyle) with
+        {
+            Extent = extent,
+            Transform = (x, y) => new SKPoint((float)(x / 10_000), (float)((extent.MaxY - y) / 10_000)),
+            Query = new FeatureQuery
+            {
+                OrderBy = [OrderByClause.Asc("id")],
+                ExcludeAttributes = true,
+                Limit = 1024,
+                SpatialReferenceSrid = 4326,
+                OutputSrid = 3857,
+                SpatialFilter = RasterMapRenderingPipeline.CreateBboxSpatialFilter(viewport, 4326)
+            }
+        };
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(0);
+        actual.GetPixel(50, 99).Should().Be(SKColors.Red);
+        actual.GetPixel(50, 95).Alpha.Should().Be(0);
+    }
+
+    private static async IAsyncEnumerable<int> MercatorMarginPage(RasterPointBatch batch, double southY)
+    {
+        await Task.Yield();
+        var margin = batch.Margin.Should().BeOfType<RasterPointMargin>().Which;
+        var south = CoordinateTransformer.WebMercatorToLonLat(0, southY);
+        var padded = CoordinateTransformer.WebMercatorToLonLat(50_000, southY - 50_000);
+        margin.Width.Should().BeApproximately(padded.Lon, 1e-10);
+        margin.Height.Should().BeApproximately(south.Lat - padded.Lat, 1e-10);
+        margin.AddPoint(500_000, southY - 10_000);
+        yield break;
+    }
+
     private static async IAsyncEnumerable<int> MarginPages(RasterPointBatch batch)
     {
         await Task.Yield();

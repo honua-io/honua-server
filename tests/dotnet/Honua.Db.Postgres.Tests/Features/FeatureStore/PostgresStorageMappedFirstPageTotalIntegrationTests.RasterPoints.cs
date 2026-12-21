@@ -51,6 +51,76 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task RasterPoints_Wgs84Margin_ProjectsOnlyPermittedExteriorSymbolsWithoutCountingThem()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = Viewport(1, 0) with
+        {
+            Limit = null,
+            Offset = 0,
+            SpatialReferenceSrid = 4326,
+            OutputSrid = 3857,
+            OrderBy = [OrderByClause.Asc("id")],
+            EnforcedSqlFilter = new SqlFragment("\"id\" <> @p0", [51L]),
+            ExcludeAttributes = true
+        };
+        // Extend the reference viewport north so PostGIS projects (1, 1). Policy hides (0, 1).
+        var reference = query with { SpatialFilter = Viewport(1, 1).SpatialFilter };
+        var page = (await reader.StreamRasterGeometryBatchesAsync(reference, 4).ToArrayAsync()).Single();
+        page.Select(row => row.Id).Should().Equal(1L, 2L, 52L);
+        var projected = new WKBReader().Read(page[2].Geometry!).Coordinate;
+        var interior = new List<(double X, double Y)>();
+        var exterior = new List<(double X, double Y)>();
+        var batch = new RasterPointBatch(1, _ => throw new InvalidOperationException(), (x, y) => interior.Add((x, y)))
+        {
+            Margin = new RasterPointMargin(0.25, 0.625, (x, y) => exterior.Add((x, y)))
+        };
+
+        var counts = await reader.StreamRasterPointBatchesAsync(query, batch).ToArrayAsync();
+
+        counts.Should().Equal(1, 1);
+        interior.Should().HaveCount(2);
+        interior[0].Should().Be((0d, 0d));
+        interior[1].X.Should().BeApproximately(projected.X, 0.000001);
+        interior[1].Y.Should().Be(0);
+        exterior.Should().ContainSingle();
+        exterior[0].X.Should().BeApproximately(projected.X, 0.000001);
+        exterior[0].Y.Should().BeApproximately(projected.Y, 0.000001);
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task RasterPoints_Wgs84Margin_ClipsNorthernPaddingWithoutDroppingSouthernSymbols()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.shapes VALUES
+                (1, 'interior', ST_GeomFromText('POINT (0 0)', 4326)),
+                (2, 'south exterior', ST_GeomFromText('POINT (0 -1)', 4326)),
+                (3, 'beyond Mercator', ST_GeomFromText('POINT (0 86)', 4326));
+            """);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = Viewport(1, 84) with
+        {
+            Limit = null,
+            SpatialReferenceSrid = 4326,
+            OutputSrid = 3857,
+            OrderBy = [OrderByClause.Asc("id")],
+            ExcludeAttributes = true
+        };
+        var exterior = new List<double>();
+        var batch = new RasterPointBatch(4, _ => throw new InvalidOperationException(), (_, _) => { })
+        {
+            Margin = new RasterPointMargin(0.25, 3.5, (_, y) => exterior.Add(y))
+        };
+
+        var counts = await reader.StreamRasterPointBatchesAsync(query, batch).ToArrayAsync();
+
+        counts.Should().Equal(1);
+        exterior.Should().ContainSingle().Which.Should().BeNegative();
+    }
+
+    [IntegrationTest]
     public async Task RasterPoints_SymbolMargin_ExplicitLimitKeepsOriginalPage()
     {
         var reader = CreateReader("points", Reads.OnePass);

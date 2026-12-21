@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
@@ -148,15 +149,11 @@ internal static partial class RasterMapRenderingPipeline
         private readonly ResolvedCircleStyle _style;
         private SKPaint? _paint;
 
-        private PointSymbolMargin(RasterLayerDraw draw, ResolvedCircleStyle style)
+        private PointSymbolMargin(RasterLayerDraw draw, ResolvedCircleStyle style, (double Width, double Height) size)
         {
             _draw = draw;
             _style = style;
-            var pixels = style.Radius + 1d; // Include the antialiased fringe.
-            Margin = new RasterPointMargin(
-                (draw.Extent.MaxX - draw.Extent.MinX) / draw.ImageWidth * pixels,
-                draw.Extent.Height / draw.ImageHeight * pixels,
-                Draw);
+            Margin = new RasterPointMargin(size.Width, size.Height, Draw);
         }
 
         internal RasterPointMargin Margin { get; }
@@ -167,20 +164,55 @@ internal static partial class RasterMapRenderingPipeline
             if (draw.IsTile || !draw.DrawsInDevicePixels || !draw.Canvas.TotalMatrix.IsIdentity ||
                 draw.StylePlan.SimpleCircleStyle is not { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue, Radius: > 0 and <= 8 } style ||
                 draw.ImageWidth < 2 * style.Radius || draw.ImageHeight < 2 * style.Radius ||
-                draw.Query.SpatialReferenceSrid != 4326 || draw.Query.OutputSrid != 4326 ||
+                draw.Query.SpatialReferenceSrid != 4326 || draw.Query.OutputSrid is not (4326 or 3857) ||
+                !(extent.MinX < extent.MaxX && extent.MinY < extent.MaxY) ||
                 draw.Query.SpatialFilter is not
                 {
                     IsSimpleEnvelope: true, AllowEnvelopeOnly: true, Srid: 4326,
                     SpatialRelationship: SpatialRelationship.Intersects
-                } filter ||
-                !Nullable.Equals(filter.EnvelopeMinX, extent.MinX) || !Nullable.Equals(filter.EnvelopeMinY, extent.MinY) ||
-                !Nullable.Equals(filter.EnvelopeMaxX, extent.MaxX) || !Nullable.Equals(filter.EnvelopeMaxY, extent.MaxY))
+                } filter || (draw.Query.OutputSrid == 4326 && !MatchesViewport(filter, extent)))
             {
                 return null;
             }
 
-            return new PointSymbolMargin(draw, style);
+            var pixels = style.Radius + 1d; // Include the antialiased fringe.
+            var width = (extent.MaxX - extent.MinX) / draw.ImageWidth * pixels;
+            var height = extent.Height / draw.ImageHeight * pixels;
+            return draw.Query.OutputSrid == 3857
+                ? CreateProjected(draw, style, (width, height))
+                : new PointSymbolMargin(draw, style, (width, height));
         }
+
+        private static PointSymbolMargin? CreateProjected(
+            RasterLayerDraw draw, ResolvedCircleStyle style, (double Width, double Height) padding)
+        {
+            var extent = draw.Extent;
+            var (width, height) = padding;
+            const double limit = SpatialConstants.WebMercatorExtent;
+            if (extent.MinX < -limit || extent.MaxX > limit || extent.MinY < -limit || extent.MaxY > limit)
+            {
+                return null;
+            }
+
+            var viewport = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
+            if (!MatchesViewport(draw.Query.SpatialFilter!.Value, viewport))
+            {
+                return null;
+            }
+
+            // Equal pixel margins span different latitude ranges at the north and south edges.
+            var sw = CoordinateTransformer.WebMercatorToLonLat(
+                Math.Max(-limit, extent.MinX - width), Math.Max(-limit, extent.MinY - height));
+            var ne = CoordinateTransformer.WebMercatorToLonLat(
+                Math.Min(limit, extent.MaxX + width), Math.Min(limit, extent.MaxY + height));
+            return new PointSymbolMargin(draw, style, (
+                Math.Max(viewport.MinX - sw.Lon, ne.Lon - viewport.MaxX),
+                Math.Max(viewport.MinY - sw.Lat, ne.Lat - viewport.MaxY)));
+        }
+
+        private static bool MatchesViewport(SpatialFilter filter, SkiaMapRenderer.RenderExtent extent) =>
+            Nullable.Equals(filter.EnvelopeMinX, extent.MinX) && Nullable.Equals(filter.EnvelopeMinY, extent.MinY) &&
+            Nullable.Equals(filter.EnvelopeMaxX, extent.MaxX) && Nullable.Equals(filter.EnvelopeMaxY, extent.MaxY);
 
         private void Draw(double x, double y)
         {

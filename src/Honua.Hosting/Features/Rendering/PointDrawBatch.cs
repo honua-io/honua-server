@@ -46,7 +46,11 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
 
     internal void DrawCircles(SKCanvas canvas, int sourceCount, ResolvedCircleStyle style)
     {
-        var count = FinishPage(canvas, sourceCount, Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, style.Radius));
+        // The first circle in a cell must cover centers near the opposite corner.
+        var cellSize = style.FillColor.Alpha == byte.MaxValue && (style.StrokeColor is null || style.StrokeWidth <= 0)
+            ? style.Radius / 2f
+            : style.Radius;
+        var count = FinishPage(canvas, sourceCount, Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, cellSize));
         if (count == 0)
         {
             return;

@@ -243,6 +243,30 @@ public class SkiaPointBatchTests
         Assert.Equal(expected.Pixels, actual.Pixels);
     }
 
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("#000000")]
+    public void RenderCirclePoints_OpaqueDensePage_PreservesCentersAcrossCellDiagonal(string? strokeColor)
+    {
+        var first = Point(30.01, 30.01);
+        var features = Enumerable.Repeat(first, 1023).Append(Point(32.9, 32.9)).ToArray();
+        var style = new ResolvedCircleStyle
+        {
+            Radius = 3,
+            FillColor = SKColors.Green,
+            StrokeColor = strokeColor is null ? null : SKColor.Parse(strokeColor),
+            StrokeWidth = 0
+        };
+        using var image = new SKBitmap(64, 64);
+        using var canvas = new SKCanvas(image);
+        canvas.Clear(SKColors.Transparent);
+
+        SkiaFeatureDrawing.RenderCirclePoints(canvas, features, Transform, style);
+
+        image.GetPixel(30, 30).Should().Be(SKColors.Green);
+        image.GetPixel(32, 32).Should().Be(SKColors.Green);
+    }
+
     [UnitTest]
     public void RenderCirclePoints_AtThreshold_UsesRadiusForFillAndStrokeCells()
     {
