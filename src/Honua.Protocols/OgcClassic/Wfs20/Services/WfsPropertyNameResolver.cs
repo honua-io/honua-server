@@ -23,24 +23,20 @@ internal static class WfsPropertyNameResolver
         ArgumentNullException.ThrowIfNull(request.Resource);
         ArgumentNullException.ThrowIfNull(request.RequestedName);
 
-        var resource = request.IncludeHiddenFields
-            ? request.Resource
-            : request.Resource with
-            {
-                SchemaFields = request.Resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-            };
         var requested = request.RequestedName.Trim();
         if (requested.Length == 0)
         {
             return null;
         }
 
+        var resource = request.IncludeHiddenFields ? request.Resource : request.Resource.WithoutHiddenSchemaFields();
         var localName = ExtractLocalName(requested);
-        var exposed = OgcExposedFieldMapping.For(resource, request.FieldAliases);
-        if (exposed.HasAliases && ResolveExposedField(exposed, localName) is { } aliasedField)
+        if (request.FieldAliases is { Count: > 0 } aliases)
         {
-            if (request.AllowGeometryAlias ||
-                aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
+            var exposed = OgcExposedFieldMapping.For(resource, aliases);
+            if (exposed.HasAliases && ResolveExposedField(exposed, localName) is { } aliasedField &&
+                (request.AllowGeometryAlias ||
+                    aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)))
             {
                 return aliasedField.Name;
             }
