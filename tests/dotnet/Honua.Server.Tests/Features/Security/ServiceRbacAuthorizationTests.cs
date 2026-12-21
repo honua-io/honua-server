@@ -790,15 +790,9 @@ public sealed class FeatureServerReplicationAccessPolicyTests
     [Operation(Operations.ExtractChanges)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
-    public async Task ExtractChanges_WithAnonymousClient_AndAnonymousReadLayerPolicy_HidesAnotherOwnersReplica()
+    public async Task ExtractChanges_WithAnonymousClient_HidesAnotherOwnersReplica()
     {
-        using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
-            new RbacTestLayerCatalog(
-                alphaLayerMetadata: new AccessPolicy
-                {
-                    AllowAnonymous = true,
-                    AllowAnonymousWrite = true
-                }));
+        using var factory = ServiceRbacTestFixture.CreateFactory(static () => new RbacTestLayerCatalog());
         using var adminClient = ServiceRbacTestFixture.CreateClient(factory, "admin");
         using var anonymousClient = factory.CreateClient();
 
@@ -820,6 +814,46 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             content);
 
         await response.AssertGeoServicesErrorAsync(404);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.CreateReplica, Operations.ExtractChanges)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
+    public async Task ExtractChanges_ByTheOwner_RequiresTheLayerReadRole()
+    {
+        using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
+            new RbacTestLayerCatalog(
+                alphaLayerMetadata: ServiceRbacTestFixture.CreateServiceMetadata(
+                    readRoles: ["alpha-reader"],
+                    writeRoles: ["alpha-writer"])));
+        using var readerWriterClient = ServiceRbacTestFixture.CreateClient(factory, "alpha-writer", "alpha-reader");
+        using var writerClient = ServiceRbacTestFixture.CreateClient(factory, "alpha-writer");
+        var replicaId = await CreateReplicaAsync(
+            readerWriterClient,
+            ServiceRbacTestFixture.AlphaService,
+            "owner-extract",
+            ServiceRbacTestFixture.AlphaLayerId);
+
+        using (var allowed = await PostExtractChangesAsync(readerWriterClient, replicaId))
+        {
+            await ServiceRbacTestFixture.AssertStatusAsync(allowed, HttpStatusCode.OK);
+        }
+
+        using var denied = await PostExtractChangesAsync(writerClient, replicaId);
+        await denied.AssertGeoServicesErrorAsync(403);
+    }
+
+    private static async Task<HttpResponseMessage> PostExtractChangesAsync(HttpClient client, string replicaId)
+    {
+        using var content = new StringContent(
+            JsonSerializer.Serialize(new { replicaID = replicaId, f = "json" }),
+            Encoding.UTF8,
+            "application/json");
+        return await client.PostAsync(
+            $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/extractChanges",
+            content);
     }
 
     [IntegrationTest]

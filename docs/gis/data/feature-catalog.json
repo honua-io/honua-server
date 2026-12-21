@@ -27183,7 +27183,8 @@
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.CreateReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_RequiresAnAuthenticatedOwner",
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.CreateReplica_WithLayerWriteRolePolicy_AllowsMatchingRole",
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.CreateReplica_WithWriteOnlyLayerRole_IsForbiddenBecauseTheResponseCarriesData",
-        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_WithAnonymousClient_AndAnonymousReadLayerPolicy_HidesAnotherOwnersReplica",
+        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_ByTheOwner_RequiresTheLayerReadRole",
+        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_WithAnonymousClient_HidesAnotherOwnersReplica",
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.SynchronizeReplica_DownloadWithWriteOnlyLayerRole_IsForbidden",
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.SynchronizeReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_HidesAnotherOwnersReplica",
         "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.UnRegisterReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_HidesAnotherOwnersReplica",
@@ -27227,7 +27228,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicationDurabilityTests.ExtractChanges_BaselineReplicaLargerThanQueryRecordLimit_DeliversEveryFeature",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicationDurabilityTests.ExtractChanges_GenerationIncrementsMonotonically",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicationDurabilityTests.ExtractChanges_NewReplica_ReturnsServerGenFields",
-        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_WithAnonymousClient_AndAnonymousReadLayerPolicy_HidesAnotherOwnersReplica"
+        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_ByTheOwner_RequiresTheLayerReadRole",
+        "Honua.Server.Tests.Features.Security.FeatureServerReplicationAccessPolicyTests.ExtractChanges_WithAnonymousClient_HidesAnotherOwnersReplica"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
