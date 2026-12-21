@@ -213,6 +213,12 @@ internal static class DatabricksFeatureQueryBuilder
 
     private static void AppendOrderBy(StringBuilder sql, DatabricksLayerMapping mapping, FeatureQuery query)
     {
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query))
+        {
+            sql.Append(" ORDER BY ").Append(Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn));
+            return;
+        }
+
         if (query.OrderBy is not { Length: > 0 } orderBy)
         {
             return;

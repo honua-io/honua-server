@@ -123,6 +123,21 @@ internal sealed partial class MySqlFeatureQueryBuilder
         }
     }
 
+    // A store that pages a caller's sort itself breaks ties on the primary key, so rows that
+    // share a sort value cannot move between its page queries.
+    public FeatureQuery WithPrimaryKeyTiebreaker(int layerId, FeatureQuery query)
+    {
+        if (query.OrderBy is not { IsDefaultOrEmpty: false } orderBy)
+        {
+            return query;
+        }
+
+        var primaryKey = _layerRegistry.GetRequiredMapping(layerId).PrimaryKeyColumn;
+        return orderBy.Any(clause => clause.Field.Equals(primaryKey, StringComparison.OrdinalIgnoreCase))
+            ? query
+            : query with { OrderBy = orderBy.Add(OrderByClause.Asc(primaryKey)) };
+    }
+
     private static void AppendDistinctOrderBy(StringBuilder sb, FeatureQuery query, IReadOnlyList<string> projectedAttributes)
     {
         var clauses = new List<string>();

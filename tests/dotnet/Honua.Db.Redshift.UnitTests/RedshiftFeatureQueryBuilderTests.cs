@@ -142,6 +142,26 @@ public class RedshiftFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelectQuery_PagedWithoutOrderBy_OrdersByPrimaryKey()
+    {
+        var query = new FeatureQuery { Limit = 10, Offset = 20 };
+
+        var select = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes);
+        var objectIds = RedshiftFeatureQueryBuilder.BuildObjectIdsQuery(Mapping(), query, _attributes);
+
+        Assert.Contains("ORDER BY \"id\" LIMIT @p0", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"id\" LIMIT @p0", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_UnpagedWithoutOrderBy_LeavesRowsUnordered()
+    {
+        var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), new FeatureQuery(), _attributes);
+
+        Assert.DoesNotContain("ORDER BY", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelectQuery_WithObjectIds_GeneratesInClause()
     {
         var query = new FeatureQuery { ObjectIds = ImmutableArray.Create(1L, 2L, 3L) };

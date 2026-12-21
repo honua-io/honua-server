@@ -518,13 +518,21 @@ internal static partial class RedshiftFeatureQueryBuilder
     }
 
     private static void AppendOrderByClause(RedshiftQueryContext context)
-        => RelationalFeatureStoreHelpers.AppendDeclaredOrderBy(new DeclaredOrderByRequest
+    {
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(context.Query))
+        {
+            context.Sql.Append(" ORDER BY ").Append(context.Mapping.QuotedPrimaryKeyColumn);
+            return;
+        }
+
+        RelationalFeatureStoreHelpers.AppendDeclaredOrderBy(new DeclaredOrderByRequest
         {
             Sql = context.Sql,
             FieldScope = context.CreateFieldScope(),
             Query = context.Query,
             QuoteAttribute = RedshiftIdentifier.QuoteAttribute,
         });
+    }
 
     private static void AppendPagination(StringBuilder sb, FeatureQuery query, List<object> parameters)
     {
@@ -533,9 +541,6 @@ internal static partial class RedshiftFeatureQueryBuilder
             return;
         }
 
-        // Redshift uses standard PostgreSQL LIMIT / OFFSET syntax. Unlike SQL Server, ORDER BY is
-        // not required for OFFSET, but callers that paginate without an ORDER BY accept the same
-        // undefined-order caveat documented on the other providers.
         if (query.Limit.HasValue)
         {
             sb.Append(" LIMIT @p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture));

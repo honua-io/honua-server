@@ -187,6 +187,18 @@ public class DatabricksFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelect_PagedWithoutOrderBy_OrdersByPrimaryKey()
+    {
+        var query = new FeatureQuery { Limit = 50, Offset = 100 };
+
+        var select = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+        var objectIds = DatabricksFeatureQueryBuilder.BuildObjectIds(Mapping(), query);
+
+        Assert.Contains("ORDER BY `id` LIMIT 50", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `id` LIMIT 50", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelect_AppliesLimitOffsetAndOrderBy()
     {
         var query = new FeatureQuery

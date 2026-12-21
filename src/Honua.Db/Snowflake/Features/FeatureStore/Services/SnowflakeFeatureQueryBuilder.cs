@@ -598,11 +598,10 @@ internal static partial class SnowflakeFeatureQueryBuilder
             return;
         }
 
-        // Snowflake requires an ORDER BY for deterministic OFFSET paging. When the caller did not
-        // supply one, fall back to the primary key so paging is stable across pages. Pagination
-        // counts are emitted as inline integer literals (never user-supplied strings), so this
-        // remains injection-safe while keeping the positional ? binds aligned with WhereParameters.
-        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
+        // Pagination counts are emitted as inline integer literals (never user-supplied strings),
+        // so this remains injection-safe while keeping the positional ? binds aligned with
+        // WhereParameters.
+        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query))
         {
             sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
