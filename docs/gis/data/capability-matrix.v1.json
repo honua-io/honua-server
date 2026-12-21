@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 433,
-      "provingTestCount": 2294,
+      "entryCount": 434,
+      "provingTestCount": 2307,
       "maturity": {
-        "implemented": 431,
+        "implemented": 432,
         "experimental": 2
       },
       "noSurface": null,
@@ -1101,7 +1101,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 25,
-      "provingTestCount": 137,
+      "provingTestCount": 138,
       "maturity": {
         "implemented": 25
       },
@@ -1279,7 +1279,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 22,
-      "provingTestCount": 106,
+      "provingTestCount": 107,
       "maturity": {
         "implemented": 22
       },
@@ -1843,7 +1843,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 143,
-      "provingTestCount": 500,
+      "provingTestCount": 501,
       "maturity": {
         "implemented": 139,
         "preview": 4
