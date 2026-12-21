@@ -87,9 +87,7 @@ internal static class GeoprocessingImportArtifactWriter
                 .DownloadAsync(customArtifact.ObjectKey, cancellationToken)
                 .ConfigureAwait(false)
                 ?? throw new InvalidDataException("The brokered artifact object could not be read from storage.");
-            using var buffer = new MemoryStream((int)Math.Min(customArtifact.SizeBytes, limit));
-            await sourceStream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-            var payload = buffer.ToArray();
+            var payload = await ReadBrokeredArtifactAsync(sourceStream, limit, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(customArtifact.Sha256))
             {
                 var actualSha = Convert.ToHexStringLower(SHA256.HashData(payload));
@@ -201,6 +199,25 @@ internal static class GeoprocessingImportArtifactWriter
         await output.WriteAsync("],"u8.ToArray(), cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(metadata.AsMemory(1, metadata.Length - 2), cancellationToken).ConfigureAwait(false);
         await output.WriteAsync("}"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+    }
+
+    // Stored bytes may exceed the recorded size, so the copy stops at the limit instead of trusting it.
+    private static async Task<byte[]> ReadBrokeredArtifactAsync(Stream source, long limit, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81_920];
+        int read;
+        while ((read = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > limit)
+            {
+                throw new InvalidDataException("The brokered artifact exceeds the configured byte limit.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     private sealed class BoundedOutput(Stream destination, long maximumBytes) : IDisposable

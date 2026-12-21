@@ -22,6 +22,9 @@ internal static partial class GpDiagnosticEvidenceBuilder
 
     private const int MaxIdLength = 128;
 
+    // Base64 carries 3 bytes in every 4 characters.
+    private const int MaxEncodedInputChars = (GpDiagnosticEvidence.MaxInputBytes + 2) / 3 * 4;
+
     internal static GpDiagnosticEvidence Build(GpDiagnosticEvidenceDraft draft, GpDiagnosticInputExportRequest? export)
     {
         ArgumentNullException.ThrowIfNull(draft);
@@ -417,6 +420,11 @@ internal static partial class GpDiagnosticEvidenceBuilder
                     : GpDiagnosticRedactor.RedactProse(item.UnavailableReason, 256),
                 Sha256 = GpDiagnosticRedactor.RedactDigest(item.Sha256)
             };
+        }
+
+        if (item.ContentBase64.Length > MaxEncodedInputChars)
+        {
+            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
         }
 
         byte[] decoded;

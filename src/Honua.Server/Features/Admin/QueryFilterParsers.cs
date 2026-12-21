@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Server.Features.Admin;
 
@@ -132,45 +133,5 @@ internal static class QueryFilterParsers
 
     public static bool TryParseDefinedEnum<TEnum>(string value, out TEnum parsed)
         where TEnum : struct, Enum
-    {
-        var token = value.AsSpan().Trim();
-        if (token.Length == 0 || IsIntegerToken(token))
-        {
-            parsed = default;
-            return false;
-        }
-
-        if (!Enum.TryParse<TEnum>(value, ignoreCase: true, out parsed))
-        {
-            return false;
-        }
-
-        // Enum.TryParse also accepts comma-delimited names and other values that
-        // do not correspond to a single member; keep query/body contracts exact.
-        if (!Enum.IsDefined(parsed))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsIntegerToken(ReadOnlySpan<char> token)
-    {
-        var start = token[0] is '+' or '-' ? 1 : 0;
-        if (start == token.Length)
-        {
-            return false;
-        }
-
-        for (var i = start; i < token.Length; i++)
-        {
-            if (token[i] is < '0' or > '9')
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+        => DefinedEnumParser.TryParse(value, out parsed);
 }

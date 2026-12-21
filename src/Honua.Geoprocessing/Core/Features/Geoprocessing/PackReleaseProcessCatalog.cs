@@ -7,6 +7,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Geoprocessing.ProcessRelease;
 using Honua.Geoprocessing.Release;
 using Microsoft.Extensions.Options;
@@ -260,7 +261,7 @@ internal sealed class PackReleaseProcessCatalog(
                 Name = p.Name,
                 DisplayName = p.DisplayName ?? p.Name,
                 Description = p.Description ?? string.Empty,
-                ValueType = Enum.TryParse<ProcessParameterValueType>(p.ValueType, ignoreCase: true, out var vt)
+                ValueType = DefinedEnumParser.TryParse<ProcessParameterValueType>(p.ValueType, out var vt)
                     ? vt
                     : ProcessParameterValueType.Text,
                 Required = p.Required,
@@ -349,7 +350,7 @@ internal sealed class PackReleaseProcessCatalog(
         if (pack.ProtocolMetadata.OutputArtifactKinds is { Count: > 0 } declared)
         {
             var parsed = declared
-                .Select(static k => Enum.TryParse<ArtifactKind>(k, ignoreCase: true, out var kind) ? (ArtifactKind?)kind : null)
+                .Select(static k => DefinedEnumParser.TryParse<ArtifactKind>(k, out var kind) ? (ArtifactKind?)kind : null)
                 .Where(static k => k.HasValue)
                 .Select(static k => k!.Value)
                 .ToArray();

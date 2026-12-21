@@ -68,6 +68,29 @@ public sealed class AttributeTransformExecutorTests
     }
 
     [UnitTest]
+    public async Task AttributeCast_ToDouble_TreatsNonFiniteTextAsUncoercible()
+    {
+        var executor = new AttributeCastTransformExecutor(Options());
+        var input = BuildInputUri(
+            Feature(Point(0, 0), ("n", "2.5")),
+            Feature(Point(1, 1), ("n", "NaN")),
+            Feature(Point(2, 2), ("n", "Infinity")),
+            Feature(Point(3, 3), ("n", "1e309")));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            AttributeCastTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("field", "n"),
+            ("to", "double"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        Convert.ToDouble(features[0].Attributes.GetOptionalValue("n"), CultureInfo.InvariantCulture).Should().Be(2.5);
+    }
+
+    [UnitTest]
     public async Task AttributeCast_OnErrorKeep_RetainsUncoercibleRow()
     {
         var executor = new AttributeCastTransformExecutor(Options());

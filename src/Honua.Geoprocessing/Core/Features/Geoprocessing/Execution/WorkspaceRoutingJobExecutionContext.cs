@@ -6,6 +6,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.ControlPlane;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -106,7 +107,7 @@ internal sealed class WorkspaceRoutingJobExecutionContext : IJobExecutionContext
         // uses for the same serialized list, so both readers of this spec parameter
         // parse it identically.
         return parts
-            .Select(raw => Enum.TryParse<ArtifactKind>(raw, ignoreCase: true, out var parsed)
+            .Select(raw => DefinedEnumParser.TryParse<ArtifactKind>(raw, out var parsed)
                 ? (ArtifactKind?)parsed
                 : null)
             .Where(kind => kind.HasValue)
@@ -130,7 +131,7 @@ internal sealed class WorkspaceRoutingJobExecutionContext : IJobExecutionContext
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             if (index < kinds.Length &&
-                Enum.TryParse<ArtifactKind>(kinds[index], ignoreCase: true, out var parsed))
+                DefinedEnumParser.TryParse<ArtifactKind>(kinds[index], out var parsed))
             {
                 return parsed;
             }

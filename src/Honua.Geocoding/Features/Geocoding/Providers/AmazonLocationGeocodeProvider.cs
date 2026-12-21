@@ -415,11 +415,12 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
 
             var score = CalculateSearchScore(result, i);
             var structuredAddress = ConvertPlace(result.Place);
+            var point = result.Place?.Geometry?.Point is { Count: >= 2 } coordinates ? coordinates : null;
 
             candidates.Add(new GeocodeCandidate(
                 Address: result.Place?.Label ?? "Unknown Address",
-                X: result.Place?.Geometry?.Point?[0] ?? 0,
-                Y: result.Place?.Geometry?.Point?[1] ?? 0,
+                X: point?[0] ?? 0,
+                Y: point?[1] ?? 0,
                 Score: score,
                 Attributes: attributes,
                 ProviderId: result.PlaceId,
@@ -493,10 +494,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
         // Start with base score that decreases with position
         var baseScore = Math.Max(100 - (resultIndex * 5), 20);
 
-        // Adjust based on relevance if available
-        baseScore = (int)(baseScore * (result.Relevance ?? 1.0));
-
-        return Math.Clamp(baseScore, 0, 100);
+        return GeocodeSearchScore.Scale(baseScore, result.Relevance ?? 1.0);
     }
 
     private static string? GetAddressType(List<string>? categories)
