@@ -153,6 +153,22 @@ public sealed class OracleRealDatabaseIntegrationTests : IAsyncLifetime
         Assert.Equal(37.01, point.Y, precision: 2);
     }
 
+    [RequiredOracleEnvironmentFact]
+    public async Task ExecuteSelectAsync_DistinctValues_ReturnsEachValueOnce()
+    {
+        var mapping = BuildMapping();
+        var dataAccess = CreateDataAccess();
+
+        var query = OracleFeatureQueryBuilder.BuildSelectQuery(
+            mapping,
+            new FeatureQuery { Distinct = true, OutFields = ["NAME"] },
+            ["NAME", "AREA"]);
+        var features = await dataAccess.ExecuteSelectAsync(mapping, query, ["NAME"], dataConnection: null, CancellationToken.None);
+
+        Assert.Equal(5, features.Length);
+        Assert.All(features, feature => Assert.Null(feature.Geometry));
+    }
+
     private static OracleLayerMapping BuildMapping()
     {
         var storage = new LayerStorageMapping(
