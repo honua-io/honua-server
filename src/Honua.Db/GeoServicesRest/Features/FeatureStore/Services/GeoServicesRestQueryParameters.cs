@@ -170,7 +170,7 @@ internal static class GeoServicesRestQueryParameters
             || spatial.EnvelopeMaxX is not double maxX
             || spatial.EnvelopeMaxY is not double maxY)
         {
-            return;
+            throw new ArgumentException("An envelope filter needs all four envelope coordinates.", nameof(spatial));
         }
 
         if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))

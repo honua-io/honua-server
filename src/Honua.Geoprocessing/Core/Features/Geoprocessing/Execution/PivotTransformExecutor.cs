@@ -22,7 +22,7 @@ internal sealed class PivotTransformExecutor(
         CancellationToken cancellationToken)
     {
         var groupBy = inputs.TryGet("groupBy", out var g) && !string.IsNullOrWhiteSpace(g)
-            ? g!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            ? SplitDistinctColumns(g!)
             : Array.Empty<string>();
         var pivotField = inputs.Require("pivotField");
         var valueField = inputs.Require("valueField");
@@ -69,25 +69,26 @@ internal sealed class PivotTransformExecutor(
         return output;
     }
 
-    private static string BuildKey(IAttributesTable attributes, string[] groupBy)
-    {
-        if (groupBy.Length == 0)
-        {
-            return string.Empty;
-        }
+    internal static string[] SplitDistinctColumns(string columns)
+        => columns.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
+    // Each value is length-prefixed and null has its own marker, so no value text can imitate a column boundary.
+    internal static string BuildKey(IAttributesTable attributes, string[] groupBy)
+    {
         var sb = new StringBuilder();
-        for (var i = 0; i < groupBy.Length; i++)
+        foreach (var column in groupBy)
         {
-            if (i > 0)
+            var value = attributes.Exists(column) ? attributes.GetOptionalValue(column) : null;
+            if (value is null)
             {
-                sb.Append('\u001f');
+                sb.Append('~');
+                continue;
             }
 
-            var value = attributes.Exists(groupBy[i]) ? attributes.GetOptionalValue(groupBy[i]) : null;
-            sb.Append(value is not null
-                ? Convert.ToString(value, CultureInfo.InvariantCulture)
-                : "\u0000<null>");
+            var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+            sb.Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text);
         }
 
         return sb.ToString();
@@ -159,13 +160,13 @@ internal sealed class UnpivotTransformExecutor(
         }
 
         var keep = inputs.TryGet("keep", out var k) && !string.IsNullOrWhiteSpace(k)
-            ? k!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            ? PivotTransformExecutor.SplitDistinctColumns(k!)
             : Array.Empty<string>();
         var nameField = inputs.GetOrDefault("nameField", "name");
         var valueField = inputs.GetOrDefault("valueField", "value");
         var dropNulls = string.Equals(inputs.GetOrDefault("dropNulls", "false"), "true", StringComparison.OrdinalIgnoreCase);
 
-        var output = new List<IFeature>(source.Count * Math.Max(1, fields.Length));
+        var output = new List<IFeature>(source.Count);
         foreach (var feature in source)
         {
             cancellationToken.ThrowIfCancellationRequested();

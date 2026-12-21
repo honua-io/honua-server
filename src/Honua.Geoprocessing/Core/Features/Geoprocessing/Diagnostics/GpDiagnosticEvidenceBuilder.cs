@@ -22,6 +22,9 @@ internal static partial class GpDiagnosticEvidenceBuilder
 
     private const int MaxIdLength = 128;
 
+    // Base64 carries 3 bytes in every 4 characters.
+    private const int MaxEncodedInputChars = (GpDiagnosticEvidence.MaxInputBytes + 2) / 3 * 4;
+
     internal static GpDiagnosticEvidence Build(GpDiagnosticEvidenceDraft draft, GpDiagnosticInputExportRequest? export)
     {
         ArgumentNullException.ThrowIfNull(draft);
@@ -419,22 +422,7 @@ internal static partial class GpDiagnosticEvidenceBuilder
             };
         }
 
-        byte[] decoded;
-        try
-        {
-            decoded = Convert.FromBase64String(item.ContentBase64);
-        }
-        catch (FormatException)
-        {
-            throw new GpDiagnosticBundleException("Included input content is not valid base64.");
-        }
-
-        if (decoded.Length > GpDiagnosticEvidence.MaxInputBytes)
-        {
-            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
-        }
-
-        var (bytes, applied) = GpDiagnosticRedactor.RedactContent(decoded);
+        var (bytes, applied) = GpDiagnosticRedactor.RedactContent(DecodeIncludedContent(item.ContentBase64));
         return item with
         {
             Id = GpDiagnosticRedactor.RedactIdentity(item.Id) ?? GpDiagnosticRedactor.Redacted,
@@ -444,6 +432,28 @@ internal static partial class GpDiagnosticEvidenceBuilder
             RedactionApplied = item.RedactionApplied || applied,
             ContentBase64 = Convert.ToBase64String(bytes)
         };
+    }
+
+    private static byte[] DecodeIncludedContent(string contentBase64)
+    {
+        if (contentBase64.Length > MaxEncodedInputChars)
+        {
+            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
+        }
+
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(contentBase64);
+        }
+        catch (FormatException)
+        {
+            throw new GpDiagnosticBundleException("Included input content is not valid base64.");
+        }
+
+        return decoded.Length > GpDiagnosticEvidence.MaxInputBytes
+            ? throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.")
+            : decoded;
     }
 
     private static string RequireAuthorizer(string authorizedBy)

@@ -33,6 +33,14 @@ public sealed class OutputCachePolicyVaryByKeyTests
         context.CacheVaryByRules.QueryKeys.ToArray().Should().Contain(["f", "collections"]);
     }
 
+    [UnitTest]
+    public async Task LayerStylePolicy_VariesByTheLayerIdRouteValue()
+    {
+        var context = await EvaluatePolicyAsync("LayerStyle");
+
+        context.CacheVaryByRules.RouteValueNames.ToArray().Should().Equal("layerId");
+    }
+
     private static async Task<OutputCacheContext> EvaluatePolicyAsync(string policyName)
     {
         var services = new ServiceCollection();
