@@ -1448,7 +1448,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("bbox", "Bounding Box", "Region as 'minX,minY,maxX,maxY' in the feature CRS. Supply this or 'wkt'.", ProcessParameterValueType.Text),
+                Param("bbox", "Bounding Box", "Region as 'minX,minY,maxX,maxY' in the feature CRS. On longitude/latitude features, minX greater than maxX is a box that crosses the antimeridian. Supply this or 'wkt'.", ProcessParameterValueType.Text),
                 Param("wkt", "WKT Region", "Region geometry as WKT. Supply this or 'bbox'.", ProcessParameterValueType.Text),
                 Param("predicate", "Predicate", "Spatial predicate. Allowed values: intersects (default), within.", ProcessParameterValueType.Text, defaultValue: "intersects",
                     allowedValues: ProcessValueDomains.SpatialFilterPredicate),
@@ -1464,7 +1464,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 Param("input", "Input Features", "Input FeatureCollection as a data:application/geo+json;base64 data URI.", ProcessParameterValueType.Text, required: true, acceptsGeoJsonDataUri: true),
-                Param("bbox", "Bounding Box", "Clip region as 'minX,minY,maxX,maxY' in the feature CRS. Supply this or 'wkt'.", ProcessParameterValueType.Text),
+                Param("bbox", "Bounding Box", "Clip region as 'minX,minY,maxX,maxY' in the feature CRS. On longitude/latitude features, minX greater than maxX is a box that crosses the antimeridian. Supply this or 'wkt'.", ProcessParameterValueType.Text),
                 Param("wkt", "WKT Region", "Clip region geometry as WKT. Supply this or 'bbox'.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]

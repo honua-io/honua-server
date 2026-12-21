@@ -137,7 +137,7 @@ internal static class OverlayExecutorSupport
         return rebuilt;
     }
 
-    private static IEnumerable<NtsGeometry> AtomicParts(NtsGeometry geometry)
+    internal static IEnumerable<NtsGeometry> AtomicParts(NtsGeometry geometry)
     {
         if (geometry is not NetTopologySuite.Geometries.GeometryCollection collection)
         {
