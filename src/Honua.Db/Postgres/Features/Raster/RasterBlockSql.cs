@@ -14,6 +14,7 @@ internal sealed class RasterBlockSql
 {
     internal const string MigrationResourceName = "Honua.Postgres.Migrations.009_CreateRasterBlocks.sql";
     internal const string DropPayloadMigrationResourceName = "Honua.Postgres.Migrations.260_DropRasterDataPayload.sql";
+    internal const string FourthBandAlphaMigrationResourceName = "Honua.Postgres.Migrations.276_AddRasterFourthBandAlpha.sql";
 
     // Neighbourhood resamplers (bilinear, cubic) and edge-pixel clips read past the window edge.
     private const int WindowMarginCells = 2;
