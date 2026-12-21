@@ -82,8 +82,10 @@ internal sealed class AzureBlobRangeReader : ICloudRangeReader
         CancellationToken cancellationToken)
     {
         // Disposing the content stream alone does not release the HTTP response held by the download result.
-        return new BlobDownloadStream(
-            await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken).ConfigureAwait(false));
+        var download = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken).ConfigureAwait(false);
+        return CloudRangeReadHelper.LimitStream(
+            new BlobDownloadStream(download),
+            new BoundedRangeReadOptions(length, download.Details.ContentLength, "Azure blob"));
     }
 
     private async Task<BlobDownloadStreamingResult> OpenRangeAsync(

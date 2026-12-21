@@ -50,6 +50,18 @@ public static class CloudRangeReadHelper
         }
     }
 
+    /// <summary>
+    /// Wraps a provider range response so it streams without buffering but fails with
+    /// <see cref="InvalidDataException"/> as soon as the provider sends more than the requested length.
+    /// Disposing the returned stream disposes <paramref name="content"/>.
+    /// </summary>
+    public static Stream LimitStream(Stream content, BoundedRangeReadOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxLength);
+        return new LengthLimitedStream(content, options);
+    }
+
     private readonly record struct BoundedStreamCopy(
         Stream Content,
         MemoryStream Target,
@@ -76,6 +88,58 @@ public static class CloudRangeReadHelper
 
             copy.Target.Write(buffer, 0, read);
             total += read;
+        }
+    }
+
+    private sealed class LengthLimitedStream(Stream inner, BoundedRangeReadOptions options) : DelegatingStream(inner)
+    {
+        private long _total;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => _total;
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer) => Count(Inner.Read(buffer));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => Count(await Inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new NotSupportedException();
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        private int Count(int read)
+        {
+            _total += read;
+            if (_total > options.MaxLength)
+            {
+                throw new InvalidDataException($"{options.ProviderLabel} range response exceeded the requested length.");
+            }
+
+            return read;
         }
     }
 }

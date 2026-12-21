@@ -83,7 +83,9 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
     {
         var response = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
             .ConfigureAwait(false);
-        return new ResponseDisposingStream(response.ResponseStream, response);
+        return CloudRangeReadHelper.LimitStream(
+            new ResponseDisposingStream(response.ResponseStream, response),
+            new BoundedRangeReadOptions(length, response.ContentLength, "S3"));
     }
 
     private async Task<GetObjectResponse> OpenRangeAsync(
