@@ -237,6 +237,39 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         MeasureGeometryAllocations(line).Should().BeLessThan(5_000);
     }
 
+    [UnitTest]
+    public void WriteGeometry_FirstLineInRequest_AvoidsPerRequestFactoryCache()
+    {
+        var line = new LineString([new Coordinate(1, 2), new Coordinate(3, 4)]) { SRID = 4326 };
+        var plain = new WKBWriter().Write(line);
+        var withSrid = new WKBWriter(ByteOrder.LittleEndian, true).Write(line);
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using var writer = new Utf8JsonWriter(buffer);
+
+        long MeasureFirstWrite(byte[] wkb)
+        {
+            const int iterations = 16;
+            var scopes = Enumerable.Range(0, iterations).Select(_ => CreateSut()).ToArray();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            foreach (var scope in scopes)
+            {
+                buffer.ResetWrittenCount();
+                writer.Reset(buffer);
+                CreateMembers(scope, AxisOrder.EastNorth).WriteGeometry(writer, wkb);
+                writer.Flush();
+            }
+
+            return (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
+        }
+
+        MeasureFirstWrite(plain);
+        MeasureFirstWrite(withSrid);
+        var regularBytes = MeasureFirstWrite(withSrid);
+        var packedBytes = MeasureFirstWrite(plain);
+        output.WriteLine($"Allocated {packedBytes} bytes per first plain line and {regularBytes} with SRID");
+        packedBytes.Should().BeLessThan(regularBytes + 256, "both readers should reuse their geometry factories");
+    }
+
     private long MeasureGeometryAllocations(Geometry shape)
     {
         var wkb = new WKBWriter().Write(shape);

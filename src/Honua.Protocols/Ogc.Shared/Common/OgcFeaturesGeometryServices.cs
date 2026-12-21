@@ -26,10 +26,11 @@ internal sealed partial class OgcFeaturesGeometryServices
     private readonly ICoordinateTransformService _coordinateTransformService;
     private readonly GeometryLimits _geometryLimits;
 
-    // Registered scoped (per-request) and invoked sequentially within a request, so a single
-    // reused GeoJsonWriter and WKBReader are safe and avoids allocating one per feature conversion (PA-101).
+    // Requests convert features sequentially. Reuse the writer and create each reader
+    // only when its encoding first occurs in this request (PA-101).
     private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create(RingOrientationOption.DoNotModify);
-    private readonly WKBReader _wkbReader = new();
+    private WKBReader? _wkbReader;
+    private WKBReader DefaultReader => _wkbReader ??= new WKBReader();
 
     public OgcFeaturesGeometryServices(
         IGeometryService geometryService,
@@ -129,7 +130,7 @@ internal sealed partial class OgcFeaturesGeometryServices
             return null;
         }
 
-        var geometry = _wkbReader.Read(wkb);
+        var geometry = DefaultReader.Read(wkb);
         if (geometry == null)
         {
             return null;

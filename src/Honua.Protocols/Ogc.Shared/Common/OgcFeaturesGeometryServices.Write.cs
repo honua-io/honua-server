@@ -14,20 +14,23 @@ namespace Honua.Protocols.Ogc.Common;
 
 internal sealed partial class OgcFeaturesGeometryServices
 {
+    // Share NTS's factory cache across requests. The readers themselves stay request scoped.
+    private static readonly NtsGeometryServices DefaultServices = NtsGeometryServices.Instance;
+    private static readonly NtsGeometryServices PackedLineServices = new(
+        PackedCoordinateSequenceFactory.DoubleFactory, DefaultServices.DefaultPrecisionModel, DefaultServices.DefaultSRID);
     private WKBReader? _packedLineReader;
 
     private WKBReader SelectShapeReader(ReadOnlySpan<byte> wkb)
     {
         if (_geometryLimits.SimplifyTolerance is > 0 ||
-            ReadWkbType(wkb) is not (OgcGeometryType.LineString or OgcGeometryType.MultiLineString))
+            ReadWkbType(wkb) is not (OgcGeometryType.LineString or OgcGeometryType.MultiLineString) ||
+            !ReferenceEquals(DefaultServices, NtsGeometryServices.Instance))
         {
-            return _wkbReader;
+            return DefaultReader;
         }
 
         // Lines are read by index. Polygon orientation checks also access Coordinate objects.
-        var defaults = NtsGeometryServices.Instance;
-        return _packedLineReader ??= new WKBReader(new NtsGeometryServices(
-            PackedCoordinateSequenceFactory.DoubleFactory, defaults.DefaultPrecisionModel, defaults.DefaultSRID));
+        return _packedLineReader ??= new WKBReader(PackedLineServices);
     }
 
     internal void WriteWkbGeometry(
