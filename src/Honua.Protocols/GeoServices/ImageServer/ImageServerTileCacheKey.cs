@@ -30,7 +30,8 @@ internal static class ImageServerTileCacheKey
         int level,
         int row,
         int col,
-        RasterTileWindow? window = null)
+        RasterTileWindow? window = null,
+        string? renderSpecHash = null)
     {
         var rasterKey = string.Join(
             ',',
@@ -39,7 +40,7 @@ internal static class ImageServerTileCacheKey
         // The behavior hash folds every render-affecting dimension into a stable digest. The
         // matrix set, style, and tenant/auth identity are included alongside the pre-existing
         // layer/raster/merge/time/format inputs so a change in any of them yields a distinct key.
-        var behaviorHash = GeoServicesCloudTileCache.Hash(string.Join(
+        var keyPayload = string.Join(
             '|',
             // Sampling directly from target centers changes edge pixels. Preserve old objects,
             // but never admit them under the corrected renderer's behavior key.
@@ -55,7 +56,14 @@ internal static class ImageServerTileCacheKey
             BuildTimeKey(timestamp, timeStart),
             mosaicRule,
             rasterFormat.ToString(),
-            BuildWindowKey(window)));
+            BuildWindowKey(window));
+        if (!string.IsNullOrWhiteSpace(renderSpecHash))
+        {
+            // Keep default-spec keys byte-identical so existing cached tiles remain valid.
+            keyPayload = $"{keyPayload}|renderSpec={renderSpecHash.Trim().ToLowerInvariant()}";
+        }
+
+        var behaviorHash = GeoServicesCloudTileCache.Hash(keyPayload);
 
         // Publication scope, matrix set, and style are also explicit path segments (not only
         // behavior-hashed) so lifecycle operations can target one service publication safely.
