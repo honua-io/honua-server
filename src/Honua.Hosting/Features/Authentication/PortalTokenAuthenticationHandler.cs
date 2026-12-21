@@ -159,7 +159,7 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private void AdmitIssuedTokenToLiveStreams(string token, PortalTokenValidation validation)
     {
-        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
+        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", validation.TokenReference ?? token, validation.ExpiresAt) with
         {
             BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
         });
