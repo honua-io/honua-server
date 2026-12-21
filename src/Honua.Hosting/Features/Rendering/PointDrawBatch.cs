@@ -77,7 +77,11 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
     {
         if (points.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold || CanGroupFills(canvas, points, style))
         {
-            DrawBatchedCircles(canvas, points, style);
+            var drawable = Array.TrueForAll(points, IsFinite) ? points : Array.FindAll(points, IsFinite);
+            if (drawable.Length > 0)
+            {
+                DrawBatchedCircles(canvas, drawable, style);
+            }
         }
         else
         {
@@ -89,21 +93,10 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
     private static bool CanGroupFills(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
         => points.Length >= FillGroupSize && style.StrokeColor is null
             && style.Radius is >= 1 and <= 8 && float.IsInteger(style.Radius)
-            && canvas.TotalMatrix.IsIdentity && AllFinite(points);
+            && canvas.TotalMatrix.IsIdentity;
 
-    private static bool AllFinite(ReadOnlySpan<SKPoint> points)
-    {
-        // One non-finite coordinate (including POINT EMPTY) can discard an entire DrawPoints call.
-        foreach (var point in points)
-        {
-            if (!float.IsFinite(point.X) || !float.IsFinite(point.Y))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    // One non-finite coordinate (including POINT EMPTY) can discard an entire DrawPoints call.
+    private static bool IsFinite(SKPoint point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
 
     private static void DrawFillGroups(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
     {
@@ -171,6 +164,11 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
 
     private void Add(SKPoint point)
     {
+        if (!IsFinite(point))
+        {
+            return;
+        }
+
         if (_points.Length == _count)
         {
             var larger = ArrayPool<SKPoint>.Shared.Rent(_count * 2);

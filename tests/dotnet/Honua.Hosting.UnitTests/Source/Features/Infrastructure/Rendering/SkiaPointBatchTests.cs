@@ -108,6 +108,36 @@ public class SkiaPointBatchTests
     }
 
     [UnitTest]
+    public void DrawCircles_DensePageWithEmptyPoint_KeepsValidSymbols()
+    {
+        var style = new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Blue };
+        using var expected = new SKBitmap(64, 64);
+        using var actual = new SKBitmap(64, 64);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, 6);
+        using var batch = new PointDrawBatch(1024, Transform);
+        var points = Enumerable.Repeat(new SKPoint(20, 40), 1024).ToArray();
+        points[0] = new SKPoint(40, 20);
+        points[1] = new SKPoint(float.NaN, float.NaN);
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+        reference.DrawPoints(SKPointMode.Points, [points[0], points[2]], fill);
+        foreach (var point in points)
+        {
+            batch.AddPoint(point.X, point.Y);
+        }
+
+        batch.DrawCircles(canvas, points.Length, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+        reference.Clear(SKColors.Transparent);
+        reference.DrawPoints(SKPointMode.Points, [points[0], .. points[2..]], fill);
+        canvas.Clear(SKColors.Transparent);
+        PointDrawBatch.DrawProjectedCircles(canvas, points, style);
+        Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [UnitTest]
     public void DrawCircles_ReusedPage_KeepsOnlyCurrentPointsAndPreservesStrokeOrder()
     {
         var style = new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Blue, StrokeColor = SKColors.Red };
@@ -142,6 +172,24 @@ public class SkiaPointBatchTests
         }
 
         batch.DrawCircles(canvas, 33, new ResolvedCircleStyle { Radius = 3, FillColor = style.FillColor });
+        Assert.Equal(expected.Pixels, actual.Pixels);
+    }
+
+    [UnitTest]
+    public void RenderDefaultPoints_EmptyPoint_DoesNotEraseOtherFeatures()
+    {
+        Feature[] visible = [Point(12, 12), Point(24, 20)];
+        Feature[] withEmpty = [visible[0], Point(double.NaN, double.NaN), visible[1]];
+        using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(SKColors.Blue, 6);
+        using var expected = new SKBitmap(32, 32);
+        using var actual = new SKBitmap(32, 32);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+        reference.Clear(SKColors.Transparent);
+        canvas.Clear(SKColors.Transparent);
+
+        SkiaFeatureDrawing.RenderDefaultPoints(reference, visible, Transform, paint);
+        SkiaFeatureDrawing.RenderDefaultPoints(canvas, withEmpty, Transform, paint);
         Assert.Equal(expected.Pixels, actual.Pixels);
     }
 
