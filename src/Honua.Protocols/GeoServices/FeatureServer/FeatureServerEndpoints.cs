@@ -9,6 +9,7 @@ using Honua.Infrastructure.Capabilities;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.SharedCaching;
 
@@ -324,6 +325,7 @@ internal static partial class FeatureServerEndpoints
             .WithCapabilityGate("sync.offline");
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/synchronizeReplica", HandleSynchronizeReplica)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Synchronize Replica")
             .WithName("SynchronizeReplica")
             .WithSummary("Synchronize a replica with the server")
@@ -348,6 +350,7 @@ internal static partial class FeatureServerEndpoints
             .WithCapabilityGate("sync.offline");
         // Maintenance/utility endpoints
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/append", HandleServiceAppend)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Append Features (Service)")
             .WithName("ServiceAppend")
             .WithSummary("Append features to a service layer")
@@ -359,6 +362,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/append", HandleLayerAppend)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Append Features (Layer)")
             .WithName("LayerAppend")
             .WithSummary("Append features to a specific layer")
@@ -374,6 +378,7 @@ internal static partial class FeatureServerEndpoints
         // top-level navigation carrying a SameSite=Lax session cookie rewrite layer data, and
         // bypassed the degraded-startup write block, which only refuses unsafe methods.
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/calculate", HandleCalculate)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Calculate (POST)")
             .WithName("CalculatePost")
             .WithSummary("Calculate field values for features")

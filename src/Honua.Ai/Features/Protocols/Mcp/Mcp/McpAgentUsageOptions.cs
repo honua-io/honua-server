@@ -5,6 +5,8 @@ namespace Honua.Ai.Protocols.Mcp;
 
 public sealed class McpAgentUsageOptions
 {
+    public const string SectionName = "Mcp:AgentUsage";
+
     public bool CaptureAgentIntent { get; set; }
 
     public int MaxTrackedBuckets { get; set; } = 512;

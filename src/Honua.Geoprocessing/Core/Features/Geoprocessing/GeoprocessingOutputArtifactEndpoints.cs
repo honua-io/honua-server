@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Security.Cryptography;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -30,6 +31,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
                 GetArtifactContent)
             .WithTags(Tag)
             .WithName("GeoprocessingOutputArtifactContent")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download a staged geoprocessing output artifact")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

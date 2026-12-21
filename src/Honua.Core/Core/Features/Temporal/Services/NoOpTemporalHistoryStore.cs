@@ -36,6 +36,16 @@ public sealed class NoOpTemporalHistoryStore : ITemporalHistoryStore
         CancellationToken cancellationToken = default)
         => Task.FromResult(0);
 
+    public Task<TemporalRollbackScope> MeasureRollbackAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(TemporalRollbackScope.Empty);
+
+    public Task<IReadOnlyList<TemporalRollbackFeature>> GetRollbackFeaturesAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<TemporalRollbackFeature>>(Array.Empty<TemporalRollbackFeature>());
+
     public Task<long?> ResolveCheckpointGenerationAsync(
         int storageLayerId,
         TemporalCheckpointKind kind,

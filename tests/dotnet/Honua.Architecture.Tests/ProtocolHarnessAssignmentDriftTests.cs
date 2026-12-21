@@ -7,7 +7,6 @@ public sealed class ProtocolHarnessAssignmentDriftTests
 {
     private static readonly HashSet<string> ExpectedOperations = new(StringComparer.Ordinal)
     {
-        "ai.grounding|spec-grounding|POST /v1/grounding/spec/mutate",
         "alerts.evaluation|control-plane-admin|POST /api/v1/admin/alerts/rules/test",
         "analytics.buffer-aggregate|feature-server|POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate",
         "analytics.clustering|feature-server|POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryClusters",
@@ -80,8 +79,8 @@ public sealed class ProtocolHarnessAssignmentDriftTests
         Assert.Equal("https://github.com/honua-io/honua-server/issues/3388", root.GetProperty("tracking_issue").GetString());
 
         var assignments = root.GetProperty("assignments").EnumerateArray().ToArray();
-        Assert.Equal(52, assignments.Length);
-        Assert.Equal(25, assignments.Select(row => row.GetProperty("capability_key").GetString()).Distinct().Count());
+        Assert.Equal(51, assignments.Length);
+        Assert.Equal(24, assignments.Select(row => row.GetProperty("capability_key").GetString()).Distinct().Count());
 
         using var featureCatalog = JsonDocument.Parse(File.ReadAllText(
             ArchitectureTestHelpers.CombinePath(repositoryRoot, "docs", "gis", "data", "feature-catalog.json")));

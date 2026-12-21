@@ -270,6 +270,12 @@ public sealed class TestMetadataV2GraphBuilder
         return ReplaceResource(resourceId, resource => resource with { Editing = editing });
     }
 
+    public TestMetadataV2GraphBuilder WithSubtypes(string resourceId, MetadataV2Subtypes subtypes)
+    {
+        ArgumentNullException.ThrowIfNull(subtypes);
+        return ReplaceResource(resourceId, resource => resource with { Subtypes = subtypes });
+    }
+
     private TestMetadataV2GraphBuilder ReplaceResource(string resourceId, Func<MetadataV2Object, MetadataV2Object> change)
     {
         var index = _resources.FindIndex(resource => resource.Metadata.Id == resourceId);

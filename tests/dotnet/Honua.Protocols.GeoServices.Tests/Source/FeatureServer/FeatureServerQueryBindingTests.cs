@@ -1,18 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -61,6 +69,36 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
             accessor.HttpContext = previous;
             schema.CurrentSchema = previousSchema;
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/query")]
+    public async Task ServiceQuery_ReturnIdsOnly_ReadsABoundedIdPageAndReportsTheRest()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryObjectIdsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => Enumerable.Range(1, call.ArgAt<FeatureQuery>(1).Limit!.Value).Select(static id => (long)id).ToImmutableArray());
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Empty());
+        await using var denseFixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.RemoveAll<FeatureServerQueryExecutor>();
+            services.AddScoped(provider => new FeatureServerQueryExecutor(
+                reader,
+                Substitute.For<IStreamingFeatureStore>(),
+                provider.GetRequiredService<StreamingQueryFormatter>()));
+        });
+        await denseFixture.InitializeAsync();
+        var layerDefs = Uri.EscapeDataString("""[{"layerId":0,"where":"1=1"}]""");
+
+        using var document = JsonDocument.Parse(await denseFixture.Client.GetStringAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/query?f=json&layerDefs={layerDefs}&returnIdsOnly=true"));
+
+        var layer = document.RootElement.GetProperty("layers")[0];
+        layer.GetProperty("objectIds").GetArrayLength().Should().Be(FeatureServerQueryExecutor.MaxNonStreamingObjectIds);
+        layer.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+        await reader.DidNotReceive().QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
     private static DefaultHttpContext CreateContext(IServiceProvider services)

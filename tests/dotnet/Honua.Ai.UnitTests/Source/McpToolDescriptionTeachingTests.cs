@@ -3,8 +3,6 @@
 
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Ai.AiBuilder.Fixtures;
-using Honua.Ai.AiBuilder.Planning;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Geoprocessing;
@@ -31,11 +29,6 @@ public sealed class McpToolDescriptionTeachingTests
 
     private static string GroundCandidatesDescription =>
         new GroundCandidatesTool(GroundingService, JobService, NullLogger<GroundCandidatesTool>.Instance)
-            .Describe().Description;
-
-    private static string PlanAnalysisDescription =>
-        new PlanAnalysisTool(
-                Substitute.For<IPlanAnalysisService>(), JobService, NullLogger<PlanAnalysisTool>.Instance)
             .Describe().Description;
 
     private static string ClarifyIntentDescription =>
@@ -70,7 +63,7 @@ public sealed class McpToolDescriptionTeachingTests
     }
 
     // -------------------------------------------------------------------
-    // Item 2: when-to-use routing for the three NL-entry tools + the clarify
+    // Item 2: when-to-use routing for the two NL-entry tools + the clarify
     // continuation + the two pre-flight one-liners.
     // -------------------------------------------------------------------
 
@@ -92,19 +85,6 @@ public sealed class McpToolDescriptionTeachingTests
         description.Should().Contain("GOAL");
         description.Should().Contain("workflow family");
         description.Should().Contain("explore what is possible before planning");
-    }
-
-    [UnitTest]
-    public void PlanAnalysisDescription_RoutesToIntentPlanning_AndDisclosesEngine()
-    {
-        var description = PlanAnalysisDescription;
-
-        description.Should().Contain("INTENT");
-        description.Should().Contain("already know what you want done");
-        // Item 3: fixture-mode disclosure surfaced in the description too.
-        description.Should().Contain("engine");
-        description.Should().Contain("fixture");
-        description.Should().Contain("capability demo");
     }
 
     [UnitTest]
@@ -136,52 +116,6 @@ public sealed class McpToolDescriptionTeachingTests
         description.Should().Contain("sideEffects");
         description.Should().Contain("without executing");
         description.Should().Contain("honua_validate_plan");
-    }
-
-    // -------------------------------------------------------------------
-    // Item 3: the engine field is surfaced from the planner that ran.
-    // -------------------------------------------------------------------
-
-    [UnitTest]
-    public void FixturePlanAnalysisService_ReportsFixtureEngine()
-    {
-        var service = new FixturePlanAnalysisService(
-            new AiBuilderFixtureCatalog(), NullLogger<FixturePlanAnalysisService>.Instance);
-
-        service.Engine.Should().Be("fixture");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp tools/call honua_plan_analysis")]
-    public async Task PlanAnalysisTool_SurfacesFixtureEngineOnTheOutput()
-    {
-        var tool = new PlanAnalysisTool(
-            new FixturePlanAnalysisService(
-                new AiBuilderFixtureCatalog(), NullLogger<FixturePlanAnalysisService>.Instance),
-            JobService,
-            NullLogger<PlanAnalysisTool>.Instance);
-        var arguments = McpTestFactory.ParseJson(
-            """{"intent":"Show open hospitals within 1 km of flood zones as a linked map, table, and chart."}""");
-
-        var result = await tool.InvokeAsync(
-            McpTestFactory.AuthenticatedHttpContext(), arguments, CancellationToken.None);
-
-        result.IsError.Should().BeFalse();
-        result.StructuredContent!.Value.GetProperty("engine").GetString().Should().Be("fixture");
-    }
-
-    [UnitTest]
-    public void PlanAnalysisOutputSchema_DeclaresEngineFieldAndDisclosure()
-    {
-        var schema = McpToolOutputSchemas.PlanAnalysisOutputSchema;
-
-        schema.GetProperty("required").EnumerateArray().Select(x => x.GetString())
-            .Should().Contain("engine");
-
-        var engine = schema.GetProperty("properties").GetProperty("engine");
-        engine.GetProperty("enum").EnumerateArray().Select(x => x.GetString())
-            .Should().BeEquivalentTo("live", "fixture");
-        engine.GetProperty("description").GetString().Should().Contain("capability demo");
     }
 
     // -------------------------------------------------------------------

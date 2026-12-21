@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Warehouse.Abstractions;
@@ -84,7 +83,6 @@ public static class ServiceCollectionExtensions
         // Databricks is registered as a secondary backend.
         services.TryAddSingleton<ISqlDialect>(DatabricksSqlDialect.Instance);
         services.TryAddScoped<ISqlFilterTranslator, DatabricksSqlFilterTranslator>();
-        services.AddKeyedScoped<ISqlFilterTranslator, DatabricksSqlFilterTranslator>(DataProviderNames.Databricks);
         services.AddDatabricksConnectionDriver();
 
         return services;

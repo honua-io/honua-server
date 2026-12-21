@@ -333,12 +333,26 @@ internal static class ServerSurfacePlaneEndpoints
     }
 
 #if !HONUA_EXCLUDE_GRPC
+    private static readonly string[] _planRpcSuffixes =
+        ["/ValidatePlan", "/DryRunPlan", "/ExecutePlan", "/ExecutePlanStream", "/SubmitJob"];
+
+    // Every RPC that carries a plan accepts the same plan size.
+    private static void DeclarePlanRequests(GrpcServiceEndpointConventionBuilder processService)
+        => processService.Add(static endpoint =>
+        {
+            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route }
+                && _planRpcSuffixes.Any(suffix => route.EndsWith(suffix, StringComparison.Ordinal)))
+            {
+                endpoint.Metadata.Add(HandlerAuthorizedEndpointMetadata.Instance);
+            }
+        });
+
     private static void MapPublicGrpcServices(WebApplication app, IReadOnlySet<string> enabledProtocols)
     {
-        Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.ConfigureReadOnlyEndpoints(
+        Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.DeclareRequestKinds(
             app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
         Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
-        app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
+        DeclarePlanRequests(app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>());
         if (enabledProtocols.Contains("scene")
             && CapabilityFlagOptions.IsExperimentalEnabled(app.Configuration, "scene.catalog"))
         {

@@ -14,6 +14,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.Tiles;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
@@ -209,9 +210,9 @@ public sealed class MapServerImageContractTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public void DescribeExportTilesTransferLimit_NamesRequestedCountAndRefusesPackage()
+    public void DescribeTransferLimit_NamesRequestedCountAndRefusesPackage()
     {
-        var message = MapServerEndpoints.DescribeExportTilesTransferLimit(1200, 64);
+        var message = TileExportGridPlanner.DescribeTransferLimit(1200, 64);
 
         message.Should().Contain("1200");
         message.Should().Contain("64");

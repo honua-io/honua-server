@@ -88,6 +88,10 @@ public sealed record ContentPublicationVersion
     [JsonPropertyName("contentHash")]
     public string? ContentHash { get; init; }
 
+    // Only single-version reads load the payload; version lists leave it null.
+    [JsonIgnore]
+    public string? ContentPayload { get; init; }
+
     [JsonPropertyName("contentVersionId")]
     public string? ContentVersionId { get; init; }
 
@@ -291,6 +295,9 @@ public sealed record PublishedArtifactView
 
     [JsonPropertyName("contentHash")]
     public string? ContentHash { get; init; }
+
+    [JsonPropertyName("contentPayload")]
+    public string? ContentPayload { get; init; }
 
     [JsonPropertyName("dependencies")]
     public IReadOnlyList<ContentPublicationDependencyRef>? Dependencies { get; init; }

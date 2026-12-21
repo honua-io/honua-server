@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -9,6 +10,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Query;
 using Honua.Core.Queries.Filters;
@@ -43,15 +45,30 @@ public sealed class WfsTransactionActionLimitWave3Tests
     }
 
     [UnitTest]
-    public async Task HandleTransactionAsync_ZeroMatchDeleteActionsExceedingLimit_Returns400BeforeQueryingReader()
+    public Task HandleTransactionAsync_ZeroMatchDeleteActionsExceedingLimit_Returns400BeforeQueryingReader()
+        => AssertEditCountRefusedBeforeQueryingAsync(
+            new EditLimits { MaxEditsPerTransaction = 3, MaxFeaturesPerEdit = 2 },
+            BuildZeroMatchDeleteTransaction(4));
+
+    // The edit-count refusal proves the document was parsed instead of being refused for its XML size.
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(1_200_000)]
+    public Task HandleTransactionAsync_AuthenticatedTransactionOverTheQueryXmlLimits_IsParsed(int paddingBytes)
+    {
+        var limits = new EditLimits();
+        var xml = BuildZeroMatchDeleteTransaction(BoundedDepthXmlReader.DefaultMaxElementCount)
+            .Replace("</wfs:Transaction>", $"<!--{new string('a', paddingBytes)}--></wfs:Transaction>", StringComparison.Ordinal);
+
+        return AssertEditCountRefusedBeforeQueryingAsync(limits, xml);
+    }
+
+    private static async Task AssertEditCountRefusedBeforeQueryingAsync(EditLimits editLimits, string xml)
     {
         var reader = Substitute.For<IFeatureReader>();
         var writer = Substitute.For<IFeatureWriter>();
         var metadata = Substitute.For<IMetadataV2GraphProvider>();
-        var limits = new LimitsOptions
-        {
-            Edits = new EditLimits { MaxEditsPerTransaction = 3, MaxFeaturesPerEdit = 2 }
-        };
+        var limits = new LimitsOptions { Edits = editLimits };
 
         var queryServices = new Wfs20QueryServices(
             reader,
@@ -78,10 +95,16 @@ public sealed class WfsTransactionActionLimitWave3Tests
             Substitute.For<ICrsRegistry>());
         var handler = new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
 
-        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
-        var xml = BuildZeroMatchDeleteTransaction(4);
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(Options.Create(limits))
+            .BuildServiceProvider();
         var bytes = Encoding.UTF8.GetBytes(xml);
-        var context = new DefaultHttpContext { RequestServices = services };
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity("Test")),
+        };
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/wfs";
         context.Request.ContentType = "application/xml";
@@ -99,7 +122,8 @@ public sealed class WfsTransactionActionLimitWave3Tests
         var exception = XDocument.Parse(responseXml).Descendants(Ows + "Exception").Single();
         exception.Attribute("exceptionCode")!.Value.Should().Be("InvalidParameterValue");
         exception.Attribute("locator")!.Value.Should().Be("Transaction");
-        exception.Element(Ows + "ExceptionText")!.Value.Should().Contain("Transaction exceeds the maximum of 3 edits.");
+        exception.Element(Ows + "ExceptionText")!.Value.Should()
+            .Contain($"Transaction exceeds the maximum of {editLimits.MaxEditsPerTransaction} edits.");
 
         await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
         await metadata.DidNotReceiveWithAnyArgs().GetCurrentAsync(default);

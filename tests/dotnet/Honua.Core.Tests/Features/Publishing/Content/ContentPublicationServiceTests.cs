@@ -17,7 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Core.Tests.Features.Publishing.Content;
 
 [Protocol(ProtocolNames.TestQuality)]
-public sealed class ContentPublicationServiceTests
+public sealed partial class ContentPublicationServiceTests
 {
     private const string Actor = "tester";
 

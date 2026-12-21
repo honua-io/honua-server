@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -194,7 +195,7 @@ internal static partial class ImportEndpoints
                     ? importRequest.TargetSchema
                     : importResult.Schema;
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
-                    ? ResolvePhysicalImportedTableName(importRequest.TableName)
+                    ? ImportedTableNames.Current(importRequest.TableName)
                     : importResult.PhysicalTableName;
                 if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, cancellationToken)
                         .ConfigureAwait(false))

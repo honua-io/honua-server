@@ -208,6 +208,20 @@ These settings bind from the `Mcp` section. See [Harden the MCP endpoint](../../
 
 With a system database, MCP session records are shared through the `mcp_sessions` table. A session negotiated on any instance is then honoured by every instance. Without one, a single instance keeps sessions in memory, and a multi-instance host (AWS Lambda, `Deployment__Mode=MultiNode`) issues signed stateless session ids that any instance can validate. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]`.
 
+## MCP agent usage
+
+These install-level settings bind from `Mcp:AgentUsage`. They shape the agent
+usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Mcp__AgentUsage__CaptureAgentIntent` | `false` | Keep short, sanitized intent hints per layer and tool, taken from the tool call's own `intent` argument. No request or response payload is kept. |
+| `Mcp__AgentUsage__DefaultWindowMinutes` | `60` | Window the operate status counts cover. |
+| `Mcp__AgentUsage__MaxRetentionMinutes` | `1440` | How long per-minute counts are kept in memory. |
+| `Mcp__AgentUsage__MaxTrackedBuckets` | `512` | Most layer and tool pairs tracked at once; new pairs past the cap are counted as dropped. |
+| `Mcp__AgentUsage__MaxIntentLength` | `240` | Longest intent hint kept, in characters. |
+| `Mcp__AgentUsage__MaxIntentSamplesPerBucket` | `5` | Most intent hints kept per layer and tool. |
+
 ## File storage
 
 | Variable | Default | Purpose |
@@ -280,7 +294,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__Attachments__MaxAttachmentSize` | `5242880` (5 MiB) | Max single attachment size. |
 | `Limits__Attachments__MaxAttachmentsPerFeature` | `5` | Max attachments per feature. |
 | `Limits__Attachments__AllowedMimeTypes` | `image/*,application/pdf,text/plain,text/csv,application/json` | Allowed attachment MIME types. |
-| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. |
+| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. An OGC API PNG tile draws every feature and reads them in pages of this size. |
 | `Limits__Tiles__TileTimeout` | see `.env.example` | Per-tile generation timeout. |
 | `Limits__Tiles__MaxTileZoom` / `Limits__Tiles__MinTileZoom` | `22` / `0` | Served zoom range. |
 | `TileOptions__SimplifyZoom` | see `.env.example` | Zoom at or below which each geometry is simplified, by at most one tile grid cell, before encoding. |
@@ -379,7 +393,7 @@ Database connection pool and query admission:
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
-| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
+| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. Live streams and declared streamed downloads are exempt. Once a response with a known length starts, such as a rendered map or coverage, the transfer is no longer timed. |
 | `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Maximum wait for a query admission slot before Honua returns HTTP 503. Npgsql connection checkout follows admission. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | PostgreSQL statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | PostgreSQL idle-in-transaction timeout. |
