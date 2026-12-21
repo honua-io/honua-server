@@ -42,8 +42,8 @@ internal sealed record RasterLayerDraw
 
     public bool IsTile { get; init; }
 
-    // The point fast path addresses device pixels, so a canvas drawn in scaled units must skip it.
-    public bool DrawsInDevicePixels { get; init; } = true;
+    // Explicit DPI pairs a logical-coordinate transform with a uniform canvas scale.
+    public float? CanvasDpiScale { get; init; }
 }
 
 internal sealed record LayerFeatureSource
@@ -62,7 +62,7 @@ internal static partial class RasterMapRenderingPipeline
     internal static async Task<int> DrawAllLayerFeaturesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
     {
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
-        if (draw.DrawsInDevicePixels && visible && ResolvePointPages(draw) is { } pages)
+        if (draw.CanvasDpiScale is null && visible && ResolvePointPages(draw) is { } pages)
         {
             return await DrawPointPagesAsync(draw, pages, cancellationToken).ConfigureAwait(false);
         }
@@ -167,10 +167,12 @@ internal static partial class RasterMapRenderingPipeline
 
         internal static PointSymbolMargin? Create(RasterLayerDraw draw)
         {
+            const int maxRadius = 8;
             var extent = draw.Extent;
-            if (draw.IsTile || !draw.DrawsInDevicePixels || !draw.Canvas.TotalMatrix.IsIdentity ||
-                draw.StylePlan.SimpleCircleStyle is not { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue, Radius: > 0 and <= 8 } style ||
-                draw.ImageWidth < 2 * style.Radius || draw.ImageHeight < 2 * style.Radius ||
+            var scale = draw.CanvasDpiScale ?? 1f;
+            if (draw.IsTile || !float.IsFinite(scale) || scale <= 0 ||
+                !draw.Canvas.TotalMatrix.Equals(SKMatrix.CreateScale(scale, scale)) ||
+                draw.StylePlan.SimpleCircleStyle is not { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue, Radius: > 0 and <= maxRadius } style ||
                 draw.Query.SpatialReferenceSrid != 4326 || draw.Query.OutputSrid is not (4326 or 3857) ||
                 !(extent.MinX < extent.MaxX && extent.MinY < extent.MaxY) ||
                 draw.Query.SpatialFilter is not
@@ -182,7 +184,15 @@ internal static partial class RasterMapRenderingPipeline
                 return null;
             }
 
-            var pixels = style.Radius + 1d; // Include the antialiased fringe.
+            var deviceRadius = style.Radius * scale;
+            var diameter = 2 * Math.Max(style.Radius, deviceRadius);
+            if (deviceRadius > maxRadius || draw.ImageWidth < diameter || draw.ImageHeight < diameter)
+            {
+                return null;
+            }
+
+            // Skia scales the drawn circle. The search margin includes one extra device pixel for antialiasing.
+            var pixels = deviceRadius + 1d;
             var width = (extent.MaxX - extent.MinX) / draw.ImageWidth * pixels;
             var height = extent.Height / draw.ImageHeight * pixels;
             return draw.Query.OutputSrid == 3857

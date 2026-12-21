@@ -247,7 +247,7 @@ internal static partial class WmsRequestHandlers
         var canvas = surface.Canvas;
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
 
-        var (transformFn, zoomImageWidth, zoomImageHeight) = PrepareDpiCanvas(
+        var (transformFn, zoomImageWidth, zoomImageHeight, canvasScale) = PrepareDpiCanvas(
             canvas, (requestedExtent, imageWidth, imageHeight), requestedDpi);
 
         // BBOX + WIDTH/HEIGHT + CRS (and optional FORMAT_OPTIONS=dpi:) fix the scale the map is
@@ -358,7 +358,7 @@ internal static partial class WmsRequestHandlers
                     ImageHeight = imageHeight,
                     Transform = transformFn,
                     Zoom = renderZoom,
-                    DrawsInDevicePixels = !requestedDpi.HasValue
+                    CanvasDpiScale = canvasScale
                 },
                 cancellationToken).ConfigureAwait(false);
 
