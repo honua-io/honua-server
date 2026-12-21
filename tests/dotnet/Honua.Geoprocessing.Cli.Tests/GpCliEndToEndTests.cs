@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Xunit;
@@ -484,19 +485,28 @@ public sealed class GpCliEndToEndTests
         }
     }
 
+    private const string ParcelsGeoJson = """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[0,0]}},
+          {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,1]}},
+          {"type":"Feature","properties":{"id":2},"geometry":{"type":"Point","coordinates":[2,2]}}]}
+        """;
+
     [Fact]
     public async Task RunAsync_Run_GeoJsonInputFile_FeedsAFeatureCollectionTransform()
     {
-        const string parcels = """
-            {"type":"FeatureCollection","features":[
-              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[0,0]}},
-              {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,1]}},
-              {"type":"Feature","properties":{"id":2},"geometry":{"type":"Point","coordinates":[2,2]}}]}
-            """;
+        var output = await RunWithInputFileAsync(
+            "transform.dedup", ".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson), "--param", "keys=id");
 
-        var features = await RunWithInputFileAsync("transform.dedup", ".geojson", parcels, "--param", "keys=id");
+        output.GetProperty("features").GetArrayLength().Should().Be(2);
+    }
 
-        features.Should().Be(2);
+    [Fact]
+    public async Task RunAsync_Run_GeoJsonInputFile_FeedsTheGeoJsonSource()
+    {
+        var output = await RunWithInputFileAsync("source.geojson", ".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson));
+
+        output.GetProperty("features").GetArrayLength().Should().Be(3);
     }
 
     [Fact]
@@ -504,18 +514,32 @@ public sealed class GpCliEndToEndTests
     {
         const string csv = "name,lon,lat\nfirst,0,0\nsecond,1,1\n";
 
-        var features = await RunWithInputFileAsync("source.csv", ".csv", csv);
+        var output = await RunWithInputFileAsync("source.csv", ".csv", Encoding.UTF8.GetBytes(csv));
 
-        features.Should().Be(2);
+        output.GetProperty("features").GetArrayLength().Should().Be(2);
     }
 
-    private static async Task<int> RunWithInputFileAsync(string processId, string extension, string content, params string[] extraArgs)
+    [Fact]
+    public async Task RunAsync_Run_CsvInputFileWithByteOrderMark_KeepsTheLeadingCoordinateColumn()
+    {
+        const string csv = "lon,lat,name\n0,0,first\n1,1,second\n";
+        var withByteOrderMark = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
+
+        var output = await RunWithInputFileAsync("source.csv", ".csv", withByteOrderMark);
+
+        var features = output.GetProperty("features").EnumerateArray().ToList();
+        features.Should().HaveCount(2);
+        features.Should().OnlyContain(feature => feature.GetProperty("geometry").ValueKind == JsonValueKind.Object);
+    }
+
+    private static async Task<JsonElement> RunWithInputFileAsync(
+        string processId, string extension, byte[] content, params string[] extraArgs)
     {
         var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}{extension}");
         var outPath = Path.Join(Path.GetTempPath(), $"gp-cli-out-{Guid.NewGuid():N}.geojson");
         try
         {
-            await File.WriteAllTextAsync(inputPath, content);
+            await File.WriteAllBytesAsync(inputPath, content);
 
             var (exit, stdout, stderr) = await InvokeAsync(
                 new[] { "run", processId, "--in-process", "--no-receipt", "--input", inputPath, "--out", outPath }
@@ -523,7 +547,7 @@ public sealed class GpCliEndToEndTests
 
             exit.Should().Be(0, stdout + stderr);
             using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outPath));
-            return output.RootElement.GetProperty("features").GetArrayLength();
+            return output.RootElement.Clone();
         }
         finally
         {

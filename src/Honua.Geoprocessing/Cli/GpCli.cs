@@ -22,9 +22,6 @@ namespace Honua.Geoprocessing.Cli;
 
 public static class GpCli
 {
-    private const string GeoJsonDataUriPrefix = "data:application/geo+json;base64,";
-    private const string InlineDocumentParameterName = "inline";
-
     public static async Task<int> RunAsync(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -1435,22 +1432,41 @@ public static class GpCli
         bool NoReceipt = false);
 
     private static ProcessParameterSpec? ResolveFileInputParameter(ProcessDefinition? definition)
-        => definition?.Parameters
-            .FirstOrDefault(parameter => parameter.Required
-                && parameter.ValueType is ProcessParameterValueType.Wkb
-                    or ProcessParameterValueType.WkbArray
-                    or ProcessParameterValueType.Text);
+    {
+        if (definition is null)
+        {
+            return null;
+        }
+
+        return definition.Parameters.FirstOrDefault(parameter => parameter.Required && IsFileLike(parameter))
+            ?? definition.Parameters.FirstOrDefault(parameter => parameter.AcceptsGeoJsonDataUri)
+            ?? definition.Parameters.FirstOrDefault(parameter => parameter.IsInlineDocument());
+    }
+
+    private static bool IsFileLike(ProcessParameterSpec parameter)
+        => parameter.ValueType is ProcessParameterValueType.Wkb
+            or ProcessParameterValueType.WkbArray
+            or ProcessParameterValueType.Text;
 
     private static string EncodeFileInput(ProcessParameterSpec parameter, byte[] bytes)
     {
         if (parameter.AcceptsGeoJsonDataUri)
         {
-            return GeoJsonDataUriPrefix + Convert.ToBase64String(bytes);
+            return Execution.FeatureCollectionArtifact.DataUriPrefix + Convert.ToBase64String(bytes);
         }
 
-        return string.Equals(parameter.Name, InlineDocumentParameterName, StringComparison.Ordinal)
-            ? System.Text.Encoding.UTF8.GetString(bytes)
+        return parameter.IsInlineDocument()
+            ? DecodeDocumentText(bytes)
             : Convert.ToBase64String(bytes);
+    }
+
+    private static string DecodeDocumentText(byte[] bytes)
+    {
+        using var reader = new StreamReader(
+            new MemoryStream(bytes),
+            System.Text.Encoding.UTF8,
+            detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private static byte[] DecodeArtifact(string artifact)

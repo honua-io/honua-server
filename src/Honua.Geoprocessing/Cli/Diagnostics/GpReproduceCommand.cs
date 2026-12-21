@@ -490,7 +490,7 @@ internal static partial class GpReproduceCommand
     {
         var parameter = ProcessCatalog.GetProcess(processId)?.Parameters
             .FirstOrDefault(candidate => string.Equals(candidate.Name, input.Id, StringComparison.Ordinal));
-        if (parameter is not null && IsDocumentParameter(parameter))
+        if (parameter is not null && parameter.IsDocumentParameter())
         {
             return DecodeTextOrBase64(bytes);
         }
@@ -502,10 +502,6 @@ internal static partial class GpReproduceCommand
 
         return FromMediaType(input, bytes);
     }
-
-    private static bool IsDocumentParameter(ProcessParameterSpec parameter)
-        => parameter.AcceptsGeoJsonDataUri
-            || string.Equals(parameter.Name, "inline", StringComparison.Ordinal);
 
     private static bool IsBase64Payload(ProcessParameterSpec parameter)
         => parameter.ValueType == ProcessParameterValueType.Text
