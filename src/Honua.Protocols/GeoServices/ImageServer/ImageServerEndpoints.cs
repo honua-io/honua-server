@@ -29,1250 +29,294 @@ internal static class ImageServerEndpoints
     private const string KmzContentType = "application/vnd.google-earth.kmz";
     private const string InlineImageFormat = "image";
 
+    private enum ImageServerRouteScope { LayerId, ServiceId }
+
+    private sealed class RouteSpec
+    {
+        public required string Name { get; init; }
+        public string? ServiceName { get; init; }
+        public string? DisplayName { get; init; }
+        public string? ServiceDisplayName { get; init; }
+        public required string Summary { get; init; }
+        public string? ServiceSummary { get; init; }
+        public string? Description { get; init; }
+        public string? ServiceDescription { get; init; }
+    }
+
+    private sealed class LayerCall
+    {
+        public required int LayerId { get; init; }
+        public required HttpContext Context { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+        public AuthorizationOperation Operation { get; init; } = AuthorizationOperation.Query;
+    }
+
+    private sealed class ServiceCall
+    {
+        public required string ServiceId { get; init; }
+        public required HttpContext Context { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+        public AuthorizationOperation Operation { get; init; } = AuthorizationOperation.Query;
+    }
+
     public static void MapImageServerEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapImageServerSoapEndpoints();
+        MapImageServerRouteGroup(app.MapGroup("/rest/services/{id:int}/ImageServer"), ImageServerRouteScope.LayerId);
+        MapImageServerRouteGroup(app.MapGroup("/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer"), ImageServerRouteScope.ServiceId);
+    }
 
-        var group = app.MapGroup("/rest/services/{id:int}/ImageServer")
+    private static void MapImageServerRouteGroup(
+        RouteGroupBuilder group,
+        ImageServerRouteScope scope)
+    {
+        group
             .WithTags("ImageServer")
-            // Read-only GSR ImageServer surface; access is enforced by the
-            // handlers via the layer access policy.
             .AllowAnonymous()
             .AddEndpointFilter(ApplyLimitsTimeoutToken);
 
-        // Service metadata endpoint
-        group.MapGet("", GetServiceInfo)
-            .WithDisplayName("Get Image Service Info")
-            .WithName("GetImageServiceInfo")
-            .WithSummary("Get Image Server service metadata")
-            .WithDescription("Returns comprehensive metadata about the image service including extent, capabilities, and raster properties")
-            .Produces<ImageServerServiceInfo>()
-            .Produces(404)
-            .CacheOutput("ImageServerMetadata")
-            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
-        // GSR clients hydrate metadata by POSTing {"f":"json"}; mirror the GET
-        // root so discovery succeeds. The group is already AllowAnonymous and the
-        // POST companion omits CacheOutput to match the other POST variants.
-        group.MapPost("", GetServiceInfo)
-            .WithDisplayName("Get Image Service Info (POST)")
-            .WithName("GetImageServiceInfoPost")
-            .WithSummary("Get Image Server service metadata using POST")
-            .WithDescription("Returns comprehensive metadata about the image service including extent, capabilities, and raster properties")
-            .Produces<ImageServerServiceInfo>()
-            .Produces(404);
-
-        // Tile-cache configuration document. Honua's ImageServer is a dynamic
-        // (non-fused-cache) service, but the GSR client SDKs native
-        // runtime (ImageServiceRaster.LoadAsync) unconditionally probes
-        // `conf.json` while reading raster configuration and treats a bare/empty
-        // 404 as a fatal "Failed to read configuration data". Serving the
-        // GSR-shaped "no fused cache" document here lets LoadAsync proceed down
-        // the dynamic path instead of erroring.
-        group.MapGet("/conf.json", GetTileCacheConf)
-            .WithDisplayName("Get Image Service Tile Cache Configuration")
-            .WithName("GetImageServiceConf")
-            .WithSummary("Get the tile-cache configuration document")
-            .Produces(200, contentType: JsonContentType)
-            .AllowAnonymous();
-
-        // Export image endpoint - core rendering capability
-        group.MapGet("/exportImage", ExportImage)
-            .WithDisplayName("Export Image")
-            .WithName("ExportImage")
-            .WithSummary("Export rendered raster image")
-            .WithDescription("Exports a rendered image from the raster dataset with optional clipping, resampling, and format conversion")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        group.MapPost("/exportImage", ExportImagePost)
-            .WithDisplayName("Export Image (POST)")
-            .WithName("ExportImagePost")
-            .WithSummary("Export rendered raster image")
-            .WithDescription("Exports a rendered image from the raster dataset with optional clipping, resampling, and format conversion")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        // Identify endpoint - pixel value query
-        group.MapGet("/identify", Identify)
-            .WithDisplayName("Identify Pixel Values")
-            .WithName("Identify")
-            .WithSummary("Get pixel values at a point")
-            .WithDescription("Returns pixel values and metadata for all bands at the specified geographic location")
-            .Produces<IdentifyResponse>()
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/identify", IdentifyPost)
-            .WithDisplayName("Identify Pixel Values (POST)")
-            .WithName("IdentifyPost")
-            .WithSummary("Get pixel values at a point")
-            .WithDescription("Returns pixel values and metadata for all bands at the specified geographic location")
-            .Produces<IdentifyResponse>()
-            .Produces(400)
-            .Produces(404);
-
-        // Image tile endpoint - pre-tiled access
-        group.MapGet("/tile/{level}/{row}/{col}", GetImageTile)
-            .WithSharedCacheClass(ResponseCacheClass.Tile)
-            .WithDisplayName("Get Image Tile")
-            .WithName("GetImageTile")
-            .WithSummary("Get pre-tiled image")
-            .WithDescription("Returns a pre-generated image tile for efficient web mapping display")
-            .Produces(200, contentType: "image/png")
-            .Produces(200, contentType: "image/jpeg")
-            .Produces(200, contentType: "image/tiff")
-            .Produces(204)
-            .Produces(404);
-
-        group.MapGet("/WMTS", GetWmts)
-            .WithDisplayName("ImageServer WMTS")
-            .WithName("ImageServerWmts")
-            .WithSummary("OGC WMTS endpoint for ImageServer tiles")
-            .WithDescription("Provides bounded OGC WMTS GetCapabilities and GetTile operations over ImageServer tiles")
-            .Produces(200, contentType: "application/xml")
-            .Produces(200, contentType: "image/png")
-            .Produces(400, contentType: "application/xml")
-            .Produces(404)
-            .CacheOutput(policy => policy.NoCache());
-        group.MapGet("/WMTS/{**restPath}", GetWmtsRestful)
-            .WithDisplayName("ImageServer WMTS RESTful Resource")
-            .WithName("ImageServerWmtsRestful")
-            .WithSummary("OGC WMTS RESTful endpoint for ImageServer tiles")
-            .WithDescription("Provides RESTful OGC WMTS capabilities and tile resources over ImageServer tiles")
-            .Produces(200, contentType: "application/xml")
-            .Produces(200, contentType: "image/png")
-            .Produces(400, contentType: "application/xml")
-            .Produces(404)
-            .CacheOutput(policy => policy.NoCache());
-
-        // Catalog query endpoint - exposes raster catalog as GSR features
-        group.MapGet("/query", QueryCatalogGet)
-            .WithDisplayName("Query Image Catalog (GET)")
-            .WithName("QueryImageCatalogGet")
-            .WithSummary("Query the raster catalog with where/objectIds filters")
-            .WithDescription("Returns GeoServices REST raster catalog features for the layer with optional WHERE filtering and pagination")
-            .Produces<CatalogQueryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/query", QueryCatalogPost)
-            .WithMetadata(ReadOnlyRequestMetadata.Instance)
-            .WithDisplayName("Query Image Catalog (POST)")
-            .WithName("QueryImageCatalogPost")
-            .WithSummary("Query the raster catalog with where/objectIds filters via POST")
-            .WithDescription("POST equivalent of the GET catalog query endpoint that accepts form/JSON bodies")
-            .Produces<CatalogQueryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/{rasterId:long}", GetRasterCatalogItem)
-            .WithDisplayName("Get Raster Catalog Item")
-            .WithName("GetImageServerRasterCatalogItem")
-            .WithSummary("Get one raster catalog item")
-            .WithDescription("Returns the selected raster catalog item as an Esri feature with attributes and footprint geometry")
-            .Produces<CatalogQueryFeature>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/{rasterId:long}/image", GetRasterItemImage)
-            .WithDisplayName("Get Raster Item Image")
-            .WithName("GetImageServerRasterItemImage")
-            .WithSummary("Render one raster catalog item")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(200, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/{rasterId:long}/info", GetRasterItemInfo)
-            .WithDisplayName("Get Raster Item Info")
-            .WithName("GetImageServerRasterItemInfo")
-            .WithSummary("Get one raster item's storage metadata")
-            .Produces<RasterItemInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/{rasterId:long}/info/keyProperties", GetRasterItemKeyProperties)
-            .WithDisplayName("Get Raster Item Key Properties")
-            .WithName("GetImageServerRasterItemKeyProperties")
-            .WithSummary("Get one raster item's key properties")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/{rasterId:long}/info/histograms", GetRasterItemHistograms)
-            .WithDisplayName("Get Raster Item Histograms")
-            .WithName("GetImageServerRasterItemHistograms")
-            .WithSummary("Get one raster item's band histograms")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/{rasterId:long}/imageSupportData", GetRasterItemImageSupportData)
-            .WithDisplayName("Get Raster Item Image Support Data")
-            .WithName("GetImageServerRasterItemImageSupportData")
-            .WithSummary("Get one raster item's sensor/support data")
-            .WithDescription("Returns the Esri-shaped imageSupportData (sensor/camera/orientation support) for the raster item; returns a not-available response when the item carries no modeled support data")
-            .Produces<RasterItemImageSupportDataResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/{rasterId:long}/thumbnail", GetRasterItemThumbnail)
-            .WithDisplayName("Get Raster Item Thumbnail")
-            .WithName("GetImageServerRasterItemThumbnail")
-            .WithSummary("Render one raster item as a thumbnail image")
-            .WithDescription("Renders a small thumbnail of the raster item through the shared export pipeline; honours f=json for an href envelope")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(200, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/{rasterId:long}/rasterFile", GetRasterItemRasterFile)
-            .WithDisplayName("Get Raster Item Raster File")
-            .WithName("GetImageServerRasterItemRasterFile")
-            .WithSummary("Download one raster item's source file")
-            .WithDescription("Returns the source raster file when a downloadable path is available; Honua stores raster pixels in the provider and returns a precise not-available response")
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/kml/image.kmz", GetKml)
-            .WithDisplayName("Get Image Service KML")
-            .WithName("GetImageServerKml")
-            .WithSummary("Get the image service as an OGC KML 2.2 KMZ")
-            .WithDescription("Returns a KMZ carrying a GroundOverlay whose Icon references the service exportImage operation over the WGS84 service extent, mirroring the ArcGIS ImageServer KML resource")
-            .Produces(200, contentType: KmzContentType)
-            .Produces(404)
-            .Produces(500);
-
-        group.MapGet("/find", FindGet)
-            .WithDisplayName("Find Image Catalog Items (GET)")
-            .WithName("ImageServerFindGet")
-            .WithSummary("Find catalog images containing a target geometry")
-            .WithDescription("Finds raster catalog images whose footprints contain toGeometry and returns ImageServer find candidates")
-            .Produces<ImageServerFindResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/find", FindPost)
-            .WithDisplayName("Find Image Catalog Items (POST)")
-            .WithName("ImageServerFindPost")
-            .WithSummary("Find catalog images containing a target geometry via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer find endpoint")
-            .Produces<ImageServerFindResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/measure", MeasureGet)
-            .WithDisplayName("Measure Image Service Geometry (GET)")
-            .WithName("ImageServerMeasureGet")
-            .WithSummary("Measure image-service geometry")
-            .WithDescription("ArcGIS ImageServer measure contract for Basic map-space point, distance, area, perimeter, and centroid measurements")
-            .Produces<ImageServerMeasureResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/measure", MeasurePost)
-            .WithDisplayName("Measure Image Service Geometry (POST)")
-            .WithName("ImageServerMeasurePost")
-            .WithSummary("Measure image-service geometry via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer measure endpoint")
-            .Produces<ImageServerMeasureResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        // Compute statistics + histograms for the layer's primary raster
-        group.MapGet("/computeStatisticsHistograms", ComputeStatisticsHistogramsGet)
-            .WithDisplayName("Compute Statistics Histograms (GET)")
-            .WithName("ComputeStatisticsHistogramsGet")
-            .WithSummary("Compute per-band statistics and histograms")
-            .WithDescription("ArcGIS ImageServer computeStatisticsHistograms contract. Requires geometry and geometryType; returns per-band statistics and histograms for the rasters intersecting the AOI.")
-            .Produces<ComputeStatisticsHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/computeStatisticsHistograms", ComputeStatisticsHistogramsPost)
-            .WithDisplayName("Compute Statistics Histograms (POST)")
-            .WithName("ComputeStatisticsHistogramsPost")
-            .WithSummary("Compute per-band statistics and histograms via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computeStatisticsHistograms endpoint")
-            .Produces<ComputeStatisticsHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        // Compute histograms only for the layer's primary raster
-        group.MapGet("/computeHistograms", ComputeHistogramsGet)
-            .WithDisplayName("Compute Histograms (GET)")
-            .WithName("ComputeHistogramsGet")
-            .WithSummary("Compute per-band histograms")
-            .WithDescription("ArcGIS ImageServer computeHistograms contract. Requires geometry and geometryType; returns per-band histograms for the rasters intersecting the AOI.")
-            .Produces<ComputeHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/computeHistograms", ComputeHistogramsPost)
-            .WithDisplayName("Compute Histograms (POST)")
-            .WithName("ComputeHistogramsPost")
-            .WithSummary("Compute per-band histograms via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computeHistograms endpoint")
-            .Produces<ComputeHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        // Sample pixel values at points / along a geometry
-        group.MapGet("/getSamples", GetSamplesGet)
-            .WithDisplayName("Get Samples (GET)")
-            .WithName("GetSamplesGet")
-            .WithSummary("Sample pixel values at points")
-            .WithDescription("ArcGIS ImageServer getSamples contract. Returns sampled pixel values at the points of (or vertices along) the supplied geometry.")
-            .Produces<GetSamplesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/getSamples", GetSamplesPost)
-            .WithDisplayName("Get Samples (POST)")
-            .WithName("GetSamplesPost")
-            .WithSummary("Sample pixel values at points via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer getSamples endpoint")
-            .Produces<GetSamplesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapGet("/computeCacheInfo", ComputeCacheInfoGet)
-            .WithDisplayName("Compute Cache Info (GET)")
-            .WithName("ImageServerComputeCacheInfoGet")
-            .WithSummary("Compute image cache metadata")
-            .WithDescription("Returns ImageServer cache metadata for the dynamic raster layer. Honua omits tileInfo until a raster tile cache is configured.")
-            .Produces<ComputeCacheInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/computeCacheInfo", ComputeCacheInfoPost)
-            .WithDisplayName("Compute Cache Info (POST)")
-            .WithName("ImageServerComputeCacheInfoPost")
-            .WithSummary("Compute image cache metadata via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computeCacheInfo endpoint")
-            .Produces<ComputeCacheInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/computePixelLocation", ComputePixelLocationGet)
-            .WithDisplayName("Compute Pixel Location (GET)")
-            .WithName("ImageServerComputePixelLocationGet")
-            .WithSummary("Convert map points to raster pixel locations")
-            .WithDescription("ArcGIS ImageServer computePixelLocation contract. Returns pixel column/row coordinates for point geometries using the raster geotransform.")
-            .Produces<ComputePixelLocationResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/computePixelLocation", ComputePixelLocationPost)
-            .WithDisplayName("Compute Pixel Location (POST)")
-            .WithName("ImageServerComputePixelLocationPost")
-            .WithSummary("Convert map points to raster pixel locations via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computePixelLocation endpoint")
-            .Produces<ComputePixelLocationResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/queryBoundary", QueryBoundaryGet)
-            .WithDisplayName("Query Boundary (GET)")
-            .WithName("ImageServerQueryBoundaryGet")
-            .WithSummary("Query the aggregate raster boundary")
-            .WithDescription("Returns the aggregate raster footprint boundary and approximate area for the ImageServer layer.")
-            .Produces<QueryBoundaryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/queryBoundary", QueryBoundaryPost)
-            .WithDisplayName("Query Boundary (POST)")
-            .WithName("ImageServerQueryBoundaryPost")
-            .WithSummary("Query the aggregate raster boundary via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer queryBoundary endpoint")
-            .Produces<QueryBoundaryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/project", ProjectGet)
-            .WithDisplayName("Project Image Service Geometries (GET)")
-            .WithName("ImageServerProjectGet")
-            .WithSummary("Project geometries")
-            .WithDescription("ArcGIS ImageServer project contract. Reprojects Esri JSON geometries between supported spatial references.")
-            .Produces<ImageServerProjectResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/project", ProjectPost)
-            .WithDisplayName("Project Image Service Geometries (POST)")
-            .WithName("ImageServerProjectPost")
-            .WithSummary("Project geometries via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer project endpoint")
-            .Produces<ImageServerProjectResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapGet("/computeTiePoints", ComputeTiePointsGet)
-            .WithDisplayName("Compute Tie Points (GET)")
-            .WithName("ImageServerComputeTiePointsGet")
-            .WithSummary("Compute tie points from pre-registered control points")
-            .WithDescription("ArcGIS ImageServer computeTiePoints contract. Passes through pre-registered control points / GCPs modeled on the raster; automatic feature matching is not supported and returns 501 when no control points exist.")
-            .Produces<ImageServerComputeTiePointsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        group.MapPost("/computeTiePoints", ComputeTiePointsPost)
-            .WithDisplayName("Compute Tie Points (POST)")
-            .WithName("ImageServerComputeTiePointsPost")
-            .WithSummary("Compute tie points from pre-registered control points via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computeTiePoints endpoint")
-            .Produces<ImageServerComputeTiePointsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapGet("/calculateVolume", CalculateVolumeGet)
-            .WithDisplayName("Calculate Volume (GET)")
-            .WithName("ImageServerCalculateVolumeGet")
-            .WithSummary("Calculate cut/fill volumes over an area of interest")
-            .WithDescription("ArcGIS ImageServer calculateVolume contract. Integrates the layer's DEM surface against a constant base plane (baseType=0, constantZ) over each polygon/envelope AOI, returning cut/fill volumes, surface area, and elevation statistics; returns 501 when no DEM is modeled.")
-            .Produces<CalculateVolumeResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        group.MapPost("/calculateVolume", CalculateVolumePost)
-            .WithDisplayName("Calculate Volume (POST)")
-            .WithName("ImageServerCalculateVolumePost")
-            .WithSummary("Calculate cut/fill volumes over an area of interest via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer calculateVolume endpoint")
-            .Produces<CalculateVolumeResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapGet("/estimateExportTilesSize", EstimateExportTilesSizeGet)
-            .WithDisplayName("Estimate Image Service Export Tiles Size (GET)")
-            .WithName("ImageServerEstimateExportTilesSizeGet")
-            .WithSummary("Estimate tile archive size")
-            .WithDescription("Estimates WebMercatorQuad tile count and ZIP archive size for an ImageServer exportTiles request")
-            .Produces<ImageServerExportTilesEstimateResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapPost("/estimateExportTilesSize", EstimateExportTilesSizePost)
-            .WithDisplayName("Estimate Image Service Export Tiles Size (POST)")
-            .WithName("ImageServerEstimateExportTilesSizePost")
-            .WithSummary("Estimate tile archive size via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer estimateExportTilesSize endpoint")
-            .Produces<ImageServerExportTilesEstimateResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/exportTiles", ExportTilesGet)
-            .WithDisplayName("Export Image Service Tiles (GET)")
-            .WithName("ImageServerExportTilesGet")
-            .WithSummary("Export image tiles")
-            .WithDescription("Exports bounded WebMercatorQuad image tiles as a ZIP archive written through configured cloud file storage")
-            .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get, HttpMethods.Post]))
-            .Produces<ImageServerExportTilesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(503);
-
-        group.MapPost("/exportTiles", ExportTilesPost)
-            .WithDisplayName("Export Image Service Tiles (POST)")
-            .WithName("ImageServerExportTilesPost")
-            .WithSummary("Export image tiles via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer exportTiles endpoint")
-            .Produces<ImageServerExportTilesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(503);
-
-        // Asynchronous durable exportTiles (Compact Cache V2 / TPKX) job lifecycle.
-        group.MapGet("/jobs/{jobId}", ExportTilesJobStatus)
-            .WithName("ImageServerExportTilesJobStatus")
-            .WithSummary("Get async exportTiles job status")
-            .Produces<ImageServerExportTilesJobStatusResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404)
-            .Produces(503);
-        group.MapPost("/jobs/{jobId}/cancel", ExportTilesJobCancel)
-            .WithName("ImageServerExportTilesJobCancel")
-            .WithSummary("Cancel an async exportTiles job")
-            .Produces<ImageServerExportTilesJobStatusResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapGet("/jobs/{jobId}/results/out_service_url", ExportTilesJobResult)
-            .WithName("ImageServerExportTilesJobResult")
-            .WithSummary("Get async exportTiles job result package URL")
-            .Produces<ImageServerExportTilesJobResultResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        // Raster key properties metadata
-        group.MapGet("/keyProperties", KeyPropertiesGet)
-            .WithDisplayName("Get Key Properties")
-            .WithName("GetKeyProperties")
-            .WithSummary("Get raster key properties")
-            .WithDescription("ArcGIS ImageServer keyProperties contract. Returns per-band properties, data type, band count, and NoData for the layer's primary raster.")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404);
-
-        // POST mirror of keyProperties. The GSR API for Python ImageryLayer.key_properties()
-        // issues an HTTP POST; without this route the SDK receives a 405 and surfaces an empty {}.
-        group.MapPost("/keyProperties", KeyPropertiesPost)
-            .WithDisplayName("Get Key Properties (POST)")
-            .WithName("GetKeyPropertiesPost")
-            .WithSummary("Get raster key properties using POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer keyProperties endpoint")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404);
-
-        // Legend endpoint - per-class swatches for the layer renderer
-        group.MapGet("/legend", GetLegend)
-            .WithDisplayName("Get Image Server Legend")
-            .WithName("GetImageServerLegend")
-            .WithSummary("Get raster legend swatches")
-            .WithDescription("Returns GeoServices REST legend swatches or a composed PNG with f=png for the layer's primary raster")
-            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-
-        // POST mirror of legend. The GSR API for Python ImageryLayer.legend() and the JS API
-        // POST to /legend; without this route the SDK receives a 405.
-        group.MapPost("/legend", GetLegendPost)
-            .WithDisplayName("Get Image Server Legend (POST)")
-            .WithName("GetImageServerLegendPost")
-            .WithSummary("Get raster legend swatches using POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer legend endpoint")
-            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-
-        // Read-only colormap resource. Reflects the active renderer: returns the resolved colormap
-        // when a renderingRule Colormap function is supplied, otherwise the not-available response.
-        group.MapGet("/colormap", GetColormap)
-            .WithDisplayName("Get Image Server Colormap")
-            .WithName("GetImageServerColormap")
-            .WithSummary("Get the active renderer's colormap")
-            .WithDescription("Returns the Esri-shaped colormap resource ([value, r, g, b] stops) when the renderingRule resolves a colormap; returns a not-available response otherwise")
-            .Produces<ColormapResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/colormap", GetColormapPost)
-            .WithDisplayName("Get Image Server Colormap (POST)")
-            .WithName("GetImageServerColormapPost")
-            .WithSummary("Get the active renderer's colormap using POST")
-            .WithDescription("POST equivalent of the ImageServer colormap resource")
-            .Produces<ColormapResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        // Compute class statistics - public GSR route. The internal raster-function
-        // analyzer is not exposed here because /computeClass is not a GSR ImageServer
-        // contract.
-        group.MapGet("/computeClassStatistics", ComputeClassStatisticsGet)
-            .WithDisplayName("Compute Class Statistics (GET)")
-            .WithName("ImageServerComputeClassStatisticsGet")
-            .WithSummary("Compute class statistics signatures")
-            .WithDescription("ArcGIS ImageServer computeClassStatistics contract. Requires classDescriptions; returns per-class count, per-band mean, band summaries, and a covariance signature computed over each class training AOI.")
-            .Produces<ComputeClassStatisticsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        group.MapPost("/computeClassStatistics", ComputeClassStatisticsPost)
-            .WithDisplayName("Compute Class Statistics (POST)")
-            .WithName("ImageServerComputeClassStatisticsPost")
-            .WithSummary("Compute class statistics signatures via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer computeClassStatistics endpoint")
-            .Produces<ComputeClassStatisticsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        // Multidimensional info endpoint - exposes cube variables/dimensions
-        group.MapGet("/multidimensionalInfo", GetMultidimensionalInfo)
-            .WithDisplayName("Get Multidimensional Info (GET)")
-            .WithName("ImageServerMultidimensionalInfoGet")
-            .WithSummary("Get multidimensional variables and dimensions")
-            .WithDescription("Returns the Esri multidimensionalInfo document (variables with dimensions) for a multidimensional raster; returns an empty variables array when the layer is not multidimensional")
-            .Produces<MultidimensionalInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/multidimensionalInfo", GetMultidimensionalInfoPost)
-            .WithDisplayName("Get Multidimensional Info (POST)")
-            .WithName("ImageServerMultidimensionalInfoPost")
-            .WithSummary("Get multidimensional variables and dimensions via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer multidimensionalInfo endpoint")
-            .Produces<MultidimensionalInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        // Slices endpoint - enumerates the discrete multidimensional slices
-        group.MapGet("/slices", GetSlices)
-            .WithDisplayName("Get Multidimensional Slices (GET)")
-            .WithName("ImageServerSlicesGet")
-            .WithSummary("Get the discrete multidimensional slices")
-            .WithDescription("Returns the Esri slices document for a multidimensional raster; returns an empty slices array when the layer is not multidimensional or its dimension values are not enumerable")
-            .Produces<SlicesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/slices", GetSlicesPost)
-            .WithDisplayName("Get Multidimensional Slices (POST)")
-            .WithName("ImageServerSlicesPost")
-            .WithSummary("Get the discrete multidimensional slices via POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer slices endpoint")
-            .Produces<SlicesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        // Read-only raster metadata child resources: statistics, histograms,
-        // rasterAttributeTable, rasterFunctionInfos. GET + POST mirrors are provided
-        // because GSR SDK clients hydrate several of these resources via POST.
-        group.MapGet("/statistics", GetStatisticsResource)
-            .WithDisplayName("Get Raster Statistics")
-            .WithName("GetImageServerStatistics")
-            .WithSummary("Get per-band raster statistics")
-            .WithDescription("Returns Esri-shaped per-band statistics for the layer's primary raster or resolved mosaic")
-            .Produces<StatisticsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/statistics", GetStatisticsResourcePost)
-            .WithDisplayName("Get Raster Statistics (POST)")
-            .WithName("GetImageServerStatisticsPost")
-            .WithSummary("Get per-band raster statistics via POST")
-            .Produces<StatisticsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/histograms", GetHistogramsResource)
-            .WithDisplayName("Get Raster Histograms")
-            .WithName("GetImageServerHistograms")
-            .WithSummary("Get per-band raster histograms")
-            .WithDescription("Returns Esri-shaped per-band histograms for the layer's primary raster or resolved mosaic")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/histograms", GetHistogramsResourcePost)
-            .WithDisplayName("Get Raster Histograms (POST)")
-            .WithName("GetImageServerHistogramsPost")
-            .WithSummary("Get per-band raster histograms via POST")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/rasterAttributeTable", GetRasterAttributeTableResource)
-            .WithDisplayName("Get Raster Attribute Table")
-            .WithName("GetImageServerRasterAttributeTable")
-            .WithSummary("Get the raster value attribute table")
-            .WithDescription("Returns the Esri-shaped raster attribute table; continuous rasters return the canonical schema with no rows")
-            .Produces<RasterAttributeTableResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/rasterAttributeTable", GetRasterAttributeTableResourcePost)
-            .WithDisplayName("Get Raster Attribute Table (POST)")
-            .WithName("GetImageServerRasterAttributeTablePost")
-            .WithSummary("Get the raster value attribute table via POST")
-            .Produces<RasterAttributeTableResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        group.MapGet("/rasterFunctionInfos", GetRasterFunctionInfosResource)
-            .WithDisplayName("Get Raster Function Infos")
-            .WithName("GetImageServerRasterFunctionInfos")
-            .WithSummary("List the raster functions the service can apply")
-            .WithDescription("Returns Esri-shaped rasterFunctionInfos advertising the raster functions accepted through renderingRule")
-            .Produces<RasterFunctionInfosResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        group.MapPost("/rasterFunctionInfos", GetRasterFunctionInfosResourcePost)
-            .WithDisplayName("Get Raster Function Infos (POST)")
-            .WithName("GetImageServerRasterFunctionInfosPost")
-            .WithSummary("List the raster functions the service can apply via POST")
-            .Produces<RasterFunctionInfosResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        var serviceGroup = app.MapGroup("/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer")
-            .WithTags("ImageServer")
-            // Read-only GSR ImageServer surface; access is enforced by the
-            // handlers via the layer access policy.
-            .AllowAnonymous()
-            .AddEndpointFilter(ApplyLimitsTimeoutToken);
-
-        serviceGroup.MapGet("", GetServiceInfoByService)
-            .WithDisplayName("Get Image Service Info by Service")
-            .WithName("GetImageServiceInfoByService")
-            .WithSummary("Get Image Server service metadata")
-            .WithDescription("Returns comprehensive metadata about the named image service")
-            .Produces<ImageServerServiceInfo>()
-            .Produces(404)
-            .CacheOutput("ImageServerMetadata")
-            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
-        serviceGroup.MapPost("", GetServiceInfoByService)
-            .WithDisplayName("Get Image Service Info by Service (POST)")
-            .WithName("GetImageServiceInfoByServicePost")
-            .WithSummary("Get Image Server service metadata using POST")
-            .WithDescription("Returns comprehensive metadata about the named image service")
-            .Produces<ImageServerServiceInfo>()
-            .Produces(404);
-
-        // See the {id:int} group's conf.json route for why this exists.
-        serviceGroup.MapGet("/conf.json", GetTileCacheConfByService)
-            .WithDisplayName("Get Image Service Tile Cache Configuration by Service")
-            .WithName("GetImageServiceConfByService")
-            .WithSummary("Get the tile-cache configuration document")
-            .Produces(200, contentType: JsonContentType)
-            .AllowAnonymous();
-
-        serviceGroup.MapGet("/exportImage", ExportImageByService)
-            .WithDisplayName("Export Image by Service")
-            .WithName("ExportImageByService")
-            .WithSummary("Export rendered raster image")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/exportImage", ExportImagePostByService)
-            .WithDisplayName("Export Image by Service (POST)")
-            .WithName("ExportImagePostByService")
-            .WithSummary("Export rendered raster image")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
-            .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/identify", IdentifyByService)
-            .WithDisplayName("Identify Pixel Values by Service")
-            .WithName("IdentifyByService")
-            .WithSummary("Get pixel values at a point")
-            .Produces<IdentifyResponse>()
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/identify", IdentifyPostByService)
-            .WithDisplayName("Identify Pixel Values by Service (POST)")
-            .WithName("IdentifyPostByService")
-            .WithSummary("Get pixel values at a point")
-            .Produces<IdentifyResponse>()
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/tile/{level}/{row}/{col}", GetImageTileByService)
-            .WithSharedCacheClass(ResponseCacheClass.Tile)
-            .WithDisplayName("Get Image Tile by Service")
-            .WithName("GetImageTileByService")
-            .WithSummary("Get pre-tiled image")
-            .Produces(200, contentType: "image/png")
-            .Produces(200, contentType: "image/jpeg")
-            .Produces(200, contentType: "image/tiff")
-            .Produces(204)
-            .Produces(404);
-
-        serviceGroup.MapGet("/WMTS", GetWmtsByService)
-            .WithDisplayName("ImageServer WMTS by Service")
-            .WithName("ImageServerWmtsByService")
-            .WithSummary("OGC WMTS endpoint for ImageServer tiles")
-            .Produces(200, contentType: "application/xml")
-            .Produces(200, contentType: "image/png")
-            .Produces(400, contentType: "application/xml")
-            .Produces(404)
-            .CacheOutput(policy => policy.NoCache());
-        serviceGroup.MapGet("/WMTS/{**restPath}", GetWmtsRestfulByService)
-            .WithDisplayName("ImageServer WMTS RESTful Resource by Service")
-            .WithName("ImageServerWmtsRestfulByService")
-            .WithSummary("OGC WMTS RESTful endpoint for ImageServer tiles")
-            .Produces(200, contentType: "application/xml")
-            .Produces(200, contentType: "image/png")
-            .Produces(400, contentType: "application/xml")
-            .Produces(404)
-            .CacheOutput(policy => policy.NoCache());
-
-        serviceGroup.MapGet("/query", QueryCatalogGetByService)
-            .WithDisplayName("Query Image Catalog by Service (GET)")
-            .WithName("QueryImageCatalogGetByService")
-            .WithSummary("Query the raster catalog")
-            .Produces<CatalogQueryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/query", QueryCatalogPostByService)
-            .WithMetadata(ReadOnlyRequestMetadata.Instance)
-            .WithDisplayName("Query Image Catalog by Service (POST)")
-            .WithName("QueryImageCatalogPostByService")
-            .WithSummary("Query the raster catalog")
-            .Produces<CatalogQueryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/{rasterId:long}", GetRasterCatalogItemByService)
-            .WithDisplayName("Get Raster Catalog Item by Service")
-            .WithName("GetImageServerRasterCatalogItemByService")
-            .WithSummary("Get one raster catalog item")
-            .Produces<CatalogQueryFeature>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/{rasterId:long}/image", GetRasterItemImageByService)
-            .WithDisplayName("Get Raster Item Image by Service")
-            .WithName("GetImageServerRasterItemImageByService")
-            .WithSummary("Render one raster catalog item")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(200, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/{rasterId:long}/info", GetRasterItemInfoByService)
-            .WithDisplayName("Get Raster Item Info by Service")
-            .WithName("GetImageServerRasterItemInfoByService")
-            .WithSummary("Get one raster item's storage metadata")
-            .Produces<RasterItemInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/{rasterId:long}/info/keyProperties", GetRasterItemKeyPropertiesByService)
-            .WithDisplayName("Get Raster Item Key Properties by Service")
-            .WithName("GetImageServerRasterItemKeyPropertiesByService")
-            .WithSummary("Get one raster item's key properties")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/{rasterId:long}/info/histograms", GetRasterItemHistogramsByService)
-            .WithDisplayName("Get Raster Item Histograms by Service")
-            .WithName("GetImageServerRasterItemHistogramsByService")
-            .WithSummary("Get one raster item's band histograms")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/{rasterId:long}/imageSupportData", GetRasterItemImageSupportDataByService)
-            .WithDisplayName("Get Raster Item Image Support Data by Service")
-            .WithName("GetImageServerRasterItemImageSupportDataByService")
-            .WithSummary("Get one raster item's sensor/support data")
-            .Produces<RasterItemImageSupportDataResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/{rasterId:long}/thumbnail", GetRasterItemThumbnailByService)
-            .WithDisplayName("Get Raster Item Thumbnail by Service")
-            .WithName("GetImageServerRasterItemThumbnailByService")
-            .WithSummary("Render one raster item as a thumbnail image")
-            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(200, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/{rasterId:long}/rasterFile", GetRasterItemRasterFileByService)
-            .WithDisplayName("Get Raster Item Raster File by Service")
-            .WithName("GetImageServerRasterItemRasterFileByService")
-            .WithSummary("Download one raster item's source file")
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/kml/image.kmz", GetKmlByService)
-            .WithDisplayName("Get Image Service KML by Service")
-            .WithName("GetImageServerKmlByService")
-            .WithSummary("Get the image service as an OGC KML 2.2 KMZ")
-            .Produces(200, contentType: KmzContentType)
-            .Produces(404)
-            .Produces(500);
-
-        serviceGroup.MapGet("/find", FindGetByService)
-            .WithDisplayName("Find Image Catalog Items by Service (GET)")
-            .WithName("ImageServerFindGetByService")
-            .WithSummary("Find catalog images containing a target geometry")
-            .Produces<ImageServerFindResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/find", FindPostByService)
-            .WithDisplayName("Find Image Catalog Items by Service (POST)")
-            .WithName("ImageServerFindPostByService")
-            .WithSummary("Find catalog images containing a target geometry via POST")
-            .Produces<ImageServerFindResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/measure", MeasureGetByService)
-            .WithDisplayName("Measure Image Service Geometry by Service (GET)")
-            .WithName("ImageServerMeasureGetByService")
-            .WithSummary("Measure image-service geometry")
-            .Produces<ImageServerMeasureResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/measure", MeasurePostByService)
-            .WithDisplayName("Measure Image Service Geometry by Service (POST)")
-            .WithName("ImageServerMeasurePostByService")
-            .WithSummary("Measure image-service geometry via POST")
-            .Produces<ImageServerMeasureResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/computeStatisticsHistograms", ComputeStatisticsHistogramsGetByService)
-            .WithDisplayName("Compute Statistics Histograms by Service (GET)")
-            .WithName("ComputeStatisticsHistogramsGetByService")
-            .WithSummary("Compute per-band statistics and histograms")
-            .Produces<ComputeStatisticsHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/computeStatisticsHistograms", ComputeStatisticsHistogramsPostByService)
-            .WithDisplayName("Compute Statistics Histograms by Service (POST)")
-            .WithName("ComputeStatisticsHistogramsPostByService")
-            .WithSummary("Compute per-band statistics and histograms")
-            .Produces<ComputeStatisticsHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/computeHistograms", ComputeHistogramsGetByService)
-            .WithDisplayName("Compute Histograms by Service (GET)")
-            .WithName("ComputeHistogramsGetByService")
-            .WithSummary("Compute per-band histograms")
-            .Produces<ComputeHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/computeHistograms", ComputeHistogramsPostByService)
-            .WithDisplayName("Compute Histograms by Service (POST)")
-            .WithName("ComputeHistogramsPostByService")
-            .WithSummary("Compute per-band histograms")
-            .Produces<ComputeHistogramsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/getSamples", GetSamplesGetByService)
-            .WithDisplayName("Get Samples by Service (GET)")
-            .WithName("GetSamplesGetByService")
-            .WithSummary("Sample pixel values at points")
-            .Produces<GetSamplesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/getSamples", GetSamplesPostByService)
-            .WithDisplayName("Get Samples by Service (POST)")
-            .WithName("GetSamplesPostByService")
-            .WithSummary("Sample pixel values at points")
-            .Produces<GetSamplesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/computeCacheInfo", ComputeCacheInfoGetByService)
-            .WithDisplayName("Compute Cache Info by Service (GET)")
-            .WithName("ImageServerComputeCacheInfoGetByService")
-            .WithSummary("Compute image cache metadata")
-            .Produces<ComputeCacheInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/computeCacheInfo", ComputeCacheInfoPostByService)
-            .WithDisplayName("Compute Cache Info by Service (POST)")
-            .WithName("ImageServerComputeCacheInfoPostByService")
-            .WithSummary("Compute image cache metadata via POST")
-            .Produces<ComputeCacheInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/computePixelLocation", ComputePixelLocationGetByService)
-            .WithDisplayName("Compute Pixel Location by Service (GET)")
-            .WithName("ImageServerComputePixelLocationGetByService")
-            .WithSummary("Convert map points to raster pixel locations")
-            .Produces<ComputePixelLocationResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/computePixelLocation", ComputePixelLocationPostByService)
-            .WithDisplayName("Compute Pixel Location by Service (POST)")
-            .WithName("ImageServerComputePixelLocationPostByService")
-            .WithSummary("Convert map points to raster pixel locations via POST")
-            .Produces<ComputePixelLocationResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/queryBoundary", QueryBoundaryGetByService)
-            .WithDisplayName("Query Boundary by Service (GET)")
-            .WithName("ImageServerQueryBoundaryGetByService")
-            .WithSummary("Query the aggregate raster boundary")
-            .Produces<QueryBoundaryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/queryBoundary", QueryBoundaryPostByService)
-            .WithDisplayName("Query Boundary by Service (POST)")
-            .WithName("ImageServerQueryBoundaryPostByService")
-            .WithSummary("Query the aggregate raster boundary via POST")
-            .Produces<QueryBoundaryResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/project", ProjectGetByService)
-            .WithDisplayName("Project Image Service Geometries by Service (GET)")
-            .WithName("ImageServerProjectGetByService")
-            .WithSummary("Project geometries")
-            .Produces<ImageServerProjectResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/project", ProjectPostByService)
-            .WithDisplayName("Project Image Service Geometries by Service (POST)")
-            .WithName("ImageServerProjectPostByService")
-            .WithSummary("Project geometries via POST")
-            .Produces<ImageServerProjectResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/computeTiePoints", ComputeTiePointsGetByService)
-            .WithDisplayName("Compute Tie Points by Service (GET)")
-            .WithName("ImageServerComputeTiePointsGetByService")
-            .WithSummary("Compute tie points from pre-registered control points")
-            .Produces<ImageServerComputeTiePointsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/computeTiePoints", ComputeTiePointsPostByService)
-            .WithDisplayName("Compute Tie Points by Service (POST)")
-            .WithName("ImageServerComputeTiePointsPostByService")
-            .WithSummary("Compute tie points from pre-registered control points via POST")
-            .Produces<ImageServerComputeTiePointsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/calculateVolume", CalculateVolumeGetByService)
-            .WithDisplayName("Calculate Volume by Service (GET)")
-            .WithName("ImageServerCalculateVolumeGetByService")
-            .WithSummary("Calculate cut/fill volumes over an area of interest")
-            .Produces<CalculateVolumeResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/calculateVolume", CalculateVolumePostByService)
-            .WithDisplayName("Calculate Volume by Service (POST)")
-            .WithName("ImageServerCalculateVolumePostByService")
-            .WithSummary("Calculate cut/fill volumes over an area of interest via POST")
-            .Produces<CalculateVolumeResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/estimateExportTilesSize", EstimateExportTilesSizeGetByService)
-            .WithDisplayName("Estimate Image Service Export Tiles Size by Service (GET)")
-            .WithName("ImageServerEstimateExportTilesSizeGetByService")
-            .WithSummary("Estimate tile archive size")
-            .Produces<ImageServerExportTilesEstimateResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/estimateExportTilesSize", EstimateExportTilesSizePostByService)
-            .WithDisplayName("Estimate Image Service Export Tiles Size by Service (POST)")
-            .WithName("ImageServerEstimateExportTilesSizePostByService")
-            .WithSummary("Estimate tile archive size via POST")
-            .Produces<ImageServerExportTilesEstimateResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/exportTiles", ExportTilesGetByService)
-            .WithDisplayName("Export Image Service Tiles by Service (GET)")
-            .WithName("ImageServerExportTilesGetByService")
-            .WithSummary("Export image tiles")
-            .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get, HttpMethods.Post]))
-            .Produces<ImageServerExportTilesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(503);
-        serviceGroup.MapPost("/exportTiles", ExportTilesPostByService)
-            .WithDisplayName("Export Image Service Tiles by Service (POST)")
-            .WithName("ImageServerExportTilesPostByService")
-            .WithSummary("Export image tiles via POST")
-            .Produces<ImageServerExportTilesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(503);
-
-        serviceGroup.MapGet("/jobs/{jobId}", ExportTilesJobStatusByService)
-            .WithName("ImageServerExportTilesJobStatusByService")
-            .WithSummary("Get async exportTiles job status")
-            .Produces<ImageServerExportTilesJobStatusResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404)
-            .Produces(503);
-        serviceGroup.MapPost("/jobs/{jobId}/cancel", ExportTilesJobCancelByService)
-            .WithName("ImageServerExportTilesJobCancelByService")
-            .WithSummary("Cancel an async exportTiles job")
-            .Produces<ImageServerExportTilesJobStatusResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapGet("/jobs/{jobId}/results/out_service_url", ExportTilesJobResultByService)
-            .WithName("ImageServerExportTilesJobResultByService")
-            .WithSummary("Get async exportTiles job result package URL")
-            .Produces<ImageServerExportTilesJobResultResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/keyProperties", KeyPropertiesGetByService)
-            .WithDisplayName("Get Key Properties by Service")
-            .WithName("GetKeyPropertiesByService")
-            .WithSummary("Get raster key properties")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404);
-
-        serviceGroup.MapPost("/keyProperties", KeyPropertiesPostByService)
-            .WithDisplayName("Get Key Properties by Service (POST)")
-            .WithName("GetKeyPropertiesByServicePost")
-            .WithSummary("Get raster key properties using POST")
-            .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(404);
-
-        serviceGroup.MapGet("/legend", GetLegendByService)
-            .WithDisplayName("Get Image Server Legend by Service")
-            .WithName("GetImageServerLegendByService")
-            .WithSummary("Get raster legend swatches")
-            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapPost("/legend", GetLegendPostByService)
-            .WithDisplayName("Get Image Server Legend by Service (POST)")
-            .WithName("GetImageServerLegendByServicePost")
-            .WithSummary("Get raster legend swatches using POST")
-            .WithDescription("POST equivalent of the ArcGIS ImageServer legend endpoint")
-            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(StatusCodes.Status200OK, contentType: "image/png")
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/colormap", GetColormapByService)
-            .WithDisplayName("Get Image Server Colormap by Service")
-            .WithName("GetImageServerColormapByService")
-            .WithSummary("Get the active renderer's colormap")
-            .Produces<ColormapResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/colormap", GetColormapPostByService)
-            .WithDisplayName("Get Image Server Colormap by Service (POST)")
-            .WithName("GetImageServerColormapByServicePost")
-            .WithSummary("Get the active renderer's colormap using POST")
-            .WithDescription("POST equivalent of the ImageServer colormap resource")
-            .Produces<ColormapResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/computeClassStatistics", ComputeClassStatisticsGetByService)
-            .WithDisplayName("Compute Class Statistics by Service (GET)")
-            .WithName("ImageServerComputeClassStatisticsGetByService")
-            .WithSummary("Compute class statistics signatures")
-            .Produces<ComputeClassStatisticsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-        serviceGroup.MapPost("/computeClassStatistics", ComputeClassStatisticsPostByService)
-            .WithDisplayName("Compute Class Statistics by Service (POST)")
-            .WithName("ImageServerComputeClassStatisticsPostByService")
-            .WithSummary("Compute class statistics signatures")
-            .Produces<ComputeClassStatisticsResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404)
-            .Produces(501);
-
-        serviceGroup.MapGet("/multidimensionalInfo", GetMultidimensionalInfoByService)
-            .WithDisplayName("Get Multidimensional Info by Service (GET)")
-            .WithName("ImageServerMultidimensionalInfoGetByService")
-            .WithSummary("Get multidimensional variables and dimensions")
-            .Produces<MultidimensionalInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/multidimensionalInfo", GetMultidimensionalInfoPostByService)
-            .WithDisplayName("Get Multidimensional Info by Service (POST)")
-            .WithName("ImageServerMultidimensionalInfoPostByService")
-            .WithSummary("Get multidimensional variables and dimensions via POST")
-            .Produces<MultidimensionalInfoResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/slices", GetSlicesByService)
-            .WithDisplayName("Get Multidimensional Slices by Service (GET)")
-            .WithName("ImageServerSlicesGetByService")
-            .WithSummary("Get the discrete multidimensional slices")
-            .Produces<SlicesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/slices", GetSlicesPostByService)
-            .WithDisplayName("Get Multidimensional Slices by Service (POST)")
-            .WithName("ImageServerSlicesPostByService")
-            .WithSummary("Get the discrete multidimensional slices via POST")
-            .Produces<SlicesResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/statistics", GetStatisticsResourceByService)
-            .WithDisplayName("Get Raster Statistics by Service")
-            .WithName("GetImageServerStatisticsByService")
-            .WithSummary("Get per-band raster statistics")
-            .Produces<StatisticsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/statistics", GetStatisticsResourcePostByService)
-            .WithDisplayName("Get Raster Statistics by Service (POST)")
-            .WithName("GetImageServerStatisticsByServicePost")
-            .WithSummary("Get per-band raster statistics via POST")
-            .Produces<StatisticsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/histograms", GetHistogramsResourceByService)
-            .WithDisplayName("Get Raster Histograms by Service")
-            .WithName("GetImageServerHistogramsByService")
-            .WithSummary("Get per-band raster histograms")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/histograms", GetHistogramsResourcePostByService)
-            .WithDisplayName("Get Raster Histograms by Service (POST)")
-            .WithName("GetImageServerHistogramsByServicePost")
-            .WithSummary("Get per-band raster histograms via POST")
-            .Produces<HistogramsResourceResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/rasterAttributeTable", GetRasterAttributeTableResourceByService)
-            .WithDisplayName("Get Raster Attribute Table by Service")
-            .WithName("GetImageServerRasterAttributeTableByService")
-            .WithSummary("Get the raster value attribute table")
-            .Produces<RasterAttributeTableResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/rasterAttributeTable", GetRasterAttributeTableResourcePostByService)
-            .WithDisplayName("Get Raster Attribute Table by Service (POST)")
-            .WithName("GetImageServerRasterAttributeTableByServicePost")
-            .WithSummary("Get the raster value attribute table via POST")
-            .Produces<RasterAttributeTableResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-
-        serviceGroup.MapGet("/rasterFunctionInfos", GetRasterFunctionInfosResourceByService)
-            .WithDisplayName("Get Raster Function Infos by Service")
-            .WithName("GetImageServerRasterFunctionInfosByService")
-            .WithSummary("List the raster functions the service can apply")
-            .Produces<RasterFunctionInfosResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
-        serviceGroup.MapPost("/rasterFunctionInfos", GetRasterFunctionInfosResourcePostByService)
-            .WithDisplayName("Get Raster Function Infos by Service (POST)")
-            .WithName("GetImageServerRasterFunctionInfosByServicePost")
-            .WithSummary("List the raster functions the service can apply via POST")
-            .Produces<RasterFunctionInfosResponse>(StatusCodes.Status200OK, JsonContentType)
-            .Produces(400)
-            .Produces(404);
+        MapServiceCoreRoutes(group, scope);
+        MapCatalogRoutes(group, scope);
+        MapFindAndMeasureRoutes(group, scope);
+        MapAnalysisRoutes(group, scope);
+        MapRasterGeometryRoutes(group, scope);
+        MapExportTilesRoutes(group, scope);
+        MapStyleAndCubeRoutes(group, scope);
+        MapMetadataResourceRoutes(group, scope);
+    }
+
+    private static RouteHandlerBuilder WithRouteMeta(
+        this RouteHandlerBuilder builder,
+        ImageServerRouteScope scope,
+        RouteSpec spec)
+    {
+        ApplyRouteMetadata(builder, scope, spec);
+        return builder;
+    }
+
+    private static RouteHandlerBuilder ProducesJson<T>(this RouteHandlerBuilder builder)
+        => builder.Produces<T>(StatusCodes.Status200OK, JsonContentType).Produces(400).Produces(404);
+
+    private static RouteHandlerBuilder ProducesJsonOrNotImplemented<T>(this RouteHandlerBuilder builder)
+        => builder.ProducesJson<T>().Produces(501);
+
+    private static void ApplyRouteMetadata(RouteHandlerBuilder builder, ImageServerRouteScope scope, RouteSpec spec)
+    {
+        var isService = scope == ImageServerRouteScope.ServiceId;
+        var name = isService ? spec.ServiceName ?? spec.Name + "ByService" : spec.Name;
+        var displayName = isService ? ResolveServiceDisplayName(spec) : spec.DisplayName;
+        var summary = isService ? spec.ServiceSummary ?? spec.Summary : spec.Summary;
+        var description = isService ? ResolveServiceDescription(spec) : spec.Description;
+
+        if (displayName is not null)
+        {
+            builder.WithDisplayName(displayName);
+        }
+
+        builder.WithName(name).WithSummary(summary);
+
+        if (!string.IsNullOrEmpty(description))
+        {
+            builder.WithDescription(description);
+        }
+    }
+
+    private static string? ResolveServiceDisplayName(RouteSpec spec)
+    {
+        if (spec.ServiceDisplayName is not null) return spec.ServiceDisplayName;
+        if (spec.DisplayName is null) return null;
+        if (spec.DisplayName.EndsWith(" (GET)", StringComparison.Ordinal)) return spec.DisplayName[..^6] + " by Service (GET)";
+        if (spec.DisplayName.EndsWith(" (POST)", StringComparison.Ordinal)) return spec.DisplayName[..^7] + " by Service (POST)";
+        return spec.DisplayName + " by Service";
+    }
+
+    private static string? ResolveServiceDescription(RouteSpec spec)
+        => spec.ServiceDescription is null
+            ? spec.Description
+            : spec.ServiceDescription.Length == 0 ? null : spec.ServiceDescription;
+
+    private static void MapServiceCoreRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("", GetServiceInfoByService) : group.MapGet("", GetServiceInfo))
+            .WithRouteMeta(scope, new() { Name = "GetImageServiceInfo", DisplayName = "Get Image Service Info", Summary = "Get Image Server service metadata", Description = "Returns comprehensive metadata about the image service including extent, capabilities, and raster properties", ServiceDescription = "Returns comprehensive metadata about the named image service" })
+            .Produces<ImageServerServiceInfo>().Produces(404).CacheOutput("ImageServerMetadata").WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("", GetServiceInfoByService) : group.MapPost("", GetServiceInfo))
+            .WithRouteMeta(scope, new() { Name = "GetImageServiceInfoPost", ServiceName = "GetImageServiceInfoByServicePost", DisplayName = "Get Image Service Info (POST)", Summary = "Get Image Server service metadata using POST", Description = "Returns comprehensive metadata about the image service including extent, capabilities, and raster properties", ServiceDescription = "Returns comprehensive metadata about the named image service" }).Produces<ImageServerServiceInfo>().Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/conf.json", GetTileCacheConfByService) : group.MapGet("/conf.json", GetTileCacheConf))
+            .WithRouteMeta(scope, new() { Name = "GetImageServiceConf", DisplayName = "Get Image Service Tile Cache Configuration", Summary = "Get the tile-cache configuration document" }).Produces(200, contentType: JsonContentType).AllowAnonymous();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/exportImage", ExportImageByService) : group.MapGet("/exportImage", ExportImage))
+            .WithRouteMeta(scope, new() { Name = "ExportImage", DisplayName = "Export Image", Summary = "Export rendered raster image", Description = "Exports a rendered image from the raster dataset with optional clipping, resampling, and format conversion", ServiceDescription = "" })
+            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType).Produces(StatusCodes.Status200OK, contentType: "image/png").Produces(StatusCodes.Status200OK, contentType: "image/jpeg").Produces(StatusCodes.Status200OK, contentType: "image/tiff").Produces(400).Produces(404).Produces(501);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/exportImage", ExportImagePostByService) : group.MapPost("/exportImage", ExportImagePost))
+            .WithRouteMeta(scope, new() { Name = "ExportImagePost", DisplayName = "Export Image (POST)", Summary = "Export rendered raster image", Description = "Exports a rendered image from the raster dataset with optional clipping, resampling, and format conversion", ServiceDescription = "" })
+            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType).Produces(StatusCodes.Status200OK, contentType: "image/png").Produces(StatusCodes.Status200OK, contentType: "image/jpeg").Produces(StatusCodes.Status200OK, contentType: "image/tiff").Produces(400).Produces(404).Produces(501);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/identify", IdentifyByService) : group.MapGet("/identify", Identify))
+            .WithRouteMeta(scope, new() { Name = "Identify", DisplayName = "Identify Pixel Values", Summary = "Get pixel values at a point", Description = "Returns pixel values and metadata for all bands at the specified geographic location", ServiceDescription = "" }).Produces<IdentifyResponse>().Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/identify", IdentifyPostByService) : group.MapPost("/identify", IdentifyPost))
+            .WithRouteMeta(scope, new() { Name = "IdentifyPost", DisplayName = "Identify Pixel Values (POST)", Summary = "Get pixel values at a point", Description = "Returns pixel values and metadata for all bands at the specified geographic location", ServiceDescription = "" }).Produces<IdentifyResponse>().Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/tile/{level}/{row}/{col}", GetImageTileByService) : group.MapGet("/tile/{level}/{row}/{col}", GetImageTile))
+            .WithRouteMeta(scope, new() { Name = "GetImageTile", DisplayName = "Get Image Tile", Summary = "Get pre-tiled image", Description = "Returns a pre-generated image tile for efficient web mapping display", ServiceDescription = "" })
+            .WithSharedCacheClass(ResponseCacheClass.Tile).Produces(200, contentType: "image/png").Produces(200, contentType: "image/jpeg").Produces(200, contentType: "image/tiff").Produces(204).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/WMTS", GetWmtsByService) : group.MapGet("/WMTS", GetWmts))
+            .WithRouteMeta(scope, new() { Name = "ImageServerWmts", DisplayName = "ImageServer WMTS", Summary = "OGC WMTS endpoint for ImageServer tiles", Description = "Provides bounded OGC WMTS GetCapabilities and GetTile operations over ImageServer tiles", ServiceDescription = "" })
+            .Produces(200, contentType: "application/xml").Produces(200, contentType: "image/png").Produces(400, contentType: "application/xml").Produces(404).CacheOutput(policy => policy.NoCache());
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/WMTS/{**restPath}", GetWmtsRestfulByService) : group.MapGet("/WMTS/{**restPath}", GetWmtsRestful))
+            .WithRouteMeta(scope, new() { Name = "ImageServerWmtsRestful", DisplayName = "ImageServer WMTS RESTful Resource", Summary = "OGC WMTS RESTful endpoint for ImageServer tiles", Description = "Provides RESTful OGC WMTS capabilities and tile resources over ImageServer tiles", ServiceDescription = "" })
+            .Produces(200, contentType: "application/xml").Produces(200, contentType: "image/png").Produces(400, contentType: "application/xml").Produces(404).CacheOutput(policy => policy.NoCache());
+    }
+
+    private static void MapCatalogRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/query", QueryCatalogGetByService) : group.MapGet("/query", QueryCatalogGet))
+            .WithRouteMeta(scope, new() { Name = "QueryImageCatalogGet", DisplayName = "Query Image Catalog (GET)", Summary = "Query the raster catalog with where/objectIds filters", ServiceSummary = "Query the raster catalog", Description = "Returns GeoServices REST raster catalog features for the layer with optional WHERE filtering and pagination", ServiceDescription = "" }).ProducesJson<CatalogQueryResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/query", QueryCatalogPostByService) : group.MapPost("/query", QueryCatalogPost))
+            .WithRouteMeta(scope, new() { Name = "QueryImageCatalogPost", DisplayName = "Query Image Catalog (POST)", Summary = "Query the raster catalog with where/objectIds filters via POST", ServiceSummary = "Query the raster catalog", Description = "POST equivalent of the GET catalog query endpoint that accepts form/JSON bodies", ServiceDescription = "" }).WithMetadata(ReadOnlyRequestMetadata.Instance).ProducesJson<CatalogQueryResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}", GetRasterCatalogItemByService) : group.MapGet("/{rasterId:long}", GetRasterCatalogItem))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterCatalogItem", DisplayName = "Get Raster Catalog Item", Summary = "Get one raster catalog item", Description = "Returns the selected raster catalog item as an Esri feature with attributes and footprint geometry", ServiceDescription = "" }).ProducesJson<CatalogQueryFeature>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/image", GetRasterItemImageByService) : group.MapGet("/{rasterId:long}/image", GetRasterItemImage))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemImage", DisplayName = "Get Raster Item Image", Summary = "Render one raster catalog item" })
+            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType).Produces(200, contentType: "image/png").Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/info", GetRasterItemInfoByService) : group.MapGet("/{rasterId:long}/info", GetRasterItemInfo))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemInfo", DisplayName = "Get Raster Item Info", Summary = "Get one raster item's storage metadata" }).ProducesJson<RasterItemInfoResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/info/keyProperties", GetRasterItemKeyPropertiesByService) : group.MapGet("/{rasterId:long}/info/keyProperties", GetRasterItemKeyProperties))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemKeyProperties", DisplayName = "Get Raster Item Key Properties", Summary = "Get one raster item's key properties" }).ProducesJson<KeyPropertiesResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/info/histograms", GetRasterItemHistogramsByService) : group.MapGet("/{rasterId:long}/info/histograms", GetRasterItemHistograms))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemHistograms", DisplayName = "Get Raster Item Histograms", Summary = "Get one raster item's band histograms" }).ProducesJson<HistogramsResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/imageSupportData", GetRasterItemImageSupportDataByService) : group.MapGet("/{rasterId:long}/imageSupportData", GetRasterItemImageSupportData))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemImageSupportData", DisplayName = "Get Raster Item Image Support Data", Summary = "Get one raster item's sensor/support data", Description = "Returns the Esri-shaped imageSupportData (sensor/camera/orientation support) for the raster item; returns a not-available response when the item carries no modeled support data", ServiceDescription = "" }).ProducesJson<RasterItemImageSupportDataResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/thumbnail", GetRasterItemThumbnailByService) : group.MapGet("/{rasterId:long}/thumbnail", GetRasterItemThumbnail))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemThumbnail", DisplayName = "Get Raster Item Thumbnail", Summary = "Render one raster item as a thumbnail image", Description = "Renders a small thumbnail of the raster item through the shared export pipeline; honours f=json for an href envelope", ServiceDescription = "" })
+            .Produces<ExportImageResponse>(StatusCodes.Status200OK, JsonContentType).Produces(200, contentType: "image/png").Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/{rasterId:long}/rasterFile", GetRasterItemRasterFileByService) : group.MapGet("/{rasterId:long}/rasterFile", GetRasterItemRasterFile))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterItemRasterFile", DisplayName = "Get Raster Item Raster File", Summary = "Download one raster item's source file", Description = "Returns the source raster file when a downloadable path is available; Honua stores raster pixels in the provider and returns a precise not-available response", ServiceDescription = "" }).Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/kml/image.kmz", GetKmlByService) : group.MapGet("/kml/image.kmz", GetKml))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerKml", DisplayName = "Get Image Service KML", Summary = "Get the image service as an OGC KML 2.2 KMZ", Description = "Returns a KMZ carrying a GroundOverlay whose Icon references the service exportImage operation over the WGS84 service extent, mirroring the ArcGIS ImageServer KML resource", ServiceDescription = "" }).Produces(200, contentType: KmzContentType).Produces(404).Produces(500);
+    }
+
+    private static void MapFindAndMeasureRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/find", FindGetByService) : group.MapGet("/find", FindGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerFindGet", DisplayName = "Find Image Catalog Items (GET)", Summary = "Find catalog images containing a target geometry", Description = "Finds raster catalog images whose footprints contain toGeometry and returns ImageServer find candidates", ServiceDescription = "" }).ProducesJson<ImageServerFindResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/find", FindPostByService) : group.MapPost("/find", FindPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerFindPost", DisplayName = "Find Image Catalog Items (POST)", Summary = "Find catalog images containing a target geometry via POST", Description = "POST equivalent of the ArcGIS ImageServer find endpoint", ServiceDescription = "" }).ProducesJson<ImageServerFindResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/measure", MeasureGetByService) : group.MapGet("/measure", MeasureGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerMeasureGet", DisplayName = "Measure Image Service Geometry (GET)", Summary = "Measure image-service geometry", Description = "ArcGIS ImageServer measure contract for Basic map-space point, distance, area, perimeter, and centroid measurements", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerMeasureResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/measure", MeasurePostByService) : group.MapPost("/measure", MeasurePost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerMeasurePost", DisplayName = "Measure Image Service Geometry (POST)", Summary = "Measure image-service geometry via POST", Description = "POST equivalent of the ArcGIS ImageServer measure endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerMeasureResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeStatisticsHistograms", ComputeStatisticsHistogramsGetByService) : group.MapGet("/computeStatisticsHistograms", ComputeStatisticsHistogramsGet))
+            .WithRouteMeta(scope, new() { Name = "ComputeStatisticsHistogramsGet", DisplayName = "Compute Statistics Histograms (GET)", Summary = "Compute per-band statistics and histograms", Description = "ArcGIS ImageServer computeStatisticsHistograms contract. Requires geometry and geometryType; returns per-band statistics and histograms for the rasters intersecting the AOI.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeStatisticsHistogramsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeStatisticsHistograms", ComputeStatisticsHistogramsPostByService) : group.MapPost("/computeStatisticsHistograms", ComputeStatisticsHistogramsPost))
+            .WithRouteMeta(scope, new() { Name = "ComputeStatisticsHistogramsPost", DisplayName = "Compute Statistics Histograms (POST)", Summary = "Compute per-band statistics and histograms via POST", ServiceSummary = "Compute per-band statistics and histograms", Description = "POST equivalent of the ArcGIS ImageServer computeStatisticsHistograms endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeStatisticsHistogramsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeHistograms", ComputeHistogramsGetByService) : group.MapGet("/computeHistograms", ComputeHistogramsGet))
+            .WithRouteMeta(scope, new() { Name = "ComputeHistogramsGet", DisplayName = "Compute Histograms (GET)", Summary = "Compute per-band histograms", Description = "ArcGIS ImageServer computeHistograms contract. Requires geometry and geometryType; returns per-band histograms for the rasters intersecting the AOI.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeHistogramsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeHistograms", ComputeHistogramsPostByService) : group.MapPost("/computeHistograms", ComputeHistogramsPost))
+            .WithRouteMeta(scope, new() { Name = "ComputeHistogramsPost", DisplayName = "Compute Histograms (POST)", Summary = "Compute per-band histograms via POST", ServiceSummary = "Compute per-band histograms", Description = "POST equivalent of the ArcGIS ImageServer computeHistograms endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeHistogramsResponse>();
+    }
+
+    private static void MapAnalysisRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/getSamples", GetSamplesGetByService) : group.MapGet("/getSamples", GetSamplesGet))
+            .WithRouteMeta(scope, new() { Name = "GetSamplesGet", DisplayName = "Get Samples (GET)", Summary = "Sample pixel values at points", Description = "ArcGIS ImageServer getSamples contract. Returns sampled pixel values at the points of (or vertices along) the supplied geometry.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<GetSamplesResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/getSamples", GetSamplesPostByService) : group.MapPost("/getSamples", GetSamplesPost))
+            .WithRouteMeta(scope, new() { Name = "GetSamplesPost", DisplayName = "Get Samples (POST)", Summary = "Sample pixel values at points via POST", ServiceSummary = "Sample pixel values at points", Description = "POST equivalent of the ArcGIS ImageServer getSamples endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<GetSamplesResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeCacheInfo", ComputeCacheInfoGetByService) : group.MapGet("/computeCacheInfo", ComputeCacheInfoGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeCacheInfoGet", DisplayName = "Compute Cache Info (GET)", Summary = "Compute image cache metadata", Description = "Returns ImageServer cache metadata for the dynamic raster layer. Honua omits tileInfo until a raster tile cache is configured.", ServiceDescription = "" }).ProducesJson<ComputeCacheInfoResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeCacheInfo", ComputeCacheInfoPostByService) : group.MapPost("/computeCacheInfo", ComputeCacheInfoPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeCacheInfoPost", DisplayName = "Compute Cache Info (POST)", Summary = "Compute image cache metadata via POST", Description = "POST equivalent of the ArcGIS ImageServer computeCacheInfo endpoint", ServiceDescription = "" }).ProducesJson<ComputeCacheInfoResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computePixelLocation", ComputePixelLocationGetByService) : group.MapGet("/computePixelLocation", ComputePixelLocationGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputePixelLocationGet", DisplayName = "Compute Pixel Location (GET)", Summary = "Convert map points to raster pixel locations", Description = "ArcGIS ImageServer computePixelLocation contract. Returns pixel column/row coordinates for point geometries using the raster geotransform.", ServiceDescription = "" }).ProducesJson<ComputePixelLocationResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computePixelLocation", ComputePixelLocationPostByService) : group.MapPost("/computePixelLocation", ComputePixelLocationPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputePixelLocationPost", DisplayName = "Compute Pixel Location (POST)", Summary = "Convert map points to raster pixel locations via POST", Description = "POST equivalent of the ArcGIS ImageServer computePixelLocation endpoint", ServiceDescription = "" }).ProducesJson<ComputePixelLocationResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/queryBoundary", QueryBoundaryGetByService) : group.MapGet("/queryBoundary", QueryBoundaryGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerQueryBoundaryGet", DisplayName = "Query Boundary (GET)", Summary = "Query the aggregate raster boundary", Description = "Returns the aggregate raster footprint boundary and approximate area for the ImageServer layer.", ServiceDescription = "" }).ProducesJson<QueryBoundaryResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/queryBoundary", QueryBoundaryPostByService) : group.MapPost("/queryBoundary", QueryBoundaryPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerQueryBoundaryPost", DisplayName = "Query Boundary (POST)", Summary = "Query the aggregate raster boundary via POST", Description = "POST equivalent of the ArcGIS ImageServer queryBoundary endpoint", ServiceDescription = "" }).ProducesJson<QueryBoundaryResponse>();
+    }
+
+    private static void MapRasterGeometryRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/project", ProjectGetByService) : group.MapGet("/project", ProjectGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerProjectGet", DisplayName = "Project Image Service Geometries (GET)", Summary = "Project geometries", Description = "ArcGIS ImageServer project contract. Reprojects Esri JSON geometries between supported spatial references.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerProjectResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/project", ProjectPostByService) : group.MapPost("/project", ProjectPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerProjectPost", DisplayName = "Project Image Service Geometries (POST)", Summary = "Project geometries via POST", Description = "POST equivalent of the ArcGIS ImageServer project endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerProjectResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeTiePoints", ComputeTiePointsGetByService) : group.MapGet("/computeTiePoints", ComputeTiePointsGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeTiePointsGet", DisplayName = "Compute Tie Points (GET)", Summary = "Compute tie points from pre-registered control points", Description = "ArcGIS ImageServer computeTiePoints contract. Passes through pre-registered control points / GCPs modeled on the raster; automatic feature matching is not supported and returns 501 when no control points exist.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerComputeTiePointsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeTiePoints", ComputeTiePointsPostByService) : group.MapPost("/computeTiePoints", ComputeTiePointsPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeTiePointsPost", DisplayName = "Compute Tie Points (POST)", Summary = "Compute tie points from pre-registered control points via POST", Description = "POST equivalent of the ArcGIS ImageServer computeTiePoints endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ImageServerComputeTiePointsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/calculateVolume", CalculateVolumeGetByService) : group.MapGet("/calculateVolume", CalculateVolumeGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerCalculateVolumeGet", DisplayName = "Calculate Volume (GET)", Summary = "Calculate cut/fill volumes over an area of interest", Description = "ArcGIS ImageServer calculateVolume contract. Integrates the layer's DEM surface against a constant base plane (baseType=0, constantZ) over each polygon/envelope AOI, returning cut/fill volumes, surface area, and elevation statistics; returns 501 when no DEM is modeled.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<CalculateVolumeResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/calculateVolume", CalculateVolumePostByService) : group.MapPost("/calculateVolume", CalculateVolumePost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerCalculateVolumePost", DisplayName = "Calculate Volume (POST)", Summary = "Calculate cut/fill volumes over an area of interest via POST", Description = "POST equivalent of the ArcGIS ImageServer calculateVolume endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<CalculateVolumeResponse>();
+    }
+
+    private static void MapExportTilesRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/estimateExportTilesSize", EstimateExportTilesSizeGetByService) : group.MapGet("/estimateExportTilesSize", EstimateExportTilesSizeGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerEstimateExportTilesSizeGet", DisplayName = "Estimate Image Service Export Tiles Size (GET)", Summary = "Estimate tile archive size", Description = "Estimates WebMercatorQuad tile count and ZIP archive size for an ImageServer exportTiles request", ServiceDescription = "" }).ProducesJson<ImageServerExportTilesEstimateResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/estimateExportTilesSize", EstimateExportTilesSizePostByService) : group.MapPost("/estimateExportTilesSize", EstimateExportTilesSizePost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerEstimateExportTilesSizePost", DisplayName = "Estimate Image Service Export Tiles Size (POST)", Summary = "Estimate tile archive size via POST", Description = "POST equivalent of the ArcGIS ImageServer estimateExportTilesSize endpoint", ServiceDescription = "" }).ProducesJson<ImageServerExportTilesEstimateResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/exportTiles", ExportTilesGetByService) : group.MapGet("/exportTiles", ExportTilesGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerExportTilesGet", DisplayName = "Export Image Service Tiles (GET)", Summary = "Export image tiles", Description = "Exports bounded WebMercatorQuad image tiles as a ZIP archive written through configured cloud file storage", ServiceDescription = "" })
+            .WithMetadata(new HeadRequestRejectedEndpointMetadata([HttpMethods.Get, HttpMethods.Post])).ProducesJson<ImageServerExportTilesResponse>().Produces(503);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/exportTiles", ExportTilesPostByService) : group.MapPost("/exportTiles", ExportTilesPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerExportTilesPost", DisplayName = "Export Image Service Tiles (POST)", Summary = "Export image tiles via POST", Description = "POST equivalent of the ArcGIS ImageServer exportTiles endpoint", ServiceDescription = "" }).ProducesJson<ImageServerExportTilesResponse>().Produces(503);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/jobs/{jobId}", ExportTilesJobStatusByService) : group.MapGet("/jobs/{jobId}", ExportTilesJobStatus))
+            .WithRouteMeta(scope, new() { Name = "ImageServerExportTilesJobStatus", Summary = "Get async exportTiles job status" })
+            .Produces<ImageServerExportTilesJobStatusResponse>(StatusCodes.Status200OK, JsonContentType).Produces(404).Produces(503);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/jobs/{jobId}/cancel", ExportTilesJobCancelByService) : group.MapPost("/jobs/{jobId}/cancel", ExportTilesJobCancel))
+            .WithRouteMeta(scope, new() { Name = "ImageServerExportTilesJobCancel", Summary = "Cancel an async exportTiles job" }).ProducesJson<ImageServerExportTilesJobStatusResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/jobs/{jobId}/results/out_service_url", ExportTilesJobResultByService) : group.MapGet("/jobs/{jobId}/results/out_service_url", ExportTilesJobResult))
+            .WithRouteMeta(scope, new() { Name = "ImageServerExportTilesJobResult", Summary = "Get async exportTiles job result package URL" }).ProducesJson<ImageServerExportTilesJobResultResponse>();
+    }
+
+    private static void MapStyleAndCubeRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/keyProperties", KeyPropertiesGetByService) : group.MapGet("/keyProperties", KeyPropertiesGet))
+            .WithRouteMeta(scope, new() { Name = "GetKeyProperties", DisplayName = "Get Key Properties", Summary = "Get raster key properties", Description = "ArcGIS ImageServer keyProperties contract. Returns per-band properties, data type, band count, and NoData for the layer's primary raster.", ServiceDescription = "" }).Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/keyProperties", KeyPropertiesPostByService) : group.MapPost("/keyProperties", KeyPropertiesPost))
+            .WithRouteMeta(scope, new() { Name = "GetKeyPropertiesPost", ServiceName = "GetKeyPropertiesByServicePost", DisplayName = "Get Key Properties (POST)", Summary = "Get raster key properties using POST", Description = "POST equivalent of the ArcGIS ImageServer keyProperties endpoint", ServiceDescription = "" }).Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/legend", GetLegendByService) : group.MapGet("/legend", GetLegend))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerLegend", DisplayName = "Get Image Server Legend", Summary = "Get raster legend swatches", Description = "Returns GeoServices REST legend swatches or a composed PNG with f=png for the layer's primary raster", ServiceDescription = "" })
+            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType).Produces(StatusCodes.Status200OK, contentType: "image/png").Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/legend", GetLegendPostByService) : group.MapPost("/legend", GetLegendPost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerLegendPost", ServiceName = "GetImageServerLegendByServicePost", DisplayName = "Get Image Server Legend (POST)", Summary = "Get raster legend swatches using POST", Description = "POST equivalent of the ArcGIS ImageServer legend endpoint" })
+            .Produces<LegendResponse>(StatusCodes.Status200OK, JsonContentType).Produces(StatusCodes.Status200OK, contentType: "image/png").Produces(400).Produces(404);
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/colormap", GetColormapByService) : group.MapGet("/colormap", GetColormap))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerColormap", DisplayName = "Get Image Server Colormap", Summary = "Get the active renderer's colormap", Description = "Returns the Esri-shaped colormap resource ([value, r, g, b] stops) when the renderingRule resolves a colormap; returns a not-available response otherwise", ServiceDescription = "" }).ProducesJson<ColormapResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/colormap", GetColormapPostByService) : group.MapPost("/colormap", GetColormapPost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerColormapPost", ServiceName = "GetImageServerColormapByServicePost", DisplayName = "Get Image Server Colormap (POST)", Summary = "Get the active renderer's colormap using POST", Description = "POST equivalent of the ImageServer colormap resource" }).ProducesJson<ColormapResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeClassStatistics", ComputeClassStatisticsGetByService) : group.MapGet("/computeClassStatistics", ComputeClassStatisticsGet))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeClassStatisticsGet", DisplayName = "Compute Class Statistics (GET)", Summary = "Compute class statistics signatures", Description = "ArcGIS ImageServer computeClassStatistics contract. Requires classDescriptions; returns per-class count, per-band mean, band summaries, and a covariance signature computed over each class training AOI.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeClassStatisticsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeClassStatistics", ComputeClassStatisticsPostByService) : group.MapPost("/computeClassStatistics", ComputeClassStatisticsPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerComputeClassStatisticsPost", DisplayName = "Compute Class Statistics (POST)", Summary = "Compute class statistics signatures via POST", ServiceSummary = "Compute class statistics signatures", Description = "POST equivalent of the ArcGIS ImageServer computeClassStatistics endpoint", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeClassStatisticsResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/multidimensionalInfo", GetMultidimensionalInfoByService) : group.MapGet("/multidimensionalInfo", GetMultidimensionalInfo))
+            .WithRouteMeta(scope, new() { Name = "ImageServerMultidimensionalInfoGet", DisplayName = "Get Multidimensional Info (GET)", Summary = "Get multidimensional variables and dimensions", Description = "Returns the Esri multidimensionalInfo document (variables with dimensions) for a multidimensional raster; returns an empty variables array when the layer is not multidimensional", ServiceDescription = "" }).ProducesJson<MultidimensionalInfoResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/multidimensionalInfo", GetMultidimensionalInfoPostByService) : group.MapPost("/multidimensionalInfo", GetMultidimensionalInfoPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerMultidimensionalInfoPost", DisplayName = "Get Multidimensional Info (POST)", Summary = "Get multidimensional variables and dimensions via POST", Description = "POST equivalent of the ArcGIS ImageServer multidimensionalInfo endpoint", ServiceDescription = "" }).ProducesJson<MultidimensionalInfoResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/slices", GetSlicesByService) : group.MapGet("/slices", GetSlices))
+            .WithRouteMeta(scope, new() { Name = "ImageServerSlicesGet", DisplayName = "Get Multidimensional Slices (GET)", Summary = "Get the discrete multidimensional slices", Description = "Returns the Esri slices document for a multidimensional raster; returns an empty slices array when the layer is not multidimensional or its dimension values are not enumerable", ServiceDescription = "" }).ProducesJson<SlicesResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/slices", GetSlicesPostByService) : group.MapPost("/slices", GetSlicesPost))
+            .WithRouteMeta(scope, new() { Name = "ImageServerSlicesPost", DisplayName = "Get Multidimensional Slices (POST)", Summary = "Get the discrete multidimensional slices via POST", Description = "POST equivalent of the ArcGIS ImageServer slices endpoint", ServiceDescription = "" }).ProducesJson<SlicesResponse>();
+    }
+
+    private static void MapMetadataResourceRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
+    {
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/statistics", GetStatisticsResourceByService) : group.MapGet("/statistics", GetStatisticsResource))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerStatistics", DisplayName = "Get Raster Statistics", Summary = "Get per-band raster statistics", Description = "Returns Esri-shaped per-band statistics for the layer's primary raster or resolved mosaic", ServiceDescription = "" }).ProducesJson<StatisticsResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/statistics", GetStatisticsResourcePostByService) : group.MapPost("/statistics", GetStatisticsResourcePost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerStatisticsPost", ServiceName = "GetImageServerStatisticsByServicePost", DisplayName = "Get Raster Statistics (POST)", Summary = "Get per-band raster statistics via POST" }).ProducesJson<StatisticsResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/histograms", GetHistogramsResourceByService) : group.MapGet("/histograms", GetHistogramsResource))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerHistograms", DisplayName = "Get Raster Histograms", Summary = "Get per-band raster histograms", Description = "Returns Esri-shaped per-band histograms for the layer's primary raster or resolved mosaic", ServiceDescription = "" }).ProducesJson<HistogramsResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/histograms", GetHistogramsResourcePostByService) : group.MapPost("/histograms", GetHistogramsResourcePost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerHistogramsPost", ServiceName = "GetImageServerHistogramsByServicePost", DisplayName = "Get Raster Histograms (POST)", Summary = "Get per-band raster histograms via POST" }).ProducesJson<HistogramsResourceResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/rasterAttributeTable", GetRasterAttributeTableResourceByService) : group.MapGet("/rasterAttributeTable", GetRasterAttributeTableResource))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterAttributeTable", DisplayName = "Get Raster Attribute Table", Summary = "Get the raster value attribute table", Description = "Returns the Esri-shaped raster attribute table; continuous rasters return the canonical schema with no rows", ServiceDescription = "" }).ProducesJson<RasterAttributeTableResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/rasterAttributeTable", GetRasterAttributeTableResourcePostByService) : group.MapPost("/rasterAttributeTable", GetRasterAttributeTableResourcePost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterAttributeTablePost", ServiceName = "GetImageServerRasterAttributeTableByServicePost", DisplayName = "Get Raster Attribute Table (POST)", Summary = "Get the raster value attribute table via POST" }).ProducesJson<RasterAttributeTableResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/rasterFunctionInfos", GetRasterFunctionInfosResourceByService) : group.MapGet("/rasterFunctionInfos", GetRasterFunctionInfosResource))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterFunctionInfos", DisplayName = "Get Raster Function Infos", Summary = "List the raster functions the service can apply", Description = "Returns Esri-shaped rasterFunctionInfos advertising the raster functions accepted through renderingRule", ServiceDescription = "" }).ProducesJson<RasterFunctionInfosResponse>();
+        (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/rasterFunctionInfos", GetRasterFunctionInfosResourcePostByService) : group.MapPost("/rasterFunctionInfos", GetRasterFunctionInfosResourcePost))
+            .WithRouteMeta(scope, new() { Name = "GetImageServerRasterFunctionInfosPost", ServiceName = "GetImageServerRasterFunctionInfosByServicePost", DisplayName = "Get Raster Function Infos (POST)", Summary = "List the raster functions the service can apply via POST" }).ProducesJson<RasterFunctionInfosResponse>();
     }
 
     // Handler-bound arguments are replaced with the per-request timeout token, because minimal APIs would otherwise ignore the configured request timeout.
@@ -1313,16 +357,15 @@ internal static class ImageServerEndpoints
         return await handler.GetServiceInfoAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> GetServiceInfoByService(
+    private static Task<IResult> GetServiceInfoByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetServiceInfo(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetServiceInfo(resolution.LayerId, f, context, handler, cancellationToken));
 
     // On a real GSR ImageServer, `…/ImageServer/conf.json` returns the SAME
     // service-descriptor document as `…/ImageServer?f=json` (verified against a
@@ -1347,15 +390,14 @@ internal static class ImageServerEndpoints
         return await handler.GetServiceInfoAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> GetTileCacheConfByService(
+    private static Task<IResult> GetTileCacheConfByService(
         string serviceId,
         HttpContext context,
         ImageServerMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetTileCacheConf(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetTileCacheConf(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetMultidimensionalInfo(
         int id,
@@ -1378,16 +420,15 @@ internal static class ImageServerEndpoints
         return await handler.GetMultidimensionalInfoAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> GetMultidimensionalInfoByService(
+    private static Task<IResult> GetMultidimensionalInfoByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerMultidimensionalInfoHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetMultidimensionalInfo(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetMultidimensionalInfo(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetMultidimensionalInfoPost(
         int id,
@@ -1405,20 +446,14 @@ internal static class ImageServerEndpoints
         return await GetMultidimensionalInfo(id, ImageServerRequestValues.GetString(merged, "f"), context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetMultidimensionalInfoPostByService(
+    private static Task<IResult> GetMultidimensionalInfoPostByService(
         string serviceId,
         HttpContext context,
         ImageServerMultidimensionalInfoHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        if (resolution.ErrorResult is not null)
-        {
-            return resolution.ErrorResult;
-        }
-
-        return await GetMultidimensionalInfoPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetMultidimensionalInfoPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetSlices(
         int id,
@@ -1441,16 +476,15 @@ internal static class ImageServerEndpoints
         return await handler.GetSlicesAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> GetSlicesByService(
+    private static Task<IResult> GetSlicesByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerSlicesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetSlices(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetSlices(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetSlicesPost(
         int id,
@@ -1468,20 +502,14 @@ internal static class ImageServerEndpoints
         return await GetSlices(id, ImageServerRequestValues.GetString(merged, "f"), context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetSlicesPostByService(
+    private static Task<IResult> GetSlicesPostByService(
         string serviceId,
         HttpContext context,
         ImageServerSlicesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        if (resolution.ErrorResult is not null)
-        {
-            return resolution.ErrorResult;
-        }
-
-        return await GetSlicesPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetSlicesPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ExportImage(
         int id,
@@ -1491,59 +519,45 @@ internal static class ImageServerEndpoints
         CancellationToken cancellationToken = default)
         => await ExecuteExportImageAsync(id, request, context, handler, cancellationToken);
 
-    private static async Task<IResult> ExportImageByService(
+    private static Task<IResult> ExportImageByService(
         string serviceId,
         [AsParameters] ExportImageRequest request,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteExportImageAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportImageAsync(
             resolution.LayerId,
             request,
             context,
             handler,
             cancellationToken,
-            resolution.PublicationId);
-    }
+            resolution.PublicationId));
 
-    private static async Task<IResult> ExportImagePost(
+    private static Task<IResult> ExportImagePost(
         int id,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var bodyValues = await ReadPostValuesAsync(context, cancellationToken);
-        if (bodyValues.Error != null)
-        {
-            return bodyValues.Error;
-        }
+        => ExecuteExportImagePostAsync(id, context, handler, cancellationToken);
 
-        var request = CreateExportImageRequest(MergeQueryAndBodyValues(context, bodyValues.Values!));
-        return await ExecuteExportImageAsync(id, request, context, handler, cancellationToken);
-    }
-
-    private static async Task<IResult> ExportImagePostByService(
+    private static Task<IResult> ExportImagePostByService(
         string serviceId,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Export);
-        if (resolution.ErrorResult is not null)
-        {
-            return resolution.ErrorResult;
-        }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportImagePostAsync(resolution.LayerId, context, handler, cancellationToken, resolution.PublicationId));
 
+    private static async Task<IResult> ExecuteExportImagePostAsync(
+        int id,
+        HttpContext context,
+        ImageServerExportHandler handler,
+        CancellationToken cancellationToken,
+        string? publicationId = null)
+    {
         var bodyValues = await ReadPostValuesAsync(context, cancellationToken);
         if (bodyValues.Error != null)
         {
@@ -1551,13 +565,7 @@ internal static class ImageServerEndpoints
         }
 
         var request = CreateExportImageRequest(MergeQueryAndBodyValues(context, bodyValues.Values!));
-        return await ExecuteExportImageAsync(
-            resolution.LayerId,
-            request,
-            context,
-            handler,
-            cancellationToken,
-            resolution.PublicationId);
+        return await ExecuteExportImageAsync(id, request, context, handler, cancellationToken, publicationId);
     }
 
     private static async Task<IResult> ExecuteExportImageAsync(
@@ -1606,16 +614,15 @@ internal static class ImageServerEndpoints
         CancellationToken cancellationToken = default)
         => await ExecuteIdentifyAsync(id, request, context, handler, cancellationToken);
 
-    private static async Task<IResult> IdentifyByService(
+    private static Task<IResult> IdentifyByService(
         string serviceId,
         [AsParameters] IdentifyRequest request,
         HttpContext context,
         ImageServerIdentifyHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ExecuteIdentifyAsync(resolution.LayerId, request, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ExecuteIdentifyAsync(resolution.LayerId, request, context, handler, cancellationToken));
 
     private static async Task<IResult> IdentifyPost(
         int id,
@@ -1633,27 +640,14 @@ internal static class ImageServerEndpoints
         return await ExecuteIdentifyAsync(id, request, context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> IdentifyPostByService(
+    private static Task<IResult> IdentifyPostByService(
         string serviceId,
         HttpContext context,
         ImageServerIdentifyHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        if (resolution.ErrorResult is not null)
-        {
-            return resolution.ErrorResult;
-        }
-
-        var bodyValues = await ReadPostValuesAsync(context, cancellationToken);
-        if (bodyValues.Error != null)
-        {
-            return bodyValues.Error;
-        }
-
-        var request = CreateIdentifyRequest(MergeQueryAndBodyValues(context, bodyValues.Values!));
-        return await ExecuteIdentifyAsync(resolution.LayerId, request, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => IdentifyPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ExecuteIdentifyAsync(
         int id,
@@ -1692,15 +686,14 @@ internal static class ImageServerEndpoints
         return await handler.QueryCatalogAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> QueryCatalogGetByService(
+    private static Task<IResult> QueryCatalogGetByService(
         string serviceId,
         HttpContext context,
         ImageServerCatalogQueryHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await QueryCatalogGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => QueryCatalogGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> QueryCatalogPost(
         int id,
@@ -1734,15 +727,14 @@ internal static class ImageServerEndpoints
         return await handler.QueryCatalogAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> QueryCatalogPostByService(
+    private static Task<IResult> QueryCatalogPostByService(
         string serviceId,
         HttpContext context,
         ImageServerCatalogQueryHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await QueryCatalogPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => QueryCatalogPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetRasterCatalogItem(
         int id,
@@ -1766,23 +758,22 @@ internal static class ImageServerEndpoints
         return await handler.GetCatalogItemAsync(context, id, rasterId, cancellationToken);
     }
 
-    private static async Task<IResult> GetRasterCatalogItemByService(
+    private static Task<IResult> GetRasterCatalogItemByService(
         string serviceId,
         long rasterId,
         string? f,
         HttpContext context,
         ImageServerCatalogQueryHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetRasterCatalogItem(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetRasterCatalogItem(
             resolution.LayerId,
             rasterId,
             f,
             context,
             handler,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static async Task<IResult> GetRasterItemImage(
         int id,
@@ -1827,26 +818,21 @@ internal static class ImageServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> GetRasterItemImageByService(
+    private static Task<IResult> GetRasterItemImageByService(
         string serviceId,
         long rasterId,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteRasterItemImageAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteRasterItemImageAsync(
             resolution.LayerId,
             rasterId,
             context,
             handler,
             resolution.PublicationId,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static Task<IResult> GetRasterItemInfo(
         int id,
@@ -1924,18 +910,17 @@ internal static class ImageServerEndpoints
         => ExecuteRasterItemMetadataByServiceAsync(
             serviceId, rasterId, f, context, handler.GetHistogramsAsync, cancellationToken);
 
-    private static async Task<IResult> ExecuteRasterItemMetadataByServiceAsync(
+    private static Task<IResult> ExecuteRasterItemMetadataByServiceAsync(
         string serviceId,
         long rasterId,
         string? f,
         HttpContext context,
         Func<HttpContext, int, long, CancellationToken, Task<IResult>> execute,
         CancellationToken cancellationToken)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ExecuteRasterItemMetadataAsync(
-            resolution.LayerId, rasterId, f, context, execute, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ExecuteRasterItemMetadataAsync(
+                resolution.LayerId, rasterId, f, context, execute, cancellationToken));
 
     private static Task<IResult> GetRasterItemImageSupportData(
         int id,
@@ -2018,26 +1003,21 @@ internal static class ImageServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> GetRasterItemThumbnailByService(
+    private static Task<IResult> GetRasterItemThumbnailByService(
         string serviceId,
         long rasterId,
         HttpContext context,
         ImageServerExportHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteRasterItemThumbnailAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteRasterItemThumbnailAsync(
             resolution.LayerId,
             rasterId,
             context,
             handler,
             resolution.PublicationId,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static async Task<IResult> GetKml(
         int id,
@@ -2054,15 +1034,14 @@ internal static class ImageServerEndpoints
         return await handler.GetKmlAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> GetKmlByService(
+    private static Task<IResult> GetKmlByService(
         string serviceId,
         HttpContext context,
         ImageServerKmlHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetKml(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetKml(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> FindGet(
         int id,
@@ -2085,15 +1064,14 @@ internal static class ImageServerEndpoints
         return await handler.FindAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> FindGetByService(
+    private static Task<IResult> FindGetByService(
         string serviceId,
         HttpContext context,
         ImageServerFindHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await FindGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => FindGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> FindPost(
         int id,
@@ -2122,15 +1100,14 @@ internal static class ImageServerEndpoints
         return await handler.FindAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> FindPostByService(
+    private static Task<IResult> FindPostByService(
         string serviceId,
         HttpContext context,
         ImageServerFindHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await FindPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => FindPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> MeasureGet(
         int id,
@@ -2153,15 +1130,14 @@ internal static class ImageServerEndpoints
         return await handler.MeasureAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> MeasureGetByService(
+    private static Task<IResult> MeasureGetByService(
         string serviceId,
         HttpContext context,
         ImageServerMeasureHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await MeasureGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => MeasureGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> MeasurePost(
         int id,
@@ -2190,15 +1166,14 @@ internal static class ImageServerEndpoints
         return await handler.MeasureAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> MeasurePostByService(
+    private static Task<IResult> MeasurePostByService(
         string serviceId,
         HttpContext context,
         ImageServerMeasureHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await MeasurePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => MeasurePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeStatisticsHistogramsGet(
         int id,
@@ -2226,15 +1201,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeAsync(context, new StatisticsRequest { LayerId = id, Values = values, Aoi = StatisticsAoi.Required }, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeStatisticsHistogramsGetByService(
+    private static Task<IResult> ComputeStatisticsHistogramsGetByService(
         string serviceId,
         HttpContext context,
         ImageServerStatisticsHistogramsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeStatisticsHistogramsGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeStatisticsHistogramsGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeStatisticsHistogramsPost(
         int id,
@@ -2278,15 +1252,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeAsync(context, new StatisticsRequest { LayerId = id, Values = merged, Aoi = StatisticsAoi.Required }, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeStatisticsHistogramsPostByService(
+    private static Task<IResult> ComputeStatisticsHistogramsPostByService(
         string serviceId,
         HttpContext context,
         ImageServerStatisticsHistogramsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeStatisticsHistogramsPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeStatisticsHistogramsPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeHistogramsGet(
         int id,
@@ -2314,15 +1287,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeHistogramsAsync(context, new StatisticsRequest { LayerId = id, Values = values, Aoi = StatisticsAoi.Required }, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeHistogramsGetByService(
+    private static Task<IResult> ComputeHistogramsGetByService(
         string serviceId,
         HttpContext context,
         ImageServerStatisticsHistogramsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeHistogramsGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeHistogramsGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeHistogramsPost(
         int id,
@@ -2356,15 +1328,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeHistogramsAsync(context, new StatisticsRequest { LayerId = id, Values = merged, Aoi = StatisticsAoi.Required }, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeHistogramsPostByService(
+    private static Task<IResult> ComputeHistogramsPostByService(
         string serviceId,
         HttpContext context,
         ImageServerStatisticsHistogramsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeHistogramsPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeHistogramsPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetSamplesGet(
         int id,
@@ -2392,15 +1363,14 @@ internal static class ImageServerEndpoints
         return await handler.GetSamplesAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> GetSamplesGetByService(
+    private static Task<IResult> GetSamplesGetByService(
         string serviceId,
         HttpContext context,
         ImageServerSamplesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetSamplesGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetSamplesGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetSamplesPost(
         int id,
@@ -2434,15 +1404,14 @@ internal static class ImageServerEndpoints
         return await handler.GetSamplesAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> GetSamplesPostByService(
+    private static Task<IResult> GetSamplesPostByService(
         string serviceId,
         HttpContext context,
         ImageServerSamplesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetSamplesPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetSamplesPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeCacheInfoGet(
         int id,
@@ -2465,15 +1434,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeCacheInfoAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeCacheInfoGetByService(
+    private static Task<IResult> ComputeCacheInfoGetByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeCacheInfoGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeCacheInfoGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeCacheInfoPost(
         int id,
@@ -2502,15 +1470,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeCacheInfoAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeCacheInfoPostByService(
+    private static Task<IResult> ComputeCacheInfoPostByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeCacheInfoPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeCacheInfoPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputePixelLocationGet(
         int id,
@@ -2533,15 +1500,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputePixelLocationAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> ComputePixelLocationGetByService(
+    private static Task<IResult> ComputePixelLocationGetByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputePixelLocationGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputePixelLocationGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputePixelLocationPost(
         int id,
@@ -2570,15 +1536,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputePixelLocationAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> ComputePixelLocationPostByService(
+    private static Task<IResult> ComputePixelLocationPostByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputePixelLocationPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputePixelLocationPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> QueryBoundaryGet(
         int id,
@@ -2601,15 +1566,14 @@ internal static class ImageServerEndpoints
         return await handler.QueryBoundaryAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> QueryBoundaryGetByService(
+    private static Task<IResult> QueryBoundaryGetByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await QueryBoundaryGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => QueryBoundaryGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> QueryBoundaryPost(
         int id,
@@ -2638,15 +1602,14 @@ internal static class ImageServerEndpoints
         return await handler.QueryBoundaryAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> QueryBoundaryPostByService(
+    private static Task<IResult> QueryBoundaryPostByService(
         string serviceId,
         HttpContext context,
         ImageServerCoordinateMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await QueryBoundaryPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => QueryBoundaryPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ProjectGet(
         int id,
@@ -2669,15 +1632,14 @@ internal static class ImageServerEndpoints
         return await handler.ProjectAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> ProjectGetByService(
+    private static Task<IResult> ProjectGetByService(
         string serviceId,
         HttpContext context,
         ImageServerProjectHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ProjectGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ProjectGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ProjectPost(
         int id,
@@ -2706,15 +1668,14 @@ internal static class ImageServerEndpoints
         return await handler.ProjectAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> ProjectPostByService(
+    private static Task<IResult> ProjectPostByService(
         string serviceId,
         HttpContext context,
         ImageServerProjectHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ProjectPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ProjectPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeTiePointsGet(
         int id,
@@ -2737,15 +1698,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeTiePointsAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeTiePointsGetByService(
+    private static Task<IResult> ComputeTiePointsGetByService(
         string serviceId,
         HttpContext context,
         ImageServerComputeTiePointsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeTiePointsGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeTiePointsGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeTiePointsPost(
         int id,
@@ -2774,15 +1734,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeTiePointsAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeTiePointsPostByService(
+    private static Task<IResult> ComputeTiePointsPostByService(
         string serviceId,
         HttpContext context,
         ImageServerComputeTiePointsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeTiePointsPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeTiePointsPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> CalculateVolumeGet(
         int id,
@@ -2805,15 +1764,14 @@ internal static class ImageServerEndpoints
         return await handler.CalculateVolumeAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> CalculateVolumeGetByService(
+    private static Task<IResult> CalculateVolumeGetByService(
         string serviceId,
         HttpContext context,
         ImageServerCalculateVolumeHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await CalculateVolumeGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => CalculateVolumeGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> CalculateVolumePost(
         int id,
@@ -2842,15 +1800,14 @@ internal static class ImageServerEndpoints
         return await handler.CalculateVolumeAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> CalculateVolumePostByService(
+    private static Task<IResult> CalculateVolumePostByService(
         string serviceId,
         HttpContext context,
         ImageServerCalculateVolumeHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await CalculateVolumePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => CalculateVolumePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> EstimateExportTilesSizeGet(
         int id,
@@ -2873,15 +1830,14 @@ internal static class ImageServerEndpoints
         return await handler.EstimateAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> EstimateExportTilesSizeGetByService(
+    private static Task<IResult> EstimateExportTilesSizeGetByService(
         string serviceId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await EstimateExportTilesSizeGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => EstimateExportTilesSizeGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> EstimateExportTilesSizePost(
         int id,
@@ -2910,34 +1866,28 @@ internal static class ImageServerEndpoints
         return await handler.EstimateAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> EstimateExportTilesSizePostByService(
+    private static Task<IResult> EstimateExportTilesSizePostByService(
         string serviceId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await EstimateExportTilesSizePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => EstimateExportTilesSizePost(resolution.LayerId, context, handler, cancellationToken));
 
-    private static async Task<IResult> ExportTilesGet(
+    private static Task<IResult> ExportTilesGet(
         int id,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(
-            id,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteExportTilesGetAsync(
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportTilesGetAsync(
             resolution.LayerId,
             resolution.PublicationId!,
             context,
             handler,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static async Task<IResult> ExecuteExportTilesGetAsync(
         int storageLayerId,
@@ -2960,43 +1910,33 @@ internal static class ImageServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> ExportTilesGetByService(
+    private static Task<IResult> ExportTilesGetByService(
         string serviceId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteExportTilesGetAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportTilesGetAsync(
             resolution.LayerId,
             resolution.PublicationId!,
             context,
             handler,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesPost(
+    private static Task<IResult> ExportTilesPost(
         int id,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(
-            id,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteExportTilesPostAsync(
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportTilesPostAsync(
             resolution.LayerId,
             resolution.PublicationId!,
             context,
             handler,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static async Task<IResult> ExecuteExportTilesPostAsync(
         int storageLayerId,
@@ -3025,144 +1965,109 @@ internal static class ImageServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> ExportTilesPostByService(
+    private static Task<IResult> ExportTilesPostByService(
         string serviceId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await ExecuteExportTilesPostAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => ExecuteExportTilesPostAsync(
             resolution.LayerId,
             resolution.PublicationId!,
             context,
             handler,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobStatus(
+    private static Task<IResult> ExportTilesJobStatus(
         int id,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(
-            id,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.GetJobStatusAsync(
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.GetJobStatusAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobStatusByService(
+    private static Task<IResult> ExportTilesJobStatusByService(
         string serviceId,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.GetJobStatusAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.GetJobStatusAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobCancel(
+    private static Task<IResult> ExportTilesJobCancel(
         int id,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(
-            id,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.CancelJobAsync(
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.CancelJobAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobCancelByService(
+    private static Task<IResult> ExportTilesJobCancelByService(
         string serviceId,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.CancelJobAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.CancelJobAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobResult(
+    private static Task<IResult> ExportTilesJobResult(
         int id,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(
-            id,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.GetJobResultAsync(
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.GetJobResultAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
-    private static async Task<IResult> ExportTilesJobResultByService(
+    private static Task<IResult> ExportTilesJobResultByService(
         string serviceId,
         string jobId,
         HttpContext context,
         ImageServerExportTilesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(
-            serviceId,
-            context,
-            cancellationToken,
-            AuthorizationOperation.Export);
-        return resolution.ErrorResult ?? await handler.GetJobResultAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken, Operation = AuthorizationOperation.Export },
+            resolution => handler.GetJobResultAsync(
             context,
             resolution.LayerId,
             jobId,
             resolution.PublicationId!,
-            cancellationToken);
-    }
+            cancellationToken));
 
     private static async Task<IResult> KeyPropertiesGet(
         int id,
@@ -3185,16 +2090,15 @@ internal static class ImageServerEndpoints
         return await handler.GetKeyPropertiesAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> KeyPropertiesGetByService(
+    private static Task<IResult> KeyPropertiesGetByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerKeyPropertiesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await KeyPropertiesGet(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => KeyPropertiesGet(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> KeyPropertiesPost(
         int id,
@@ -3223,15 +2127,14 @@ internal static class ImageServerEndpoints
         return await handler.GetKeyPropertiesAsync(context, id, cancellationToken);
     }
 
-    private static async Task<IResult> KeyPropertiesPostByService(
+    private static Task<IResult> KeyPropertiesPostByService(
         string serviceId,
         HttpContext context,
         ImageServerKeyPropertiesHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await KeyPropertiesPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => KeyPropertiesPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetLegend(
         int id,
@@ -3254,16 +2157,15 @@ internal static class ImageServerEndpoints
         return await handler.GetLegendAsync(context, id, cancellationToken, asPng: string.Equals(f, "png", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static async Task<IResult> GetLegendByService(
+    private static Task<IResult> GetLegendByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerLegendHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetLegend(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetLegend(resolution.LayerId, f, context, handler, cancellationToken));
 
     // POST mirror of /legend. The GSR API for Python ImageryLayer.legend() and the JS API
     // POST to /legend; without this route the SDK receives a 405. Merge form/body over
@@ -3298,15 +2200,14 @@ internal static class ImageServerEndpoints
             asPng: string.Equals(format, "png", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static async Task<IResult> GetLegendPostByService(
+    private static Task<IResult> GetLegendPostByService(
         string serviceId,
         HttpContext context,
         ImageServerLegendHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetLegendPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetLegendPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> GetColormap(
         int id,
@@ -3330,16 +2231,15 @@ internal static class ImageServerEndpoints
         return await handler.GetColormapAsync(context, id, renderingRule, cancellationToken);
     }
 
-    private static async Task<IResult> GetColormapByService(
+    private static Task<IResult> GetColormapByService(
         string serviceId,
         string? f,
         HttpContext context,
         ImageServerRasterMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetColormap(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetColormap(resolution.LayerId, f, context, handler, cancellationToken));
 
     // POST mirror of /colormap. Merges form/body over the query like the other dual-method
     // ImageServer operations so f and renderingRule can arrive via either transport.
@@ -3370,15 +2270,14 @@ internal static class ImageServerEndpoints
         return await handler.GetColormapAsync(context, id, ImageServerRequestValues.GetString(merged, "renderingRule"), cancellationToken);
     }
 
-    private static async Task<IResult> GetColormapPostByService(
+    private static Task<IResult> GetColormapPostByService(
         string serviceId,
         HttpContext context,
         ImageServerRasterMetadataHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetColormapPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetColormapPost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeClassStatisticsGet(
         int id,
@@ -3406,15 +2305,14 @@ internal static class ImageServerEndpoints
         return await handler.ComputeAsync(context, id, values, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeClassStatisticsGetByService(
+    private static Task<IResult> ComputeClassStatisticsGetByService(
         string serviceId,
         HttpContext context,
         ImageServerComputeClassStatisticsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeClassStatisticsGet(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeClassStatisticsGet(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ComputeClassStatisticsPost(
         int id,
@@ -3458,17 +2356,16 @@ internal static class ImageServerEndpoints
         return await handler.ComputeAsync(context, id, merged, cancellationToken);
     }
 
-    private static async Task<IResult> ComputeClassStatisticsPostByService(
+    private static Task<IResult> ComputeClassStatisticsPostByService(
         string serviceId,
         HttpContext context,
         ImageServerComputeClassStatisticsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await ComputeClassStatisticsPost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ComputeClassStatisticsPost(resolution.LayerId, context, handler, cancellationToken));
 
-    private static async Task<IResult> GetImageTile(
+    private static Task<IResult> GetImageTile(
         int id,
         int level,
         int row,
@@ -3477,26 +2374,33 @@ internal static class ImageServerEndpoints
         ImageServerTileHandler handler,
         string format = "png",
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageLayerAsync(id, context, cancellationToken);
-        if ((resolution.ErrorResult ?? ImageServerTileHandler.RefuseLevelOutsideTileInfo(context, level)) is { } error)
-        {
-            return error;
-        }
+        => ResolveLayerAndRunAsync(
+            new() { LayerId = id, Context = context, CancellationToken = cancellationToken },
+            resolution => ExecuteImageTileAsync(resolution, level, row, col, context, handler, format, cancellationToken));
 
-        return await handler.GetImageTileAsync(
-            context,
-            resolution.LayerId,
-            level,
-            row,
-            col,
-            format,
-            resolution.PublicationId,
-            resolution.PublicationLayerIndex,
-            cancellationToken);
-    }
+    private static Task<IResult> ExecuteImageTileAsync(
+        ImageServerLayerResolution resolution,
+        int level,
+        int row,
+        int col,
+        HttpContext context,
+        ImageServerTileHandler handler,
+        string format,
+        CancellationToken cancellationToken)
+        => ImageServerTileHandler.RefuseLevelOutsideTileInfo(context, level) is { } error
+            ? Task.FromResult(error)
+            : handler.GetImageTileAsync(
+                context,
+                resolution.LayerId,
+                level,
+                row,
+                col,
+                format,
+                resolution.PublicationId,
+                resolution.PublicationLayerIndex,
+                cancellationToken);
 
-    private static async Task<IResult> GetImageTileByService(
+    private static Task<IResult> GetImageTileByService(
         string serviceId,
         int level,
         int row,
@@ -3505,19 +2409,9 @@ internal static class ImageServerEndpoints
         ImageServerTileHandler handler,
         string format = "png",
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? ImageServerTileHandler.RefuseLevelOutsideTileInfo(context, level) ?? await handler.GetImageTileAsync(
-            context,
-            resolution.LayerId,
-            level,
-            row,
-            col,
-            format,
-            resolution.PublicationId,
-            resolution.PublicationLayerIndex,
-            cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => ExecuteImageTileAsync(resolution, level, row, col, context, handler, format, cancellationToken));
 
     private static async Task<IResult> GetWmts(
         int id,
@@ -3563,41 +2457,37 @@ internal static class ImageServerEndpoints
             cancellationToken);
     }
 
-    private static async Task<IResult> GetWmtsByService(
+    private static Task<IResult> GetWmtsByService(
         string serviceId,
         HttpContext context,
         ImageServerWmtsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ??
-            await handler.HandleAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => handler.HandleAsync(
                 context,
                 resolution.LayerId,
                 serviceId,
                 cancellationToken: cancellationToken,
                 publicationId: resolution.PublicationId,
-                cacheLayerId: resolution.PublicationLayerIndex);
-    }
+                cacheLayerId: resolution.PublicationLayerIndex));
 
-    private static async Task<IResult> GetWmtsRestfulByService(
+    private static Task<IResult> GetWmtsRestfulByService(
         string serviceId,
         string restPath,
         HttpContext context,
         ImageServerWmtsHandler handler,
         CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ??
-            await handler.HandleAsync(
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => handler.HandleAsync(
                 context,
                 resolution.LayerId,
                 serviceId,
                 restPath,
                 resolution.PublicationId,
                 resolution.PublicationLayerIndex,
-                cancellationToken);
-    }
+                cancellationToken));
 
     // Read-only raster metadata child resources. Each GET validates the f format and the
     // layer, then delegates to the shared handler; each POST mirror reads the body solely to
@@ -3606,12 +2496,11 @@ internal static class ImageServerEndpoints
         int id, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
         => ExecuteRasterMetadataAsync(id, f, context, (l, ct) => handler.GetStatisticsAsync(context, l, ct), cancellationToken);
 
-    private static async Task<IResult> GetStatisticsResourceByService(
+    private static Task<IResult> GetStatisticsResourceByService(
         string serviceId, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetStatisticsResource(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetStatisticsResource(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetStatisticsResourcePost(
         int id, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
@@ -3620,23 +2509,21 @@ internal static class ImageServerEndpoints
         return error ?? await GetStatisticsResource(id, f, context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetStatisticsResourcePostByService(
+    private static Task<IResult> GetStatisticsResourcePostByService(
         string serviceId, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetStatisticsResourcePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetStatisticsResourcePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static Task<IResult> GetHistogramsResource(
         int id, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
         => ExecuteRasterMetadataAsync(id, f, context, (l, ct) => handler.GetHistogramsAsync(context, l, ct), cancellationToken);
 
-    private static async Task<IResult> GetHistogramsResourceByService(
+    private static Task<IResult> GetHistogramsResourceByService(
         string serviceId, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetHistogramsResource(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetHistogramsResource(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetHistogramsResourcePost(
         int id, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
@@ -3645,23 +2532,21 @@ internal static class ImageServerEndpoints
         return error ?? await GetHistogramsResource(id, f, context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetHistogramsResourcePostByService(
+    private static Task<IResult> GetHistogramsResourcePostByService(
         string serviceId, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetHistogramsResourcePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetHistogramsResourcePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static Task<IResult> GetRasterAttributeTableResource(
         int id, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
         => ExecuteRasterMetadataAsync(id, f, context, (l, ct) => handler.GetRasterAttributeTableAsync(context, l, ct), cancellationToken);
 
-    private static async Task<IResult> GetRasterAttributeTableResourceByService(
+    private static Task<IResult> GetRasterAttributeTableResourceByService(
         string serviceId, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetRasterAttributeTableResource(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetRasterAttributeTableResource(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetRasterAttributeTableResourcePost(
         int id, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
@@ -3670,23 +2555,21 @@ internal static class ImageServerEndpoints
         return error ?? await GetRasterAttributeTableResource(id, f, context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetRasterAttributeTableResourcePostByService(
+    private static Task<IResult> GetRasterAttributeTableResourcePostByService(
         string serviceId, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetRasterAttributeTableResourcePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetRasterAttributeTableResourcePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static Task<IResult> GetRasterFunctionInfosResource(
         int id, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
         => ExecuteRasterMetadataAsync(id, f, context, (l, ct) => handler.GetRasterFunctionInfosAsync(context, l, ct), cancellationToken);
 
-    private static async Task<IResult> GetRasterFunctionInfosResourceByService(
+    private static Task<IResult> GetRasterFunctionInfosResourceByService(
         string serviceId, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetRasterFunctionInfosResource(resolution.LayerId, f, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetRasterFunctionInfosResource(resolution.LayerId, f, context, handler, cancellationToken));
 
     private static async Task<IResult> GetRasterFunctionInfosResourcePost(
         int id, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
@@ -3695,12 +2578,11 @@ internal static class ImageServerEndpoints
         return error ?? await GetRasterFunctionInfosResource(id, f, context, handler, cancellationToken);
     }
 
-    private static async Task<IResult> GetRasterFunctionInfosResourcePostByService(
+    private static Task<IResult> GetRasterFunctionInfosResourcePostByService(
         string serviceId, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
-    {
-        var resolution = await ResolveImageServiceLayerIdAsync(serviceId, context, cancellationToken);
-        return resolution.ErrorResult ?? await GetRasterFunctionInfosResourcePost(resolution.LayerId, context, handler, cancellationToken);
-    }
+        => ResolveServiceAndRunAsync(
+            new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
+            resolution => GetRasterFunctionInfosResourcePost(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> ExecuteRasterMetadataAsync(
         int id,
@@ -3737,17 +2619,33 @@ internal static class ImageServerEndpoints
         return (ImageServerRequestValues.GetString(merged, "f"), null);
     }
 
-    private static async Task<(
-        int LayerId,
-        string? PublicationId,
-        int? PublicationLayerIndex,
-        IResult? ErrorResult)>
-        ResolveImageServiceLayerIdAsync(
+    private static Task<IResult> ResolveLayerAndRunAsync(
+        LayerCall call,
+        Func<ImageServerLayerResolution, Task<IResult>> execute)
+        => ResolveAndRunAsync(
+            () => ResolveImageLayerAsync(call.LayerId, call.Context, call.CancellationToken, call.Operation),
+            execute);
+
+    private static Task<IResult> ResolveServiceAndRunAsync(
+        ServiceCall call,
+        Func<ImageServerLayerResolution, Task<IResult>> execute)
+        => ResolveAndRunAsync(
+            () => ResolveImageServiceLayerAsync(call.ServiceId, call.Context, call.CancellationToken, call.Operation),
+            execute);
+
+    private static async Task<IResult> ResolveAndRunAsync(
+        Func<Task<ImageServerLayerResolution>> resolve,
+        Func<ImageServerLayerResolution, Task<IResult>> execute)
+    {
+        var resolution = await resolve().ConfigureAwait(false);
+        return resolution.ErrorResult ?? await execute(resolution);
+    }
+
+    private static async Task<ImageServerLayerResolution> ResolveImageServiceLayerAsync(
         string serviceId,
         HttpContext context,
         CancellationToken cancellationToken,
-        Honua.Core.Features.Authorization.Domain.AuthorizationOperation authorizationOperation =
-            Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Query)
+        AuthorizationOperation authorizationOperation = AuthorizationOperation.Query)
     {
         var resolver = context.RequestServices.GetRequiredService<IImageServerLayerResolver>();
         var resolution = await resolver.ResolveFirstAccessibleLayerAsync(
@@ -3756,11 +2654,7 @@ internal static class ImageServerEndpoints
             authorizationOperation,
             cancellationToken).ConfigureAwait(false);
         ImageServerV2Lookups.RecordRouteBinding(context, resolution, authorizationOperation);
-        return (
-            resolution.LayerId,
-            resolution.PublicationId,
-            resolution.PublicationLayerIndex,
-            resolution.ErrorResult);
+        return resolution;
     }
 
     private static async Task<IResult?> ValidateImageLayerAsync(
