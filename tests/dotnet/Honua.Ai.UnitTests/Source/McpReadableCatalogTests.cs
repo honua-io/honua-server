@@ -1,12 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Grounding;
-using Honua.Ai.Grounding.Spec;
 using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -21,7 +19,6 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
-using Honua.Core.Features.Spec.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
@@ -146,59 +143,6 @@ public sealed class McpReadableCatalogTests
             Arg.Is<IReadOnlyList<ServiceCandidate>>(layers => layers.Count == (IsReadable(restriction) && restriction != "layer-grant" ? 1 : 0)));
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [InlineData("resource-policy")]
-    [InlineData("service-policy")]
-    [InlineData("resource-tenant")]
-    [InlineData("service-tenant")]
-    [InlineData("publication-tenant")]
-    [InlineData("missing-tenant")]
-    [InlineData("unpublished")]
-    [InlineData("inactive")]
-    [InlineData("allowed")]
-    [InlineData("same-tenant")]
-    [InlineData("granted")]
-    [InlineData("layer-grant")]
-    public async Task SpecGround_CatalogAccess_OnlyResolvesReadableSources(string restriction)
-    {
-        using var services = CreateServices(restriction);
-        CreateContext(services);
-        var document = new SpecDocument(SourceSpan.Synthetic, SpecGrammarVersion.Current, SourceSpan.Synthetic,
-            "analysis", null, [], [], [], null, [], ImmutableDictionary<string, string>.Empty);
-
-        var result = await services.GetRequiredService<SpecGroundingService>().MutateAsync(document,
-            "use Parcels as parcels", null, null, Principal, CancellationToken.None);
-
-        if (IsReadable(restriction))
-        {
-            result.ErrorKind.Should().BeNull();
-            result.Mutation.Should().NotBeNull();
-        }
-        else
-        {
-            result.Mutation.Should().BeNull();
-            result.ErrorKind.Should().Be(SpecGroundingErrorKind.Unresolvable);
-            result.Clarification.Should().BeNull();
-        }
-    }
-
-    [UnitTest]
-    public async Task SpecGround_NullPrincipal_DoesNotUseAmbientPrincipal()
-    {
-        using var services = CreateServices("allowed");
-        CreateContext(services);
-        var document = new SpecDocument(SourceSpan.Synthetic, SpecGrammarVersion.Current, SourceSpan.Synthetic,
-            "analysis", null, [], [], [], null, [], ImmutableDictionary<string, string>.Empty);
-
-        var result = await services.GetRequiredService<SpecGroundingService>().MutateAsync(document,
-            "use Parcels as parcels", null, null, null, CancellationToken.None);
-
-        result.Mutation.Should().BeNull();
-        result.ErrorKind.Should().Be(SpecGroundingErrorKind.Unresolvable);
-    }
-
     [UnitTest]
     public void RenderMapSchema_MaxItems_MatchesShippedLayerCap()
     {
@@ -284,7 +228,6 @@ public sealed class McpReadableCatalogTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddHttpContextAccessor();
-        services.AddSpecGrounding();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         if (restriction.Contains("tenant", StringComparison.Ordinal) || restriction is "granted" or "layer-grant")

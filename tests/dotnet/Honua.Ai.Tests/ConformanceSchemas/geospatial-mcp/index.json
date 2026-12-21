@@ -7,10 +7,9 @@
   "tools": [
     {
       "standardName": "plan_analysis",
-      "referenceToolName": "honua_plan_analysis",
       "family": "Intent and planning",
       "schema": "tools/plan_analysis.schema.json",
-      "implementationStatus": "implemented"
+      "implementationStatus": "known-gap"
     },
     {
       "standardName": "ground_candidates",

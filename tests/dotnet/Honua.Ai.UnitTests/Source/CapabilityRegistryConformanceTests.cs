@@ -69,7 +69,6 @@ public sealed class CapabilityRegistryConformanceTests
         "alerts.geofence",
         "jobs.runner",
         "ai.spec-apply",
-        "ai.grounding",
         "gitops.release-manifest",
         "admin.multi-tenancy",
         "transport.grpc",

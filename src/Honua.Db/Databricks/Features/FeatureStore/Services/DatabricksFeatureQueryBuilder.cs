@@ -538,20 +538,9 @@ internal static class DatabricksFeatureQueryBuilder
         FeatureQuery query,
         List<DatabricksSqlParameter> parameters)
     {
-        if (string.IsNullOrWhiteSpace(query.Where))
+        if (ResolveFilterExpression(query) is not { } expression)
         {
             return null;
-        }
-
-        FilterExpression expression;
-        try
-        {
-            expression = new GeoServicesSqlParser().Parse(query.Where);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new NotSupportedException(
-                $"Databricks provider could not translate the where clause: {ex.Message}", ex);
         }
 
         var context = BuildTranslationContext(mapping);
@@ -561,6 +550,26 @@ internal static class DatabricksFeatureQueryBuilder
         // Re-base the translated :pN markers onto the statement's running parameter sequence so
         // they never collide with object-id (:oidN) bindings emitted elsewhere in the WHERE.
         return RebindParameters(fragment, parameters);
+    }
+
+    // OGC API Features CQL2 and OData $filter reach the provider as a fragment translated for the
+    // primary provider; its provider-neutral source expression is re-translated for Databricks.
+    private static FilterExpression? ResolveFilterExpression(FeatureQuery query)
+    {
+        if (string.IsNullOrWhiteSpace(query.Where))
+        {
+            return query.SqlFilter?.SourceExpression;
+        }
+
+        try
+        {
+            return new GeoServicesSqlParser().Parse(query.Where);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new NotSupportedException(
+                $"Databricks provider could not translate the where clause: {ex.Message}", ex);
+        }
     }
 
     private static string RebindParameters(SqlFragment fragment, List<DatabricksSqlParameter> parameters)
@@ -710,12 +719,11 @@ internal static class DatabricksFeatureQueryBuilder
                 + "predicate that is not represented by Where would be dropped.");
         }
 
-        if (query.SqlFilter is not null && string.IsNullOrWhiteSpace(query.Where))
+        if (query.SqlFilter is { SourceExpression: null } && string.IsNullOrWhiteSpace(query.Where))
         {
             throw new NotSupportedException(
                 "Databricks provider cannot execute a pre-translated SqlFilter without the canonical "
-                + "Where text. The shared translator emits Postgres-flavored SQL; route the request "
-                + "through a path that preserves the GeoServices 'where' clause.");
+                + "Where text or a provider-neutral filter expression.");
         }
 
         if (query.TemporalFilter is not null)

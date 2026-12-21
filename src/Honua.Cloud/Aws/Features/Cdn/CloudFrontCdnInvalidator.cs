@@ -25,6 +25,11 @@ internal sealed partial class CloudFrontCdnInvalidator(
     {
         ArgumentNullException.ThrowIfNull(paths);
         var distinctPaths = paths.Distinct(StringComparer.Ordinal).ToArray();
+        if (distinctPaths.Length == 0)
+        {
+            return new CdnInvalidationResult(CdnInvalidationOutcome.Submitted, string.Empty);
+        }
+
         var invalidationIds = new List<string>();
         try
         {
@@ -37,10 +42,13 @@ internal sealed partial class CloudFrontCdnInvalidator(
         catch (Exception exception) when (exception is AmazonServiceException or AmazonClientException or HttpRequestException or TimeoutException)
         {
             var errorCode = (exception as AmazonServiceException)?.ErrorCode ?? exception.GetType().Name;
-            Log.InvalidationFailed(logger, exception, distributionId, distinctPaths.Length, errorCode);
+            var detail = invalidationIds.Count == 0
+                ? errorCode
+                : $"{errorCode};submitted={string.Join(',', invalidationIds)}";
+            Log.InvalidationFailed(logger, exception, distributionId, distinctPaths.Length, detail);
             return new CdnInvalidationResult(
                 BusyErrorCodes.Contains(errorCode) ? CdnInvalidationOutcome.Busy : CdnInvalidationOutcome.Failed,
-                errorCode);
+                detail);
         }
 
         var submittedIds = string.Join(',', invalidationIds);

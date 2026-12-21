@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -9,6 +10,7 @@ using Honua.Core.Features.Spec.Abstractions;
 using Honua.Core.Features.Spec.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
+using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Spec.Models;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
@@ -58,6 +60,7 @@ internal static class SpecEndpoints
         group.MapPost("/apply", HandleApplyAsync)
             .WithDisplayName("Spec Apply")
             .WithName("SpecApply")
+            .WithMetadata(LongLivedStreamEndpointMetadata.Instance)
             .WithDescription("Applies a canonical spec document and streams per-node events over SSE. Send Accept: text/event-stream.")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
@@ -71,6 +74,7 @@ internal static class SpecEndpoints
         group.MapGet("/artifact/{hash}", HandleArtifactAsync)
             .WithDisplayName("Spec Artifact")
             .WithName("SpecArtifact")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDescription("Retrieves a cached artifact by content hash.")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);

@@ -11,6 +11,9 @@ public static partial class ExactAttributeValues
 {
     private const string DateFormat = "yyyy'-'MM'-'dd";
 
+    // Without trailing fractional zeros.
+    private const string CanonicalTimeFormat = "HH':'mm':'ss.FFFFFFF";
+
     private static readonly string[] TimeFormats =
     [
         "HH':'mm':'ss",
@@ -57,6 +60,8 @@ public static partial class ExactAttributeValues
 
         return time;
     }
+
+    public static string FormatTime(TimeOnly time) => time.ToString(CanonicalTimeFormat, CultureInfo.InvariantCulture);
 
     public static DateTimeOffset ParseTimestampOffset(string value)
     {

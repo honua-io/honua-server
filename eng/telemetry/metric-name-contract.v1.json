@@ -361,41 +361,6 @@
       "source": "src/Honua.Ai/Features/Protocols/Mcp/Mcp/McpTelemetry.cs"
     },
     {
-      "instrument": "honua.grounding.spec.mutate.mutations",
-      "kind": "Counter",
-      "unit": null,
-      "series": ["honua_grounding_spec_mutate_mutations_total"],
-      "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
-    },
-    {
-      "instrument": "honua.grounding.spec.mutate.turns",
-      "kind": "Counter",
-      "unit": null,
-      "series": ["honua_grounding_spec_mutate_turns_total"],
-      "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
-    },
-    {
-      "instrument": "honua.grounding.spec.summarize.count",
-      "kind": "Counter",
-      "unit": null,
-      "series": ["honua_grounding_spec_summarize_count_total"],
-      "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
-    },
-    {
-      "instrument": "honua.grounding.spec.summarize.latency",
-      "kind": "Histogram",
-      "unit": null,
-      "series": ["honua_grounding_spec_summarize_latency_bucket", "honua_grounding_spec_summarize_latency_count", "honua_grounding_spec_summarize_latency_sum"],
-      "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
-    },
-    {
-      "instrument": "honua.grounding.spec.validation_failure",
-      "kind": "Counter",
-      "unit": null,
-      "series": ["honua_grounding_spec_validation_failure_total"],
-      "source": "src/Honua.Ai/Features/Grounding/Spec/SpecGroundingTelemetry.cs"
-    },
-    {
       "instrument": "honua.lambda.cold_start",
       "kind": "Counter",
       "unit": "{cold_start}",

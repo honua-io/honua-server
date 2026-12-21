@@ -201,7 +201,6 @@ public sealed class McpPromptCatalogTests
             {
                 text.Should().Contain("analytics.buffer-aggregate").And.Contain("layerId");
                 text.Should().Contain("geometry.buffer").And.Contain("WKB");
-                text.Should().Contain("engine");
                 text.Should().Contain("honua://catalog/processes");
             }
         }

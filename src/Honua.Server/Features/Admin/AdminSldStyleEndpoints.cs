@@ -78,22 +78,10 @@ internal static class AdminSldStyleEndpoints
             return layerValidation.ErrorResult!;
         }
 
-        if (context.Request.ContentLength is { } length && length > MaxSldBytes)
+        var sldXml = await BoundedRequestBodyReader.ReadTextAsync(context.Request, MaxSldBytes, cancellationToken).ConfigureAwait(false);
+        if (sldXml is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status413PayloadTooLarge,
-                $"SLD payload exceeds the {MaxSldBytes}-byte limit.");
-        }
-
-        string sldXml;
-        try
-        {
-            sldXml = await ReadBodyAsync(context.Request, cancellationToken).ConfigureAwait(false);
-        }
-        catch (InvalidDataException ex)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status413PayloadTooLarge, ex.Message);
+            return BoundedRequestBodyReader.PayloadTooLarge(context, "SLD payload", MaxSldBytes);
         }
 
         if (string.IsNullOrWhiteSpace(sldXml))
@@ -306,33 +294,6 @@ internal static class AdminSldStyleEndpoints
             ApiResponse<SldImportFailureResponse>.Failure(message, failure),
             SldStyleJsonContext.Default.ApiResponseSldImportFailureResponse,
             statusCode: StatusCodes.Status422UnprocessableEntity);
-    }
-
-    private static async Task<string> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
-    {
-        using var memory = new MemoryStream();
-        var buffer = new byte[8192];
-        var totalRead = 0;
-        while (true)
-        {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
-            totalRead += read;
-            if (totalRead > MaxSldBytes)
-            {
-                throw new InvalidDataException($"SLD payload exceeds the {MaxSldBytes}-byte limit.");
-            }
-
-            await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-        }
-
-        memory.Position = 0;
-        using var reader = new StreamReader(memory, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static SldConversionDiagnostic[] AppendError(

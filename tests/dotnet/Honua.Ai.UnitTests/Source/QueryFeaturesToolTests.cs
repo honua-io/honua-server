@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Discovery;
-using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -213,21 +212,6 @@ public sealed class QueryFeaturesToolTests
             .ToArray();
         names.Should().Contain("name").And.NotContain(HiddenField);
         structured.GetProperty("fieldCount").GetInt32().Should().Be(names.Length);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_describe_layer")]
-    public void GroundingCatalog_OmitsHiddenField()
-    {
-        var graph = BuildGraph();
-        var snapshot = new MetadataV2GraphSnapshot(graph, "etag", DateTimeOffset.UtcNow);
-        var layers = MetadataV2GroundingCatalog.BuildLayers(
-            snapshot,
-            [new ReadableMetadataPublication(graph.Services[0], graph.Publications[0], graph.Resources[0])]);
-
-        layers.Should().ContainSingle();
-        layers[0].Fields.Select(field => field.Name).Should().Contain("name").And.NotContain(HiddenField);
     }
 
     private async Task<McpJsonRpcResponse> DispatchAsync(IFeatureReader reader, string toolName, string argumentsJson)

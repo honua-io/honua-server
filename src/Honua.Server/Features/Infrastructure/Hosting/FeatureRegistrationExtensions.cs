@@ -6,6 +6,7 @@ using Honua.Core.Features.Compliance;
 using Honua.Core.Features.Metadata;
 using Honua.Core.Features.Portal;
 using Honua.Core.Features.Temporal;
+using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Server.Features.Temporal;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Server.Features.Admin;
@@ -45,7 +46,6 @@ using Honua.Server.Features.Tasks;
 using Honua.Server.Features.FieldWorkflows;
 using Honua.Server.Features.FieldWorkflows.Export;
 using Honua.Server.Features.FieldWorkflows.Review;
-using Honua.Ai.Grounding.Spec;
 using Honua.Geoprocessing;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.Infrastructure.Monitoring;
@@ -221,6 +221,7 @@ internal static class FeatureRegistrationExtensions
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildServiceCollectionExtensions.AddNetworkTopologyRebuildJobs(services, configuration);
         services.AddAnalysisContent(configuration);
         services.AddTemporalHistory();
+        services.AddSingleton<ITemporalRollbackAnnouncer, TemporalRollbackAnnouncer>();
         services.AddAnalysisReporting(configuration);
         services.AddCapabilityManifest(configuration);
         // Register the capability-gate OpenAPI document transformer into the
@@ -234,7 +235,6 @@ internal static class FeatureRegistrationExtensions
 #if !HONUA_EXCLUDE_MCP
         services.AddMcpDataAccessSurface(configuration);
 #endif
-        services.AddSpecGrounding();
         services.AddSpatialAnalytics();
         services.AddDataEnrichment(configuration);
         services.AddSpec(configuration);
@@ -335,7 +335,6 @@ internal static class FeatureRegistrationExtensions
 #endif
         if (plane.IncludesAdmin)
         {
-            endpoints.MapSpecGroundingEndpoints();
             endpoints.MapSpecEndpoints();
         }
         if (plane.IncludesPublic)
