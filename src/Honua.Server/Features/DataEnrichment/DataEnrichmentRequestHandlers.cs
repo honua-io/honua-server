@@ -794,7 +794,7 @@ internal static class DataEnrichmentRequestHandlers
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
         var translation = GeoServicesWhereClause.Translate(filterService, resource, where);
-        if (!translation.IsSuccess)
+        if (!translation.IsSuccess || translation.SqlFilter is null)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context,

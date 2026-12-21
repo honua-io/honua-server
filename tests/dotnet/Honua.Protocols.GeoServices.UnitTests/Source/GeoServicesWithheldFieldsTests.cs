@@ -182,6 +182,47 @@ public sealed class GeoServicesWithheldFieldsTests
     }
 
     [UnitTest]
+    public void TranslateCallerWhere_BlankWhere_ReturnsNoFilter()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "   ");
+
+        sqlFilter.Should().BeNull();
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TranslateCallerWhere_NullExpression_ReturnsNoFilter()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterExpressionService>(new NullExpressionFilterService())
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "1=1");
+
+        sqlFilter.Should().BeNull();
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TranslateCallerWhere_ParseFailureWithoutMessage_ReturnsBadRequest()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterExpressionService>(new NullMessageFailureFilterService())
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "bad");
+
+        sqlFilter.Should().BeNull();
+        error.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
     public void TryBuildLayerSqlFilter_WhereNamingHiddenField_IsRejected()
     {
         var filterService = new SchemaValidatingFilterService();
@@ -319,5 +360,33 @@ public sealed class GeoServicesWithheldFieldsTests
 
         public FilterTranslationResult Translate(FilterExpression? expression, MetadataV2Object resource)
             => FilterTranslationResult.Success(expression, new SqlFragment("1 = 1", []));
+    }
+
+    private sealed class NullExpressionFilterService : IFilterExpressionService
+    {
+        public FilterParseResult Parse(FilterLanguage language, string? filter)
+            => FilterParseResult.Success(null);
+
+        public FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource)
+            => Parse(language, filter);
+
+        public FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource) => expression;
+
+        public FilterTranslationResult Translate(FilterExpression? expression, MetadataV2Object resource)
+            => FilterTranslationResult.Success(null, null);
+    }
+
+    private sealed class NullMessageFailureFilterService : IFilterExpressionService
+    {
+        public FilterParseResult Parse(FilterLanguage language, string? filter)
+            => FilterParseResult.Failure(null!);
+
+        public FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource)
+            => Parse(language, filter);
+
+        public FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource) => expression;
+
+        public FilterTranslationResult Translate(FilterExpression? expression, MetadataV2Object resource)
+            => FilterTranslationResult.Success(null, null);
     }
 }
