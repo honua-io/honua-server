@@ -74,41 +74,53 @@ internal sealed class CoordinatedContainerStepExecutor(
             };
         }
 
-        if (IsHeldByAdmission(deploy))
-        {
-            if (DateTimeOffset.UtcNow - deploy.CreatedAt >= AdmissionHoldLimit)
-            {
-                return new CoordinatedStepResult
-                {
-                    Outcome = CoordinatedStepOutcome.Failed,
-                    ChildOperationId = childOperationId,
-                    Detail = $"Container rollout was not admitted within {AdmissionHoldLimit.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} minutes: {DescribeAdmissionHold(deploy)}"
-                };
-            }
+        return IsHeldByAdmission(deploy)
+            ? await RetryHeldRolloutAsync(childOperationId, deploy, cancellationToken).ConfigureAwait(false)
+            : ObservedStep(childOperationId, deploy);
+    }
 
-            try
+    private async Task<CoordinatedStepResult> RetryHeldRolloutAsync(
+        string childOperationId,
+        WorkflowOperationRecord deploy,
+        CancellationToken cancellationToken)
+    {
+        if (DateTimeOffset.UtcNow - deploy.CreatedAt >= AdmissionHoldLimit)
+        {
+            return new CoordinatedStepResult
             {
-                deploy = await deployService.SubmitAsync(
-                        childOperationId,
-                        deploy.Audit.RequestedBy,
-                        "Coordinated release retrying the container rollout held by deploy admission.",
-                        cancellationToken)
-                    .ConfigureAwait(false) ?? deploy;
-            }
-            // Admission can be busy with another deploy for a moment, so a refused retry waits for
-            // the hold limit instead of unwinding the release.
-            catch (Exception ex) when (ex is ResourceConflictException or HumanApprovalRequiredException)
-            {
-                return new CoordinatedStepResult
-                {
-                    Outcome = CoordinatedStepOutcome.Pending,
-                    ChildOperationId = childOperationId,
-                    Detail = $"Container rollout is held before submission and will be retried: {ex.Message}"
-                };
-            }
+                Outcome = CoordinatedStepOutcome.Failed,
+                ChildOperationId = childOperationId,
+                Detail = $"Container rollout was not admitted within {AdmissionHoldLimit.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} minutes: {DescribeAdmissionHold(deploy)}"
+            };
         }
 
-        return new CoordinatedStepResult
+        WorkflowOperationRecord retried;
+        try
+        {
+            retried = await deployService.SubmitAsync(
+                    childOperationId,
+                    deploy.Audit.RequestedBy,
+                    "Coordinated release retrying the container rollout held by deploy admission.",
+                    cancellationToken)
+                .ConfigureAwait(false) ?? deploy;
+        }
+        // Admission can be busy with another deploy for a moment, so a refused retry waits for
+        // the hold limit instead of unwinding the release.
+        catch (Exception ex) when (ex is ResourceConflictException or HumanApprovalRequiredException)
+        {
+            return new CoordinatedStepResult
+            {
+                Outcome = CoordinatedStepOutcome.Pending,
+                ChildOperationId = childOperationId,
+                Detail = $"Container rollout is held before submission and will be retried: {ex.Message}"
+            };
+        }
+
+        return ObservedStep(childOperationId, retried);
+    }
+
+    private static CoordinatedStepResult ObservedStep(string childOperationId, WorkflowOperationRecord deploy)
+        => new()
         {
             Outcome = MapOutcome(deploy),
             ChildOperationId = childOperationId,
@@ -116,7 +128,6 @@ internal sealed class CoordinatedContainerStepExecutor(
             ObservedRevision = deploy.ObservedState,
             ExpectedRevision = deploy.Deploy?.CurrentRevision
         };
-    }
 
     public async Task<CoordinatedStepResult> RollbackAsync(
         string childOperationId,

@@ -72,7 +72,7 @@ public sealed partial class DeployWorkflowServiceTests
     public async Task Reconciler_TransientProviderError_RecordsTheRetryOnTheOperation()
     {
         var store = new TestWorkflowOperationStore();
-        var backend = CreateCheckpointedBackend(activationFails: true);
+        var backend = CreateBackendWhoseActivationFailsTransiently();
         var operation = CreateOperationRecord(WorkflowOperationStatus.Submitted) with
         {
             CurrentPhase = ICheckpointedDeployBackend.PreparedPhase
@@ -92,7 +92,7 @@ public sealed partial class DeployWorkflowServiceTests
     public async Task Reconciler_TransientProviderErrorPastTheRetryLimit_RequiresManualIntervention()
     {
         var store = new TestWorkflowOperationStore();
-        var backend = CreateCheckpointedBackend(activationFails: true);
+        var backend = CreateBackendWhoseActivationFailsTransiently();
         var operation = CreateOperationRecord(
             WorkflowOperationStatus.Submitted,
             parameters: new Dictionary<string, string>
@@ -117,7 +117,7 @@ public sealed partial class DeployWorkflowServiceTests
     public async Task Reconciler_PassAfterTransientProviderError_ClearsTheRetryRecord()
     {
         var store = new TestWorkflowOperationStore();
-        var backend = CreateCheckpointedBackend(activationFails: false);
+        var backend = CreateBackendWhoseActivationSucceeds();
         var operation = CreateOperationRecord(
             WorkflowOperationStatus.Submitted,
             parameters: new Dictionary<string, string>
@@ -139,31 +139,35 @@ public sealed partial class DeployWorkflowServiceTests
         activated.Deploy!.Parameters.Should().NotContainKey(DeployWorkflowReconciler.TransientFailureSinceParameterKey);
     }
 
-    private static IDeployBackend CreateCheckpointedBackend(bool activationFails)
+    private static IDeployBackend CreateBackendWhoseActivationFailsTransiently()
+    {
+        var backend = CreateCheckpointedBackend();
+        ((ICheckpointedDeployBackend)backend).ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
+        return backend;
+    }
+
+    private static IDeployBackend CreateBackendWhoseActivationSucceeds()
+    {
+        var backend = CreateCheckpointedBackend();
+        ((ICheckpointedDeployBackend)backend).ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.Submitted });
+        return backend;
+    }
+
+    private static IDeployBackend CreateCheckpointedBackend()
     {
         var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
         backend.BackendName.Returns("honua-gitops-kubernetes");
         backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
-        var checkpointed = (ICheckpointedDeployBackend)backend;
-        checkpointed.RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
-        if (activationFails)
-        {
-            checkpointed.ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
-                .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
-        }
-        else
-        {
-            checkpointed.ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
-                .Returns(new DeployObservation { Status = WorkflowOperationStatus.Submitted });
-        }
-
+        ((ICheckpointedDeployBackend)backend).RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
         return backend;
     }
 
     private static async Task<IDeployBackend> ReconcileCheckpointStepWithTransientErrorAsync(string phase)
     {
         var store = new TestWorkflowOperationStore();
-        var backend = CreateCheckpointedBackend(activationFails: true);
+        var backend = CreateBackendWhoseActivationFailsTransiently();
         backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
         var operation = CreateOperationRecord(WorkflowOperationStatus.Submitted) with { CurrentPhase = phase };

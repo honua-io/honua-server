@@ -14,40 +14,33 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 public sealed class RestoreDeployAdmissionTests
 {
     [UnitTheory]
-    [InlineData("queued", true)]
-    [InlineData("acting", true)]
-    [InlineData(RestoreDeployAdmission.RdsRefusedPhase, true)]
-    [InlineData("submitting-rds", false)]
-    [InlineData("awaiting-rds", false)]
-    public async Task CanReleaseOwnerAsync_FailedRestoreWithoutChild_ReleasesOnlyBeforeProviderSubmission(
-        string phase, bool releasable)
+    [InlineData("queued")]
+    [InlineData("acting")]
+    [InlineData(RestoreDeployAdmission.RdsRefusedPhase)]
+    public async Task CanReleaseOwnerAsync_FailedRestoreWithoutChild_ReleasesBeforeProviderSubmission(string phase)
     {
-        var failedRestore = new WorkflowOperationRecord
-        {
-            OperationId = "restore-1",
-            Kind = WorkflowOperationKind.PreMigrationRestore,
-            Status = WorkflowOperationStatus.Failed,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            PreMigrationRestore = new PreMigrationRestoreContext
-            {
-                Phase = phase,
-                ApprovedBy = "approver",
-                Payload = "{}"
-            }
-        };
-
         var released = await RestoreDeployAdmission.CanReleaseOwnerAsync(
-            Substitute.For<IWorkflowOperationStore>(), failedRestore, CancellationToken.None);
+            Substitute.For<IWorkflowOperationStore>(), FailedRestore(phase), CancellationToken.None);
 
-        released.Should().Be(releasable);
+        released.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("submitting-rds")]
+    [InlineData("awaiting-rds")]
+    public async Task CanReleaseOwnerAsync_FailedRestoreWithoutChild_HoldsAfterProviderSubmission(string phase)
+    {
+        var released = await RestoreDeployAdmission.CanReleaseOwnerAsync(
+            Substitute.For<IWorkflowOperationStore>(), FailedRestore(phase), CancellationToken.None);
+
+        released.Should().BeFalse();
     }
 
     [UnitTest]
     public async Task CanReleaseOwnerAsync_FailedRestoreReleasedByOperator_ReleasesWhateverThePhase()
     {
         var released = await RestoreDeployAdmission.CanReleaseOwnerAsync(
-            Substitute.For<IWorkflowOperationStore>(), FailedRestore("submitting-rds", releasedByOperator: true), CancellationToken.None);
+            Substitute.For<IWorkflowOperationStore>(), ReleasedByOperator(FailedRestore("submitting-rds")), CancellationToken.None);
 
         released.Should().BeTrue();
     }
@@ -55,7 +48,7 @@ public sealed class RestoreDeployAdmissionTests
     [UnitTest]
     public async Task AcquireAsync_FailedRestoreHoldsTheCell_NamesTheRestoreAndTheReleaseAction()
     {
-        var store = StoreWithOwner(FailedRestore("submitting-rds", releasedByOperator: false));
+        var store = StoreWithOwner(FailedRestore("submitting-rds"));
 
         var act = async () => await RestoreDeployAdmission.AcquireAsync(
             store, "deploy-1", restoreOwnerId: null, allowRestorePromotion: false, CancellationToken.None);
@@ -68,7 +61,7 @@ public sealed class RestoreDeployAdmissionTests
     [UnitTest]
     public async Task AcquireAsync_FailedRestoreReleasedByOperator_ClearsTheCellOwner()
     {
-        var store = StoreWithOwner(FailedRestore("submitting-rds", releasedByOperator: true));
+        var store = StoreWithOwner(ReleasedByOperator(FailedRestore("submitting-rds")));
 
         var admission = await RestoreDeployAdmission.AcquireAsync(
             store, "deploy-1", restoreOwnerId: null, allowRestorePromotion: false, CancellationToken.None);
@@ -97,35 +90,37 @@ public sealed class RestoreDeployAdmissionTests
         return store;
     }
 
-    private static WorkflowOperationRecord FailedRestore(string phase, bool releasedByOperator) => new()
+    private static WorkflowOperationRecord FailedRestore(string phase) => new()
     {
         OperationId = "restore-1",
         Kind = WorkflowOperationKind.PreMigrationRestore,
         Status = WorkflowOperationStatus.Failed,
         CreatedAt = DateTimeOffset.UtcNow,
         UpdatedAt = DateTimeOffset.UtcNow,
-        Audit = new OperationAuditInfo
-        {
-            DeployHumanApproval = releasedByOperator
-                ? new DeployHumanApproval
-                {
-                    WorkflowId = "restore-1",
-                    WorkflowVersion = 1,
-                    Action = RestoreDeployAdmission.ReleaseCellAction,
-                    ActorId = "operator",
-                    Channel = "console",
-                    SessionReference = "session",
-                    CapabilityReference = "capability",
-                    PlanHash = "hash",
-                    ApprovedAt = DateTimeOffset.UtcNow
-                }
-                : null
-        },
         PreMigrationRestore = new PreMigrationRestoreContext
         {
             Phase = phase,
             ApprovedBy = "approver",
             Payload = "{}"
+        }
+    };
+
+    private static WorkflowOperationRecord ReleasedByOperator(WorkflowOperationRecord restore) => restore with
+    {
+        Audit = restore.Audit with
+        {
+            DeployHumanApproval = new DeployHumanApproval
+            {
+                WorkflowId = restore.OperationId,
+                WorkflowVersion = 1,
+                Action = RestoreDeployAdmission.ReleaseCellAction,
+                ActorId = "operator",
+                Channel = "console",
+                SessionReference = "session",
+                CapabilityReference = "capability",
+                PlanHash = "hash",
+                ApprovedAt = DateTimeOffset.UtcNow
+            }
         }
     };
 }

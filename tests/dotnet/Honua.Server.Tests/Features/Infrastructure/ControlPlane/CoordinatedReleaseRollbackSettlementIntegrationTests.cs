@@ -12,7 +12,6 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -22,7 +21,7 @@ using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOutputHelper output)
+public sealed partial class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOutputHelper output)
 {
     private const string TargetId = "coordinated-local";
     private const string CurrentRevision = "honua/server:v20";
@@ -45,139 +44,6 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
     public async Task Reconcile_ProductionContainerChildRecordMissing_RequiresManualIntervention()
     {
         await RunScenarioAsync(priorRevisionAvailable: true, removeChildBeforeRestart: true);
-    }
-
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Reconcile_ContainerPlanBlocked_FailsTheStepWithTheReasonInsteadOfWaiting(bool targetRequiresApproval)
-    {
-        const string blockingReason = "Deployment alarm is firing.";
-        var store = new InMemoryWorkflowOperationStore();
-        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
-        var backend = new ReplicaPairDeployBackend(provider) { PlanBlockingReason = blockingReason };
-        var reconciler = CreateProductionReconciler(
-            store, backend, new FaultingMetadataStep(), new LocalDeployTargetRegistry { TargetRequiresApproval = targetRequiresApproval });
-        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
-
-        WorkflowOperationRecord? unwinding = null;
-        for (var cycle = 0; cycle < 10 && unwinding is null; cycle++)
-        {
-            await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-            var current = (await store.GetAsync(operation.OperationId))!;
-            if (current.Status == WorkflowOperationStatus.AwaitingApproval)
-            {
-                await CoordinatedGateTestApproval.ApproveAsync(store, current);
-            }
-            else if (current.Status == WorkflowOperationStatus.RollbackRequested)
-            {
-                unwinding = current;
-            }
-        }
-
-        unwinding.Should().NotBeNull("a container plan that cannot be submitted must not hold the release open");
-        unwinding!.ErrorMessage.Should().Contain(blockingReason);
-        unwinding.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
-            .Should().Be(CoordinatedReleaseStepStatus.Failed);
-        provider.CandidateStarts.Should().Be(0);
-    }
-
-    [UnitTest]
-    public async Task Reconcile_ContainerHeldByFiringAlarm_SubmitsTheRolloutOnceTheAlarmClears()
-    {
-        const string alarmReason = "Deployment alarm is firing.";
-        var store = new InMemoryWorkflowOperationStore();
-        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
-        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
-        var reconciler = CreateProductionReconciler(store, backend, new FaultingMetadataStep());
-        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
-
-        var held = await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
-        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-
-        var child = (await store.GetAsync(held.CoordinatedRelease!.ContainerOperationId!))!;
-        child.Status.Should().Be(WorkflowOperationStatus.Planned);
-        held.CoordinatedRelease.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Detail
-            .Should().Contain(alarmReason);
-        provider.CandidateStarts.Should().Be(0);
-
-        backend.AdmissionAlarmReason = null;
-        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-
-        provider.CandidateStarts.Should().Be(1, "the held rollout is submitted again once admission allows it");
-        (await store.GetAsync(child.OperationId))!.Status.Should().NotBe(WorkflowOperationStatus.Planned);
-    }
-
-    [UnitTest]
-    public async Task Reconcile_ContainerHeldPastTheAdmissionLimit_FailsTheStepWithTheAlarmReason()
-    {
-        const string alarmReason = "Deployment alarm is firing.";
-        var store = new InMemoryWorkflowOperationStore();
-        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
-        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
-        var reconciler = CreateProductionReconciler(
-            store, backend, new FaultingMetadataStep(), admissionHoldLimit: TimeSpan.Zero);
-        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
-
-        await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
-        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-
-        var unwinding = (await store.GetAsync(operation.OperationId))!;
-        unwinding.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
-        unwinding.ErrorMessage.Should().Contain(alarmReason);
-        unwinding.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
-            .Should().Be(CoordinatedReleaseStepStatus.Failed);
-        provider.CandidateStarts.Should().Be(0);
-    }
-
-    [UnitTest]
-    public async Task Reconcile_HeldContainerRetryFindsAdmissionBusy_KeepsTheReleaseWaiting()
-    {
-        const string alarmReason = "Deployment alarm is firing.";
-        var store = new InMemoryWorkflowOperationStore();
-        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
-        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
-        var reconciler = CreateProductionReconciler(
-            store, backend, new FaultingMetadataStep(), restoreAdmission: true);
-        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
-        await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
-
-        (await store.TryAcquireLeaseAsync(RestoreDeployAdmission.CellOwnerId, "another-deploy", TimeSpan.FromMinutes(2)))
-            .Should().BeTrue();
-        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-
-        var waiting = (await store.GetAsync(operation.OperationId))!;
-        waiting.Status.Should().NotBe(WorkflowOperationStatus.RollbackRequested);
-        var step = waiting.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout);
-        step.Status.Should().NotBe(CoordinatedReleaseStepStatus.Failed);
-        step.Detail.Should().Contain("will be retried");
-
-        await store.ReleaseLeaseAsync(RestoreDeployAdmission.CellOwnerId, "another-deploy");
-        backend.AdmissionAlarmReason = null;
-        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
-
-        provider.CandidateStarts.Should().Be(1, "the held rollout is submitted once admission is free");
-    }
-
-    private static async Task<WorkflowOperationRecord> DriveUntilContainerChildCreatedAsync(
-        InMemoryWorkflowOperationStore store, CoordinatedReleaseReconciler reconciler, string operationId)
-    {
-        for (var cycle = 0; cycle < 10; cycle++)
-        {
-            await reconciler.ReconcileCoordinatedReleaseAsync(operationId);
-            var current = (await store.GetAsync(operationId))!;
-            if (!string.IsNullOrWhiteSpace(current.CoordinatedRelease?.ContainerOperationId))
-            {
-                return current;
-            }
-
-            if (current.Status == WorkflowOperationStatus.AwaitingApproval)
-            {
-                await CoordinatedGateTestApproval.ApproveAsync(store, current);
-            }
-        }
-
-        throw new InvalidOperationException("The container rollout child was never created.");
     }
 
     private async Task RunScenarioAsync(bool priorRevisionAvailable, bool removeChildBeforeRestart = false)
@@ -333,33 +199,32 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
     private static CoordinatedReleaseReconciler CreateProductionReconciler(
         InMemoryWorkflowOperationStore store,
         ReplicaPairDeployBackend backend,
-        FaultingMetadataStep metadata,
-        LocalDeployTargetRegistry? registry = null,
-        TimeSpan? admissionHoldLimit = null,
-        bool restoreAdmission = false)
+        FaultingMetadataStep metadata)
+        => CreateProductionReconciler(new ProductionReconcilerSetup(store, backend, metadata));
+
+    private static CoordinatedReleaseReconciler CreateProductionReconciler(ProductionReconcilerSetup setup)
     {
-        registry ??= new LocalDeployTargetRegistry();
         var deployService = new DeployWorkflowService(
-            registry,
-            [store],
-            [backend],
+            setup.Registry,
+            [setup.Store],
+            [setup.Backend],
             new AllowApprovalEvaluator(),
             NullLogger<DeployWorkflowService>.Instance,
-            restoreOptions: restoreAdmission ? Options.Create(new RestoreCellOptions { CellPrefix = "coordinated" }) : null);
+            restoreOptions: setup.RestoreCell is null ? null : Options.Create(setup.RestoreCell));
         var deployReconciler = new DeployWorkflowReconciler(
-            store,
-            registry,
-            [backend],
+            setup.Store,
+            setup.Registry,
+            [setup.Backend],
             new NoTelemetryEvaluator(),
             NullLogger<DeployWorkflowReconciler>.Instance);
-        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [store])
+        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [setup.Store])
         {
-            AdmissionHoldLimit = admissionHoldLimit ?? TimeSpan.FromMinutes(30)
+            AdmissionHoldLimit = setup.AdmissionHoldLimit
         };
         return new CoordinatedReleaseReconciler(
-            store,
+            setup.Store,
             container,
-            metadata,
+            setup.Metadata,
             NullLogger<CoordinatedReleaseReconciler>.Instance);
     }
 

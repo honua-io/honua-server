@@ -37,10 +37,7 @@ public sealed partial class DeployControlEndpointsTests
             await fixture.InitializeAsync();
             using var machine = fixture.CreateAdminClient();
 
-            using var fenced = await CreatePlannedDeployAsync(machine);
-            fenced.StatusCode.Should().Be(HttpStatusCode.Conflict);
-            var detail = await ReadProblemDetailAsync(fenced);
-            detail.Should().Contain(FailedRestoreId).And.Contain(RestoreDeployAdmission.ReleaseCellAction);
+            await AssertDeployFencedByFailedRestoreAsync(machine);
 
             using var unapproved = await machine.PostAsJsonAsync(
                 $"/api/v1/admin/deploy/operations/{FailedRestoreId}/release-cell", new { reason = "Cell is quiet" });
@@ -57,16 +54,29 @@ public sealed partial class DeployControlEndpointsTests
             admitted.StatusCode.Should().Be(HttpStatusCode.Created);
             (await store.GetAsync(RestoreDeployAdmission.CellOwnerId))!.CurrentPhase.Should().BeNull();
 
-            using var admittedDocument = JsonDocument.Parse(await admitted.Content.ReadAsStringAsync());
-            var deployId = admittedDocument.RootElement.GetProperty("operationId").GetString();
-            using var notARestore = await human.Client.PostAsJsonAsync(
-                $"/api/v1/admin/deploy/operations/{deployId}/release-cell", new { reason = "Not a restore" });
-            notARestore.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            await AssertReleaseRefusedForDeployAsync(human.Client, admitted);
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static async Task AssertDeployFencedByFailedRestoreAsync(HttpClient client)
+    {
+        using var fenced = await CreatePlannedDeployAsync(client);
+        fenced.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var detail = await ReadProblemDetailAsync(fenced);
+        detail.Should().Contain(FailedRestoreId).And.Contain(RestoreDeployAdmission.ReleaseCellAction);
+    }
+
+    private static async Task AssertReleaseRefusedForDeployAsync(HttpClient client, HttpResponseMessage createdDeploy)
+    {
+        using var createdDocument = JsonDocument.Parse(await createdDeploy.Content.ReadAsStringAsync());
+        var deployId = createdDocument.RootElement.GetProperty("operationId").GetString();
+        using var notARestore = await client.PostAsJsonAsync(
+            $"/api/v1/admin/deploy/operations/{deployId}/release-cell", new { reason = "Not a restore" });
+        notARestore.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     private WebAppFixture CreateRestoreFencedFixture(

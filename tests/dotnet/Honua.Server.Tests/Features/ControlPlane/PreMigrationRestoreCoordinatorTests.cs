@@ -127,18 +127,30 @@ public sealed class PreMigrationRestoreCoordinatorTests
         harness.Events.Should().NotContain("start");
     }
 
-    [UnitTheory]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    [InlineData(true, RestoreDeployAdmission.RdsRefusedPhase)]
-    [InlineData(false, "submitting-rds")]
-    public async Task DurableCloudRestore_UnconfirmedSubmission_CheckpointsRefusalOnlyWhenNothingWasCreated(
-        bool refusedBeforeCreation, string expectedPhase)
+    public async Task DurableCloudRestore_SubmissionRefusedBeforeCreation_CheckpointsTheRefusal()
+    {
+        var phase = await CheckpointedPhaseAfterUnconfirmedSubmissionAsync(
+            new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed) { RefusedBeforeCreation = true });
+
+        phase.Should().Be(RestoreDeployAdmission.RdsRefusedPhase);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task DurableCloudRestore_UnconfirmedSubmissionThatMayHaveCreated_StaysAtSubmission()
+    {
+        var phase = await CheckpointedPhaseAfterUnconfirmedSubmissionAsync(
+            new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed));
+
+        phase.Should().Be("submitting-rds");
+    }
+
+    private static async Task<string> CheckpointedPhaseAfterUnconfirmedSubmissionAsync(RdsRestoreSubmission submission)
     {
         var harness = NewHarness();
-        harness.Submission = new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed)
-        {
-            RefusedBeforeCreation = refusedBeforeCreation
-        };
+        harness.Submission = submission;
         var saved = new WorkflowOperationRecord
         {
             OperationId = "restore-1",
@@ -162,7 +174,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
         completion.Code.Should().Be(PreMigrationRestoreCodes.ProviderFailed);
         harness.Events.Should().Contain("begin");
-        saved.PreMigrationRestore!.Phase.Should().Be(expectedPhase);
+        return saved.PreMigrationRestore!.Phase;
     }
 
     [UnitTest]
