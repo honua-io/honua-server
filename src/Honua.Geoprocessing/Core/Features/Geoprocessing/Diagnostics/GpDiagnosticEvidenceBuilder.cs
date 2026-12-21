@@ -422,27 +422,7 @@ internal static partial class GpDiagnosticEvidenceBuilder
             };
         }
 
-        if (item.ContentBase64.Length > MaxEncodedInputChars)
-        {
-            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
-        }
-
-        byte[] decoded;
-        try
-        {
-            decoded = Convert.FromBase64String(item.ContentBase64);
-        }
-        catch (FormatException)
-        {
-            throw new GpDiagnosticBundleException("Included input content is not valid base64.");
-        }
-
-        if (decoded.Length > GpDiagnosticEvidence.MaxInputBytes)
-        {
-            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
-        }
-
-        var (bytes, applied) = GpDiagnosticRedactor.RedactContent(decoded);
+        var (bytes, applied) = GpDiagnosticRedactor.RedactContent(DecodeIncludedContent(item.ContentBase64));
         return item with
         {
             Id = GpDiagnosticRedactor.RedactIdentity(item.Id) ?? GpDiagnosticRedactor.Redacted,
@@ -452,6 +432,28 @@ internal static partial class GpDiagnosticEvidenceBuilder
             RedactionApplied = item.RedactionApplied || applied,
             ContentBase64 = Convert.ToBase64String(bytes)
         };
+    }
+
+    private static byte[] DecodeIncludedContent(string contentBase64)
+    {
+        if (contentBase64.Length > MaxEncodedInputChars)
+        {
+            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
+        }
+
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(contentBase64);
+        }
+        catch (FormatException)
+        {
+            throw new GpDiagnosticBundleException("Included input content is not valid base64.");
+        }
+
+        return decoded.Length > GpDiagnosticEvidence.MaxInputBytes
+            ? throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.")
+            : decoded;
     }
 
     private static string RequireAuthorizer(string authorizedBy)

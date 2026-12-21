@@ -493,7 +493,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         }
 
         var target = bandsElement.EnumerateArray().FirstOrDefault(entry =>
-            GdalRasterStatisticsJobExecutor.TryReadBandIndex(entry, out var bandIndex) && bandIndex == band);
+            GdalRasterStatisticsJobExecutor.ReadBandIndex(entry) == band);
 
         if (target.ValueKind == JsonValueKind.Undefined)
         {

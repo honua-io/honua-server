@@ -414,7 +414,6 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 });
 
             var score = CalculateSearchScore(result, i);
-            var structuredAddress = ConvertPlace(result.Place);
             var point = result.Place?.Geometry?.Point is { Count: >= 2 } coordinates ? coordinates : null;
 
             candidates.Add(new GeocodeCandidate(
@@ -429,7 +428,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 MatchLevel = result.Place?.Interpolated == true ? "interpolated" : "exact",
                 AddressType = GetAddressType(result.Place?.Categories),
                 SpatialReferenceWkid = request.SpatialReferenceWkid,
-                StructuredAddress = structuredAddress
+                StructuredAddress = ConvertPlace(result.Place)
             });
         }
 

@@ -133,5 +133,9 @@ internal static class QueryFilterParsers
 
     public static bool TryParseDefinedEnum<TEnum>(string value, out TEnum parsed)
         where TEnum : struct, Enum
-        => DefinedEnumParser.TryParse(value, out parsed);
+    {
+        var result = DefinedEnumParser.ParseOrNull<TEnum>(value);
+        parsed = result.GetValueOrDefault();
+        return result.HasValue;
+    }
 }

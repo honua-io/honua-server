@@ -6,15 +6,16 @@ namespace Honua.Core.Features.Shared.Services;
 // Enum.TryParse alone also accepts numeric text ("999") and comma-joined names that match no single member.
 public static class DefinedEnumParser
 {
-    public static bool TryParse<TEnum>(string? value, out TEnum parsed)
+    public static TEnum? ParseOrNull<TEnum>(string? value)
         where TEnum : struct, Enum
     {
-        parsed = default;
         var token = value.AsSpan().Trim();
         return token.Length > 0
             && !IsIntegerToken(token)
-            && Enum.TryParse(token, ignoreCase: true, out parsed)
-            && Enum.IsDefined(parsed);
+            && Enum.TryParse(token, ignoreCase: true, out TEnum parsed)
+            && Enum.IsDefined(parsed)
+            ? parsed
+            : null;
     }
 
     private static bool IsIntegerToken(ReadOnlySpan<char> token)

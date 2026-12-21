@@ -18,18 +18,17 @@ public sealed class DefinedEnumParserTests
     [InlineData("   ")]
     [InlineData(null)]
     [InlineData("NoSuchStatus")]
-    public void TryParse_ValueThatNamesNoSingleMember_ReturnsFalse(string? value)
+    public void ParseOrNull_ValueThatNamesNoSingleMember_ReturnsNull(string? value)
     {
-        Assert.False(DefinedEnumParser.TryParse<ExecutionJobStatus>(value, out _));
+        Assert.Null(DefinedEnumParser.ParseOrNull<ExecutionJobStatus>(value));
     }
 
     [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("succeeded")]
     [InlineData(" Succeeded ")]
-    public void TryParse_MemberNameInAnyCase_ReturnsTheMember(string value)
+    public void ParseOrNull_MemberNameInAnyCase_ReturnsTheMember(string value)
     {
-        Assert.True(DefinedEnumParser.TryParse<ExecutionJobStatus>(value, out var parsed));
-        Assert.Equal(ExecutionJobStatus.Succeeded, parsed);
+        Assert.Equal(ExecutionJobStatus.Succeeded, DefinedEnumParser.ParseOrNull<ExecutionJobStatus>(value));
     }
 }

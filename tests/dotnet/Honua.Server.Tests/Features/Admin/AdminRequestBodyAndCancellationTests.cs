@@ -27,12 +27,20 @@ public sealed class AdminRequestBodyAndCancellationTests
     private const long Generation = 4;
     private const long RowVersion = 9;
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReadAsync_BodyLongerThanTheLimit_ReturnsNull(bool declareLength)
+    [UnitTest]
+    public async Task ReadAsync_DeclaredLengthOverTheLimit_ReturnsNull()
     {
-        var context = ContextWithBody(new byte[Limit + 1], declareLength);
+        var context = DeclaredLengthContext(new byte[Limit + 1]);
+
+        var body = await BoundedRequestBodyReader.ReadAsync(context.Request, Limit, CancellationToken.None);
+
+        body.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ReadAsync_StreamedBodyOverTheLimit_ReturnsNull()
+    {
+        var context = StreamedContext(new byte[Limit + 1]);
 
         var body = await BoundedRequestBodyReader.ReadAsync(context.Request, Limit, CancellationToken.None);
 
@@ -42,7 +50,7 @@ public sealed class AdminRequestBodyAndCancellationTests
     [UnitTest]
     public async Task ReadTextAsync_BodyAtTheLimit_ReturnsTheText()
     {
-        var context = ContextWithBody(Encoding.UTF8.GetBytes(new string('a', Limit)), declareLength: false);
+        var context = StreamedContext(Encoding.UTF8.GetBytes(new string('a', Limit)));
 
         var body = await BoundedRequestBodyReader.ReadTextAsync(context.Request, Limit, CancellationToken.None);
 
@@ -53,7 +61,7 @@ public sealed class AdminRequestBodyAndCancellationTests
     public async Task HandlePublishRelease_LockDocumentOverTheLimit_Returns413WithoutStoring()
     {
         var store = Substitute.For<IGpProcessReleaseStore>();
-        var context = ContextWithBody(new byte[1_048_577], declareLength: false);
+        var context = StreamedContext(new byte[1_048_577]);
 
         var result = await GpProcessReleaseEndpoints.HandlePublishRelease(store, context);
 
@@ -72,7 +80,7 @@ public sealed class AdminRequestBodyAndCancellationTests
         datasets.ResolveAsync(DatasetId, Arg.Any<CancellationToken>())
             .Returns(new NetworkDataset(DatasetId, "Network", "edges", "vertices"));
         var edits = Substitute.For<INetworkTopologyEditStore>();
-        var context = ContextWithBody(new byte[(10 * 1_048_576) + 1], declareLength: false);
+        var context = StreamedContext(new byte[(10 * 1_048_576) + 1]);
         context.Request.Headers["Idempotency-Key"] = "edit-batch-1";
         context.Request.Headers.IfMatch = $"\"{RowVersion}\"";
 
@@ -118,11 +126,17 @@ public sealed class AdminRequestBodyAndCancellationTests
         await create.Should().ThrowAsync<OperationCanceledException>();
     }
 
-    private static DefaultHttpContext ContextWithBody(byte[] body, bool declareLength)
+    private static DefaultHttpContext StreamedContext(byte[] body)
     {
         var context = new DefaultHttpContext();
         context.Request.Body = new MemoryStream(body);
-        context.Request.ContentLength = declareLength ? body.Length : null;
+        return context;
+    }
+
+    private static DefaultHttpContext DeclaredLengthContext(byte[] body)
+    {
+        var context = StreamedContext(body);
+        context.Request.ContentLength = body.Length;
         return context;
     }
 

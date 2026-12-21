@@ -257,25 +257,7 @@ internal static class ProductionMonitoringEndpoints
         try
         {
             var healthReport = await healthCheckService.CheckHealthAsync(context.RequestAborted);
-
-            var response = new ComprehensiveHealthResponse
-            {
-                Status = healthReport.Status.ToString(),
-                TotalDuration = healthReport.TotalDuration,
-                Entries = healthReport.Entries.ToDictionary(
-                    entry => entry.Key,
-                    entry => new HealthCheckEntryResponse
-                    {
-                        Status = entry.Value.Status.ToString(),
-                        Duration = entry.Value.Duration,
-                        Description = entry.Value.Description,
-                        Exception = entry.Value.Exception is null ? null : "See server logs for details.",
-                        Data = SanitizeHealthCheckData(entry.Value.Data)
-                    }),
-                Timestamp = DateTimeOffset.UtcNow
-            };
-
-            return Results.Json(response, MetricsJsonContext.Default.ComprehensiveHealthResponse);
+            return Results.Json(ToResponse(healthReport), MetricsJsonContext.Default.ComprehensiveHealthResponse);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
@@ -288,6 +270,23 @@ internal static class ProductionMonitoringEndpoints
                 statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    private static ComprehensiveHealthResponse ToResponse(Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport healthReport) => new()
+    {
+        Status = healthReport.Status.ToString(),
+        TotalDuration = healthReport.TotalDuration,
+        Entries = healthReport.Entries.ToDictionary(
+            entry => entry.Key,
+            entry => new HealthCheckEntryResponse
+            {
+                Status = entry.Value.Status.ToString(),
+                Duration = entry.Value.Duration,
+                Description = entry.Value.Description,
+                Exception = entry.Value.Exception is null ? null : "See server logs for details.",
+                Data = SanitizeHealthCheckData(entry.Value.Data)
+            }),
+        Timestamp = DateTimeOffset.UtcNow
+    };
 
     private static IResult GetDatabaseResilienceMetrics(
         [FromServices] ConnectionPoolMetrics connectionPoolMetrics,

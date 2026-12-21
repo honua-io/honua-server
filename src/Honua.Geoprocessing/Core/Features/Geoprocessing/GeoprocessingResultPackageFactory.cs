@@ -636,9 +636,7 @@ internal static class GeoprocessingResultPackageFactory
                 out var serializedKinds))
         {
             var parsedKinds = SplitMetadataList(serializedKinds)
-                .Select(raw => DefinedEnumParser.TryParse<ArtifactKind>(raw, out var parsed)
-                    ? (ArtifactKind?)parsed
-                    : null)
+                .Select(DefinedEnumParser.ParseOrNull<ArtifactKind>)
                 .Where(kind => kind.HasValue)
                 .Select(kind => kind!.Value)
                 .ToArray();

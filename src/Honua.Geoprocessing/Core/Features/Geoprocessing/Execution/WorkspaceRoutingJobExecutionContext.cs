@@ -107,9 +107,7 @@ internal sealed class WorkspaceRoutingJobExecutionContext : IJobExecutionContext
         // uses for the same serialized list, so both readers of this spec parameter
         // parse it identically.
         return parts
-            .Select(raw => DefinedEnumParser.TryParse<ArtifactKind>(raw, out var parsed)
-                ? (ArtifactKind?)parsed
-                : null)
+            .Select(DefinedEnumParser.ParseOrNull<ArtifactKind>)
             .Where(kind => kind.HasValue)
             .Select(kind => kind!.Value)
             .ToList();
@@ -131,7 +129,7 @@ internal sealed class WorkspaceRoutingJobExecutionContext : IJobExecutionContext
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
             if (index < kinds.Length &&
-                DefinedEnumParser.TryParse<ArtifactKind>(kinds[index], out var parsed))
+                DefinedEnumParser.ParseOrNull<ArtifactKind>(kinds[index]) is { } parsed)
             {
                 return parsed;
             }

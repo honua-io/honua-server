@@ -342,7 +342,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             writer.WriteStartArray("bands");
             foreach (var band in bandsElement.EnumerateArray())
             {
-                if (!TryReadBandIndex(band, out var bandIndex))
+                if (ReadBandIndex(band) is not { } bandIndex)
                 {
                     continue;
                 }
@@ -358,7 +358,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
                     writer.WriteString("type", typeElement.GetString());
                 }
                 var countBand = countBands.EnumerateArray()
-                    .Single(b => TryReadBandIndex(b, out var countIndex) && countIndex == bandIndex);
+                    .Single(b => ReadBandIndex(b) == bandIndex);
                 if (!countBand.TryGetProperty("validCount", out var countElement)
                     || countElement.ValueKind != JsonValueKind.Number
                     || !countElement.TryGetInt64(out var count) || count < 0)
@@ -410,7 +410,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             writer.WriteStartArray("bands");
             foreach (var band in bandsElement.EnumerateArray())
             {
-                if (!TryReadBandIndex(band, out var bandIndex))
+                if (ReadBandIndex(band) is not { } bandIndex)
                 {
                     continue;
                 }
@@ -442,13 +442,12 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    internal static bool TryReadBandIndex(JsonElement band, out int bandIndex)
-    {
-        bandIndex = 0;
-        return band.TryGetProperty("band", out var element)
+    internal static int? ReadBandIndex(JsonElement band)
+        => band.TryGetProperty("band", out var element)
             && element.ValueKind == JsonValueKind.Number
-            && element.TryGetInt32(out bandIndex);
-    }
+            && element.TryGetInt32(out var bandIndex)
+            ? bandIndex
+            : null;
 
     private static void WriteStatistic(JsonElement band, string displayName,
         string targetName, long count, Utf8JsonWriter writer)
