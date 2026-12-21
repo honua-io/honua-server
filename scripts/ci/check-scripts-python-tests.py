@@ -45,7 +45,6 @@ PATTERN_ARG_RE = re.compile(r"""(?:-p|--pattern)(?:\s+|=)['"]?([^'"\s]+)['"]?"""
 START_DIR_ARG_RE = re.compile(r"""(?:-s|--start-directory)(?:\s+|=)['"]?([^'"\s]+)['"]?""")
 UNITTEST_MOD_RE = re.compile(r"""unittest(?:\s+-[A-Za-z]+)*\s+([A-Za-z0-9_./-]+)""")
 PATH_TOKEN_RE = re.compile(r"""[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*""")
-PY_FILENAME_RE = re.compile(r"""[A-Za-z0-9_.-]+\.py\b""")
 DIRNAME_REL_RE = re.compile(
     r"""\$\((?:cd\s+"\$\(dirname\s+"?(?:\$\{BASH_SOURCE\[0\]\}|\$0)"?\)"\s*&&\s*pwd|dirname\s+"?(?:\$\{BASH_SOURCE\[0\]\}|\$0)"?)\)/([A-Za-z0-9_./-]+\.py)"""
 )
@@ -53,6 +52,7 @@ DIRNAME_REL_RE = re.compile(
 
 @dataclass(frozen=True)
 class CorpusIndex:
+    repo_root: Path
     all_tokens: set[str]
     file_texts: list[tuple[str, set[str], list[str]]]
     discover_rules: list[tuple[str, str]]
@@ -171,7 +171,23 @@ def build_corpus_index(repo_root: Path) -> CorpusIndex:
             for wd in working_dirs if mods else ():
                 unittest_mods_by_dir.setdefault(wd, set()).update(mods)
 
-    return CorpusIndex(all_tokens, file_texts, discover_rules, unittest_mods_by_dir)
+    return CorpusIndex(repo_root, all_tokens, file_texts, discover_rules, unittest_mods_by_dir)
+
+
+def _discover_matches(repo_root: Path, start_dir: str, rel_path: str) -> bool:
+    parent = Path(rel_path).parent.as_posix()
+    if start_dir == parent:
+        return True
+    prefix = f"{start_dir}/"
+    if not parent.startswith(prefix):
+        return False
+    # unittest discover recurses only through importable subpackages (__init__.py).
+    cur = repo_root / start_dir
+    for part in parent[len(prefix):].split("/"):
+        cur = cur / part
+        if not (cur / "__init__.py").is_file():
+            return False
+    return True
 
 
 def is_direct_corpus_hit(rel_path: str, index: CorpusIndex) -> bool:
@@ -182,7 +198,7 @@ def is_direct_corpus_hit(rel_path: str, index: CorpusIndex) -> bool:
 
     if rel_path in index.all_tokens or dotted in index.all_tokens:
         return True
-    if any(d == parent and fnmatch.fnmatchcase(name, pat) for d, pat in index.discover_rules):
+    if any(fnmatch.fnmatchcase(name, pat) and _discover_matches(index.repo_root, d, rel_path) for d, pat in index.discover_rules):
         return True
     dir_mods = index.unittest_mods_by_dir.get(parent)
     if dir_mods and (p.stem in dir_mods or name in dir_mods):
@@ -198,9 +214,23 @@ def _has_scoped_name_hit(path: Path, file_texts: list[tuple[str, set[str], list[
             continue
         if parent in working_dirs or parent in tokens:
             return True
-        if any(tok.endswith(f"/{parent}") or tok == path.parent.name for tok in tokens):
-            return True
     return False
+
+
+def _sibling_loader_targets(tree: ast.AST) -> list[str]:
+    targets: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "with_name"
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value.endswith(".py")
+        ):
+            targets.append(node.args[0].value)
+    return targets
 
 
 def _import_targets(tree: ast.AST) -> list[str]:
@@ -216,20 +246,15 @@ def _import_targets(tree: ast.AST) -> list[str]:
 def python_module_references(lookup: TestLookup, src_rel: str) -> list[str]:
     path = lookup.repo_root / src_rel
     try:
-        text = strip_comment_lines(path.read_text(encoding="utf-8", errors="ignore"))
-    except OSError:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=str(path))
+    except (OSError, SyntaxError):
         return []
-    refs = [
-        cand
-        for fname in PY_FILENAME_RE.findall(text)
-        for cand in lookup.by_name.get(fname, ())
-        if cand != src_rel
-    ]
-    try:
-        tree = ast.parse(text, filename=str(path))
-    except SyntaxError:
-        return refs
     src_parent = Path(src_rel).parent.as_posix()
+    refs: list[str] = []
+    for fname in _sibling_loader_targets(tree):
+        sibling_rel = f"{src_parent}/{fname}"
+        if sibling_rel != src_rel and sibling_rel in lookup.by_name.get(fname, ()):
+            refs.append(sibling_rel)
     for mod_stem in _import_targets(tree):
         cand = lookup.by_dir_stem.get((src_parent, mod_stem))
         if cand and cand != src_rel:

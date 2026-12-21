@@ -128,6 +128,54 @@ class ScriptsPythonTestRatchetTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("expected > 0", "\n".join(lines))
 
+    def test_filename_string_literal_does_not_wire_dead_test(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = make_repo(Path(raw))
+            (repo / "scripts/ci/test_new_dead.py").write_text("def test_x(): pass\n", encoding="utf-8")
+            (repo / "scripts/ci/test_wired.py").write_text(
+                'MENTIONED = "scripts/ci/test_new_dead.py"\n',
+                encoding="utf-8",
+            )
+            allowlist = write_allowlist(repo / "allowlist.json")
+            ok, lines = CHECKER.check_repo(repo, allowlist)
+            self.assertFalse(ok)
+            self.assertIn("scripts/ci/test_new_dead.py", "\n".join(lines))
+
+    def test_discover_recurses_into_importable_subpackage_only(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = make_repo(Path(raw))
+            pkg = repo / "scripts/ci/pkg"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "test_in_pkg.py").write_text("def test_p(): pass\n", encoding="utf-8")
+            (repo / "scripts/ci/sub/test_no_init.py").write_text("def test_n(): pass\n", encoding="utf-8")
+            (repo / ".github/workflows/ci.yml").write_text(
+                "jobs:\n  t:\n    steps:\n      - run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'\n",
+                encoding="utf-8",
+            )
+            _disc, dead = CHECKER.find_dead_tests(repo)
+            self.assertNotIn("scripts/ci/pkg/test_in_pkg.py", dead)
+            self.assertIn("scripts/ci/sub/test_no_init.py", dead)
+
+    def test_pr_touches_ci_surface_covers_all_ratchet_inputs(self) -> None:
+        paths = "\n".join(
+            [
+                "scripts/qualification/test_new_unwired.py",
+                "scripts/docker/test_helper.sh",
+                "docker/client-compat/docker-compose.yml",
+            ]
+        ) + "\n"
+        for line in paths.splitlines():
+            res = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/pr-touches-ci-surface.sh"), "--paths"],
+                input=line + "\n",
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"{line}: {res.stdout}{res.stderr}")
+            self.assertIn("ci_surface=true", res.stdout)
+
 
 class NormalizationNodeFailClosedTests(unittest.TestCase):
     def _run_without_node(self, *, ci: str | None, gha: str | None = None) -> subprocess.CompletedProcess[str]:
