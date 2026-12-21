@@ -59,7 +59,7 @@ internal static class MultidimensionalScanDocumentBuilder
     }
 
     private static MultidimensionalScanExtent? MapExtent(RasterExtent? extent)
-        => extent is null ? null : new() { MinX = extent.XMin, MinY = extent.YMin, MaxX = extent.XMax, MaxY = extent.YMax };
+        => extent is { } ext ? new() { MinX = ext.XMin, MinY = ext.YMin, MaxX = ext.XMax, MaxY = ext.YMax } : null;
 
     private static MultidimensionalScanVertical? MapVertical(VerticalExtent? vertical)
         => vertical is null ? null : new() { Min = vertical.Min, Max = vertical.Max, StepCount = vertical.StepCount, Units = vertical.Units };
