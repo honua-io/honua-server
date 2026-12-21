@@ -162,6 +162,8 @@ public sealed class MapServerRasterPagingTests
                 candidate.Offset == 2 &&
                 candidate.Limit == 2 &&
                 candidate.RasterPointGrid != null &&
+                Math.Abs(candidate.RasterPointGrid.Value.CellWidth - 1) < 1e-9 &&
+                Math.Abs(candidate.RasterPointGrid.Value.CellHeight - 1) < 1e-9 &&
                 candidate.OrderBy.HasValue &&
                 candidate.OrderBy.Value[0].Field == "objectid"),
             Arg.Any<CancellationToken>());

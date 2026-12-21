@@ -56,13 +56,18 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
         }
     }
 
-    internal void DrawCircles(SKCanvas canvas, int sourceCount, ResolvedCircleStyle style)
+    internal static float CircleCellSize(ResolvedCircleStyle style)
     {
-        // The first circle in a cell must cover centers near the opposite corner.
+        // Both a retained point and the database centroid can lie near the opposite corner.
         var cellSize = style.FillColor.Alpha == byte.MaxValue && (style.StrokeColor is null || style.StrokeWidth <= 0)
             ? style.Radius / 2f
             : style.Radius;
-        var count = FinishPage(canvas, sourceCount, Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, cellSize));
+        return Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, cellSize);
+    }
+
+    internal void DrawCircles(SKCanvas canvas, int sourceCount, ResolvedCircleStyle style)
+    {
+        var count = FinishPage(canvas, sourceCount, CircleCellSize(style));
         if (count == 0)
         {
             return;

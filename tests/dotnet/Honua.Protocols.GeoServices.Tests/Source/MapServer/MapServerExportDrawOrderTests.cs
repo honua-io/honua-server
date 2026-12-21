@@ -134,6 +134,36 @@ public sealed class MapServerExportDrawOrderTests : MapServerEndpointTestBase
         png.Should().Equal(reference);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_UnevenPointCluster_PreservesBothCircleCenters()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        await Fixture.GetService<ILayerStyleCatalog>().SetMapLibreStyleAsync(
+            PointLayerId,
+            """{"version":8,"layers":[{"id":"point","type":"circle","paint":{"circle-color":"#ff0000","circle-radius":8}}]}""");
+
+        // At one pixel per degree these centers fall near opposite corners of an eight-pixel cell.
+        await using var connection = await Fixture.Postgres.GetConnectionAsync(Fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO features (objectid, layer_id, geometry, attributes)
+            SELECT 90200 + i, @layerId,
+                   ST_SetSRID(CASE WHEN i = 8 THEN ST_MakePoint(15.9, 48.1) ELSE ST_MakePoint(8.1, 55.9) END, 4326),
+                   '{}'::jsonb
+            FROM generate_series(1, 8) AS points(i)
+            """;
+        command.Parameters.AddWithValue("layerId", PointLayerId);
+        await command.ExecuteNonQueryAsync();
+
+        using var bitmap = await ExportAsync(serviceName,
+            $"bbox=0,0,64,64&bboxSR=4326&imageSR=4326&size=64,64&layers=show:{PointLayerId}&transparent=true&format=png&f=image");
+        bitmap.GetPixel(8, 8).Should().Be(SKColors.Red);
+        bitmap.GetPixel(15, 15).Should().Be(SKColors.Red);
+        bitmap.GetPixel(40, 40).Alpha.Should().Be(0);
+    }
+
     private async Task<SKBitmap> ExportAsync(string serviceName, string query)
         => SKBitmap.Decode(await ExportPngAsync(serviceName, query));
 

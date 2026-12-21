@@ -57,7 +57,7 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         var width = CoordinateTransformer.GetEffectiveWidth(draw.Extent);
-        var pixels = Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, style.Radius);
+        var pixels = PointDrawBatch.CircleCellSize(style);
         var grid = new RasterPointGrid
         {
             OriginX = draw.Extent.MinX,
