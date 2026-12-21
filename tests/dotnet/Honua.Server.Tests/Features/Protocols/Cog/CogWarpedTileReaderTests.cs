@@ -115,7 +115,7 @@ public sealed partial class CogWarpedTileReaderTests
         const int tileBytes = tileSize * tileSize;
         var data = new byte[tileBytes * tilesPerAxis * tilesPerAxis];
         var offsets = Enumerable.Range(0, tilesPerAxis * tilesPerAxis).Select(i => (long)(i * tileBytes)).ToArray();
-        var counts = Enumerable.Repeat((long)tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
+        var counts = Enumerable.Repeat(tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
         var registration = new CogRegistration
         {
             Id = 2,
@@ -174,7 +174,7 @@ public sealed partial class CogWarpedTileReaderTests
         var stride = tileBytes + gap;
         var data = new byte[stride * tilesPerAxis * tilesPerAxis];
         var offsets = Enumerable.Range(0, tilesPerAxis * tilesPerAxis).Select(i => (long)(i * stride)).ToArray();
-        var counts = Enumerable.Repeat((long)tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
+        var counts = Enumerable.Repeat(tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
         var rangeReader = new ConcurrencyTrackingRangeReader(data);
         var registration = new CogRegistration
         {
