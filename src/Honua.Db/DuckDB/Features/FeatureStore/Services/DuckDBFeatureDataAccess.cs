@@ -6,6 +6,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -352,7 +353,7 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
                     var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                     for (var i = 0; i < reader.FieldCount; i++)
                     {
-                        row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                        row[reader.GetName(i)] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i));
                     }
 
                     results.Add(row);
@@ -497,6 +498,10 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
             int i => (long)i,
             short s => (long)s,
             float f => (double)f,
+            ulong u when u <= long.MaxValue => (long)u,
+            ulong u => (decimal)u,
+            BigInteger big when big >= long.MinValue && big <= long.MaxValue => (long)big,
+            BigInteger big => (double)big,
             _ => value
         };
     }
