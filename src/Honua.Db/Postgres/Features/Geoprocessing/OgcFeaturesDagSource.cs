@@ -59,7 +59,7 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
 
             page++;
             var fetched = await GeoJsonPageReader
-                .FetchPageAsync(_httpClient, nextUri, request.Username, request.Password, cancellationToken)
+                .FetchPageAsync(_httpClient, nextUri, (request.Username, request.Password), cancellationToken)
                 .ConfigureAwait(false);
 
             if (fetched.Features.Count == 0)

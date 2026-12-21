@@ -163,7 +163,7 @@ internal sealed class ListLayersTool : IMcpTool
             Layers = page
         };
 
-        return McpToolHelpers.SuccessUntrustedResult(output, MapToolJsonContext.Default.McpListLayersOutput);
+        return McpToolHelpers.SuccessResult(output, MapToolJsonContext.Default.McpListLayersOutput);
     }
 
     // An empty list must not read as an empty catalog when the key simply cannot read any layer.

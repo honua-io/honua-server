@@ -1242,6 +1242,9 @@ internal static partial class ServiceCollectionExtensions
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
     }
 
+    // Migrations create audit_log in the honua schema whatever Database:Schema names.
+    private const string AuditLogSchema = "honua";
+
     private static void AddAuditLogServices(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<IAuditLogReader, PostgresAuditLogReader>();
@@ -1252,14 +1255,17 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IAuditChainKeyStateProbe>(serviceProvider =>
             new PostgresAuditChainKeyStateProbe(
                 serviceProvider.GetService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                AuditLogSchema));
         services.AddScoped<IAuditLogIntegrityVerifier>(serviceProvider =>
         {
             var keys = serviceProvider.GetRequiredService<Honua.Core.Features.AuditLog.AuditChainKeySnapshot>();
             return new PostgresAuditLogIntegrityVerifier(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"],
-                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
+                AuditLogSchema,
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey))
+            {
+                AnchorStore = serviceProvider.GetService<IAuditChainAnchorStore>(),
+            };
         });
         services.AddScoped<IAuditChainGapAttestor>(serviceProvider =>
         {
@@ -1269,7 +1275,7 @@ internal static partial class ServiceCollectionExtensions
                     serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                     serviceProvider.GetRequiredService<IAuditLog>(),
                     serviceProvider.GetRequiredService<IAuditLogIntegrityVerifier>()),
-                configuration["Database:Schema"],
+                AuditLogSchema,
                 new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
         });
     }

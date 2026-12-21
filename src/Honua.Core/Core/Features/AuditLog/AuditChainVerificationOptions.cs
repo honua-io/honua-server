@@ -20,4 +20,8 @@ public sealed class AuditChainVerificationOptions
     public string? Key { get; set; }
 
     public string? PreviousKey { get; set; }
+
+    public bool AnchorEnabled { get; set; } = true;
+
+    public string AnchorFolder { get; set; } = "audit-chain";
 }

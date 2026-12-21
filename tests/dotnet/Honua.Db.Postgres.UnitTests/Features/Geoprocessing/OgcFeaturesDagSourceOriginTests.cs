@@ -9,6 +9,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Security;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Db.Postgres.Features.Geoprocessing;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -64,6 +66,17 @@ public sealed class OgcFeaturesDagSourceOriginTests
         handler.Requests.Should().ContainSingle();
     }
 
+    [UnitTest]
+    public async Task PasswordBoundToAnotherOrigin_IsNotSent()
+    {
+        using var handler = new RecordingHandler(EmptyPage);
+
+        var read = () => ReadAllAsync(handler, "https://elsewhere.example.net");
+
+        await read.Should().ThrowAsync<RequestSecretReferenceException>();
+        handler.Requests.Should().BeEmpty();
+    }
+
     private const string EmptyPage = """{"type":"FeatureCollection","features":[]}""";
 
     private static string PageLinkingTo(string href) => $$$"""
@@ -72,7 +85,7 @@ public sealed class OgcFeaturesDagSourceOriginTests
         ],"links":[{"rel":"next","href":"{{{href}}}"}]}
         """;
 
-    private static async Task ReadAllAsync(RecordingHandler handler)
+    private static async Task ReadAllAsync(RecordingHandler handler, string secretOrigin = ServiceUrl)
     {
         using var client = new HttpClient(handler, disposeHandler: false);
         var reader = new OgcFeaturesDagSource(client, NullLogger<OgcFeaturesDagSource>.Instance);
@@ -81,7 +94,7 @@ public sealed class OgcFeaturesDagSourceOriginTests
             ServiceUrl = ServiceUrl,
             CollectionId = "parcels",
             Username = "reader",
-            Password = "secret",
+            Password = new DestinationBoundSecret("secret", [new Uri(secretOrigin)]),
         };
 
         var features = new List<DagSourceFeature>();

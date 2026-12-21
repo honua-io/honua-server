@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -25,12 +26,8 @@ public sealed class RasterTileAdmissionTests
     [InlineData(50)]
     public async Task TryAcquireCombinedRenderLeaseAsync_SampledExport_SeparatesRendererWaitAndAdmission(int timeout)
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions
-        {
-            MaxConcurrentOperations = 1,
-            AcquireTimeoutMs = timeout
-        });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = timeout });
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var span = new Activity("map").Start();
         span.ActivityTraceFlags = ActivityTraceFlags.Recorded;
@@ -48,8 +45,8 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task TryAcquireCombinedRenderLeaseAsync_TenExports_WaitForRendererWithoutUsingActiveSlots()
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 8 });
-        using var limiter = new RasterRenderCapacityLimiter(4, TileBytes * 4, WaitTimeout);
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 8, AcquireTimeoutMs = 0 });
+        var limiter = new RasterRenderCapacityLimiter(4, TileBytes * 4, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         var held = new Stack<IDisposable>();
         Task[] pending;
@@ -89,8 +86,8 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task TryAcquireCombinedRenderLeaseAsync_FullQueueAndCancellation_ReleasePriorLeaseOnce()
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2, MaxQueuedOperations = 1 });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2, MaxQueuedOperations = 1, AcquireTimeoutMs = 0 });
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
@@ -139,7 +136,7 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task Dispose_HeavyLeaseThrows_StillReleasesRendererAndPriorLeaseOnce()
     {
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.Zero);
         using var prior = new CountingLease();
         var heavy = Substitute.For<IDisposable>();
         heavy.When(lease => lease.Dispose()).Do(_ => throw new InvalidOperationException());
@@ -173,8 +170,8 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task RenderRasterTileForExportAsync_FourActiveRendersAndSixWaiters_AllWaitersCanRender()
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 8 });
-        using var limiter = new RasterRenderCapacityLimiter(4, TileBytes * 4, WaitTimeout);
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 8, AcquireTimeoutMs = 0 });
+        var limiter = new RasterRenderCapacityLimiter(4, TileBytes * 4, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         var held = new Stack<IDisposable>();
         Task<byte[]>[] pending;
@@ -204,11 +201,15 @@ public sealed class RasterTileAdmissionTests
         gate.ActiveOperations.Should().Be(0);
     }
 
-    [UnitTest]
-    public async Task RenderRasterTileForExportAsync_RendererBusy_ReservesSharedWaitPositionInsteadOfHeavySlot()
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RenderRasterTileForExportAsync_RendererBusy_CountsTowardGlobalAndCallerQueueLimits(int maxQueued)
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1 });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        using var caller = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, MaxQueuedOperations = maxQueued, AcquireTimeoutMs = 0 };
+        using var gate = CreateGate(options);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
 
@@ -218,8 +219,8 @@ public sealed class RasterTileAdmissionTests
         using (var other = await gate.TryAcquireAsync("mapserver.export"))
         {
             other.IsAdmitted.Should().BeTrue();
-            var wait = new HeavyWorkOperation("wms.getmap", DefaultAcquireTimeoutMs: 5_000);
-            var overflow = gate.TryAcquireAsync(wait).AsTask();
+            options.AcquireTimeoutMs = 5_000;
+            var overflow = gate.TryAcquireAsync("wms.getmap").AsTask();
             overflow.IsCompletedSuccessfully.Should().BeTrue();
             using var shed = await overflow;
             shed.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
@@ -238,9 +239,10 @@ public sealed class RasterTileAdmissionTests
         {
             MaxConcurrentOperations = 2,
             MaxQueuedOperations = 1,
+            AcquireTimeoutMs = 0,
             RetryAfterSeconds = 7
         });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
@@ -266,9 +268,10 @@ public sealed class RasterTileAdmissionTests
         using var gate = new HeavyWorkAdmissionGate(new HeavyWorkAdmissionOptions
         {
             MaxConcurrentOperations = 1,
+            AcquireTimeoutMs = 0,
             MemoryPressureRetryAfterSeconds = 9
         }, probe);
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
 
@@ -291,7 +294,7 @@ public sealed class RasterTileAdmissionTests
     public async Task RenderRasterTileForExportAsync_HeavySlotTakenBeforeAndDuringWait_FailsFastAtBothChecks()
     {
         using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 0 });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
         using (var busy = await gate.TryAcquireAsync("wms.getmap"))
@@ -315,9 +318,9 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task RenderRasterTileForExportAsync_TimeoutIncreasedDuringRendererWait_StillAcquiresHeavySlotImmediately()
     {
-        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1 };
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 0 };
         using var gate = CreateGate(options);
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
         var pending = RenderAsync(services);
@@ -334,11 +337,19 @@ public sealed class RasterTileAdmissionTests
         gate.ActiveOperations.Should().Be(1);
     }
 
-    [UnitTest]
-    public async Task RenderRasterTileForExportAsync_PositiveHeavyTimeout_WaitsForHeavySlotWithoutHoldingRenderer()
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(30_000)]
+    public async Task RenderRasterTileForExportAsync_DefaultOrPositiveTimeout_WaitsForHeavySlotWithoutHoldingRenderer(int? timeout)
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 30_000 });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.Zero);
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1 };
+        if (timeout.HasValue)
+        {
+            options.AcquireTimeoutMs = timeout.Value;
+        }
+
+        using var gate = CreateGate(options);
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.Zero);
         using var services = CreateServices(gate, limiter);
         using var busy = await gate.TryAcquireAsync("wms.getmap");
 
@@ -356,8 +367,8 @@ public sealed class RasterTileAdmissionTests
     [UnitTest]
     public async Task RenderRasterTileForExportAsync_RenderWaitExpires_ReleasesPositionAndKeepsRendererRetryDelay()
     {
-        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1 });
-        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.FromMilliseconds(10));
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 0 });
+        var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.FromMilliseconds(10));
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
 

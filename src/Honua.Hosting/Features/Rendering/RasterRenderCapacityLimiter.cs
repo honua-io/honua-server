@@ -1,22 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
+
 namespace Honua.Infrastructure.Rendering;
 
-internal class RasterRenderCapacityLimiter : IDisposable
+internal sealed class RasterRenderCapacityLimiter
 {
     internal const string CapacityExceededMessage = "Raster rendering capacity is currently exhausted. Retry later.";
     internal const int RetryAfterSeconds = 1;
     private const int BytesPerPixel = 4;
-    private const int DefaultMaxConcurrentRenders = 4;
+
+    // HeavyWorkAdmissionGate sizes concurrency to the host; this limiter bounds the image memory behind it.
+    private const int DefaultMaxConcurrentRenders = 16;
     private const long DefaultMaxReservedBytes = 256L * 1024L * 1024L;
+    private const int MaxWaitingRenders = 256;
     private static readonly TimeSpan DefaultAcquireTimeout = TimeSpan.FromSeconds(1);
 
-    private readonly SemaphoreSlim _concurrencyGate;
     private readonly long _maxReservedBytes;
     private readonly long _bytesPerRenderer;
-    private readonly TimeSpan _acquireTimeout;
-    private long _reservedBytes;
+    private readonly FairShareGate _gate;
+    private readonly FairShareWait _wait;
 
     public RasterRenderCapacityLimiter()
         : this(DefaultMaxConcurrentRenders, DefaultMaxReservedBytes, DefaultAcquireTimeout)
@@ -35,10 +39,10 @@ internal class RasterRenderCapacityLimiter : IDisposable
             throw new ArgumentOutOfRangeException(nameof(acquireTimeout));
         }
 
-        _concurrencyGate = new SemaphoreSlim(maxConcurrentRenders, maxConcurrentRenders);
         _maxReservedBytes = maxReservedBytes;
         _bytesPerRenderer = maxReservedBytes / maxConcurrentRenders;
-        _acquireTimeout = acquireTimeout ?? DefaultAcquireTimeout;
+        _gate = new FairShareGate(maxConcurrentRenders, maxReservedBytes);
+        _wait = new FairShareWait(acquireTimeout ?? DefaultAcquireTimeout, MaxWaitingRenders);
     }
 
     public async ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
@@ -50,36 +54,25 @@ internal class RasterRenderCapacityLimiter : IDisposable
         CancellationToken cancellationToken)
     {
         var estimatedBytes = EstimateRenderBytes(size);
+        cancellationToken.ThrowIfCancellationRequested();
         if (estimatedBytes > _maxReservedBytes)
         {
             return (null, null);
         }
 
-        // Only reserve a position if the renderer is actually busy. The reservation ends
-        // with the renderer wait, including on timeout or cancellation.
-        if (reserveWait is null || !_concurrencyGate.Wait(0, cancellationToken))
+        var slot = _gate.TryEnter(estimatedBytes);
+        if (slot is null && _wait.Timeout > TimeSpan.Zero)
         {
-            using var reservation = _acquireTimeout > TimeSpan.Zero && reserveWait is not null
-                ? reserveWait()
-                : HeavyWorkAdmissionDecision.Admitted();
+            using var reservation = reserveWait?.Invoke() ?? HeavyWorkAdmissionDecision.Admitted();
             if (!reservation.IsAdmitted)
             {
                 return (null, reservation.RetryAfterSeconds);
             }
 
-            if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
-            {
-                return (null, null);
-            }
+            slot = await _gate.EnterAsync(estimatedBytes, _wait, cancellationToken).ConfigureAwait(false);
         }
 
-        if (!TryReserve(estimatedBytes))
-        {
-            _concurrencyGate.Release();
-            return (null, null);
-        }
-
-        return (new Lease(this, estimatedBytes), null);
+        return (slot is null ? null : new Lease(this, estimatedBytes, slot), null);
     }
 
     private static long EstimateRenderBytes((int Width, int Height) size)
@@ -91,57 +84,15 @@ internal class RasterRenderCapacityLimiter : IDisposable
         return checked((long)width * height * BytesPerPixel);
     }
 
-    private bool TryReserve(long estimatedBytes)
+    internal sealed class Lease(RasterRenderCapacityLimiter owner, long estimatedBytes, FairShareLease slot)
+        : IDisposable, IAsyncDisposable
     {
-        while (true)
-        {
-            var currentReservedBytes = Volatile.Read(ref _reservedBytes);
-            var nextReservedBytes = currentReservedBytes + estimatedBytes;
-            if (nextReservedBytes > _maxReservedBytes)
-            {
-                return false;
-            }
-
-            if (Interlocked.CompareExchange(ref _reservedBytes, nextReservedBytes, currentReservedBytes) == currentReservedBytes)
-            {
-                return true;
-            }
-        }
-    }
-
-    private void Release(long estimatedBytes)
-    {
-        Interlocked.Add(ref _reservedBytes, -estimatedBytes);
-        _concurrencyGate.Release();
-    }
-
-    public void Dispose()
-    {
-        _concurrencyGate.Dispose();
-    }
-
-    private sealed class BufferLease(RasterRenderCapacityLimiter owner, long bytes) : IDisposable
-    {
-        private long _bytes = bytes;
-
-        public void Dispose() => Interlocked.Add(ref owner._reservedBytes, -Interlocked.Exchange(ref _bytes, 0));
-    }
-
-    internal sealed class Lease : IDisposable, IAsyncDisposable
-    {
-        private readonly RasterRenderCapacityLimiter _owner;
-        private readonly long _estimatedBytes;
+        private readonly WorkCaller? _caller = WorkCaller.Current;
         private int _disposed;
-
-        public Lease(RasterRenderCapacityLimiter owner, long estimatedBytes)
-        {
-            _owner = owner;
-            _estimatedBytes = estimatedBytes;
-        }
 
         internal IDisposable? TryReservePointPage(int pageSize)
         {
-            if (pageSize is < 1024 or > 65536 || Volatile.Read(ref _disposed) != 0)
+            if (pageSize is < 1024 or > 65536 || Volatile.Read(ref _disposed) != 0 || WorkCaller.Current != _caller)
             {
                 return null;
             }
@@ -149,18 +100,13 @@ internal class RasterRenderCapacityLimiter : IDisposable
             // Two doubles per point, including slack for builder growth and the immutable copy.
             var bytes = pageSize * 64L + 1024;
             // Optional reads must leave an equal canvas allowance for the other slots.
-            return bytes <= _owner._bytesPerRenderer - _estimatedBytes && _owner.TryReserve(bytes)
-                ? new BufferLease(_owner, bytes) : null;
+            return bytes <= owner._bytesPerRenderer - estimatedBytes ? owner._gate.TryReserveBytes(bytes) : null;
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            _owner.Release(_estimatedBytes);
+            Interlocked.Exchange(ref _disposed, 1);
+            slot.Dispose();
         }
 
         public ValueTask DisposeAsync()

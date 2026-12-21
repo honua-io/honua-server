@@ -22,11 +22,12 @@ public sealed class WmtsGetTileAdmissionTests
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
     public async Task GetTile_RendererBusy_WaitsWithoutHeavySlotAndRejectsQueueOverflow()
     {
-        using var limiter = new RasterRenderCapacityLimiter(1, 1024 * 1024, TimeSpan.FromSeconds(30));
+        var limiter = new RasterRenderCapacityLimiter(2, 1024 * 1024, TimeSpan.FromSeconds(30));
         await using var fixture = CreateFixture(limiter);
         await fixture.InitializeAsync();
         var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
-        using var held = await limiter.TryAcquireAsync(256, 256, CancellationToken.None);
+        using var held = await limiter.TryAcquireAsync(512, 512, CancellationToken.None);
+        held.Should().NotBeNull();
 
         var pending = GetTileAsync(fixture);
         while (!pending.IsCompleted && gate.WaitingOperations == 0 && gate.ActiveOperations == 0)
@@ -56,8 +57,9 @@ public sealed class WmtsGetTileAdmissionTests
         memory.Sample().Returns(new MemoryPressureSnapshot(1L << 30, 2L << 30));
         var settings = new Dictionary<string, string?>
         {
-            ["Limits:HeavyWork:MaxConcurrentOperations"] = "1",
-            ["Limits:HeavyWork:MaxQueuedOperations"] = "1",
+            ["Limits:HeavyWork:MaxConcurrentOperations"] = "2",
+            ["Limits:HeavyWork:MaxQueuedOperations"] = "2",
+            ["Limits:HeavyWork:AcquireTimeoutMs"] = "0",
             ["Limits:HeavyWork:RetryAfterSeconds"] = "7"
         };
         return new WebAppFixture().OverrideConfiguration(settings).ReplaceService(memory).ReplaceService(limiter);

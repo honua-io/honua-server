@@ -258,6 +258,8 @@ public sealed class RoutingSecurityWave3Tests
 
         public bool IsTransactional => false;
 
+        public TimeSpan? CommandTimeout { get; set; }
+
         public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
             => Task.FromResult(0);
 

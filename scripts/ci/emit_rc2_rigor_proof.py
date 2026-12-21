@@ -28,6 +28,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 MIB_BYTES = 1024 * 1024
 HTTP_OK = 200
+AOT_ARCHITECTURES = ("amd64", "arm64")
 MIN_SINGLE_TENANT_WORKFLOWS = 7
 
 AOT_PROBE_FLAG_MAP: dict[str, tuple[str, ...]] = {
@@ -90,6 +91,17 @@ class CandidateIdentity:
     image_digest: str
     lock_digest: str
     observed_at: str
+
+
+@dataclass(frozen=True)
+class SoakRun:
+    """The platform image the memory soak ran and the container limits it ran under."""
+
+    architecture: str
+    platform_digest: str
+    memory_limit_bytes: int
+    swap_disabled: bool
+    oom_kill_count: int
 
 
 def validate_identity(identity: CandidateIdentity) -> dict[str, str]:
@@ -180,28 +192,38 @@ def _covered_workloads(per_route: dict[str, Any]) -> list[str]:
     return sorted(covered)
 
 
+def _soaked_platform(identity: CandidateIdentity, run: SoakRun) -> dict[str, str]:
+    """The architecture soaked and its child manifest digest, which verify-image checked against the index."""
+    if run.architecture not in AOT_ARCHITECTURES:
+        raise ValueError(f"soak architecture must be one of {', '.join(AOT_ARCHITECTURES)}")
+    if not DIGEST_RE.fullmatch(run.platform_digest) or run.platform_digest == identity.image_digest:
+        raise ValueError("soak platform digest must be the architecture's sha256 child digest, not the index")
+    return {"architecture": run.architecture, "platformDigest": run.platform_digest}
+
+
 def build_aot_soak_proof(
     identity: CandidateIdentity,
     scorecard: dict[str, Any],
-    container_limits: dict[str, Any],
+    run: SoakRun,
 ) -> dict[str, Any]:
     """Build aot-memory-soak-proof.json from a run-aot-soak.py scorecard."""
     header = validate_identity(identity)
+    platform = _soaked_platform(identity, run)
     summary = scorecard.get("summary") or {}
     if summary.get("passed") is not True:
         raise ValueError("soak scorecard did not pass all gates")
     lat = summary.get("latency_ms") or {}
-    memory_limit = int(container_limits["memoryLimitBytes"])
-    rss_fields = _rss_bytes(summary, memory_limit)
+    rss_fields = _rss_bytes(summary, run.memory_limit_bytes)
     workloads = _covered_workloads(summary.get("per_route") or {})
     if len(workloads) < len(SOAK_ROUTE_TO_WORKLOAD):
         raise ValueError(f"soak missed required workloads; got {workloads}")
     return {
         **header,
+        **platform,
         "durationSeconds": float(summary["elapsed_s"]),
         **rss_fields,
-        "swapDisabled": bool(container_limits["swapDisabled"]),
-        "oomKillCount": int(container_limits["oomKillCount"]),
+        "swapDisabled": run.swap_disabled,
+        "oomKillCount": run.oom_kill_count,
         "http5xxCount": int(summary.get("http_5xx_count", summary.get("error_count", 0))),
         "totalRequests": int(summary["total_requests"]),
         "workloadsCovered": workloads,
@@ -326,7 +348,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     verify = sub.add_parser("verify-image")
     verify.add_argument("--server-sha", required=True)
     verify.add_argument("--image-digest", required=True)
-    verify.add_argument("--arch", choices=("amd64", "arm64"), required=True)
+    verify.add_argument("--arch", choices=AOT_ARCHITECTURES, required=True)
     verify.add_argument("--platform-digest", required=True)
     for name in ("aot-multiarch", "aot-soak", "postgis-upgrade", "gis-clients-proxy", "tenant-isolation"):
         cmd = sub.add_parser(name)
@@ -338,6 +360,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             cmd.add_argument("--arm64-digest", required=True)
         elif name == "aot-soak":
             cmd.add_argument("--soak-scorecard", type=Path, required=True)
+            cmd.add_argument("--architecture", choices=AOT_ARCHITECTURES, required=True)
+            cmd.add_argument("--platform-digest", required=True)
             cmd.add_argument("--memory-limit-bytes", type=int, required=True)
             cmd.add_argument("--swap-disabled", action="store_true")
             cmd.add_argument("--oom-kill-count", type=int, default=0)
@@ -360,12 +384,9 @@ def main(argv: list[str] | None = None) -> int:
             (_load_json(args.arm64_scorecard), args.arm64_digest),
         )
     elif args.kind == "aot-soak":
-        limits = {
-            "memoryLimitBytes": args.memory_limit_bytes,
-            "swapDisabled": args.swap_disabled,
-            "oomKillCount": args.oom_kill_count,
-        }
-        proof = build_aot_soak_proof(identity, _load_json(args.soak_scorecard), limits)
+        run = SoakRun(args.architecture, args.platform_digest, args.memory_limit_bytes,
+                      args.swap_disabled, args.oom_kill_count)
+        proof = build_aot_soak_proof(identity, _load_json(args.soak_scorecard), run)
     else:
         builders = {
             "postgis-upgrade": build_postgis_upgrade_proof,

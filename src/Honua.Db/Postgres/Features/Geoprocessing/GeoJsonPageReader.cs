@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Security;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
@@ -16,15 +17,14 @@ internal static class GeoJsonPageReader
     public static async Task<GeoJsonPage> FetchPageAsync(
         HttpClient httpClient,
         Uri url,
-        string? basicUsername,
-        string? basicPassword,
+        (string? Username, DestinationBoundSecret? Password) credentials,
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Clear();
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/geo+json"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        ApplyBasicAuth(request, basicUsername, basicPassword);
+        ApplyBasicAuth(request, credentials);
 
         using var response = await httpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
@@ -119,14 +119,16 @@ internal static class GeoJsonPageReader
         _ => value.GetRawText()
     };
 
-    private static void ApplyBasicAuth(HttpRequestMessage request, string? username, string? password)
+    private static void ApplyBasicAuth(
+        HttpRequestMessage request, (string? Username, DestinationBoundSecret? Password) credentials)
     {
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        if (string.IsNullOrWhiteSpace(credentials.Username) || credentials.Password is null)
         {
             return;
         }
 
-        var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{username}:{password}"));
+        var password = credentials.Password.RevealFor(request.RequestUri);
+        var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.Username}:{password}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
     }
 }

@@ -35,7 +35,7 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(work.Operation);
             var (limiter, gate, _) = resources;
-            var deferHeavy = limiter is not null && gate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } };
+            var deferHeavy = limiter is not null && gate?.IsImmediate(work.Operation) == true;
             if (!deferHeavy && gate is not null)
             {
                 var decision = await AcquireTimedAsync(gate, work.Operation, cancellationToken).ConfigureAwait(false);

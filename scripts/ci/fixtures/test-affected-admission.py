@@ -88,9 +88,14 @@ class AdmissionTests(unittest.TestCase):
         shard_jobs = {"server-tests", "server-tests-light"}
         excluded = shard_jobs | {"merge-queue-gate", "store-image-proofs", "geoparquet-interop", "geoarrow-interop",
                                  "shard-runner-split"}
+        # The release promise receipt runs only on a full candidate dispatch, never on an affected run.
+        candidate_only = {"release-promise-receipt"}
+        for name in candidate_only:
+            self.assertIn("inputs.candidate_id", jobs[name]["if"])
+            self.assertIn("(inputs.full_ci || !inputs.selective_base)", jobs[name]["if"])
         bound = 0
         for name, job in jobs.items():
-            if name in excluded:
+            if name in excluded | candidate_only:
                 continue
             if job.get("uses") == "./.github/workflows/advisory-runner-select.yml":
                 callee = yaml.safe_load((ROOT / ".github/workflows/advisory-runner-select.yml").read_text())

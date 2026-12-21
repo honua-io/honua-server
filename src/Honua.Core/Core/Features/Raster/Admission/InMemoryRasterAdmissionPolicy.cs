@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using Honua.Core.Features.Infrastructure.Admission;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -26,7 +27,7 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
 
     private readonly IOptionsMonitor<RasterAdmissionOptions>? _optionsMonitor;
     private readonly RasterAdmissionOptions _staticOptions;
-    private readonly ConcurrentDictionary<string, TenantCounter> _tenantCounters = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, FairShareLedger> _tenantSlots = new(StringComparer.Ordinal);
     private int _activeGlobal;
 
     [ActivatorUtilitiesConstructor]
@@ -75,7 +76,8 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
         }
 
         var tenantKey = NormalizeTenantKey(estimate.TenantId);
-        var concurrencyBreach = TryAcquireConcurrencySlots(tenantKey, options);
+        var caller = WorkCaller.Current;
+        var concurrencyBreach = TryAcquireConcurrencySlots(tenantKey, caller, options);
         if (concurrencyBreach is not null)
         {
             var throttled = CreateConcurrencyDecision(estimate, options, concurrencyBreach);
@@ -90,7 +92,7 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
             StatusCode = 200,
             Surface = estimate.Surface,
             Operation = estimate.Operation,
-            Lease = new ConcurrencyLease(this, tenantKey)
+            Lease = new FairShareLease(() => ReleaseConcurrencySlots(tenantKey, caller))
         };
     }
 
@@ -165,6 +167,7 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
 
     private RasterAdmissionLimitBreach? TryAcquireConcurrencySlots(
         string tenantKey,
+        WorkCaller? caller,
         RasterAdmissionOptions options)
     {
         var globalActive = Interlocked.Increment(ref _activeGlobal);
@@ -174,23 +177,31 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
             return new RasterAdmissionLimitBreach("maxConcurrentGlobal", globalActive, options.MaxConcurrentGlobal);
         }
 
-        var counter = _tenantCounters.GetOrAdd(tenantKey, static _ => new TenantCounter());
-        var tenantActive = counter.Increment();
-        if (tenantActive > options.MaxConcurrentPerTenant)
+        var slots = _tenantSlots.GetOrAdd(tenantKey, static _ => new FairShareLedger());
+        lock (slots)
         {
-            counter.Decrement();
-            Interlocked.Decrement(ref _activeGlobal);
-            return new RasterAdmissionLimitBreach("maxConcurrentPerTenant", tenantActive, options.MaxConcurrentPerTenant);
-        }
+            var usage = slots.UsageFor(caller, Math.Min(options.MaxConcurrentPerTenant, options.MaxConcurrentGlobal));
+            if (FairShare.Admits(caller, usage, 1))
+            {
+                slots.Take(caller, 1);
+                return null;
+            }
 
-        return null;
+            Interlocked.Decrement(ref _activeGlobal);
+            return usage.Used >= usage.Capacity
+                ? new RasterAdmissionLimitBreach("maxConcurrentPerTenant", usage.Used + 1, usage.Capacity)
+                : new RasterAdmissionLimitBreach("callerShare", usage.HeldByCaller + 1, Math.Max(0, FairShare.OpenTo(caller, usage)));
+        }
     }
 
-    private void ReleaseConcurrencySlots(string tenantKey)
+    private void ReleaseConcurrencySlots(string tenantKey, WorkCaller? caller)
     {
-        if (_tenantCounters.TryGetValue(tenantKey, out var counter))
+        if (_tenantSlots.TryGetValue(tenantKey, out var slots))
         {
-            counter.Decrement();
+            lock (slots)
+            {
+                slots.Return(caller, 1);
+            }
         }
 
         Interlocked.Decrement(ref _activeGlobal);
@@ -245,36 +256,4 @@ public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
 
     private static string NormalizeTenantKey(string? tenantId)
         => string.IsNullOrWhiteSpace(tenantId) ? AnonymousTenantKey : tenantId.Trim();
-
-    private sealed class TenantCounter
-    {
-        private int _count;
-
-        public int Increment() => Interlocked.Increment(ref _count);
-
-        public int Decrement() => Interlocked.Decrement(ref _count);
-    }
-
-    private sealed class ConcurrencyLease : IDisposable
-    {
-        private readonly InMemoryRasterAdmissionPolicy _owner;
-        private readonly string _tenantKey;
-        private int _disposed;
-
-        public ConcurrencyLease(InMemoryRasterAdmissionPolicy owner, string tenantKey)
-        {
-            _owner = owner;
-            _tenantKey = tenantKey;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            _owner.ReleaseConcurrencySlots(_tenantKey);
-        }
-    }
 }

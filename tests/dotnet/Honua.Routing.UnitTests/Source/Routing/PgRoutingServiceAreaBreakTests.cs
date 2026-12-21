@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
-using System.Runtime.CompilerServices;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
@@ -43,77 +42,25 @@ public sealed class PgRoutingServiceAreaBreakTests
             => throw new NotSupportedException();
     }
 
-    private sealed class ServiceAreaSession : IDatabaseSession
+    private sealed class ServiceAreaSession : ScriptedRoutingSqlSession
     {
-        public List<string> Sql { get; } = [];
-
-        public string ConnectionString => "scripted";
-
-        public bool IsTransactional => false;
-
-        public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+        public override Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Unexpected routing SQL: " + sql);
 
-        public Task<T?> QuerySingleOrDefaultAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException(sql);
-
-        public IAsyncEnumerable<T> QueryAsync<T>(string sql, object? parameters = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException(sql);
-
-        public Task<T?> QuerySingleOrDefaultAsync<T>(
-            string sql,
-            Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
-            CancellationToken cancellationToken = default)
+        protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
-            Sql.Add(sql);
             // The concave-hull query joins ways_vertices_pgr, so match it before the snap.
             if (sql.Contains("pgr_drivingDistance", StringComparison.Ordinal))
             {
-                return Task.FromResult<T?>(rowMapper(new ScriptedRow(
-                    ["{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[1,1],[0,0]]]}"])));
+                return [["{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[1,1],[0,0]]]}"]];
             }
 
             if (sql.Contains("ways_vertices_pgr", StringComparison.Ordinal))
             {
-                return Task.FromResult<T?>(rowMapper(new ScriptedRow([1L, 0d])));
+                return [[1L, 0d]];
             }
 
             throw new InvalidOperationException("Unexpected routing SQL: " + sql);
         }
-
-        public async IAsyncEnumerable<T> QueryAsync<T>(
-            string sql,
-            Func<IDatabaseRow, T> rowMapper,
-            object? parameters = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            Sql.Add(sql);
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.CompletedTask;
-            yield break;
-        }
-
-        public Task<IDatabaseSession> BeginTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed class ScriptedRow(object?[] values) : IDatabaseRow
-    {
-        public int FieldCount => values.Length;
-
-        public bool IsNull(int ordinal) => values[ordinal] is null;
-
-        public T GetFieldValue<T>(int ordinal) => (T)values[ordinal]!;
-
-        public int GetOrdinal(string name) => throw new NotSupportedException(name);
     }
 }

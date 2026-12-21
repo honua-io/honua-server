@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Security;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
@@ -120,6 +121,7 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         }
 
         var authorizedPrincipalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
+        var quotaOwner = TemporaryFileQuota.OwnerOf(WorkCaller.Current);
 
         var fileId = Guid.NewGuid().ToString("N");
         var extension = GetFileExtension(contentType);
@@ -134,8 +136,8 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         await _writeGate.WaitAsync(cancellationToken);
         try
         {
-            await CleanupExpiredFilesInternalAsync(cancellationToken).ConfigureAwait(false);
-            EnsureStorageCapacity(data.Length);
+            var liveFiles = await CleanupExpiredFilesInternalAsync(cancellationToken).ConfigureAwait(false);
+            TemporaryFileQuota.EnsureCapacity(liveFiles, new StoredTemporaryFile(quotaOwner, data.Length), _options);
 
             // Write file data
             await WriteOwnerOnlyAsync(filePath, data, cancellationToken).ConfigureAwait(false);
@@ -147,7 +149,8 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
                 ExpiresAt = expirationTime,
                 OriginalSize = data.Length,
                 CreatedAt = DateTimeOffset.UtcNow,
-                AuthorizedPrincipalKey = authorizedPrincipalKey
+                AuthorizedPrincipalKey = authorizedPrincipalKey,
+                QuotaOwner = quotaOwner
             };
             var metadata = System.Text.Json.JsonSerializer.Serialize(metadataObj, TemporaryFileMetadataJsonContext.Default.TemporaryFileMetadata);
             await WriteOwnerOnlyAsync(metadataPath, System.Text.Encoding.UTF8.GetBytes(metadata), cancellationToken).ConfigureAwait(false);
@@ -160,8 +163,9 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
 
             return publicUrl;
         }
-        catch (TemporaryStorageLimitExceededException)
+        catch (TemporaryStorageLimitExceededException ex)
         {
+            LogTemporaryStorageRefused(_logger, ex.Message);
             throw;
         }
         // Intentional: catches broadly so a partially-written file/metadata pair is always
@@ -290,8 +294,9 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         }
     }
 
-    private async Task CleanupExpiredFilesInternalAsync(CancellationToken cancellationToken)
+    private async Task<List<StoredTemporaryFile>> CleanupExpiredFilesInternalAsync(CancellationToken cancellationToken)
     {
+        var liveFiles = new List<StoredTemporaryFile>();
         try
         {
             var metadataFiles = Directory.GetFiles(_options.StorageDirectory, "*.meta");
@@ -313,12 +318,16 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
                         var fileId = Path.GetFileNameWithoutExtension(metadataPath);
                         await DeleteFileAndMetadataAsync(fileId).ConfigureAwait(false);
                         cleanedCount++;
+                        continue;
                     }
+
+                    liveFiles.Add(new StoredTemporaryFile(metadata?.QuotaOwner, metadata?.OriginalSize ?? 0));
                 }
                 // Intentional: this is a background cleanup pass over one metadata file among
                 // many; a single corrupt/unreadable file must not abort the sweep of the rest.
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    liveFiles.Add(new StoredTemporaryFile(Owner: null, Bytes: 0));
                     LogProcessMetadataFailed(_logger, metadataPath, ex);
                 }
             }
@@ -339,6 +348,7 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
                     var age = now - File.GetLastWriteTimeUtc(dataPath);
                     if (age < OrphanDataFileSweepAge)
                     {
+                        liveFiles.Add(new StoredTemporaryFile(Owner: null, new FileInfo(dataPath).Length));
                         continue;
                     }
 
@@ -365,57 +375,8 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         {
             LogCleanupFailed(_logger, ex);
         }
-    }
 
-    private void EnsureStorageCapacity(long incomingDataSizeBytes)
-    {
-        if (_options.MaxFileCount <= 0 && _options.MaxTotalStorageBytes <= 0)
-        {
-            return;
-        }
-
-        var fileCount = 0;
-        long totalBytes = 0;
-
-        foreach (var path in Directory.EnumerateFiles(_options.StorageDirectory))
-        {
-            try
-            {
-                if (string.Equals(Path.GetExtension(path), ".meta", StringComparison.OrdinalIgnoreCase))
-                {
-                    fileCount++;
-                }
-
-                totalBytes += new FileInfo(path).Length;
-            }
-            catch (IOException)
-            {
-                // File may have been deleted concurrently.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Ignore inaccessible files under the storage directory.
-            }
-        }
-
-        if (_options.MaxFileCount > 0 && fileCount >= _options.MaxFileCount)
-        {
-            LogTemporaryStorageFileCountLimitExceeded(_logger, fileCount, _options.MaxFileCount);
-            throw new TemporaryStorageLimitExceededException(
-                $"Temporary file storage has reached the maximum file count ({_options.MaxFileCount}).",
-                _options.StorageFullRetryAfterSeconds);
-        }
-
-        // Include metadata overhead to keep quota accounting conservative.
-        const long metadataOverheadBytes = 1024;
-        var projectedTotalBytes = totalBytes + incomingDataSizeBytes + metadataOverheadBytes;
-        if (_options.MaxTotalStorageBytes > 0 && projectedTotalBytes > _options.MaxTotalStorageBytes)
-        {
-            LogTemporaryStorageByteLimitExceeded(_logger, projectedTotalBytes, _options.MaxTotalStorageBytes);
-            throw new TemporaryStorageLimitExceededException(
-                $"Temporary file storage has reached the maximum capacity ({_options.MaxTotalStorageBytes} bytes).",
-                _options.StorageFullRetryAfterSeconds);
-        }
+        return liveFiles;
     }
 
     private Task DeleteFileAndMetadataAsync(string fileId)
@@ -526,12 +487,8 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
     private static partial void LogDeleteFileFailed(ILogger logger, string fileId, Exception exception);
 
     [LoggerMessage(EventId = 4507, Level = LogLevel.Warning,
-        Message = "Temporary file storage capacity exceeded: projected bytes {ProjectedBytes} > limit {MaxBytes}")]
-    private static partial void LogTemporaryStorageByteLimitExceeded(ILogger logger, long projectedBytes, long maxBytes);
-
-    [LoggerMessage(EventId = 4508, Level = LogLevel.Warning,
-        Message = "Temporary file storage file-count limit reached: current files {CurrentFileCount} >= limit {MaxFileCount}")]
-    private static partial void LogTemporaryStorageFileCountLimitExceeded(ILogger logger, int currentFileCount, int maxFileCount);
+        Message = "Temporary file storage refused a write: {Reason}")]
+    private static partial void LogTemporaryStorageRefused(ILogger logger, string reason);
 
     [JsonSerializable(typeof(TemporaryFileMetadata))]
     private sealed partial class TemporaryFileMetadataJsonContext : JsonSerializerContext
@@ -545,6 +502,7 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         public long OriginalSize { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public string? AuthorizedPrincipalKey { get; set; }
+        public string? QuotaOwner { get; set; }
     }
 }
 

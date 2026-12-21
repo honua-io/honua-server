@@ -330,7 +330,11 @@ public sealed class SecureConnectionResolverErrorSanitizationTests
         public RequestSecretReferenceDecision Evaluate(string? reference)
             => RequestSecretReferenceDecision.Permitted();
 
-        public Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default)
+        public Task<DestinationBoundSecret> ResolveForDestinationsAsync(
+            string reference, IReadOnlyList<Uri> destinations, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<string> ResolveDataConnectionSecretAsync(string reference, CancellationToken cancellationToken = default)
             => Task.FromException<string>(_exceptionToThrow);
     }
 }

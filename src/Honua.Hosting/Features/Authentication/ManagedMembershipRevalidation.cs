@@ -39,6 +39,12 @@ internal static class ManagedMembershipRevalidation
         var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
             ?? identity.FindFirst("iss")?.Value;
 
+        // Without an issuer the store also matches on the managed user id, which only credentials this server issued may use.
+        if (string.IsNullOrWhiteSpace(issuer) && authType is ("oidc" or "saml"))
+        {
+            return Unauthenticated(identity);
+        }
+
         PrincipalMembership? membership;
         try
         {

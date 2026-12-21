@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Security;
@@ -21,7 +23,8 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
     private const string TemporaryPrefix = TemporaryFolder + "/";
     private const string AuthorizedPrincipalMetadataKey = "honua-temp-principal";
     private const string CloudTemporaryQuotaLeaseKey = "temporary-files:cloud-quota";
-    private const long MetadataOverheadBytes = 1024;
+    private const string QuotaOwnerMetadataKey = "honua-temp-owner";
+    private const int MaxParallelMetadataReads = 8;
     private static readonly TimeSpan CloudTemporaryQuotaLeaseDuration = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloudTemporaryQuotaLeaseRetryDelay = TimeSpan.FromMilliseconds(100);
 
@@ -43,6 +46,9 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
     private readonly ISecurityTokenStore _tokens;
     private readonly ILeaseStore? _leases;
     private readonly SemaphoreSlim _cloudWriteGate = new(1, 1);
+
+    // An object's owner and expiry never change, so each is read from storage once.
+    private readonly ConcurrentDictionary<string, CloudFile> _storedFiles = new(StringComparer.Ordinal);
 
     public CloudBackedTemporaryFileService(
         FileSystemTemporaryFileService localFileService,
@@ -84,7 +90,8 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
         }
 
         ValidateCloudStorageRequest(data, contentType);
-        var cloudMetadata = BuildCloudMetadata(principal);
+        var quotaOwner = TemporaryFileQuota.OwnerOf(WorkCaller.Current);
+        var cloudMetadata = BuildCloudMetadata(principal, quotaOwner);
 
         await _cloudWriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -105,8 +112,8 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
 
             try
             {
-                await TryCleanupExpiredTemporaryCloudFilesAsync(processingToken).ConfigureAwait(false);
-                await EnsureCloudStorageCapacityAsync(data.Length, processingToken).ConfigureAwait(false);
+                await EnsureCloudStorageCapacityAsync(
+                    new StoredTemporaryFile(quotaOwner, data.Length), processingToken).ConfigureAwait(false);
 
                 var extension = GetFileExtension(contentType);
                 var uploadResult = await _cloudFileStorage.UploadAsync(
@@ -319,49 +326,74 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
             return;
         }
 
-        _ = await CleanupExpiredTemporaryCloudFilesAsync(cancellationToken).ConfigureAwait(false);
+        _ = await ListLiveFilesAfterCleanupAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<int> TryCleanupExpiredTemporaryCloudFilesAsync(CancellationToken cancellationToken)
+    private async Task<List<CloudFile>> ListLiveFilesAfterCleanupAsync(CancellationToken cancellationToken)
+    {
+        var listed = await _cloudFileStorage
+            .ListFilesAsync(TemporaryFolder, int.MaxValue, includeMetadata: false, cancellationToken)
+            .ConfigureAwait(false);
+        var listedIds = listed.Select(static file => file.FileId).ToHashSet(StringComparer.Ordinal);
+        await RememberStoredFilesAsync(listed, cancellationToken).ConfigureAwait(false);
+
+        var now = DateTimeOffset.UtcNow;
+        var liveFiles = new List<CloudFile>(listedIds.Count);
+        foreach (var (fileId, file) in _storedFiles)
+        {
+            if (!listedIds.Contains(fileId))
+            {
+                _storedFiles.TryRemove(fileId, out _);
+            }
+            else if (file.ExpiresAt > now || file.ExpiresAt is null
+                || !await TryDeleteExpiredAsync(fileId, cancellationToken).ConfigureAwait(false))
+            {
+                liveFiles.Add(file);
+            }
+        }
+
+        return liveFiles;
+    }
+
+    // A listing that already carries the stored expiry (and with it the stored metadata) is
+    // remembered as listed; only entries listed without it are read one by one.
+    private Task RememberStoredFilesAsync(IReadOnlyList<CloudFile> listed, CancellationToken cancellationToken)
+    {
+        var unknown = listed.Where(file => !_storedFiles.ContainsKey(file.FileId)).ToList();
+        foreach (var file in unknown.Where(static file => file.ExpiresAt is not null))
+        {
+            _storedFiles[file.FileId] = file;
+        }
+
+        return Parallel.ForEachAsync(
+            unknown.Where(static file => file.ExpiresAt is null).Select(static file => file.FileId),
+            new ParallelOptions { MaxDegreeOfParallelism = MaxParallelMetadataReads, CancellationToken = cancellationToken },
+            async (fileId, token) =>
+            {
+                if (await _cloudFileStorage.GetMetadataAsync(fileId, token).ConfigureAwait(false) is { } file)
+                {
+                    _storedFiles[fileId] = file;
+                }
+            });
+    }
+
+    private async Task<bool> TryDeleteExpiredAsync(string fileId, CancellationToken cancellationToken)
     {
         try
         {
-            return await CleanupExpiredTemporaryCloudFilesAsync(cancellationToken).ConfigureAwait(false);
+            return await _cloudFileStorage.DeleteAsync(fileId, cancellationToken).ConfigureAwait(false);
         }
-        // Intentional: this is a background cleanup pass; a provider failure must not
-        // propagate to the caller (typically a timer/background service) — log and report
-        // zero files cleaned so the next scheduled pass retries.
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // Intentional: an object that cannot be deleted now still counts as stored and is retried
+        // by the next write or scheduled pass.
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             CloudBackedTemporaryFileLog.SharedStorageCleanupFailed(
                 _logger,
                 _cloudFileStorage.Provider,
                 TemporaryPrefix,
                 ex);
-            return 0;
+            return false;
         }
-    }
-
-    private async Task<int> CleanupExpiredTemporaryCloudFilesAsync(CancellationToken cancellationToken)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var files = await _cloudFileStorage
-            .ListFilesAsync(TemporaryFolder, int.MaxValue, includeMetadata: true, cancellationToken)
-            .ConfigureAwait(false);
-        var cleanedCount = 0;
-
-        foreach (var file in files)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (file.ExpiresAt.HasValue
-                && file.ExpiresAt.Value <= now
-                && await _cloudFileStorage.DeleteAsync(file.FileId, cancellationToken).ConfigureAwait(false))
-            {
-                cleanedCount++;
-            }
-        }
-
-        return cleanedCount;
     }
 
     private void ValidateCloudStorageRequest(byte[] data, string contentType)
@@ -377,75 +409,55 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
         }
     }
 
-    private async Task EnsureCloudStorageCapacityAsync(long incomingDataSizeBytes, CancellationToken cancellationToken)
+    private async Task EnsureCloudStorageCapacityAsync(StoredTemporaryFile incoming, CancellationToken cancellationToken)
     {
-        if (_options.MaxFileCount <= 0 && _options.MaxTotalStorageBytes <= 0)
-        {
-            return;
-        }
-
-        var provider = _cloudFileStorage.Provider;
+        List<CloudFile> liveFiles;
         try
         {
-            var maxResults = _options.MaxTotalStorageBytes > 0
-                ? int.MaxValue
-                : Math.Max(_options.MaxFileCount > 0 ? _options.MaxFileCount + 1 : 0, 1000);
-            // Capacity accounting reads each file's expiry (a custom-metadata field), so request the
-            // full per-object metadata rather than the cheap size-only listing.
-            var files = await _cloudFileStorage
-                .ListFilesAsync(TemporaryFolder, maxResults, includeMetadata: true, cancellationToken)
-                .ConfigureAwait(false);
-            var now = DateTimeOffset.UtcNow;
-            var activeFiles = files.Where(file => !file.ExpiresAt.HasValue || file.ExpiresAt.Value > now).ToArray();
-
-            if (_options.MaxFileCount > 0 && activeFiles.Length >= _options.MaxFileCount)
-            {
-                CloudBackedTemporaryFileLog.SharedStorageFileCountLimitReached(
-                    _logger,
-                    provider,
-                    activeFiles.Length,
-                    _options.MaxFileCount);
-                throw new TemporaryStorageLimitExceededException(
-                    $"Temporary file storage has reached the maximum file count ({_options.MaxFileCount}).",
-                    _options.StorageFullRetryAfterSeconds);
-            }
-
-            var projectedTotalBytes = activeFiles.Sum(static file => file.SizeBytes) + incomingDataSizeBytes + MetadataOverheadBytes;
-            if (_options.MaxTotalStorageBytes > 0 && projectedTotalBytes > _options.MaxTotalStorageBytes)
-            {
-                CloudBackedTemporaryFileLog.SharedStorageCapacityExceeded(
-                    _logger,
-                    provider,
-                    projectedTotalBytes,
-                    _options.MaxTotalStorageBytes);
-                throw new TemporaryStorageLimitExceededException(
-                    $"Temporary file storage has reached the maximum capacity ({_options.MaxTotalStorageBytes} bytes).",
-                    _options.StorageFullRetryAfterSeconds);
-            }
+            liveFiles = await ListLiveFilesAfterCleanupAsync(cancellationToken).ConfigureAwait(false);
         }
         // Intentional: the capacity check is best-effort admission control; a failure to
         // even perform the check must not block the write it is guarding, so it is logged
-        // and the write proceeds unconstrained. Cancellation and the check's own
-        // over-capacity signal are excluded so both still propagate.
-        catch (Exception ex) when (ex is not OperationCanceledException and not TemporaryStorageLimitExceededException)
+        // and the write proceeds unconstrained.
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             CloudBackedTemporaryFileLog.SharedStorageCapacityCheckFailed(
                 _logger,
-                provider,
+                _cloudFileStorage.Provider,
                 TemporaryPrefix,
                 ex);
+            return;
+        }
+
+        try
+        {
+            TemporaryFileQuota.EnsureCapacity(liveFiles.Select(ToStoredFile), incoming, _options);
+        }
+        catch (TemporaryStorageLimitExceededException ex)
+        {
+            CloudBackedTemporaryFileLog.SharedStorageWriteRefused(_logger, _cloudFileStorage.Provider, ex.Message);
+            throw;
         }
     }
 
-    private static ImmutableDictionary<string, string> BuildCloudMetadata(ClaimsPrincipal? principal)
+    private static StoredTemporaryFile ToStoredFile(CloudFile file)
     {
-        var principalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
-        if (string.IsNullOrWhiteSpace(principalKey))
+        TryGetMetadataValue(file.Metadata, QuotaOwnerMetadataKey, out var owner);
+        return new StoredTemporaryFile(owner, file.SizeBytes);
+    }
+
+    private static ImmutableDictionary<string, string> BuildCloudMetadata(ClaimsPrincipal? principal, string? quotaOwner)
+    {
+        var metadata = ImmutableDictionary<string, string>.Empty;
+        if (quotaOwner is not null)
         {
-            return ImmutableDictionary<string, string>.Empty;
+            metadata = metadata.Add(QuotaOwnerMetadataKey, quotaOwner);
         }
 
-        return ImmutableDictionary<string, string>.Empty.Add(AuthorizedPrincipalMetadataKey, principalKey);
+        var principalKey = TemporaryFilePrincipalKey.ResolveForStorage(principal);
+        return string.IsNullOrWhiteSpace(principalKey)
+            ? metadata
+            : metadata.Add(AuthorizedPrincipalMetadataKey, principalKey);
     }
 
     private static bool IsPrincipalAuthorized(IReadOnlyDictionary<string, string> metadata, ClaimsPrincipal? principal)

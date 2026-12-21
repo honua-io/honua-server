@@ -307,6 +307,46 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         return Convert.ToDouble(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_FourBandPng_DropsFourthBandNotRecordedAsAlpha()
+        => (await CountFourBandCollectionMapBandsAsync()).Should().Be(3);
+
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_FourBandPng_KeepsFourthBandRecordedAsAlpha()
+        => (await CountFourBandCollectionMapBandsAsync(RecordFourthBandAsAlphaSql)).Should().Be(4);
+
+    private const string RecordFourthBandAsAlphaSql = "UPDATE raster_data SET fourth_band_is_alpha = TRUE";
+
+    private async Task<int> CountFourBandCollectionMapBandsAsync(params string[] rasterUpdates)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await fixture.ExecuteAsync($"""
+                SELECT insert_raster_data({LayerId.ToString(CultureInfo.InvariantCulture)}, 'four-band', ST_AddBand(
+                    ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
+                    ARRAY(SELECT ROW(NULL, '8BUI', n * 10, NULL)::addbandarg FROM generate_series(1, 4) n ORDER BY n)));
+                """, schemaName);
+            foreach (var update in rasterUpdates)
+            {
+                await fixture.ExecuteAsync(update, schemaName);
+            }
+
+            var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, WorldPngRequest());
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ST_NumBands(ST_FromGDALRaster(@png))";
+            command.Parameters.AddWithValue("png", map.Data);
+            return Convert.ToInt32(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private async Task CreateRasterTableAsync(string schemaName)
         => await fixture.CreateRasterDataTableAsync(schemaName);
 

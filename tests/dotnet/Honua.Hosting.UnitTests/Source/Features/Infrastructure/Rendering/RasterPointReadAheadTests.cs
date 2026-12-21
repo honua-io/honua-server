@@ -59,7 +59,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_FullPages_StartsOneReadAheadAndDrawsInOrder()
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var actual = new SKBitmap(100, 100);
         using var expected = new SKBitmap(100, 100);
@@ -110,7 +110,7 @@ public sealed class RasterPointReadAheadTests
     public async Task DrawAllLayerFeaturesAsync_PendingPage_OverlapsPaintAndAdvancesFromRequestedOffset()
     {
         const int initial = 73;
-        using var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
@@ -150,7 +150,7 @@ public sealed class RasterPointReadAheadTests
     public async Task TryReservePointPage_MaximumCanvas_PreservesCapacityForOtherRenderers()
     {
         // Dimensions alone reserve admission. No image buffers are allocated.
-        using var limiter = new RasterRenderCapacityLimiter(2, 2L * 4096 * 4096 * 4, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, 2L * 4096 * 4096 * 4, TimeSpan.Zero);
         using var current = await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
         using var page = current!.TryReservePointPage(PageSize);
 
@@ -163,7 +163,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_NoBufferCapacity_KeepsSequentialPageOrder()
     {
-        using var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
 
@@ -175,7 +175,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_DrawThrows_CancelsAndObservesPendingPageBeforeReturning()
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
@@ -211,7 +211,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_FollowingReadFails_PropagatesErrorAndReleasesMemory()
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
@@ -230,7 +230,7 @@ public sealed class RasterPointReadAheadTests
     [InlineData(PageSize)]
     public async Task DrawAllLayerFeaturesAsync_FinalPage_StopsAfterFirstShortRead(int returned)
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
@@ -250,7 +250,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_ImplicitOrder_SkipsReadAhead()
     {
-        using var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
@@ -291,7 +291,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_DisconnectBeforeEmptyPageArrives_ObservesCancellation()
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
         using var bitmap = new SKBitmap(100, 100);
@@ -311,7 +311,7 @@ public sealed class RasterPointReadAheadTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_DisconnectDuringPaint_DrainsReadAndReturnsCapacity()
     {
-        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
         using var cancellation = new CancellationTokenSource();
         using var lease = await limiter.TryAcquireAsync(100, 100, cancellation.Token);
         using var bitmap = new SKBitmap(100, 100);
