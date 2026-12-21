@@ -112,7 +112,7 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         result.Items.Should().HaveCount(expectedItems);
         result.HasMoreResults.Should().Be(hasMore);
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
-        observer.Count.Should().Be(2);
+        observer.Count.Should().Be(expectedItems == 0 ? 1 : 2);
     }
 
     [IntegrationTest]
@@ -124,6 +124,26 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         result.TotalCount.Should().Be(0);
         result.Items.Should().BeEmpty();
         result.HasMoreResults.Should().BeFalse();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(0, 2)]
+    [InlineData(10, 2)]
+    [InlineData(10, 2_000_000)]
+    public async Task QueryAsync_CountProvesEmptyPage_SkipsPageRead(int limit, int offset)
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands();
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Limit = limit, Offset = offset });
+
+        result.TotalCount.Should().Be(2);
+        result.Items.Should().BeEmpty();
+        result.HasMoreResults.Should().Be(offset < 2);
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         observer.Count.Should().Be(1);
     }
@@ -166,8 +186,7 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     public async Task QueryAsync_LaterPageGrowsAfterCount_ReconcilesAuthorizedTotal(
         int inserted, int expectedRows, int expectedTotal)
     {
-        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
+        RestrictToTenantA();
         using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
         {
             // Commit after the count sees two authorized rows and before the page SELECT.
@@ -186,6 +205,33 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
         observer.Count.Should().Be(expectedRows == 3 ? 3 : 2);
     }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueryAsync_LaterPageDisappearsAfterCount_RechecksAuthorizedTotal(int remaining)
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+        {
+            fixture.ExecuteAsync($$"""
+                DELETE FROM {{_schema}}.points WHERE tenant = 'a' AND id > {{remaining}};
+                """).GetAwaiter().GetResult();
+        });
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Offset = 1, Limit = 3 });
+
+        result.Items.Should().BeEmpty();
+        result.TotalCount.Should().Be(remaining);
+        result.HasMoreResults.Should().BeFalse();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(3);
+    }
+
+    private void RestrictToTenantA() =>
+        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
 
     [IntegrationTest]
     public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead()

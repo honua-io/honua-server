@@ -72,6 +72,28 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await ReadBackendSettingsAsync()).Should().Be(backend);
     }
 
+    [IntegrationTheory]
+    [InlineData(200)]
+    [InlineData(251)]
+    public async Task TryOpenCountedPageAsync_ConcurrentWrites_ProbeReflectsRowsAfterCount(int expectedRows)
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.LineString);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 4) with { Limit = 250 };
+        await using var page = await reader.TryOpenCountedPageAsync(1, query);
+        page!.TotalCount.Should().Be(250);
+
+        await fixture.ExecuteAsync(expectedRows > 250
+            ? $"INSERT INTO {_schema}.points VALUES (0, 'added', ST_SetSRID(ST_MakePoint(1,1),4326))"
+            : $"DELETE FROM {_schema}.points WHERE id > 200");
+
+        var rows = await page.StreamWithProbeAsync().ToArrayAsync();
+        var firstId = expectedRows > 250 ? 0 : 1;
+        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(firstId, expectedRows).Select(i => (long)i));
+        page.TotalCount.Should().Be(250);
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+    }
+
     [IntegrationTest]
     public async Task TryOpenCountedPageAsync_CancelBeforeStream_ReleasesAdmission()
     {

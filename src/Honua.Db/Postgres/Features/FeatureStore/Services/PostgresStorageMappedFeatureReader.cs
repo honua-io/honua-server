@@ -230,40 +230,49 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var offset = query.Offset.GetValueOrDefault();
-        var countWithUnfilteredPage = CanReadUnfilteredPageWithTotal(query, connection);
-        if ((countWithUnfilteredPage || CanReadFirstPageWithTotal(query, connection)) &&
+        if ((CanReadUnfilteredPageWithTotal(query, connection) || CanReadFirstPageWithTotal(query, connection)) &&
             await TryReadPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
         {
             return counted;
         }
 
-        if (!query.Distinct && offset == 0 && query.Limit is > 0)
-        {
-            return await ReadFirstPageThenCountAsync(connection, query, cancellationToken).ConfigureAwait(false);
-        }
+        return !query.Distinct && query.Offset.GetValueOrDefault() == 0 && query.Limit is > 0
+            ? await ReadFirstPageThenCountAsync(connection, query, cancellationToken).ConfigureAwait(false)
+            : await ReadCountThenPageAsync(connection, query, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<QueryResult<Feature>> ReadCountThenPageAsync(
+        NpgsqlConnectionLease connection,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+    {
+        var offset = query.Offset.GetValueOrDefault();
         var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
         var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
 
-        // An empty later page carries no scalar count. Once the fallback count proves
-        // the offset is past the end, avoid walking the index a second time.
-        if (totalCount == 0 || (countWithUnfilteredPage && totalCount <= offset))
+        // Leave invalid limits and offsets to PostgreSQL when a page would otherwise be read.
+        var validPage = offset >= 0 && query.Limit is not < 0;
+        if (totalCount == 0 || (validPage && (totalCount <= offset || query.Limit == 0)))
         {
-            return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, hasMoreResults: false);
+            return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, validPage && totalCount > offset);
         }
 
         var items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
+        if (items.IsEmpty && offset > 0)
+        {
+            // An empty later page cannot tell how many earlier rows survived a concurrent delete.
+            var remaining = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
+            return QueryResult<Feature>.Create(remaining, items, hasMoreResults: false);
+        }
+
         var end = (long)offset + items.Length;
-        // A nonempty short page proves the total in the page's snapshot.
-        if (!items.IsEmpty && (query.Limit is not int pageLimit || items.Length < pageLimit))
+        if (query.Limit is not int pageLimit || items.Length < pageLimit)
         {
             return QueryResult<Feature>.Create(end, items, hasMoreResults: false);
         }
 
-        // Inserts after the count can make a full page exceed that count. Recheck
-        // once with the same resolved filters and retain at least the observed rows.
-        if (!items.IsEmpty && end > totalCount)
+        // Recount once after inserts, preserving at least the rows already observed.
+        if (end > totalCount)
         {
             totalCount = Math.Max(end,
                 await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
