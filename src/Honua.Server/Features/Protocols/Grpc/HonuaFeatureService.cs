@@ -407,6 +407,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         try
         {
+            await InvalidateEditedLayerAsync(layer, reported).ConfigureAwait(false);
             await PublishFeatureChangeEventsAsync(
                 request.ServiceId ?? "unknown",
                 layer.StorageLayerId,
@@ -671,6 +672,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             Geometry = update.Geometry ?? stored.Geometry,
             PreserveOmittedMaskedAttributes = true
         };
+
+    private Task InvalidateEditedLayerAsync(GrpcLayerContext layer, FeatureEditResult committed)
+        => committed.CreateResults.Concat(committed.UpdateResults).Concat(committed.DeleteResults).Any(row => row.IsSuccess)
+            ? _mutationEventService.InvalidatePublishedLayerAsync(layer.Publication, layer.StorageLayerId)
+            : Task.CompletedTask;
 
     private async Task PublishFeatureChangeEventsAsync(
         string serviceId,
