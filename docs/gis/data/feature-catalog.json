@@ -811,6 +811,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Abort_Repeated_Returns204AndClosesTheSession",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.DocumentedRoutes_CompleteOneSessionAndAbortAnother",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_OneSessionFails_CleansTheOthersAndRetriesIt",
@@ -6332,6 +6333,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.DocumentedRoutes_CompleteOneSessionAndAbortAnother",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound"
       ],
       "security_tests": [],
@@ -24485,6 +24487,7 @@
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_NewThenRepeated_Returns201Then200WithTheSameSession",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_UnacceptableRequest_ReturnsTheStableCode",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_WithoutCredentials_IsUnauthorized",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.DocumentedRoutes_CompleteOneSessionAndAbortAnother",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.HostWithoutAContentStore_MapsNoRouteAndRunsNoSweep"
       ],
       "security_tests": [],
@@ -24503,6 +24506,7 @@
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_TakesNoBody_SoOnlyThePartRouteGetsTheUploadCeiling",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_WrongDigestOrForbiddenContent_IsRejected",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.DocumentedRoutes_CompleteOneSessionAndAbortAnother",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_AfterAPermanentFailure_ClosesTheSessionWithoutAssemblingAgain",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CompetitorWithoutTheLease_LosesAndRemovesItsCopy",
@@ -32778,6 +32782,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.DocumentedRoutes_CompleteOneSessionAndAbortAnother",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.PutPart_InvalidOrConflictingContent_ReturnsTheStableCode",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_OrphanSweep_RemovesOnlyOldFoldersThatNoSessionNames",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.UploadPart_CrashAfterTheAcknowledgement_IsReplayedWithoutASecondFile",
