@@ -112,6 +112,26 @@ public sealed class ObservationEventLogTests(DatabaseFixtureAdapter database) : 
     }
 
     [IntegrationTest]
+    public async Task Insert_OversizedObservationAfterSmallerOnes_OmitsOnlyItsResult()
+    {
+        await using var harness = await CreateHarnessAsync();
+        await harness.ExecuteAsync($"""
+            INSERT INTO {harness.Table("sta_observation")} (id,datastream_id,phenomenon_time,result_json)
+            VALUES (1,1,now(),'42'), (2,1,now(),to_jsonb(repeat('x',65536))), (3,1,now(),'42')
+            """);
+
+        (await harness.ScalarAsync<bool>($"""
+            SELECT count(*) = 3
+                AND count(*) FILTER (WHERE item ? 'resultOmitted') = 1
+                AND bool_and((item ? 'resultOmitted') = (item->'id' = '2'::jsonb))
+                AND bool_and(item ? 'resultOmitted' OR item->'result' = '42'::jsonb)
+                AND bool_and(octet_length(event.payload::text) <= 65536)
+            FROM {harness.Table("realtime_events")} AS event
+            CROSS JOIN LATERAL jsonb_array_elements(event.payload->'observations') AS item
+            """)).Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task Migration_ReapplyingDoesNotDuplicateEvents()
     {
         await using var harness = await CreateHarnessAsync();

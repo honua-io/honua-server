@@ -16,6 +16,7 @@ DECLARE
     item jsonb;
     candidate jsonb;
     event_payload jsonb;
+    payload_size integer;
 BEGIN
     FOR observation IN
         SELECT * FROM inserted_observations
@@ -28,20 +29,23 @@ BEGIN
         stream_id := COALESCE(observation.datastream_reference_id, observation.datastream_id);
         item := $HonuaSchema$.observation_realtime_item(to_jsonb(observation),
             COALESCE(observation.result_json, to_jsonb(observation.result), 'null'::jsonb));
-        IF octet_length(jsonb_build_object('scope', event_scope, 'datastreamId', stream_id,
-                'observations', jsonb_build_array(item))::text) > 65536 THEN
-            item := $HonuaSchema$.observation_realtime_item(to_jsonb(observation), 'null'::jsonb)
-                || jsonb_build_object('resultOmitted', true);
-        END IF;
         candidate := batch || jsonb_build_array(item);
         event_payload := jsonb_build_object('scope', event_scope, 'datastreamId', stream_id, 'observations', candidate);
-        IF jsonb_array_length(batch) > 0 AND (jsonb_array_length(candidate) > 1000 OR octet_length(event_payload::text) > 65536) THEN
+        payload_size := octet_length(event_payload::text);
+        IF jsonb_array_length(batch) > 0 AND (jsonb_array_length(candidate) > 1000 OR payload_size > 65536) THEN
             PERFORM $HonuaSchema$.append_observation_realtime_batch(event_scope, stream_id, batch);
             candidate := jsonb_build_array(item);
             event_payload := jsonb_build_object('scope', event_scope, 'datastreamId', stream_id, 'observations', candidate);
+            payload_size := octet_length(event_payload::text);
         END IF;
-        IF octet_length(event_payload::text) > 65536 THEN
-            RAISE EXCEPTION 'Observation event payload exceeds 65536 bytes' USING ERRCODE = '54000';
+        IF payload_size > 65536 THEN
+            item := $HonuaSchema$.observation_realtime_item(to_jsonb(observation), 'null'::jsonb)
+                || jsonb_build_object('resultOmitted', true);
+            candidate := jsonb_build_array(item);
+            event_payload := jsonb_build_object('scope', event_scope, 'datastreamId', stream_id, 'observations', candidate);
+            IF octet_length(event_payload::text) > 65536 THEN
+                RAISE EXCEPTION 'Observation event payload exceeds 65536 bytes' USING ERRCODE = '54000';
+            END IF;
         END IF;
         batch := candidate;
     END LOOP;
