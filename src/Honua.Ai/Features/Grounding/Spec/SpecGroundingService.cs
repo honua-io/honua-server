@@ -769,18 +769,25 @@ internal sealed partial class SpecGroundingService
                 return SourceResolution.FromClarification(clarification);
             }
 
-            var selectedSourceId = ResolveSourceId(document, sourceIdHint ?? NormalizeIdentifier(selectedLayer.Name));
-            return SourceResolution.Success(
-                selectedSourceId,
-                new AddSourceMutation(
-                    selectedSourceId,
-                    "layer",
-                    $"catalog:layer:{selectedLayer.LayerId}",
-                    selectedLayer.Name));
+            return AddCatalogSource(document, sourceIdHint, selectedLayer);
         }
 
-        var layer = candidates[0].Layer;
-        var sourceId = ResolveSourceId(document, sourceIdHint ?? NormalizeIdentifier(layer.Name));
+        return AddCatalogSource(document, sourceIdHint, candidates[0].Layer);
+    }
+
+    private static SourceResolution AddCatalogSource(
+        SpecDocument document,
+        string? explicitSourceId,
+        GroundingCatalogLayer layer)
+    {
+        if (explicitSourceId is not null && HasLocal(document, explicitSourceId))
+        {
+            return SourceResolution.Error(
+                SpecGroundingErrorKind.InvalidMutation,
+                $"Id '{explicitSourceId}' is already used in the spec.");
+        }
+
+        var sourceId = explicitSourceId ?? FirstFreeId(document, NormalizeIdentifier(layer.Name));
         return SourceResolution.Success(
             sourceId,
             new AddSourceMutation(sourceId, "layer", $"catalog:layer:{layer.LayerId}", layer.Name));
@@ -1019,21 +1026,20 @@ internal sealed partial class SpecGroundingService
         return literal?.String ?? string.Empty;
     }
 
-    private static string ResolveSourceId(SpecDocument document, string baseId)
+    private static string FirstFreeId(SpecDocument document, string baseId)
     {
-        var candidate = NormalizeIdentifier(baseId);
-        if (!HasLocal(document, candidate))
+        if (!HasLocal(document, baseId))
         {
-            return candidate;
+            return baseId;
         }
 
         var suffix = 2;
-        while (HasLocal(document, $"{candidate}_{suffix}"))
+        while (HasLocal(document, $"{baseId}_{suffix}"))
         {
             suffix++;
         }
 
-        return $"{candidate}_{suffix}";
+        return $"{baseId}_{suffix}";
     }
 
     private static IEnumerable<LayerMatch> ResolveLayerCandidates(
@@ -1651,8 +1657,21 @@ internal sealed partial class SpecGroundingService
 
     private static string NormalizeIdentifier(string value)
     {
-        var tokens = GroundingTokenizer.Tokenize(value);
-        return tokens.Count == 0 ? "item" : string.Join('_', tokens);
+        var builder = new StringBuilder(value.Length);
+        foreach (var character in value.ToLowerInvariant())
+        {
+            if (char.IsAsciiLetterOrDigit(character) || character == '_')
+            {
+                builder.Append(character);
+            }
+            else if (builder.Length > 0 && builder[^1] != '_')
+            {
+                builder.Append('_');
+            }
+        }
+
+        var identifier = builder.ToString().Trim('_');
+        return identifier.Length == 0 ? "item" : identifier;
     }
 
     private static string Singularize(string value)
