@@ -1359,7 +1359,8 @@ internal static partial class WmtsRequestHandlers
         var includeContents = sections.HasFlag(WmtsCapabilitiesSections.Contents);
         var includeThemes = sections.HasFlag(WmtsCapabilitiesSections.Themes);
         PreparedWmtsCapabilitiesLayer[] preparedLayers = includeContents || includeThemes
-            ? await PrepareServiceWmtsCapabilitiesLayersAsync(request.HttpContext, visibleLayers, service.Metadata.Id, cancellationToken)
+            ? await PrepareServiceWmtsCapabilitiesLayersAsync(
+                    request.HttpContext, new WmtsServiceLayers(visibleLayers, service.Metadata.Id), cancellationToken)
                 .ConfigureAwait(false)
             : [];
         visibleLayers = [.. preparedLayers.Select(static prepared => prepared.Layer)];

@@ -24,6 +24,8 @@ internal static partial class WmtsRequestHandlers
 
     private readonly record struct WmtsCapabilitiesLayerTarget(WmtsLayer Layer, string Scope);
 
+    private readonly record struct WmtsServiceLayers(IReadOnlyList<WmtsLayer> Layers, string ServiceId);
+
     // A layer whose extent cannot be computed is left out of the document (and recorded for the admin
     // omissions view) so one broken layer never fails the whole capabilities response.
     private static async Task<PreparedWmtsCapabilitiesLayer?[]> PrepareWmtsCapabilitiesLayersAsync(
@@ -59,11 +61,13 @@ internal static partial class WmtsRequestHandlers
 
     private static async Task<PreparedWmtsCapabilitiesLayer[]> PrepareServiceWmtsCapabilitiesLayersAsync(
         HttpContext context,
-        IReadOnlyList<WmtsLayer> visibleLayers,
-        string serviceId,
+        WmtsServiceLayers serviceLayers,
         CancellationToken cancellationToken)
     {
-        WmtsCapabilitiesLayerTarget[] targets = [.. visibleLayers.Select(layer => new WmtsCapabilitiesLayerTarget(layer, serviceId))];
+        WmtsCapabilitiesLayerTarget[] targets =
+        [
+            .. serviceLayers.Layers.Select(layer => new WmtsCapabilitiesLayerTarget(layer, serviceLayers.ServiceId)),
+        ];
         var prepared = await PrepareWmtsCapabilitiesLayersAsync(context, targets, cancellationToken).ConfigureAwait(false);
         return [.. prepared.OfType<PreparedWmtsCapabilitiesLayer>()];
     }

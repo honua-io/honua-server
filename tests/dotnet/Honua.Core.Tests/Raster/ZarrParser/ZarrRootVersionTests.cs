@@ -22,7 +22,7 @@ public sealed class ZarrRootVersionTests
             ["cube.zarr/.zgroup"] = new() { SizeBytes = 10, ETag = "\"v2-etag\"" },
         });
 
-        var version = await ZarrRootVersion.ResolveAsync(reader, "bucket", "cube.zarr/");
+        var version = await ZarrRootVersion.ResolveAsync(reader, new ZarrStoreRoot("bucket", "cube.zarr/"));
 
         version.Should().Be("zarr.json#|\"v3-etag\"");
     }
@@ -37,7 +37,7 @@ public sealed class ZarrRootVersionTests
             ["cube.zarr/.zgroup"] = new() { SizeBytes = 10, ETag = "\"group\"" },
         });
 
-        var version = await ZarrRootVersion.ResolveAsync(reader, "bucket", "cube.zarr");
+        var version = await ZarrRootVersion.ResolveAsync(reader, new ZarrStoreRoot("bucket", "cube.zarr"));
 
         version.Should().Be(".zmetadata#7|\"consolidated\"");
     }
@@ -52,8 +52,8 @@ public sealed class ZarrRootVersionTests
         });
         var missing = ReaderWith([]);
 
-        (await ZarrRootVersion.ResolveAsync(unversioned, "bucket", "cube.zarr")).Should().BeNull();
-        (await ZarrRootVersion.ResolveAsync(missing, "bucket", "cube.zarr")).Should().BeNull();
+        (await ZarrRootVersion.ResolveAsync(unversioned, new ZarrStoreRoot("bucket", "cube.zarr"))).Should().BeNull();
+        (await ZarrRootVersion.ResolveAsync(missing, new ZarrStoreRoot("bucket", "cube.zarr"))).Should().BeNull();
     }
 
     private static ICloudRangeReader ReaderWith(Dictionary<string, CloudObjectMetadata> objects)

@@ -224,7 +224,14 @@ internal static class ZarrEndpoints
             registration.Bucket,
             registration.RootPath);
 
-        var scan = new ZarrRefreshScan(registration, reader, store, metadataReader) { Logger = logger };
+        var scan = new ZarrRefreshScan
+        {
+            Registration = registration,
+            Reader = reader,
+            Store = store,
+            Extractor = metadataReader,
+            Logger = logger,
+        };
         return await RescanWithErrorMappingAsync(scan, context, cancellationToken).ConfigureAwait(false);
     }
 
@@ -266,9 +273,9 @@ internal static class ZarrEndpoints
     // rewritten root leaves the store unservable rather than serving the previous root's layout.
     private static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
     {
-        var (registration, reader, store, extractor) = scan;
+        var (registration, reader, store, extractor) = (scan.Registration, scan.Reader, scan.Store, scan.Extractor);
         var rootVersion = await ZarrRootVersion
-            .ResolveAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
+            .ResolveAsync(reader, new ZarrStoreRoot(registration.Bucket, registration.RootPath), cancellationToken)
             .ConfigureAwait(false);
         await store.InvalidateMetadataIfRootVersionChangedAsync(registration.Id, rootVersion, cancellationToken)
             .ConfigureAwait(false);
@@ -283,12 +290,12 @@ internal static class ZarrEndpoints
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
     }
 
-    private sealed record ZarrRefreshScan(
-        ZarrRegistration Registration,
-        ICloudRangeReader Reader,
-        IZarrStore Store,
-        ZarrMetadataExtractor Extractor)
+    private sealed record ZarrRefreshScan
     {
+        public required ZarrRegistration Registration { get; init; }
+        public required ICloudRangeReader Reader { get; init; }
+        public required IZarrStore Store { get; init; }
+        public required ZarrMetadataExtractor Extractor { get; init; }
         public required ILogger Logger { get; init; }
     }
 

@@ -117,9 +117,23 @@ public class TileMatrixSetCatalogBoundsTests
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    private sealed record ReferenceFixture(string Source, string SourceVersion, FixtureTile Tile, IReadOnlyList<FixtureGrid> Grids);
+    private sealed record ReferenceFixture
+    {
+        public required string Source { get; init; }
+        public required string SourceVersion { get; init; }
+        public required FixtureTile Tile { get; init; }
+        public required IReadOnlyList<FixtureGrid> Grids { get; init; }
+    }
 
     private sealed record FixtureTile(int Z, int Row, int Col);
 
-    private sealed record FixtureGrid(string Id, string Crs, double Left, double Bottom, double Right, double Top);
+    private sealed record FixtureGrid
+    {
+        public required string Id { get; init; }
+        public required string Crs { get; init; }
+        public required double Left { get; init; }
+        public required double Bottom { get; init; }
+        public required double Right { get; init; }
+        public required double Top { get; init; }
+    }
 }

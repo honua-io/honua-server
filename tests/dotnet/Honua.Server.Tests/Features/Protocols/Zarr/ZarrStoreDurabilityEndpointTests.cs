@@ -3,12 +3,10 @@
 
 using System.Net;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.TestKit;
@@ -42,7 +40,7 @@ public sealed class ZarrStoreDurabilityEndpointTests : IAsyncLifetime
 
     public ZarrStoreDurabilityEndpointTests()
     {
-        var reader = new VersionedZarrRangeReader(_objects);
+        var reader = new InMemoryZarrRangeReader(_objects);
         _fixture = new WebAppFixture().ConfigureServices(services =>
         {
             services.RemoveAll<ICloudRangeReader>();
@@ -151,35 +149,5 @@ public sealed class ZarrStoreDurabilityEndpointTests : IAsyncLifetime
         tile.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(body));
         tile.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
         MiniPngDecoder.Decode(body).Pixel(0, 0).A.Should().Be(255);
-    }
-
-    private sealed class VersionedZarrRangeReader(Dictionary<string, byte[]> objects) : ICloudRangeReader
-    {
-        private readonly InMemoryZarrRangeReader _inner = new(objects);
-
-        public CloudStorageProvider Provider => _inner.Provider;
-
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => _inner.ReadRangeAsync(bucket, key, offset, length, cancellationToken);
-
-        public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => _inner.ReadRangeStreamAsync(bucket, key, offset, length, cancellationToken);
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => _inner.GetObjectSizeAsync(bucket, key, cancellationToken);
-
-        public Task<CloudObjectMetadata> GetObjectMetadataAsync(string bucket, string key, CancellationToken cancellationToken = default)
-        {
-            if (!objects.TryGetValue(key, out var content))
-            {
-                throw new FileNotFoundException(key);
-            }
-
-            return Task.FromResult(new CloudObjectMetadata
-            {
-                SizeBytes = content.Length,
-                ETag = Convert.ToHexString(SHA256.HashData(content)),
-            });
-        }
     }
 }

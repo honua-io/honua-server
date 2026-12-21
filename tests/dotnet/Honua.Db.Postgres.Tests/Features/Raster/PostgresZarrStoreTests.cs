@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -15,6 +14,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Npgsql;
 using TestOperations = Honua.TestKit.Constants.Operations;
 
@@ -148,7 +148,10 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
     [Operation(TestOperations.TestInfrastructure)]
     public void AddPostgresRasterStore_ResolvingZarrStore_LogsActivePostgresImplementation()
     {
-        var logs = new RecordingLoggerProvider();
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var logs = Substitute.For<ILoggerProvider>();
+        logs.CreateLogger(Arg.Any<string>()).Returns(logger);
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.AddProvider(logs));
         services.AddSingleton(fixture.DataSource);
@@ -157,7 +160,10 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         using var provider = services.BuildServiceProvider();
 
         provider.GetRequiredService<IZarrStore>().Should().BeOfType<PostgresZarrStore>();
-        logs.Messages.Should().Contain("Active IZarrStore implementation: PostgresZarrStore");
+        logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments()[2]?.ToString())
+            .Should().Contain("Active IZarrStore implementation: PostgresZarrStore");
     }
 
     [IntegrationTest]
@@ -304,33 +310,6 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var sql = (await File.ReadAllTextAsync(path))
             .Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal);
         await ExecuteAsync(schema, sql);
-    }
-
-    private sealed class RecordingLoggerProvider : ILoggerProvider
-    {
-        public ConcurrentQueue<string> Messages { get; } = new();
-
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Messages);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class RecordingLogger(ConcurrentQueue<string> messages) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-                => messages.Enqueue(formatter(state, exception));
-        }
     }
 
     private async Task ExecuteAsync(string schema, string sql)
