@@ -113,21 +113,7 @@ internal sealed partial class OpsHealthRollupSampler : BackgroundService
         // Persist THIS replica's local serving latency (not the cluster-merged view) so cross-replica
         // aggregation on read never double-counts. Vitals come from the composed snapshot.
         var local = HonuaTelemetry.GetServingLatencySnapshot();
-        var latency = new List<OpsHealthLatencyPoint>(local.Protocols.Count);
-        foreach (var protocol in local.Protocols)
-        {
-            latency.Add(new OpsHealthLatencyPoint
-            {
-                Protocol = protocol.Protocol,
-                RequestCount = protocol.RequestCount,
-                ErrorCount = protocol.ErrorCount,
-                P50Ms = protocol.P50Ms,
-                P95Ms = protocol.P95Ms,
-                P99Ms = protocol.P99Ms,
-                MaxMs = protocol.MaxMs,
-                Distribution = protocol.Distribution,
-            });
-        }
+        var latency = BuildLatencyPoints(local);
 
         // Flatten the live snapshot's status×backend GP queue buckets into the persisted breakdown map
         // ("<status>|<backend>" keys) so history can answer which backend/status was backing up.
@@ -164,6 +150,27 @@ internal sealed partial class OpsHealthRollupSampler : BackgroundService
             _nextMaintenanceUtc = now.AddSeconds(options.MaintenanceIntervalSeconds);
             MaintenanceCompleted(_logger, pruned);
         }
+    }
+
+    internal static List<OpsHealthLatencyPoint> BuildLatencyPoints(ServingLatencySnapshot local)
+    {
+        var latency = new List<OpsHealthLatencyPoint>(local.Protocols.Count);
+        foreach (var protocol in local.Protocols)
+        {
+            latency.Add(new OpsHealthLatencyPoint
+            {
+                Protocol = protocol.Protocol,
+                RequestCount = protocol.RequestCount,
+                ErrorCount = protocol.ErrorCount,
+                P50Ms = protocol.P50Ms,
+                P95Ms = protocol.P95Ms,
+                P99Ms = protocol.P99Ms,
+                MaxMs = protocol.MaxMs,
+                Distribution = protocol.Distribution,
+            });
+        }
+
+        return latency;
     }
 
     private void RaiseFlushed(OpsHealthSnapshotResponse snapshot)
