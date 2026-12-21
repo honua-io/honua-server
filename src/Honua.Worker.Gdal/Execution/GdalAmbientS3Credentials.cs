@@ -7,8 +7,9 @@ using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Worker.Gdal.Execution;
 
-// A GDAL process parses untrusted bytes, so it receives short-lived session keys for the object it was asked
-// to open and never the container credentials endpoint, from which it could mint new role credentials.
+// A GDAL process parses untrusted bytes, so it never receives the container credentials endpoint, from which it
+// could mint new role credentials. It gets the task role's current session keys instead: they expire with the
+// role session, but until then they carry every S3 permission the task role has, not only the requested object.
 internal sealed class GdalAmbientS3Credentials
 {
     private const string AccessKeyVariable = "AWS_ACCESS_KEY_ID";

@@ -71,6 +71,8 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         loaded.Metadata!.Srid.Should().Be(4326);
         loaded.Metadata.Arrays.Should().HaveCount(metadata.Arrays.Length);
         AssertAllFillValues(loaded.Metadata.Arrays);
+        loaded.Metadata.Arrays[1].Packing.Should().Be(new ZarrPacking(0.01, 273.15));
+        loaded.Metadata.Arrays.Where((_, index) => index != 1).Should().OnlyContain(array => array.Packing == null);
     }
 
     private static void AssertAllFillValues(ZarrArrayMetadata[] arrays)
@@ -189,7 +191,7 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 },
         [
             CreateArray("flag", "b1", true),
-            CreateArray("signed", "i8", -42L),
+            CreateArray("signed", "i8", -42L) with { Packing = new ZarrPacking(0.01, 273.15) },
             CreateArray("unsigned", "u8", 12345UL),
             CreateArray("posinf", "f4", float.PositiveInfinity),
             CreateArray("qnan", "f4", BitConverter.Int32BitsToSingle(0x7fc00000)),
