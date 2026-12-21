@@ -280,6 +280,7 @@ internal static class ServerSurfacePlaneEndpoints
     private static void MapAdminImportAndTileEndpoints(WebApplication app)
     {
         app.MapImportEndpoints(AdminConnectImportOperationCatalog.Definitions);
+        app.MapStagedUploadEndpoints();
         app.MapMigrationScannerEndpoints();
         app.MapGeoServicesMigrationEvidenceEndpoints();
         app.MapToolboxTranslationEndpoints();

@@ -18,6 +18,7 @@ internal static class AdminMutationInventory
 
     public static IReadOnlyList<Entry> UnprojectedNonGet { get; } =
     [
+        new("abortUploadSession", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("acknowledgeImportReport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("acknowledgeObservabilityAlert", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
         new("acknowledgeOpsFinding", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
@@ -42,6 +43,7 @@ internal static class AdminMutationInventory
         new("commentFieldWorkflowSubmission", Classification.MigrationBacklog, "Pending ADR 0089 migration (Field Workflows family)."),
         new("compatibilityImportFileFromUrl", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("completeMigrationRun", Classification.MigrationBacklog, "Pending ADR 0089 migration (Migration family)."),
+        new("completeUploadSession", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("convergePlatformRelease", Classification.MigrationBacklog, "Pending ADR 0089 migration (Platform Release family)."),
         new("createAdminAuthAuthorizeUrl", Classification.ControlPlaneOrAuth, "Interactive OIDC authorization redirect; outside operation catalog."),
         new("createAdminPasswordBearer", Classification.ControlPlaneOrAuth, "Bootstrap operator bearer issuance; outside operation catalog."),
@@ -58,6 +60,7 @@ internal static class AdminMutationInventory
         new("createInvestigation", Classification.MigrationBacklog, "Pending ADR 0089 migration (Investigations family)."),
         new("createObjectStorageConnectionSetup", Classification.MigrationBacklog, "Pending ADR 0089 migration (Connections family)."),
         new("createShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
+        new("createUploadSession", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("deactivateSceneDataset", Classification.MigrationBacklog, "Pending ADR 0089 migration (Scenes family)."),
         new("decideFieldWorkflowSubmission", Classification.MigrationBacklog, "Pending ADR 0089 migration (Field Workflows family)."),
         new("deleteAgentAuthorityCeiling", Classification.ControlPlaneOrAuth, "AI-admission self-governance ceiling; excluded from agent projection (ADR 0089)."),
@@ -105,6 +108,7 @@ internal static class AdminMutationInventory
         new("proposeOpsFinding", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
         new("publishCogArtifact", Classification.MigrationBacklog, "Pending ADR 0089 migration (Cloud Rasters family)."),
         new("publishGpProcessRelease", Classification.MigrationBacklog, "Pending ADR 0089 migration (Geoprocessing family)."),
+        new("putUploadSessionPart", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("queryMetadataEnvironmentBindings", Classification.ReadOnlyPost, "Read-only environment binding query; persists no state."),
         new("recordGeoServicesMigrationManifest", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("recordGeoServicesMigrationParity", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),

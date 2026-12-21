@@ -85,6 +85,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.EmbedGovernance.Models.EmbedGovernanceJsonContext.Default,
         Honua.Server.Features.Admin.Models.OAuthClientJsonContext.Default,
         Honua.Server.Features.Admin.Models.SceneDatasetJsonContext.Default,
+        Honua.Server.Features.Admin.Models.StagedUploadJsonContext.Default,
         Honua.Server.Features.Admin.Models.NetworkDatasetAdminJsonContext.Default,
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminJsonContext.Default,
         Honua.Server.Features.Admin.Models.SceneGenerationJsonContext.Default,

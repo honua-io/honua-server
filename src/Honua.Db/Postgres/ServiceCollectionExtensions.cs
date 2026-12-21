@@ -39,6 +39,7 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Share.Abstractions;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -68,6 +69,7 @@ using Honua.Db.Postgres.Features.Observability;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.Db.Postgres.Features.Security;
 using Honua.Db.Postgres.Features.Share;
+using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.Db.Postgres.Features.Styling;
 using Honua.Db.Postgres.Queries.Filters;
 using Microsoft.Extensions.Configuration;
@@ -311,6 +313,7 @@ internal static partial class ServiceCollectionExtensions
                     schemaConfiguration.MetadataSchema,
                     serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"])));
         AddAttachmentUploadServices(services, configuration, schemaConfiguration);
+        AddStagedUploadStores(services, schemaConfiguration);
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
         services.AddScoped<ILayerTableIntrospectionService, PostgresLayerTableIntrospectionService>();
@@ -1152,6 +1155,15 @@ internal static partial class ServiceCollectionExtensions
                 schemaConfiguration.MetadataSchema,
                 serviceProvider.GetRequiredService<PostgresAttachmentStore>()));
 
+    }
+
+    private static void AddStagedUploadStores(IServiceCollection services, PostgresSchemaConfiguration schemaConfiguration)
+    {
+        services.AddScoped(serviceProvider => new StagedUploadDatabase(
+            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), schemaConfiguration.MetadataSchema));
+        services.AddScoped<IStagedUploadSessionStore, PostgresStagedUploadSessionStore>();
+        services.AddScoped<IStagedUploadCleanupStore, PostgresStagedUploadCleanupStore>();
+        services.AddScoped<IStagedArtifactLeaseStore, PostgresStagedArtifactLeaseStore>();
     }
 
     private static int ParsePositiveIntOrDefault(string? value, int defaultValue)

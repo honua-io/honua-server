@@ -675,6 +675,8 @@ builder.Services.Configure<FileUploadSecurityOptions>(
 builder.Services.AddScoped<Honua.Infrastructure.Attachments.AttachmentUploadContentVerifier>();
 builder.Services.AddScoped<Honua.Core.Features.Attachments.Abstractions.IAttachmentUploadPublisher,
     Honua.Infrastructure.Attachments.AttachmentUploadPublisher>();
+Honua.Infrastructure.StagedUploads.StagedUploadServiceCollectionExtensions.AddStagedUploads(
+    builder.Services, builder.Configuration);
 
 // Federated-query planning and source configuration.
 // Experimental gate (PA-001): federated query is off by default. Set

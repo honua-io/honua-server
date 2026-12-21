@@ -27692,6 +27692,430 @@
           }
         }
       }
+    },
+    "/upload-sessions": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Create Upload Session",
+        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
+        "operationId": "createUploadSession",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Identifies this upload for the calling identity.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUploadSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session this Idempotency-Key already created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSession"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request or key is not valid (`upload.invalid_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The key belongs to a different request (`upload.idempotency_conflict`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file exceeds the configured maximum (`upload.too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/upload-sessions/{sessionId}": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Get Upload Session",
+        "description": "Returns the session state, the parts already stored and, after completion, the staged artifact. Only the caller who created the session can read it.",
+        "operationId": "getUploadSession",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The session does not exist or belongs to another caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Abort Upload Session",
+        "description": "Discards an unfinished upload. Repeating it succeeds. A completed upload cannot be aborted; its artifact expires on its own.",
+        "operationId": "abortUploadSession",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload is aborted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The session does not exist or belongs to another caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload is already completed (`upload.invalid_state`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/upload-sessions/{sessionId}/parts/{partNumber}": {
+      "put": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Upload Session Part",
+        "description": "Stores one part. Every part has the session part size except the last. Parts may arrive in any order and in parallel. Sending a stored part again with the same digest returns its acknowledgement.",
+        "operationId": "putUploadSessionPart",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "partNumber",
+            "in": "path",
+            "required": true,
+            "description": "One-based part number.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Content-Digest",
+            "in": "header",
+            "required": true,
+            "description": "RFC 9530 digest of this part, for example `sha-256=:<base64>:`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The part is stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The part number or digest header is not valid (`upload.invalid_request`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The session does not exist or belongs to another caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The part holds different content (`upload.part_conflict`) or the session is closed (`upload.invalid_state`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session has expired (`upload.expired`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The content does not match its digest (`upload.digest_mismatch`) or size (`upload.size_mismatch`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Upload storage is unavailable (`upload.storage_unavailable`); retry the same request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/upload-sessions/{sessionId}/complete": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Complete Upload Session",
+        "description": "Joins and verifies the parts and publishes one immutable staged artifact. Repeating it returns the same reference. The work continues if the client disconnects, so retry or read the session for the result.",
+        "operationId": "completeUploadSession",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The staged artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedArtifactReference"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The session does not exist or belongs to another caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Parts are missing (`upload.incomplete`), another request is completing the upload (`upload.completion_in_progress`), or the session is closed (`upload.invalid_state`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The session has expired (`upload.expired`), or an uploaded part is no longer stored (`upload.content_lost`); abort the session and start a new one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file does not match its digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`). The session is closed and its parts are discarded.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Upload storage is unavailable (`upload.storage_unavailable`); retry the same request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -60415,6 +60839,258 @@
             }
           }
         }
+      },
+      "CreateUploadSessionRequest": {
+        "type": "object",
+        "required": [
+          "fileName",
+          "mediaType",
+          "sizeBytes",
+          "sha256"
+        ],
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Plain file name without a path."
+          },
+          "mediaType": {
+            "type": "string",
+            "maxLength": 127,
+            "description": "type/subtype without parameters."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]{64}$",
+            "description": "Hexadecimal SHA-256 digest of the whole file."
+          }
+        }
+      },
+      "StagedArtifactReference": {
+        "type": "object",
+        "required": [
+          "contractVersion",
+          "reference",
+          "submitter",
+          "mediaType",
+          "sizeBytes",
+          "sha256",
+          "createdAt",
+          "expiresAt",
+          "retentionClass"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              1
+            ],
+            "description": "Version of this document."
+          },
+          "reference": {
+            "type": "string",
+            "pattern": "^honua-staged:v1:[0-9a-f]{32}$",
+            "description": "Opaque reference a job stores. It names no provider, location or credential."
+          },
+          "submitter": {
+            "type": "string",
+            "description": "Opaque fingerprint of the caller who uploaded the artifact."
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hexadecimal SHA-256 digest."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retentionClass": {
+            "type": "string",
+            "enum": [
+              "transient"
+            ]
+          }
+        },
+        "description": "One immutable completed upload."
+      },
+      "UploadSession": {
+        "type": "object",
+        "required": [
+          "contractVersion",
+          "sessionId",
+          "state",
+          "fileName",
+          "mediaType",
+          "sizeBytes",
+          "sha256",
+          "partSizeBytes",
+          "partCount",
+          "acknowledgedParts",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              1
+            ],
+            "description": "Version of this document."
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "completed",
+              "aborted",
+              "expired"
+            ]
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hexadecimal SHA-256 digest."
+          },
+          "partSizeBytes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Size of every part except the last, fixed when the session is created."
+          },
+          "partCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "acknowledgedParts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            },
+            "description": "Parts that are stored and need not be sent again."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/StagedArtifactReference"
+          }
+        }
+      },
+      "UploadSessionPart": {
+        "type": "object",
+        "required": [
+          "contractVersion",
+          "partNumber",
+          "sizeBytes",
+          "sha256"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              1
+            ],
+            "description": "Version of this document."
+          },
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hexadecimal SHA-256 digest."
+          }
+        }
+      },
+      "UploadProblem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "upload.invalid_request",
+                  "upload.not_found",
+                  "upload.idempotency_conflict",
+                  "upload.part_conflict",
+                  "upload.incomplete",
+                  "upload.invalid_state",
+                  "upload.completion_in_progress",
+                  "upload.expired",
+                  "upload.too_large",
+                  "upload.digest_mismatch",
+                  "upload.size_mismatch",
+                  "upload.content_rejected",
+                  "upload.content_lost",
+                  "upload.storage_unavailable"
+                ]
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "retryAfterSeconds": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          }
+        ]
       }
     }
   }

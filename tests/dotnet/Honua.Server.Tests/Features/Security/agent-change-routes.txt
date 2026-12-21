@@ -57,6 +57,7 @@ DELETE /api/v{version:apiVersion}/admin/security/client-certificates/profiles/{p
 DELETE /api/v{version:apiVersion}/admin/share/exports/{exportId}
 DELETE /api/v{version:apiVersion}/admin/streaming/features/sessions/{sessionId:guid}
 DELETE /api/v{version:apiVersion}/admin/tenants/{tenantId}
+DELETE /api/v{version:apiVersion}/admin/upload-sessions/{sessionId:guid}
 DELETE /api/v{version:apiVersion}/admin/users/{id}
 DELETE /api/v{version:apiVersion}/admin/zarr-stores/{id:long}
 DELETE /api/v{version:apiVersion}/console/access/{environmentId}/roles/{roleId:guid}
@@ -277,6 +278,8 @@ POST /api/v{version:apiVersion}/admin/tenants/{tenantId}/suspend
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/cancel
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/retry
+POST /api/v{version:apiVersion}/admin/upload-sessions/
+POST /api/v{version:apiVersion}/admin/upload-sessions/{sessionId:guid}/complete
 POST /api/v{version:apiVersion}/admin/work-programmes/preview
 POST /api/v{version:apiVersion}/admin/zarr-stores/
 POST /api/v{version:apiVersion}/admin/zarr-stores/{id:long}/refresh
@@ -392,6 +395,7 @@ PUT /api/v{version:apiVersion}/admin/services/{serviceName}/protocols
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/settings-caps
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/timeinfo
 PUT /api/v{version:apiVersion}/admin/share/exports/{exportId}
+PUT /api/v{version:apiVersion}/admin/upload-sessions/{sessionId:guid}/parts/{partNumber:int}
 PUT /api/v{version:apiVersion}/admin/users/{id}/roles
 PUT /api/v{version:apiVersion}/assets/profiles/{profileId:guid}
 PUT /api/v{version:apiVersion}/console/access/{environmentId}/roles/{roleId:guid}

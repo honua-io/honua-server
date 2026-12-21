@@ -45,6 +45,12 @@
       "path": "/coordinate-systems"
     },
     {
+      "operationId": "abortUploadSession",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/upload-sessions/{sessionId}"
+    },
+    {
       "operationId": "acknowledgeImportReport",
       "catalogOperationId": null,
       "method": "POST",
@@ -193,6 +199,12 @@
       "catalogOperationId": null,
       "method": "POST",
       "path": "/migration/runs/{runId}/complete"
+    },
+    {
+      "operationId": "completeUploadSession",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/upload-sessions/{sessionId}/complete"
     },
     {
       "operationId": "convergePlatformRelease",
@@ -361,6 +373,12 @@
       "catalogOperationId": "admin.tenant.create",
       "method": "POST",
       "path": "/tenants"
+    },
+    {
+      "operationId": "createUploadSession",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/upload-sessions"
     },
     {
       "operationId": "deactivateSceneDataset",
@@ -1521,6 +1539,12 @@
       "path": "/tile-operations/jobs/{jobId}"
     },
     {
+      "operationId": "getUploadSession",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/upload-sessions/{sessionId}"
+    },
+    {
       "operationId": "getZarrStore",
       "catalogOperationId": null,
       "method": "GET",
@@ -2131,6 +2155,12 @@
       "catalogOperationId": "admin.layer.publish",
       "method": "POST",
       "path": "/connections/{id}/layers"
+    },
+    {
+      "operationId": "putUploadSessionPart",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/upload-sessions/{sessionId}/parts/{partNumber}"
     },
     {
       "operationId": "queryMetadataEnvironmentBindings",

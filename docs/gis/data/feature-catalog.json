@@ -803,6 +803,25 @@
       "capability": "admin.multi-tenancy"
     },
     {
+      "id": "delete-api-v1-admin-upload-sessions-sessionid",
+      "route": "/api/v1/admin/upload-sessions/{sessionId}",
+      "method": "DELETE",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Abort_Repeated_Returns204AndClosesTheSession",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_StorageFailure_RetriesUntilTheFilesAreGone",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_TombstoneEnded_RemovesLateFilesAndTheSession"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "import.file"
+    },
+    {
       "id": "delete-api-v1-admin-users-id",
       "route": "/api/v1/admin/users/{id}",
       "method": "DELETE",
@@ -6142,6 +6161,22 @@
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-upload-sessions-sessionid",
+      "route": "/api/v1/admin/upload-sessions/{sessionId}",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "import.file"
     },
     {
       "id": "get-api-v1-admin-users",
@@ -24109,6 +24144,52 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "post-api-v1-admin-upload-sessions",
+      "route": "/api/v1/admin/upload-sessions",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_NewThenRepeated_Returns201Then200WithTheSameSession",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_UnacceptableRequest_ReturnsTheStableCode",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_WithoutCredentials_IsUnauthorized",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.HostWithoutAContentStore_MapsNoRouteAndRunsNoSweep"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "import.file"
+    },
+    {
+      "id": "post-api-v1-admin-upload-sessions-sessionid-complete",
+      "route": "/api/v1/admin/upload-sessions/{sessionId}/complete",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_WrongDigestOrForbiddenContent_IsRejected",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_AfterAPermanentFailure_ClosesTheSessionWithoutAssemblingAgain",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CompetitorWithoutTheLease_LosesAndRemovesItsCopy",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_ConcurrentReplicas_ReturnOneReferenceAndOneFile",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashAfterTheCommit_KeepsTheContentAndReplaysTheReference",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashBeforeTheCommit_CanBeRetried",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_MissingPartsOrWrongDigest_LeavesNoContent",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_PartFileLost_FailsAsLostAndLeavesTheSessionToTheCaller",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_HeldPastExpiry_KeepsTheArtifactReadable",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_InvalidReferenceOrDuration_IsRefused",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.InterruptedUpload_AfterServerRestart_ResumesAndReplaysTheReference",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.Upload_SpreadOverTwoServers_CompletesOnEither"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "import.file"
+    },
+    {
       "id": "post-api-v1-admin-zarr-stores",
       "route": "/api/v1/admin/zarr-stores",
       "method": "POST",
@@ -32174,6 +32255,23 @@
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
+    },
+    {
+      "id": "put-api-v1-admin-upload-sessions-sessionid-parts-partnumber",
+      "route": "/api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}",
+      "method": "PUT",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.PutPart_InvalidOrConflictingContent_ReturnsTheStableCode",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.UploadPart_CrashAfterTheAcknowledgement_IsReplayedWithoutASecondFile",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.InterruptedUpload_AfterServerRestart_ResumesAndReplaysTheReference"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "import.file"
     },
     {
       "id": "put-api-v1-admin-users-id-roles",

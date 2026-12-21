@@ -1,0 +1,139 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Security.Cryptography;
+using System.Text;
+using Honua.Core.Configuration;
+using Honua.Core.Features.StagedUploads;
+using Honua.Core.Features.StagedUploads.Abstractions;
+using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Infrastructure.Security;
+using Microsoft.Extensions.Options;
+
+namespace Honua.Infrastructure.StagedUploads;
+
+internal sealed record StagedPartUpload(int PartNumber, byte[] Sha256, long? DeclaredBytes, Stream Content);
+
+internal sealed class StagedUploadService(
+    IStagedUploadSessionStore sessions,
+    IStagedContentStore content,
+    IOptions<StagedUploadOptions> options,
+    IOptions<LimitsOptions> limits)
+{
+    internal const int MaxIdempotencyKeyBytes = 256;
+    private const int MaxMediaTypeLength = 127;
+    private static readonly char[] _pathSeparators = ['/', '\\'];
+
+    public Task<StagedUploadBeginning> BeginAsync(StagedUploadRequest request, CancellationToken cancellationToken)
+    {
+        ValidateMetadata(request);
+        var policy = options.Value;
+        // A part is one request body, so it must also fit the request size limit.
+        var partBytes = (int)Math.Min(policy.PartBytes, limits.Value.Edits.MaxPayloadSize);
+        if (request.SizeBytes > policy.MaxFileBytes || request.SizeBytes > (long)partBytes * StagedUploadOptions.MaxPartCount)
+        {
+            throw new StagedUploadException(StagedUploadFailure.TooLarge, "The file exceeds the maximum staged upload size.");
+        }
+
+        return sessions.BeginAsync(request, new StagedUploadTerms(partBytes, policy.SessionLifetime), cancellationToken);
+    }
+
+    public Task<StagedUploadSession> GetAsync(StagedUploadSessionKey key, CancellationToken cancellationToken)
+        => sessions.GetAsync(key, cancellationToken);
+
+    public Task AbortAsync(StagedUploadSessionKey key, CancellationToken cancellationToken)
+        => sessions.AbortAsync(key, options.Value.TombstoneRetention, cancellationToken);
+
+    public async Task<StagedUploadPart> UploadPartAsync(
+        StagedUploadSessionKey key, StagedPartUpload upload, CancellationToken cancellationToken)
+    {
+        var session = await sessions.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        EnsureAccepting(session, upload);
+        if (session.Parts.FirstOrDefault(part => part.Number == upload.PartNumber) is { } acknowledged)
+        {
+            return CryptographicOperations.FixedTimeEquals(acknowledged.Sha256, upload.Sha256)
+                ? acknowledged
+                : throw new StagedUploadException(StagedUploadFailure.PartConflict, "This part was already uploaded with different content.");
+        }
+
+        var written = await content.WritePartAsync(
+            key.SessionId,
+            new StagedPartContent(upload.PartNumber, session.ExpectedPartBytes(upload.PartNumber), upload.Content),
+            cancellationToken).ConfigureAwait(false);
+        return await AcknowledgeAsync(key, upload, written).ConfigureAwait(false);
+    }
+
+    // The bytes are already durable here, so the outcome is recorded even when the client has gone. An
+    // unexpected database failure leaves the file alone, because its acknowledgement may have committed.
+    private async Task<StagedUploadPart> AcknowledgeAsync(StagedUploadSessionKey key, StagedPartUpload upload, StagedContentWrite written)
+    {
+        try
+        {
+            if (!CryptographicOperations.FixedTimeEquals(written.Sha256, upload.Sha256))
+            {
+                throw new StagedUploadException(StagedUploadFailure.DigestMismatch, "The part content does not match its digest.");
+            }
+
+            var part = new StagedUploadPart(upload.PartNumber, written.SizeBytes, written.Sha256, written.StorageKey);
+            var winner = await sessions.AcknowledgePartAsync(key, part, CancellationToken.None).ConfigureAwait(false);
+            if (winner.StorageKey != written.StorageKey)
+            {
+                await content.DiscardAsync(key.SessionId, written.StorageKey).ConfigureAwait(false);
+            }
+
+            return winner;
+        }
+        catch (StagedUploadException)
+        {
+            await content.DiscardAsync(key.SessionId, written.StorageKey).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static void EnsureAccepting(StagedUploadSession session, StagedPartUpload upload)
+    {
+        session.EnsureUploading();
+        if (upload.PartNumber < 1 || upload.PartNumber > session.PartCount)
+        {
+            throw new StagedUploadException(StagedUploadFailure.InvalidRequest, "The part number is outside this upload.");
+        }
+
+        if (upload.DeclaredBytes is { } declared && declared != session.ExpectedPartBytes(upload.PartNumber))
+        {
+            throw new StagedUploadException(StagedUploadFailure.SizeMismatch, "The content does not have the declared size.");
+        }
+    }
+
+    private static void ValidateMetadata(StagedUploadRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            || request.IdempotencyKey.Contains('\0')
+            || Encoding.UTF8.GetByteCount(request.IdempotencyKey) > MaxIdempotencyKeyBytes)
+        {
+            throw InvalidRequest("One non-empty Idempotency-Key of at most 256 bytes is required.");
+        }
+
+        if (request.FileName.IndexOfAny(_pathSeparators) >= 0 || !FileUploadSecurity.ValidateFileName(request.FileName).IsValid)
+        {
+            throw InvalidRequest("fileName must be a plain file name of an allowed type.");
+        }
+
+        if (!IsMediaType(request.MediaType))
+        {
+            throw InvalidRequest("mediaType must be a type/subtype without parameters.");
+        }
+
+        if (request.SizeBytes <= 0 || request.Sha256.Length != SHA256.HashSizeInBytes)
+        {
+            throw InvalidRequest("sizeBytes must be positive and sha256 must be 64 hexadecimal characters.");
+        }
+    }
+
+    private static bool IsMediaType(string value)
+        => value.Length <= MaxMediaTypeLength
+            && System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(value, out var parsed)
+            && parsed.Parameters.Count == 0
+            && string.Equals(parsed.MediaType, value, StringComparison.Ordinal);
+
+    private static StagedUploadException InvalidRequest(string message) => new(StagedUploadFailure.InvalidRequest, message);
+}

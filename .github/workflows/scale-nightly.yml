@@ -15,6 +15,7 @@ on:
           - all
           - postgres
           - realtime
+          - staged-uploads
           - multi-instance
 
 permissions:
@@ -164,6 +165,79 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scale-realtime-results
+          path: artifacts/test-results/
+          retention-days: 14
+
+  scale-staged-uploads:
+    name: Scale (Staged Upload Memory)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'staged-uploads' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: honua
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: honua_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
+
+      - name: Build
+        timeout-minutes: 25
+        run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
+
+      - name: Check disk space for the uploaded parts and their joined copy
+        run: |
+          available_gib=$(df --output=avail -BG "${RUNNER_TEMP}" | tail -1 | tr -dc '0-9')
+          echo "${available_gib} GiB available"
+          if [ "${available_gib}" -lt 8 ]; then
+            echo "::error::The staged upload scale test needs at least 8 GiB of free disk."
+            exit 1
+          fi
+
+      - name: Run staged upload memory test
+        env:
+          HONUA_TEST_DB_URL: 'Host=localhost;Port=5432;Database=honua_test;Username=honua;Password=ci-${{ github.run_id }}-${{ github.run_attempt }}'
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          mkdir -p ./artifacts/test-results
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
+            --no-build \
+            --no-restore \
+            --configuration Release \
+            --filter "Tier=Slow&Category=Scale&FullyQualifiedName~StagedUploadMemoryTests" \
+            --logger "trx;LogFileName=scale-staged-uploads.trx" \
+            --logger "console;verbosity=minimal" \
+            --results-directory ./artifacts/test-results
+
+      - name: Verify staged upload memory test executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Scale (Staged Upload Memory)" \
+            --trx artifacts/test-results/scale-staged-uploads.trx \
+            --min-passed 1
+
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-staged-uploads-results
           path: artifacts/test-results/
           retention-days: 14
 

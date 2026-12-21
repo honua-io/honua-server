@@ -72,6 +72,9 @@ public sealed record LocalStorageOptions
     public string BasePath { get; set; } = string.Empty;
 
     public bool CreateDirectoryIfNotExists { get; set; } = true;
+
+    public string ResolveBasePath()
+        => string.IsNullOrWhiteSpace(BasePath) ? Directory.GetCurrentDirectory() : Path.TrimEndingDirectorySeparator(BasePath);
 }
 
 public sealed record AwsS3Options
