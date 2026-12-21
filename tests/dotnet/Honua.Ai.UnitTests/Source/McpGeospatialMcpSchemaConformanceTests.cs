@@ -28,7 +28,6 @@ public sealed partial class McpTaxonomyAlignmentTests
     private static readonly Dictionary<string, string> ImplementedToolStandardNames =
         new(StringComparer.Ordinal)
         {
-            ["honua_plan_analysis"] = "plan_analysis",
             ["honua_ground_candidates"] = "ground_candidates",
             ["honua_clarify_intent"] = "clarify_intent",
             ["honua_validate_plan"] = "validate_plan",
@@ -100,7 +99,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         // conformance profile (upstream ADR-0029). The index marks them known-gap
         // for the reference implementation; they are required for FULL only when a
         // manifest declares the analysis profile. Honua does not ship direct verbs
-        // yet — plan_analysis/execute_plan cover those workflows today.
+        // yet — hand-authored plans through validate_plan/execute_plan cover them.
         "buffer_features",
         "overlay_features",
         "summarize_statistics",
@@ -108,6 +107,9 @@ public sealed partial class McpTaxonomyAlignmentTests
         "join_features",
         "export_dataset",
         "propose_operation",
+        // Honua does not compile natural-language intent into a plan; agents
+        // hand-author plans from honua://catalog/processes for validate_plan.
+        "plan_analysis",
     };
 
     private static readonly HashSet<string> HonuaNativeToolsWithoutStandardSchema =

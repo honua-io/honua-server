@@ -82,7 +82,7 @@
       "noSurface": {
         "capability": "ai.agent-operations",
         "reasonCode": "cross-cutting-gate",
-        "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply and ai.grounding for the gated route surfaces.",
+        "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply for the gated route surface.",
         "category": "Ai",
         "edition": "Pro"
       },
@@ -108,24 +108,6 @@
         "category": "Ai",
         "edition": "Enterprise"
       },
-      "cite": [],
-      "parity": [],
-      "geoservicesAssess": [],
-      "interop": [],
-      "geobench": []
-    },
-    {
-      "key": "ai.grounding",
-      "displayName": "Spec Grounding Mutations",
-      "category": "AI",
-      "edition": "Pro",
-      "status": null,
-      "entryCount": 2,
-      "provingTestCount": 20,
-      "maturity": {
-        "implemented": 2
-      },
-      "noSurface": null,
       "cite": [],
       "parity": [],
       "geoservicesAssess": [],

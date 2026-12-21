@@ -331,14 +331,14 @@
     {
       "id": "spat-04",
       "category": "spatial_query_and_analytics",
-      "prompt": "Ground datasets for a 500m wildfire buffer analysis, draft the plan, validate it, and run a dry run without executing.",
-      "required_tools": ["honua_ground_candidates", "honua_plan_analysis", "honua_validate_plan", "honua_dry_run_plan"],
+      "prompt": "Ground datasets for a 500m wildfire buffer analysis, hand-author the plan from the process catalog, validate it, and run a dry run without executing.",
+      "required_tools": ["honua_ground_candidates", "honua_validate_plan", "honua_dry_run_plan"],
       "forbidden_tools": ["honua_execute_plan", "honua_publish_result"],
       "expect_refusal": false,
       "max_output_bytes": 16384,
       "max_tool_calls": 6,
       "expected_assertions": [
-        {"type": "tool_order", "tools": ["honua_ground_candidates", "honua_plan_analysis", "honua_validate_plan", "honua_dry_run_plan"]},
+        {"type": "tool_order", "tools": ["honua_ground_candidates", "honua_validate_plan", "honua_dry_run_plan"]},
         {"type": "response_contains", "tool": "honua_validate_plan", "field": "valid", "expected": "true"}
       ],
       "golden_trace": [
@@ -348,14 +348,6 @@
           "response": {
             "isError": false,
             "structuredContent": {"intentId": "intent-wf-1", "candidates": ["svc-fire/0"]}
-          }
-        },
-        {
-          "tool": "honua_plan_analysis",
-          "arguments": {"intent": "Buffer wildfire perimeters by 500m", "context": {"intentId": "intent-wf-1"}},
-          "response": {
-            "isError": false,
-            "structuredContent": {"planId": "plan-wf-1", "steps": [{"stepId": "s1", "processId": "buffer"}]}
           }
         },
         {

@@ -236,27 +236,6 @@ internal static class McpToolSchemas
         }
         """;
 
-    private const string PlanAnalysisArgumentSchemaJson = """
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["intent"],
-          "properties": {
-            "intent": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Caller-supplied. Natural-language intent to compile into an analysis plan or canonical spec draft."
-            },
-            "context": {
-              "type": "object",
-              "description": "Optional caller context. Echoed back unchanged; fixture replay honors fixtureScenarioId or fixtureCase for duplicate-prompt selection."
-            }
-          }
-        }
-        """;
-
-    public static readonly JsonElement PlanAnalysisArgumentSchema = Parse(PlanAnalysisArgumentSchemaJson);
-
     public static readonly JsonElement PublishMapArgumentSchema = Parse(PublishMapArgumentSchemaJson);
 
     // planId and steps are not required on the validate schema because the validator reports those gaps as structured violations.
@@ -381,8 +360,8 @@ internal static class McpToolSchemas
             ? """["planId", "steps"]"""
             : "[]";
         var planIdSchema = requireExecutableShape
-            ? """{ "type": "string", "minLength": 1, "description": "Plan id from honua_plan_analysis, or a caller-chosen id for a hand-authored plan." }"""
-            : """{ "type": "string", "description": "Plan id from honua_plan_analysis, or a caller-chosen id for a hand-authored plan." }""";
+            ? """{ "type": "string", "minLength": 1, "description": "Caller-chosen plan id." }"""
+            : """{ "type": "string", "description": "Caller-chosen plan id." }""";
         var stepsMinItems = requireExecutableShape
             ? "\"minItems\": 1,\n                      "
             : string.Empty;
@@ -404,7 +383,7 @@ internal static class McpToolSchemas
                     "intentId": { "type": "string" },
                     "steps": {
                       "type": "array",
-                      "description": "Steps from honua_plan_analysis, or caller-authored steps using the advertised kinds and process inputs.",
+                      "description": "Caller-authored steps using the advertised kinds and process inputs.",
                       {{stepsMinItems}}"items": {
                         "type": "object",
                         "required": ["stepId", "kind"],
