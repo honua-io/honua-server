@@ -29,9 +29,6 @@ using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
-// Behavior reference: Replication durability
-// Uses IChangeTracker for monotonic generation counters and incremental delta extraction
-
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
