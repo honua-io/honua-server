@@ -77,28 +77,35 @@ public static class HonuaTelemetry
 
     // Stack trace detail threshold
     internal const int MinStackTraceDetailLength = 2048;
+    private static readonly TimeSpan RedactionRegexTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly Regex EmailPattern = new(
         "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex KeyValuePattern = new(
         "(?i)\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret|private[-_]?key|auth[-_]?token|session[-_]?id|refresh[-_]?token|database|connectionstring|connection[-_]?string)\\b\\s*([:=])\\s*(?:\"[^\"]*\"|'[^']*'|[^;\\s]+)",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex AuthorizationPattern = new(
         "(?i)\\bauthorization\\b\\s*([:=])\\s*(?:(?:basic|bearer|digest|token|apikey)\\s+)?(?:\"[^\"]*\"|'[^']*'|[^;\\s,\"']+)",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex BearerPattern = new(
         "(?i)\\bbearer\\s+[A-Za-z0-9-._~+/]+=*",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex JwtPattern = new(
         "\\bey[A-Za-z0-9-_]+\\.[A-Za-z0-9-_]+\\.[A-Za-z0-9-_.+/=]*",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex ConnectionStringPattern = new(
         "(?i)(server|host|database|uid|user\\s*id|pwd|password|trusted_connection)\\s*=\\s*[^;]+",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant,
+        RedactionRegexTimeout);
     private static readonly Regex UrlCredentialQueryPattern = new(
         @"(?i)([?&](?:token|api[-_]?key|access[-_]?token|client[-_]?secret|refresh[-_]?token|auth[-_]?token|password|pwd|secret|sig|signature|x-amz-signature|x-amz-security-token)=)[^&#\s]+",
         RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        RedactionRegexTimeout);
 
     private static volatile bool _exportExceptionDetails;
     private static volatile bool _includeExceptionStackTraces;
@@ -525,12 +532,19 @@ public static class HonuaTelemetry
         }
 
         var sanitized = RedactUrlCredentials(value.Trim());
-        sanitized = EmailPattern.Replace(sanitized, "***");
-        sanitized = KeyValuePattern.Replace(sanitized, "$1$2***");
-        sanitized = AuthorizationPattern.Replace(sanitized, "Authorization$1***");
-        sanitized = BearerPattern.Replace(sanitized, "Bearer ***");
-        sanitized = JwtPattern.Replace(sanitized, "eyJ***");
-        sanitized = ConnectionStringPattern.Replace(sanitized, "$1=***");
+        try
+        {
+            sanitized = EmailPattern.Replace(sanitized, "***");
+            sanitized = KeyValuePattern.Replace(sanitized, "$1$2***");
+            sanitized = AuthorizationPattern.Replace(sanitized, "Authorization$1***");
+            sanitized = BearerPattern.Replace(sanitized, "Bearer ***");
+            sanitized = JwtPattern.Replace(sanitized, "eyJ***");
+            sanitized = ConnectionStringPattern.Replace(sanitized, "$1=***");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return CredentialPathRedaction.Redacted;
+        }
 
         if (maxLength > 0 && sanitized.Length > maxLength)
         {
