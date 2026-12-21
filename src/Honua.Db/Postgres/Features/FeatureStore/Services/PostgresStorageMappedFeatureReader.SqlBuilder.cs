@@ -21,6 +21,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public bool IsFeaturePage { get; init; }
 
+        public bool ProbesNextPage { get; init; }
+
         public bool IsCount { get; init; }
 
         public void BindTo(NpgsqlParameterCollection parameters)

@@ -479,21 +479,49 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
             EnforcedMaskedFields = ["SECRET"]
         });
 
+        AssertVisibleAttributeGuard(sql);
+        sql.Should().Contain(" LIMIT $3 OFFSET $4");
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2GeometryType.LineString, 100)]
+    [InlineData(MetadataV2GeometryType.MultiLineString, 1000)]
+    [InlineData(MetadataV2GeometryType.Polygon, 1001)]
+    [InlineData(MetadataV2GeometryType.MultiPolygon, 100)]
+    public void BuildFeatureSelect_MixedShapeFirstPage_ChecksOnlyVisibleSourceTypes(
+        MetadataV2GeometryType geometry, int limit)
+    {
+        var sql = BuildSourcePage(new FeatureQuery
+        {
+            Limit = limit,
+            Offset = 0,
+            SpatialFilter = SpatialFilter.Create([1, 2, 3], SpatialRelationship.Intersects, srid: 4326),
+            OutFields = ["name", "reading", "secret"],
+            EnforcedMaskedFields = ["SECRET"]
+        }, geometry);
+
+        AssertVisibleAttributeGuard(sql);
+    }
+
+    private static void AssertVisibleAttributeGuard(string sql)
+    {
         sql.Should().Contain("CASE WHEN (SELECT ARRAY[pg_catalog.pg_typeof((NULL::\"data\".\"locations\").\"label\")] OPERATOR(pg_catalog.<@) ARRAY[");
         sql.Should().Contain("THEN (jsonb_build_object($1::text, \"reading\")) ELSE");
         sql.Should().Contain("ELSE jsonb_build_object($2::text, \"label\") END");
         sql.Should().Contain("\"label\" AS __honua_native_attribute_0");
-        sql.Should().Contain(" LIMIT $3 OFFSET $4");
         sql.Should().NotContain("secret").And.NotContain("tenant_id").And.NotContain("pg_catalog.timestamp");
     }
 
     [UnitTest]
-    public void BuildFeatureSelect_OutsideDirectMixedPointPages_RetainsRowTypeChecks()
+    public void BuildFeatureSelect_OutsideDirectMixedPages_RetainsRowTypeChecks()
     {
         var page = new FeatureQuery { Limit = 100 };
         var statements = new[]
         {
-            BuildSourcePage(page, MetadataV2GeometryType.Polygon),
+            BuildSourcePage(page with { Offset = 1 }, MetadataV2GeometryType.Polygon),
+            BuildSourcePage(page with { Limit = 1002 }, MetadataV2GeometryType.LineString),
+            BuildSourcePage(page with { Limit = null }, MetadataV2GeometryType.MultiPolygon),
+            BuildSourcePage(page with { IncludeReadStateToken = true }, MetadataV2GeometryType.Polygon),
             BuildSourcePage(page with { SpatialFilter = SpatialFilter.Create([1, 2, 3], SpatialRelationship.Intersects, srid: 4326) }),
             BuildSourcePage(page with { Offset = 10_000 }),
             BuildSourcePage(page with { OutFields = ["name"] })

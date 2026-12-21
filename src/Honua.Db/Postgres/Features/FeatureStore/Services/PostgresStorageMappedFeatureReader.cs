@@ -708,7 +708,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
     {
         var (projection, probeLimit) = selection;
-        var sql = CreateFeatureSelectBuilder(projection, comparison);
+        var sql = CreateFeatureSelectBuilder(selection, comparison);
 
         if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
         {
@@ -798,12 +798,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
     }
 
-    private static SqlBuilder CreateFeatureSelectBuilder(FeatureSelectProjection projection, SmallintComparison? comparison)
+    private static SqlBuilder CreateFeatureSelectBuilder(
+        (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
         => new()
         {
             SmallintComparison = comparison,
-            ProjectsMatchedTotal = projection == FeatureSelectProjection.PageWithTotal,
-            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal or
+            ProbesNextPage = selection.ProbeLimit,
+            ProjectsMatchedTotal = selection.Projection == FeatureSelectProjection.PageWithTotal,
+            IsFeaturePage = selection.Projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal or
                 FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
         };
 

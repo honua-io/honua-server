@@ -40,10 +40,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var json = jsonFields.Length == 0
             ? EmptyNativeAttributeJson
             : BuildAttributesJsonbExpression(jsonFields, useMapping: true, sql.AddParameter);
-        var sourceType = sql.IsFeaturePage && sql.HasJsonAttributeFields && query.SpatialFilter is null &&
-            _resource.ReadGeometryType() == MetadataV2GeometryType.Point
-                ? CompactPointSourceType(query, nativeFields)
-                : null;
+        var sourceType = sql.IsFeaturePage && sql.HasJsonAttributeFields && CanCheckPageAttributeTypes(query, sql)
+            ? DirectPageSourceType(query, nativeFields)
+            : null;
         if (sourceType is null)
         {
             AppendNativeAttributeFallback(sql, nativeFields, json);
@@ -57,6 +56,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         sql.Append(CultureInfo.InvariantCulture, " END");
         return true;
     }
+
+    private bool CanCheckPageAttributeTypes(FeatureQuery query, SqlBuilder sql) =>
+        _resource.ReadGeometryType() switch
+        {
+            MetadataV2GeometryType.Point => query.SpatialFilter is null,
+            // Streaming adds the probe to Limit. Buffered pages can add it in SQL instead.
+            MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString or
+                MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon =>
+                !sql.ProjectsMatchedTotal && _layerDiscriminatorColumn is null && !query.IncludeReadStateToken &&
+                query.Offset.GetValueOrDefault() == 0 &&
+                query.Limit <= MaxBoundedSpatialPlanLimit + (sql.ProbesNextPage ? 0 : 1),
+            _ => false
+        };
 
     private static void AppendNativeTypeCheck(SqlBuilder sql, MetadataV2Field[] nativeFields, string sourceType)
     {
