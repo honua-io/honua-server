@@ -131,6 +131,35 @@ public sealed class LayerReconciliationServiceTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reconcile_WhenSourceAndTargetAreEmpty_ContentProbePasses(bool sourceHasGeometry)
+    {
+        var reader = new StubFeatureReader { Count = 0 };
+        var request = new LayerReconciliationRequest
+        {
+            RunId = "empty-run",
+            SourceKind = "geoservices-rest",
+            Layers = [new LayerReconciliationLayerInput
+            {
+                SourceLayerId = "svc#2", TargetHonuaLayerId = 1,
+                SourceFeatureCount = 0, SourceHasGeometry = sourceHasGeometry,
+                SourceFieldNames = ["OBJECTID", "NAME"]
+            }]
+        };
+
+        var result = await NewService(reader).ReconcileAsync(request);
+
+        result.Layers[0].Content.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        result.Layers[0].Content.MissingOnTarget.Should().BeEmpty();
+        if (!sourceHasGeometry)
+        {
+            result.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task Reconcile_WhenNoTargetLayerPublished_ClassifiesSkipped()
     {
