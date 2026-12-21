@@ -364,24 +364,28 @@ internal static partial class VectorTileExecution
                 return Results.NoContent();
             }
 
-            if (response.CachePlan is { } cachePlan)
-            {
-                await MvtTileCache.TryWriteAsync(cachePlan, tileData.Span.ToArray(), response.CancellationToken).ConfigureAwait(false);
-            }
-
-            response.Activity?.SetTag("honua.tile.bytes", tileData.Length);
-            if (tileData.EncodingStrategy is { } strategy)
-            {
-                response.HttpContext.Response.Headers[EncodingStrategyHeader] = strategy;
-                response.Activity?.SetTag("honua.tile.strategy", strategy);
-            }
-
+            await WritePooledTileCacheAndTelemetryAsync(tileData, response).ConfigureAwait(false);
             return new PooledTileContentResult(tileData, MvtContentType);
         }
         catch
         {
             tileData?.Dispose();
             throw;
+        }
+    }
+
+    private static async Task WritePooledTileCacheAndTelemetryAsync(PooledTileData tileData, TileResponseContext response)
+    {
+        if (response.CachePlan is { } cachePlan)
+        {
+            await MvtTileCache.TryWriteAsync(cachePlan, tileData.Span.ToArray(), response.CancellationToken).ConfigureAwait(false);
+        }
+
+        response.Activity?.SetTag("honua.tile.bytes", tileData.Length);
+        if (tileData.EncodingStrategy is { } strategy)
+        {
+            response.HttpContext.Response.Headers[EncodingStrategyHeader] = strategy;
+            response.Activity?.SetTag("honua.tile.strategy", strategy);
         }
     }
 

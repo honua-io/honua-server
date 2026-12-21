@@ -135,48 +135,56 @@ internal static class MvtTileCache
         CancellationToken cancellationToken)
     {
         if (!IsCacheableQuery(request.Query) ||
-            !string.IsNullOrWhiteSpace(LayerDefinitionFilterScope.Current?.PermanentFilter?.Expression))
+            !string.IsNullOrWhiteSpace(LayerDefinitionFilterScope.Current?.PermanentFilter?.Expression) ||
+            ResolveCacheServices(context.RequestServices) is not { } services)
         {
             return null;
         }
 
-        var storage = context.RequestServices.GetService<ICloudFileStorage>();
-        var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
-        if (storage is null || storageOptions?.Enabled == false)
-        {
-            return null;
-        }
-
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (graphProvider is null)
-        {
-            return null;
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var snapshot = await services.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(request.StorageLayerId, out var resource) ||
             !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression))
         {
             return null;
         }
 
-        var (rlsFingerprint, maskFingerprint) = await ResolvePolicyFingerprintsAsync(
-            context.RequestServices,
-            new TileCacheLayerPolicyTarget(request.StorageLayerId, resource),
+        var target = new TileCacheLayerPolicyTarget(request.StorageLayerId, resource);
+        return await BuildAuthorizedPlanAsync(
+            (context.RequestServices, services),
+            (snapshot.Etag, request, target),
             cancellationToken).ConfigureAwait(false);
+    }
 
+    private static async Task<MvtTileCachePlan> BuildAuthorizedPlanAsync(
+        (IServiceProvider Provider, (ICloudFileStorage Storage, CloudStorageOptions? Options, IMetadataV2GraphProvider GraphProvider) Cache) env,
+        (string MetadataEtag, MvtTileCachePlanRequest Request, TileCacheLayerPolicyTarget Target) target,
+        CancellationToken cancellationToken)
+    {
+        var (rlsFingerprint, maskFingerprint) = await ResolvePolicyFingerprintsAsync(
+            env.Provider, target.Target, cancellationToken).ConfigureAwait(false);
         return await BuildPlanAsync(
             new MvtTileCachePlanBuildInput
             {
-                Services = context.RequestServices,
-                Storage = storage,
-                StorageOptions = storageOptions,
-                MetadataEtag = snapshot.Etag,
-                Request = request,
+                Services = env.Provider,
+                Storage = env.Cache.Storage,
+                StorageOptions = env.Cache.Options,
+                MetadataEtag = target.MetadataEtag,
+                Request = target.Request,
                 RlsFingerprint = rlsFingerprint,
                 FieldMaskFingerprint = maskFingerprint
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static (ICloudFileStorage Storage, CloudStorageOptions? Options, IMetadataV2GraphProvider GraphProvider)?
+        ResolveCacheServices(IServiceProvider services)
+    {
+        var storage = services.GetService<ICloudFileStorage>();
+        var storageOptions = services.GetService<IOptions<CloudStorageOptions>>()?.Value;
+        var graphProvider = services.GetService<IMetadataV2GraphProvider>();
+        return storage is null || storageOptions?.Enabled == false || graphProvider is null
+            ? null
+            : (storage, storageOptions, graphProvider);
     }
 
     internal static Task<CloudTileCacheHit?> TryReadAsync(MvtTileCachePlan plan, CancellationToken cancellationToken)
@@ -230,8 +238,23 @@ internal static class MvtTileCache
             },
             cancellationToken).ConfigureAwait(false);
 
+        var keyParts = CreateKeyParts(input, generation, scopeKey);
+        return new MvtTileCachePlan
+        {
+            Storage = input.Storage,
+            StorageOptions = input.StorageOptions,
+            ObjectKey = BuildObjectKey(input.StorageOptions, keyParts),
+            KeyParts = keyParts
+        };
+    }
+
+    private static MvtTileCacheKeyParts CreateKeyParts(
+        MvtTileCachePlanBuildInput input,
+        long generation,
+        string scopeKey)
+    {
         var request = input.Request;
-        var keyParts = new MvtTileCacheKeyParts
+        return new MvtTileCacheKeyParts
         {
             ServiceKey = string.IsNullOrWhiteSpace(request.ServiceId) ? "all" : request.ServiceId,
             MatrixSetId = string.IsNullOrWhiteSpace(request.TileMatrixSetId) ? DefaultMatrixSetId : request.TileMatrixSetId,
@@ -248,14 +271,6 @@ internal static class MvtTileCache
             Style = NormalizeStyle(request.Style),
             RlsFingerprint = input.RlsFingerprint,
             FieldMaskFingerprint = input.FieldMaskFingerprint
-        };
-
-        return new MvtTileCachePlan
-        {
-            Storage = input.Storage,
-            StorageOptions = input.StorageOptions,
-            ObjectKey = BuildObjectKey(input.StorageOptions, keyParts),
-            KeyParts = keyParts
         };
     }
 
