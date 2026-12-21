@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -237,6 +238,41 @@ public class ScenePointCloudIngestEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    public async Task Ingest_LazDeclaringMorePointsThanTheBudget_Returns413WithoutDecompressing()
+    {
+        var decompressor = new FakePointCloudDecompressorFactory(PointCloudSceneFixtures.ColoredGridGeographic());
+        var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .ReplaceService<IPointCloudDecompressorFactory>(decompressor)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("SceneGeneration:OutputRoot", _outputRoot);
+            });
+        await fixture.InitializeAsync();
+        try
+        {
+            var laz = PointCloudSceneFixtures.MarkCompressed(PointCloudSceneFixtures.ColoredGridGeographic());
+            BinaryPrimitives.WriteUInt32LittleEndian(laz.AsSpan(107, 4), uint.MaxValue);
+            using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            using var upload = BuildUpload(laz, ("sceneId", "pcloud-laz-too-large"));
+
+            var response = await client.PostAsync(IngestUrl, upload);
+
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            Assert.Equal(0, decompressor.Calls);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
     public async Task Ingest_ProjectedSourceEpsg_WithDecompressor_ReprojectsAndServesTileset()
     {
         // A projected sourceEpsg on an (uncompressed) LAS upload also routes through
@@ -390,12 +426,15 @@ public class ScenePointCloudIngestEndpointsTests : IAsyncLifetime
 
         public string? LastSourceSrs { get; private set; }
 
+        public int Calls { get; private set; }
+
         public IPointCloudDecompressor Create(ClaimsPrincipal principal) => new FakeDecompressor(this);
 
         private sealed class FakeDecompressor(FakePointCloudDecompressorFactory owner) : IPointCloudDecompressor
         {
             public Task<byte[]> DecompressAsync(byte[] source, string? sourceSrs, CancellationToken cancellationToken)
             {
+                owner.Calls++;
                 owner.LastSourceSrs = sourceSrs;
                 return Task.FromResult(owner._decompressedLas);
             }

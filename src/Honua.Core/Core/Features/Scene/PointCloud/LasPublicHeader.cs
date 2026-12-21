@@ -26,6 +26,22 @@ public readonly record struct LasPublicHeader(byte VersionMajor, byte VersionMin
         return true;
     }
 
+    // The size of the point cloud once uncompressed: the header block plus one full-length record per
+    // point. A compressed file declares the uncompressed record length, so this holds for LAZ and COPC.
+    public static bool TryProjectUncompressedBytes(ReadOnlySpan<byte> source, out ulong bytes)
+    {
+        bytes = 0;
+        if (!TryReadPointCount(source, out var pointCount, out var pointRecordLength))
+        {
+            return false;
+        }
+
+        var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
+        var total = ((UInt128)pointCount * pointRecordLength) + offsetToPointData;
+        bytes = total > ulong.MaxValue ? ulong.MaxValue : (ulong)total;
+        return true;
+    }
+
     public static bool TryReadPointCount(
         ReadOnlySpan<byte> source,
         out ulong pointCount,

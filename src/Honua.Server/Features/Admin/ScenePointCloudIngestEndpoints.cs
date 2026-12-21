@@ -174,6 +174,7 @@ internal static partial class ScenePointCloudIngestEndpoints
             {
                 try
                 {
+                    EnsureDecompressedSizeFits(budget, document);
                     var decompressor = factory.Create(context.User);
                     ScenePointCloudIngestLog.DecompressionDispatched(logger, isCompressed, sourceEpsg ?? "<none>");
                     var source = document;
@@ -473,6 +474,18 @@ internal static partial class ScenePointCloudIngestEndpoints
         // dispatch only engages for projected sources (or compressed buffers).
         value = GeographicSrsTokens.Contains(token) ? null : token;
         return true;
+    }
+
+    // Decompression can grow the source far past its upload size, so the size the header declares is
+    // checked before any worker is asked to produce it.
+    private static void EnsureDecompressedSizeFits(SceneJobBudget budget, byte[] document)
+    {
+        if (LasPublicHeader.TryProjectUncompressedBytes(document, out var projected)
+            && projected > (ulong)budget.MaxSourceBytes)
+        {
+            throw budget.RefuseSource(
+                SceneSourceKind.PointCloud, budget.MaxSourceBytes, (long)Math.Min(projected, long.MaxValue));
+        }
     }
 
     private static string? NullIfBlank(string? value)
