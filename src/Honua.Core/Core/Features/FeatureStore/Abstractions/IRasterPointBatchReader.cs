@@ -25,4 +25,11 @@ public interface IRasterPointBatchReader : IRasterGeometryReader
 public readonly record struct RasterPointBatch(
     int Capacity,
     Action<ReadOnlySpan<byte>> AddGeometry,
-    Action<double, double> AddPoint);
+    Action<double, double> AddPoint)
+{
+    // Optional exterior symbols do not count toward the source page or its density.
+    public RasterPointMargin? Margin { get; init; }
+}
+
+// Width and height are per-side distances in the viewport CRS.
+public sealed record RasterPointMargin(double Width, double Height, Action<double, double> AddPoint);

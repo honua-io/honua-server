@@ -115,7 +115,8 @@ internal static partial class RasterMapRenderingPipeline
     {
         var (query, pageSize) = PointStream(draw.Query);
         using var points = new PointDrawBatch(pageSize, draw.Transform);
-        var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint);
+        using var symbols = PointSymbolMargin.Create(draw);
+        var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint) { Margin = symbols?.Margin };
         var featureCount = 0;
         var started = draw.Trace.Start();
         await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch, cancellationToken).ConfigureAwait(false))
@@ -138,6 +139,56 @@ internal static partial class RasterMapRenderingPipeline
 
         draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
+    }
+
+    // Only opaque, single-color fills can be drawn independently of the interior batches.
+    private sealed class PointSymbolMargin : IDisposable
+    {
+        private readonly RasterLayerDraw _draw;
+        private readonly ResolvedCircleStyle _style;
+        private SKPaint? _paint;
+
+        private PointSymbolMargin(RasterLayerDraw draw, ResolvedCircleStyle style)
+        {
+            _draw = draw;
+            _style = style;
+            var pixels = style.Radius + 1d; // Include the antialiased fringe.
+            Margin = new RasterPointMargin(
+                (draw.Extent.MaxX - draw.Extent.MinX) / draw.ImageWidth * pixels,
+                draw.Extent.Height / draw.ImageHeight * pixels,
+                Draw);
+        }
+
+        internal RasterPointMargin Margin { get; }
+
+        internal static PointSymbolMargin? Create(RasterLayerDraw draw)
+        {
+            var extent = draw.Extent;
+            if (draw.IsTile || !draw.DrawsInDevicePixels || !draw.Canvas.TotalMatrix.IsIdentity ||
+                draw.StylePlan.SimpleCircleStyle is not { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue, Radius: > 0 and <= 8 } style ||
+                draw.ImageWidth < 2 * style.Radius || draw.ImageHeight < 2 * style.Radius ||
+                draw.Query.SpatialReferenceSrid != 4326 || draw.Query.OutputSrid != 4326 ||
+                draw.Query.SpatialFilter is not
+                {
+                    IsSimpleEnvelope: true, AllowEnvelopeOnly: true, Srid: 4326,
+                    SpatialRelationship: SpatialRelationship.Intersects
+                } filter ||
+                !Nullable.Equals(filter.EnvelopeMinX, extent.MinX) || !Nullable.Equals(filter.EnvelopeMinY, extent.MinY) ||
+                !Nullable.Equals(filter.EnvelopeMaxX, extent.MaxX) || !Nullable.Equals(filter.EnvelopeMaxY, extent.MaxY))
+            {
+                return null;
+            }
+
+            return new PointSymbolMargin(draw, style);
+        }
+
+        private void Draw(double x, double y)
+        {
+            _paint ??= new SKPaint { Style = SKPaintStyle.Fill, Color = _style.FillColor, IsAntialias = true };
+            _draw.Canvas.DrawCircle(_draw.Transform(x, y), _style.Radius, _paint);
+        }
+
+        public void Dispose() => _paint?.Dispose();
     }
 
     private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(

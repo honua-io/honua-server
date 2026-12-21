@@ -710,12 +710,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var (projection, probeLimit) = selection;
         var sql = CreateFeatureSelectBuilder(selection, comparison);
 
-        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
-        {
-            AppendRasterSelect(sql, query, selection);
-            return sql;
-        }
-
         AppendFeatureProjection(sql, query, projection);
         if (query.Distinct)
         {

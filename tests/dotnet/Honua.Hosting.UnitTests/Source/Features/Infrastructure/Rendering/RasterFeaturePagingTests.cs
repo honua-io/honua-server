@@ -170,6 +170,51 @@ public class RasterFeaturePagingTests
         await reader.Received(1).QueryAsync(LayerId, Arg.Any<FeatureQuery>(), CancellationToken.None);
     }
 
+    [UnitTest]
+    public async Task DrawAllLayerFeaturesAsync_ClipsExteriorCirclesWithoutChangingPageDensity()
+    {
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
+            Arg.Any<FeatureQuery>(), Arg.Any<RasterPointBatch>(), Arg.Any<CancellationToken>())
+            .Returns(call => MarginPages(call.Arg<RasterPointBatch>()));
+        using var actual = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(actual);
+        canvas.Clear(SKColors.Transparent);
+        var extent = new SkiaMapRenderer.RenderExtent(0, 0, 100, 50);
+        var draw = CreatePointDraw(reader, canvas, RedCircleStyle) with
+        {
+            Extent = extent,
+            Transform = static (x, y) => new SKPoint((float)x, 100 - 2 * (float)y),
+            Query = new FeatureQuery
+            {
+                OrderBy = [OrderByClause.Asc("id")],
+                ExcludeAttributes = true,
+                Limit = 1024,
+                SpatialReferenceSrid = 4326,
+                OutputSrid = 4326,
+                SpatialFilter = RasterMapRenderingPipeline.CreateBboxSpatialFilter(extent, 4326)
+            }
+        };
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(1024);
+        actual.GetPixel(99, 50).Should().Be(SKColors.Red);
+        actual.GetPixel(95, 50).Alpha.Should().Be(0);
+        actual.GetPixel(20, 20).Should().Be(SKColors.Red);
+    }
+
+    private static async IAsyncEnumerable<int> MarginPages(RasterPointBatch batch)
+    {
+        await Task.Yield();
+        var margin = batch.Margin.Should().BeOfType<RasterPointMargin>().Which;
+        margin.Width.Should().Be(5);
+        margin.Height.Should().Be(2.5);
+        margin.AddPoint(101, 25);
+        batch.AddPoint(20, 40);
+        yield return 1024;
+    }
+
     private static RasterLayerDraw CreatePointDraw(IFeatureReader reader, SKCanvas canvas, string style)
         => new()
         {

@@ -112,6 +112,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         NpgsqlConnectionLease? BorrowedConnection = null)
     {
         public FeatureSelectProjection Projection { get; init; }
+
+        public RasterPointWindow? Window { get; init; }
+
+        public bool IsRaster => Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints;
     }
 
     private async Task<FeatureReadSession> OpenFeatureReadSessionAsync(
@@ -120,8 +124,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CancellationToken cancellationToken)
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
-        var sql = (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
-            ? BuildFeatureSelectCore(query, (options.Projection, probeLimit), TryGetSmallintComparison(query))
+        var sql = options.IsRaster
+            ? BuildRasterSelect(query, options, TryGetSmallintComparison(query))
             : BuildSessionSelect(query, options.PagingMode);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -189,7 +193,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                     if (sql.SmallintComparison is not null)
                     {
-                        sql = BuildFeatureSelectCore(query, (options.Projection, probeLimit), comparison: null);
+                        sql = options.IsRaster
+                            ? BuildRasterSelect(query, options, comparison: null)
+                            : BuildFeatureSelectCore(query, (options.Projection, probeLimit), comparison: null);
                     }
 
                     if (plan is not null)
