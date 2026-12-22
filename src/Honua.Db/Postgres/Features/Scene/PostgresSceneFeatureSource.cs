@@ -55,15 +55,22 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         var resource = layer.Resource;
         _documentStoreKeyField = layer.StorageBinding.FindDocumentStoreKeyField(resource)?.Name;
 
-        // Align with the canonical Postgres feature storage contract: every
-        // Honua feature lives in the shared `features` table (objectid PK,
-        // layer_id discriminator, geometry, attributes JSONB). The catalog's
-        // per-layer StorageMapping advertises this table for every Postgres
-        // layer; we read attributes from the JSONB column rather than as
-        // physical columns, and we constrain the stream to the requested
-        // layer.
-        var qualifiedTable = _featuresTable;
         var attributeFields = ResolveAttributeFields(resource, includeAttributes);
+        if (IsSourceBacked(layer))
+        {
+            await foreach (var feature in StreamSourceTableAsync(layer, attributeFields, cancellationToken).ConfigureAwait(false))
+            {
+                yield return feature;
+            }
+
+            yield break;
+        }
+
+        // Server-managed layers share the `features` table (objectid PK,
+        // layer_id discriminator, geometry, attributes JSONB), so we read
+        // attributes from the JSONB column rather than as physical columns,
+        // and we constrain the stream to the requested layer.
+        var qualifiedTable = _featuresTable;
 
         // Preserve dimensionality for the "no Z and no extrusion" warning.
         // The WKB reader respects hasZ, and the GLB writer treats null vertex.Height as 0.
@@ -79,10 +86,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 .Append(" AS \"a_").Append(i.ToString(CultureInfo.InvariantCulture)).Append('"');
         }
 
-        _boundPermanentFilter = layer.PublishedLayerFilters.Aggregate(
-            ResolveScenePermanentFilter(resource),
-            (combined, filter) => SqlFragmentHelpers.CombineSqlFilters(
-                combined, ResolveScenePermanentFilter(resource with { PermanentFilter = filter })));
+        _boundPermanentFilter = ResolveCombinedPermanentFilter(layer);
         var sql = $"""
             SELECT {selectColumns}
             FROM {qualifiedTable}
@@ -122,6 +126,12 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
 
     internal static (long NextLastKey, bool HasMore) AdvancePagination(SceneBatch batch, int pageSize)
         => (batch.LastObjectId, batch.RawRowCount == pageSize);
+
+    internal SqlFragment? ResolveCombinedPermanentFilter(SceneSourceLayer layer)
+        => layer.PublishedLayerFilters.Aggregate(
+            ResolveScenePermanentFilter(layer.Resource),
+            (combined, filter) => SqlFragmentHelpers.CombineSqlFilters(
+                combined, ResolveScenePermanentFilter(layer.Resource with { PermanentFilter = filter })));
 
     internal SqlFragment? ResolveScenePermanentFilter(MetadataV2Object resource)
     {
@@ -231,11 +241,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 // float, and string columns from the JSONB store.
                 var raw = reader.IsDBNull(2 + i) ? null : reader.GetValue(2 + i);
 
-                // A document store keeps its public id as the row key, and an object id the
-                // attributes do not carry is the row key too, so identify resolves the picked row.
-                attributes[fieldName] = fieldName == documentStoreKeyField || (raw is null && IsObjectIdAlias(fieldName))
-                    ? pk
-                    : raw;
+                attributes[fieldName] = ResolveAttributeValue(fieldName, raw, pk, documentStoreKeyField);
             }
 
             results.Add(new SceneFeature
@@ -297,10 +303,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         MetadataV2Object resource,
         IReadOnlyList<string> includeAttributes)
     {
-        var candidates = resource.SchemaFields
-            .Where(f => !f.Hidden && f.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.String)
-            .ToList();
+        var candidates = resource.SchemaFields.Where(static field => field.IsSceneAttribute()).ToList();
 
         if (includeAttributes.Count == 0)
         {
@@ -310,6 +313,11 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         var allow = new HashSet<string>(includeAttributes, StringComparer.OrdinalIgnoreCase);
         return candidates.Where(f => allow.Contains(f.Name)).ToList();
     }
+
+    // A document store keeps its public id as the row key, and an object id the
+    // attributes do not carry is the row key too, so identify resolves the picked row.
+    private static object? ResolveAttributeValue(string fieldName, object? raw, long rowKey, string? documentStoreKeyField)
+        => fieldName == documentStoreKeyField || (raw is null && IsObjectIdAlias(fieldName)) ? rowKey : raw;
 
     private static bool IsObjectIdAlias(string name)
         => string.Equals(name, "objectid", StringComparison.OrdinalIgnoreCase)

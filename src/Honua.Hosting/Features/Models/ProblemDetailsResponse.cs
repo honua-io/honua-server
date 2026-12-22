@@ -44,4 +44,17 @@ internal sealed record ProblemDetailsResponse
     public string? PolicyRef { get; init; }
 
     public string? ProposalId { get; init; }
+
+    public ProblemLimit? Limit { get; init; }
+}
+
+internal sealed record ProblemLimit
+{
+    public required string Name { get; init; }
+
+    public required string Scope { get; init; }
+
+    public required long Maximum { get; init; }
+
+    public long? Requested { get; init; }
 }
