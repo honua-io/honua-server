@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Foundation-test FAMILY runner.
 #
-# Single source of truth for which test projects, filters and coverage settings
+# Single source of truth for which test projects and filters
 # belong to each parallel `.NET Foundation Tests (<family>)` job in
 # .github/workflows/ci.yml. Before this script the whole foundation lane was one
 # serial job whose steps ran back to back for ~39 minutes; the families here are
@@ -21,15 +21,13 @@
 #   run-foundation-family.sh run <family>          # dotnet test each project
 #
 # Spec record (one per line, `|`-separated):
-#   csproj | trx-basename | filter | env (k=v,k=v) | flags (coverage,separate-build,crash-diagnostics)
+#   csproj | trx-basename | filter | env (k=v,k=v) | flags (separate-build,crash-diagnostics)
 #
-# `coverage` adds the Coverlet XPlat collector + coverlet.runsettings, matching
-# the pre-split job where ONLY Honua.Core.Tests collected coverage.
 # `separate-build` isolates a project build so other suites can still publish diagnostics.
 # `crash-diagnostics` captures mini dumps for the separate short-retention artifact.
 set -euo pipefail
 
-# Every path below (csproj paths, Honua.sln, coverlet.runsettings, the generated
+# Every path below (csproj paths, Honua.sln, the generated
 # solution filter) is repo-relative, so pin the working directory rather than
 # depending on the caller's.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,12 +38,10 @@ CONFIGURATION="${FOUNDATION_CONFIGURATION:-Release}"
 
 foundation_family_specs() {
   case "$1" in
-    # Honua.Core.Tests is the only coverage-collecting project in the lane, and
-    # the collector dominates its runtime, so it gets a runner to itself
-    # alongside the two small always-on unit suites.
+    # Honua.Core.Tests alongside the two small always-on unit suites.
     core)
       cat <<'SPEC'
-tests/dotnet/Honua.Core.Tests/Honua.Core.Tests.csproj|core-tests|||coverage
+tests/dotnet/Honua.Core.Tests/Honua.Core.Tests.csproj|core-tests|||
 tests/dotnet/Honua.LoadTests/Honua.LoadTests.csproj|load-tests|Tier!=Slow||
 tests/dotnet/Honua.Core.Security.Tests/Honua.Core.Security.Tests.csproj|core-security-tests|||
 SPEC
@@ -178,9 +174,6 @@ foundation_run() {
     if [[ -n "${filter}" ]]; then cmd+=(--filter "${filter}"); fi
     if [[ ",${flags}," == *,crash-diagnostics,* ]]; then
       cmd+=(--blame-crash --blame-crash-dump-type mini)
-    fi
-    if [[ ",${flags}," == *,coverage,* ]]; then
-      cmd+=(--collect:"XPlat Code Coverage" --settings coverlet.runsettings)
     fi
     local -a envprefix=() kvs=()
     if [[ ",${flags}," == *,crash-diagnostics,* ]]; then
