@@ -68,17 +68,15 @@ internal static class McpResourceUris
         return true;
     }
 
-    // The id exactly as written, then percent-decoded: listings write it raw, a client may encode it.
-    public static string[] StyleIdCandidates(string uri)
-    {
-        if (uri is null || !uri.StartsWith(StylesPrefix, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(Uri.UnescapeDataString(uri[StylesPrefix.Length..])))
-        {
-            return [];
-        }
+    public static string StyleUri(string styleId) => StylesPrefix + Uri.EscapeDataString(styleId);
 
-        var written = uri[StylesPrefix.Length..];
-        var decoded = Uri.UnescapeDataString(written);
-        return string.Equals(written, decoded, StringComparison.Ordinal) ? [written] : [written, decoded];
+    // Null when the address names no style. Accepts characters a client left unescaped, such as a space.
+    public static string? StyleIdFrom(string uri)
+    {
+        var styleId = uri.StartsWith(StylesPrefix, StringComparison.Ordinal) && uri.IndexOfAny(['?', '#']) < 0
+            ? Uri.UnescapeDataString(uri[StylesPrefix.Length..])
+            : null;
+        return string.IsNullOrWhiteSpace(styleId) ? null : styleId;
     }
 
     public static string DeploymentUri(string deploymentId) => $"{DeploymentsPrefix}{deploymentId}";

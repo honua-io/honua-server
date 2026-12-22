@@ -6,6 +6,7 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
@@ -14,14 +15,6 @@ namespace Honua.Ai.Protocols.Mcp.Resources;
 internal sealed class StyleResource : IMcpResource
 {
     public const string Template = McpResourceUris.StylesPrefix + "{styleId}";
-
-    private static readonly (OgcStyleEncoding Encoding, string WireName)[] _encodings =
-    [
-        (OgcStyleEncoding.GlStyle, "mapbox-style"),
-        (OgcStyleEncoding.GeoServicesDrawingInfo, "esri-drawing-info"),
-        (OgcStyleEncoding.Sld10, "sld-1.0.0"),
-        (OgcStyleEncoding.Sld11, "sld-1.1.0"),
-    ];
 
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<StyleResource> _logger;
@@ -47,7 +40,7 @@ internal sealed class StyleResource : IMcpResource
         }
     ];
 
-    public bool CanHandle(string uri) => McpResourceUris.StyleIdCandidates(uri).Length > 0;
+    public bool CanHandle(string uri) => McpResourceUris.StyleIdFrom(uri) is not null;
 
     public async Task<McpResourcesReadResult> ReadAsync(HttpContext httpContext, string uri, CancellationToken cancellationToken)
     {
@@ -60,52 +53,47 @@ internal sealed class StyleResource : IMcpResource
         var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>()
             ?? throw new GeoprocessingStoreUnavailableException("The style catalog is not available on this server.");
         McpLog.ResourceRead(_logger, Family, uri);
-        var style = await FindReadableStyleAsync(httpContext, projection, McpResourceUris.StyleIdCandidates(uri)).ConfigureAwait(false)
-            ?? throw new GeoprocessingNotFoundException($"No style was found at '{uri}'.");
+        var style = McpResourceUris.StyleIdFrom(uri) is { } styleId
+            && await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
+                ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
+                : null;
+        if (style is null)
+        {
+            throw new GeoprocessingNotFoundException($"No style was found at '{uri}'.");
+        }
+
         var output = new McpGetStyleOutput
         {
             StyleId = style.StyleId,
             Title = style.Title,
             Description = style.Description,
             StyleVersion = style.VersionNumber(),
-            Encodings = await ReadEncodingsAsync(httpContext, projection, style.StyleId).ConfigureAwait(false),
+            Encodings = await ReadEncodingsAsync(httpContext, style.StyleId, cancellationToken).ConfigureAwait(false),
         };
         return McpResourceHelpers.SingleJsonContent(uri, output, MapToolJsonContext.Default.McpGetStyleOutput);
     }
 
-    private static async Task<OgcStyleMetadata?> FindReadableStyleAsync(
-        HttpContext httpContext, IOgcStyleProjection projection, string[] styleIds)
-    {
-        foreach (var styleId in styleIds)
-        {
-            if (await StyledLayerAccess.CanReadAsync(httpContext, styleId, httpContext.RequestAborted).ConfigureAwait(false)
-                && await projection.GetStyleMetadataAsync(styleId, httpContext.RequestAborted).ConfigureAwait(false) is { } style)
-            {
-                return style;
-            }
-        }
-
-        return null;
-    }
-
     private static async Task<IReadOnlyList<McpStyleEncodingRef>> ReadEncodingsAsync(
-        HttpContext httpContext, IOgcStyleProjection projection, string styleId)
+        HttpContext httpContext, string styleId, CancellationToken cancellationToken)
     {
-        var encodings = new List<McpStyleEncodingRef>(_encodings.Length);
-        foreach (var (encoding, wireName) in _encodings)
+        var projection = httpContext.RequestServices.GetRequiredService<IOgcStyleProjection>();
+        var encodings = new List<McpStyleEncodingRef>();
+        foreach (var (encoding, wireName, _) in GetStyleTool.SupportedEncodings)
         {
-            var sheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, httpContext.RequestAborted)
-                .ConfigureAwait(false);
-            if (sheet is not null)
+            var sheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, cancellationToken).ConfigureAwait(false);
+            if (sheet is null)
             {
-                encodings.Add(new McpStyleEncodingRef
-                {
-                    Encoding = wireName,
-                    MediaType = sheet.MediaType,
-                    InlineBody = await StyleDocumentWithheldFields
-                        .WithoutWithheldStylesheetAsync(httpContext, styleId, sheet).ConfigureAwait(false),
-                });
+                continue;
             }
+
+            var body = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, styleId, sheet)
+                .ConfigureAwait(false);
+            encodings.Add(new McpStyleEncodingRef
+            {
+                Encoding = wireName,
+                MediaType = sheet.MediaType,
+                InlineBody = encoding == OgcStyleEncoding.GlStyle ? StyleGlyphs.EnsureReferenced(body) : body,
+            });
         }
 
         return encodings;

@@ -34,7 +34,8 @@ public sealed class McpStyleResourceTests
     private const string RestrictedStyleId = "Restricted Parcels";
     private const string StyleJson = """
         {"version":8,"layers":[{"id":"classes","type":"fill",
-          "paint":{"fill-color":["match",["get","notes"],"Confidential","#f00","#00f"]}},{"id":"outline","type":"line"}]}
+          "paint":{"fill-color":["match",["get","notes"],"Confidential","#f00","#00f"]}},{"id":"outline","type":"line"},
+          {"id":"labels","type":"symbol","layout":{"text-field":"Parcel"}}]}
         """;
 
     private readonly IGeoprocessingJobService _jobs = Substitute.For<IGeoprocessingJobService>();
@@ -51,20 +52,22 @@ public sealed class McpStyleResourceTests
             .Select(style => style.GetProperty("uri").GetString()!)
             .ToArray();
 
-        uris.Should().HaveCount(2);
+        var styleIds = new List<string?>();
         foreach (var uri in uris)
         {
             var response = await ReadAsync(services, uri);
             response.Error.Should().BeNull($"'{uri}' was handed to the agent");
-            uri.Should().EndWith(StyleDocument(response).GetProperty("styleId").GetString());
+            styleIds.Add(StyleDocument(response).GetProperty("styleId").GetString());
         }
+
+        styleIds.Should().Equal(OpenStyleId, PercentStyleId);
     }
 
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp resources/read")]
     [InterfaceOperation(TestProtocols.Mcp, "resources/read")]
-    public async Task Read_PercentEncodedStyleId_InlinesEachEncodingWithoutAWithheldField()
+    public async Task Read_PercentEncodedStyleId_InlinesEachEncodingAsTheToolDoes()
     {
         await using var services = BuildServices();
 
@@ -75,7 +78,7 @@ public sealed class McpStyleResourceTests
         encodings.Select(encoding => encoding.GetProperty("encoding").GetString())
             .Should().Equal("mapbox-style", "sld-1.0.0");
         encodings[0].GetProperty("inlineBody").GetString()
-            .Should().Contain("outline").And.NotContain("notes").And.NotContain("Confidential");
+            .Should().Contain("outline").And.Contain("glyphs").And.NotContain("notes").And.NotContain("Confidential");
     }
 
     [UnitTest]
@@ -92,11 +95,19 @@ public sealed class McpStyleResourceTests
         restricted.Result.Should().BeNull();
         restricted.Error!.Data!.Code.Should().Be("not_found");
         missing.Error!.Data!.Code.Should().Be("not_found");
-        restricted.Error.Message.Replace(Uri.EscapeDataString(RestrictedStyleId), "absent", StringComparison.Ordinal)
-            .Should().Be(missing.Error.Message);
+        restricted.Error.Data.Detail!.Replace(Uri.EscapeDataString(RestrictedStyleId), "absent", StringComparison.Ordinal)
+            .Should().Be(missing.Error.Data.Detail);
         await services.GetRequiredService<IOgcStyleProjection>().DidNotReceive()
             .GetPublishedStylesheetAsync(RestrictedStyleId, Arg.Any<OgcStyleEncoding>(), Arg.Any<CancellationToken>());
     }
+
+    [UnitTheory]
+    [InlineData("honua://styles/")]
+    [InlineData("honua://styles/%20")]
+    [InlineData("honua://styles/Parcels%20Dataset?view=1")]
+    [InlineData("honua://styles/Parcels%20Dataset#labels")]
+    public void StyleIdFrom_AddressThatNamesNoStyle_IsNull(string uri)
+        => McpResourceUris.StyleIdFrom(uri).Should().BeNull();
 
     [UnitTest]
     [Operation(Operations.Query)]
