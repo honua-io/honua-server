@@ -86,7 +86,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
     }
 
     // Each step re-reads provider state before it writes, so repeating it on the next pass is safe.
-    private static async Task<DeployObservation> DeferOnTransientAwsErrorAsync(Func<Task<DeployObservation>> step, string stepName)
+    private static async Task<TResult> DeferOnTransientAwsErrorAsync<TResult>(Func<Task<TResult>> step, string stepName)
     {
         try
         {
@@ -109,33 +109,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken).ConfigureAwait(false);
         if (IsSingleServiceRollingMode(spec, target))
         {
-            var isConverged = EvaluateDeploymentConvergence(service, operation.ProviderOperationId!).IsConverged;
-            var isHealthy = service.DesiredCount > 0 && service.RunningCount >= service.DesiredCount;
-            if (isHealthy && !string.IsNullOrWhiteSpace(target.CanaryTargetGroupArn))
-            {
-                var singleHealth = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn, target.Region, cancellationToken).ConfigureAwait(false);
-                isHealthy = singleHealth.HealthyCount >= service.DesiredCount;
-            }
-
-            if (!isConverged || !isHealthy)
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Reconciling,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = service.TaskDefinitionArn,
-                    RollbackRecommended = true,
-                    Message = "ECS single-service candidate is unhealthy; rollback is required."
-                };
-            }
-
-            return new DeployObservation
-            {
-                Status = WorkflowOperationStatus.Reconciling,
-                ProviderOperationId = operation.ProviderOperationId,
-                ObservedRevision = operation.ProviderOperationId,
-                Message = "ECS single-service rolling candidate is converged and entering observation."
-            };
+            return await ExposeSingleServiceCandidateAsync(operation, service, cancellationToken).ConfigureAwait(false);
         }
 
         var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
@@ -148,8 +122,16 @@ internal sealed partial class AwsEcsAlbDeployBackend
             throw new InvalidOperationException("ECS routing changed before cutover.");
         }
 
-        if (!EvaluateDeploymentConvergence(service, operation.ProviderOperationId!).IsConverged ||
-            service.DesiredCount <= 0 || health.HealthyCount < service.DesiredCount)
+        var readiness = EvaluateCandidateReadiness(service, operation.ProviderOperationId!, health);
+        if (readiness == CandidateReadiness.Replacing)
+        {
+            // Observation limits the wait on both sides of the shift: the exposure deadline before it, the settle limit after it.
+            return ObserveCutoverDuringReplacement(operation, weights.MatchesExpectedShare(share)
+                ? WorkflowOperationStatus.Reconciling
+                : WorkflowOperationStatus.Submitted);
+        }
+
+        if (readiness == CandidateReadiness.Unhealthy)
         {
             if (weights.MatchesExpectedShare(share))
             {
@@ -167,6 +149,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
         if (!weights.MatchesExpectedShare(share))
         {
+            await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
             await AlbClient.UpdateListenerRuleWeightsAsync(target.ListenerRuleArn!,
                 BuildWeights(target.CanaryTargetGroupArn!, share, target.StableTargetGroupArn!, 100 - share),
                 target.Region, cancellationToken).ConfigureAwait(false);
@@ -180,9 +163,48 @@ internal sealed partial class AwsEcsAlbDeployBackend
         };
     }
 
-    private async Task<DeploySubmissionResult> AdvanceCheckpointedCanaryAsync(
-        WorkflowOperationRecord operation, DeployOperationSpec spec, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+    private static DeployObservation ObserveCutoverDuringReplacement(WorkflowOperationRecord operation, WorkflowOperationStatus status)
+        => new()
+        {
+            Status = status,
+            ProviderOperationId = operation.ProviderOperationId,
+            Message = status == WorkflowOperationStatus.Submitted
+                ? "The traffic shift was not made because ECS is replacing a candidate task. A manual promotion must be repeated once the task is healthy."
+                : "ECS is replacing a task of the exposed candidate."
+        };
+
+    private async Task<DeployObservation> ExposeSingleServiceCandidateAsync(
+        WorkflowOperationRecord operation, AwsEcsServiceState service, CancellationToken cancellationToken)
     {
+        var target = ResolveTarget(operation.Deploy!);
+        var health = string.IsNullOrWhiteSpace(target.CanaryTargetGroupArn)
+            ? null
+            : await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn, target.Region, cancellationToken).ConfigureAwait(false);
+        var readiness = EvaluateCandidateReadiness(service, operation.ProviderOperationId!, health);
+        return new DeployObservation
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = operation.ProviderOperationId,
+            ObservedRevision = service.TaskDefinitionArn,
+            RollbackRecommended = readiness == CandidateReadiness.Unhealthy,
+            Message = readiness switch
+            {
+                CandidateReadiness.Unhealthy => "ECS single-service candidate is unhealthy; rollback is required.",
+                CandidateReadiness.Replacing => "ECS single-service rolling candidate is replacing a task and entering observation.",
+                _ => "ECS single-service rolling candidate is converged and entering observation."
+            }
+        };
+    }
+
+    private Task<DeploySubmissionResult> AdvanceCheckpointedCanaryAsync(
+        WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+        => DeferOnTransientAwsErrorAsync(
+            () => AdvanceCheckpointedCanaryCoreAsync(operation, target, cancellationToken), "ECS canary ramp step");
+
+    private async Task<DeploySubmissionResult> AdvanceCheckpointedCanaryCoreAsync(
+        WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+    {
+        var spec = operation.Deploy!;
         var ramp = spec.CanaryRamp!;
         var weight = ramp.CurrentStepWeight;
         if (weight is null || ramp.CurrentStepIndex <= 0 || ramp.CurrentStepIndex >= ramp.StepWeights.Count)
@@ -193,15 +215,20 @@ internal sealed partial class AwsEcsAlbDeployBackend
         try
         {
             var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken).ConfigureAwait(false);
-            var convergence = EvaluateDeploymentConvergence(service, operation.ProviderOperationId!);
             var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
             var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
             var weights = SummarizeAlbWeights(rule, target);
             var previousWeight = ramp.StepWeights[ramp.CurrentStepIndex - 1];
-            if (!convergence.IsConverged || service.DesiredCount <= 0 || health.HealthyCount < service.DesiredCount ||
+            var readiness = EvaluateCandidateReadiness(service, operation.ProviderOperationId!, health);
+            if (readiness == CandidateReadiness.Unhealthy ||
                 (!weights.MatchesExpectedShare(previousWeight) && !weights.MatchesExpectedShare(weight.Value)))
             {
                 return ImageFailure("ECS canary ramp cannot advance because the candidate or routing state changed.");
+            }
+
+            if (readiness == CandidateReadiness.Replacing)
+            {
+                throw new DeployAdmissionBlockedException("The next canary ramp step is held while ECS replaces a candidate task.");
             }
 
             if (!weights.MatchesExpectedShare(weight.Value))
@@ -219,7 +246,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 Message = $"ECS canary traffic advanced to {weight.Value}%."
             };
         }
-        catch (Exception ex) when (IsAwsRuntimeException(ex))
+        catch (Exception ex) when (IsAwsRuntimeException(ex) && !IsTransientAwsException(ex))
         {
             return SanitizedSubmissionFailure(ex);
         }
@@ -303,7 +330,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         var target = ResolveTarget(spec);
         var singleService = IsSingleServiceRollingMode(spec, target);
         EnsureValidTarget(target, requireAlbRouting: !singleService);
-        await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
+        await EnsureActivationAdmittedAsync(operation, cancellationToken).ConfigureAwait(false);
         if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId) ||
             !ReleaseImageDigest.IsEcsTaskDefinitionArn(spec.CurrentRevision) ||
             !ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ObservedState))
@@ -376,7 +403,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
     private async Task<DeployObservation> CompleteProtectionCoreAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
     {
         var spec = operation.Deploy ?? throw new InvalidOperationException("Deploy metadata is missing.");
-        if (!RequiresCheckpoint(operation))
+        var target = ResolveTarget(spec);
+        if (!RequiresCheckpoint(operation) && DistinctStableService(spec) is null)
         {
             return new DeployObservation
             {
@@ -387,15 +415,14 @@ internal sealed partial class AwsEcsAlbDeployBackend
         }
 
         await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
-        var target = ResolveTarget(spec);
-        var singleService = IsSingleServiceRollingMode(spec, target);
-        if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId) ||
+        var candidate = CandidateTaskDefinition(operation);
+        if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(candidate) ||
             !ReleaseImageDigest.IsEcsTaskDefinitionArn(spec.CurrentRevision))
         {
             throw new InvalidOperationException("ECS checkpoint is incomplete.");
         }
 
-        if (singleService)
+        if (RequiresCheckpoint(operation) && IsSingleServiceRollingMode(spec, target))
         {
             return await CompleteSingleServiceProtectionAsync(operation, target, cancellationToken).ConfigureAwait(false);
         }
@@ -404,7 +431,12 @@ internal sealed partial class AwsEcsAlbDeployBackend
         var stable = await EcsClient.DescribeServiceAsync(target.Cluster!, stableName, target.Region, cancellationToken).ConfigureAwait(false);
         var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var weights = SummarizeAlbWeights(rule, target);
-        if (!string.Equals(stable.TaskDefinitionArn, operation.ProviderOperationId, StringComparison.Ordinal))
+        if (HasFailedRollout(stable, candidate!))
+        {
+            return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "Stable ECS service handoff failed." };
+        }
+
+        if (!string.Equals(stable.TaskDefinitionArn, candidate, StringComparison.Ordinal))
         {
             if (!weights.MatchesExpectedShare(100))
             {
@@ -416,7 +448,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 throw new InvalidOperationException("Stable ECS service revision changed during handoff.");
             }
 
-            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, operation.ProviderOperationId!, target.Region, cancellationToken).ConfigureAwait(false);
+            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, candidate!, target.Region, cancellationToken).ConfigureAwait(false);
             return new DeployObservation { Status = WorkflowOperationStatus.Reconciling, Message = "Updating the stable service after protection." };
         }
 
@@ -425,18 +457,11 @@ internal sealed partial class AwsEcsAlbDeployBackend
             throw new InvalidOperationException("ECS traffic routing changed during stable handoff.");
         }
 
-        var primary = stable.Deployments.FirstOrDefault(deployment =>
-            string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-        if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
-        {
-            return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "Stable ECS service handoff failed." };
-        }
-
-        var convergence = EvaluateDeploymentConvergence(stable, operation.ProviderOperationId!);
+        var convergence = EvaluateDeploymentConvergence(stable, candidate!);
         var health = await AlbClient.DescribeTargetHealthAsync(target.StableTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
         if (!convergence.IsConverged || stable.DesiredCount <= 0 || health.HealthyCount < stable.DesiredCount)
         {
-            if (primary?.CreatedAt is { } handoffStartedAt && DateTimeOffset.UtcNow > handoffStartedAt.AddMinutes(30))
+            if (PrimaryDeployment(stable)?.CreatedAt is { } handoffStartedAt && DateTimeOffset.UtcNow > handoffStartedAt.AddMinutes(30))
             {
                 return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "Stable ECS service handoff exceeded its time limit." };
             }
@@ -455,9 +480,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
         CancellationToken cancellationToken)
     {
         var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken).ConfigureAwait(false);
-        var primary = service.Deployments.FirstOrDefault(deployment =>
-            string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-        if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
+        var primary = PrimaryDeployment(service);
+        if (primary is not null && IsFailed(primary))
         {
             return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "ECS service rollout failed." };
         }
@@ -522,7 +546,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         var stable = await EcsClient.DescribeServiceAsync(target.Cluster!, stableName, target.Region, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(stable.TaskDefinitionArn, spec.CurrentRevision, StringComparison.Ordinal))
         {
-            if (!string.Equals(stable.TaskDefinitionArn, operation.ProviderOperationId, StringComparison.Ordinal))
+            if (!string.Equals(stable.TaskDefinitionArn, CandidateTaskDefinition(operation), StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Stable ECS service revision changed during rollback.");
             }
@@ -708,9 +732,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
                     target.Region,
                     cancellationToken)
                 .ConfigureAwait(false);
-            var primary = last.Deployments.FirstOrDefault(deployment =>
-                string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-            if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
+            var primary = PrimaryDeployment(last);
+            if (primary is not null && IsFailed(primary))
             {
                 return new DeploySubmissionResult
                 {

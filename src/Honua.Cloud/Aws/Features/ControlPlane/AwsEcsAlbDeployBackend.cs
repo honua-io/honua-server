@@ -594,6 +594,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         AppendRevisionFormatPlan(spec, blockingReasons);
         AppendImageConvergencePlan(spec, blockingReasons, warnings);
+        AppendStableServicePlan(spec, warnings);
 
         var alarmReason = AlarmAdmission is null ? null :
             await AlarmAdmission.GetBlockingReasonAsync(spec.TargetId, cancellationToken).ConfigureAwait(false);
@@ -632,7 +633,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 spec.TrafficExposedAt is not null &&
                 ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
             {
-                return await AdvanceCheckpointedCanaryAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+                return await AdvanceCheckpointedCanaryAsync(operation, target, cancellationToken).ConfigureAwait(false);
             }
 
             return new DeploySubmissionResult
@@ -816,15 +817,23 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         {
             Log.StateLookupFailed(logger, operation.OperationId, spec.TargetId, ex.Message);
             activity?.SetStatus(ActivityStatusCode.Error);
-            if (IsTransientAwsException(ex))
-            {
-                return TransientRetryObservation(
-                    operation,
-                    "ECS/ALB state lookup encountered a transient AWS error. The reconciler will retry.");
-            }
-
-            return SanitizedFailure(operation, ex);
+            return ObserveFailedLookup(operation, ex);
         }
+    }
+
+    private static DeployObservation ObserveFailedLookup(WorkflowOperationRecord operation, Exception failure)
+    {
+        // The reconciler limits how long these are retried. An interrupted manual promotion is settled by a single
+        // observation, so any failed read has to be repeated.
+        if (IsUnreachable(failure) || (operation.Deploy!.ManualPromotionPending && IsTransientAwsException(failure)))
+        {
+            throw new DeployProviderTransientException("ECS/ALB state lookup hit a transient AWS error.", failure);
+        }
+
+        return IsTransientAwsException(failure)
+            ? TransientRetryObservation(
+                operation, "ECS/ALB state lookup encountered a transient AWS error. The reconciler will retry.")
+            : SanitizedFailure(operation, failure);
     }
 
     private async Task<DeployObservation> ObserveCanaryRolloutAsync(
@@ -866,9 +875,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                     .ConfigureAwait(false);
             }
 
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && !albWeights.MatchesExpectedShare(0))
+            if (!albWeights.MatchesExpectedShare(0))
             {
-                await RestoreStableServiceWhenReadyAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+                await ReturnTrafficToStableAsync(operation, cancellationToken).ConfigureAwait(false);
             }
 
             return new DeployObservation
@@ -902,19 +911,11 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             }
 
             desiredTaskDefinition = operation.ProviderOperationId!;
-            var primary = serviceState.Deployments.FirstOrDefault(deployment =>
-                string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-            if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Reconciling,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primary?.TaskDefinitionArn ?? serviceState.TaskDefinitionArn,
-                    RollbackRecommended = true,
-                    Message = "ECS rollout failed before the service reached steady state; rollback is required."
-                };
-            }
+        }
+
+        if (HasFailedRollout(serviceState, desiredTaskDefinition))
+        {
+            return FailedRolloutObservation(operation, serviceState);
         }
 
         var convergence = EvaluateDeploymentConvergence(serviceState, desiredTaskDefinition);
@@ -1018,13 +1019,13 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         if (!convergence.IsConverged)
         {
-            return new DeployObservation
+            return ObserveUnsettledService(operation, new DeployObservation
             {
                 Status = WorkflowOperationStatus.Reconciling,
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = primaryRevision,
                 Message = $"ECS canary service '{target.CanaryService}' is reconciling: {convergence.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
-            };
+            });
         }
 
         return new DeployObservation
@@ -1103,25 +1104,16 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         }
 
         var desiredTaskDefinition = operation.ProviderOperationId!;
-        var primary = serviceState.Deployments.FirstOrDefault(deployment =>
-            string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-        if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
+        if (HasFailedRollout(serviceState, desiredTaskDefinition))
         {
-            return new DeployObservation
-            {
-                Status = WorkflowOperationStatus.Reconciling,
-                ProviderOperationId = operation.ProviderOperationId,
-                ObservedRevision = primary?.TaskDefinitionArn ?? serviceState.TaskDefinitionArn,
-                RollbackRecommended = true,
-                Message = "ECS rollout failed before the service reached steady state; rollback is required."
-            };
+            return FailedRolloutObservation(operation, serviceState);
         }
 
         var convergence = EvaluateDeploymentConvergence(serviceState, desiredTaskDefinition);
         var primaryRevision = convergence.PrimaryTaskDefinitionArn ?? serviceState.TaskDefinitionArn;
         if (!convergence.IsConverged)
         {
-            return new DeployObservation
+            return ObserveUnsettledService(operation, new DeployObservation
             {
                 Status = operation.Deploy?.TrafficExposedAt is null
                     ? WorkflowOperationStatus.Submitted
@@ -1129,7 +1121,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = primaryRevision,
                 Message = $"ECS service '{target.CanaryService}' is rolling to '{desiredTaskDefinition}': {convergence.Reason}."
-            };
+            });
         }
 
         var healthy = serviceState.DesiredCount > 0 && serviceState.RunningCount >= serviceState.DesiredCount;
@@ -1243,7 +1235,6 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         var singleServiceImageRollout = ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
             IsSingleServiceRollingMode(spec, target);
         EnsureValidTarget(target, requireAlbRouting: !singleServiceImageRollout);
-        await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
 
         using var activity = StartActivity(ControlPlaneTelemetry.Activities.BackendPromote, operation, target);
 
@@ -1253,6 +1244,8 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                     () => ExposeCheckpointedCandidateAsync(operation, spec, target, cancellationToken), "ECS traffic exposure")
                 .ConfigureAwait(false);
         }
+
+        await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
 
         if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
             !ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
@@ -1302,6 +1295,11 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         {
             Log.StateLookupFailed(logger, operation.OperationId, spec.TargetId, ex.Message);
             activity?.SetStatus(ActivityStatusCode.Error);
+            if (IsTransientAwsException(ex))
+            {
+                throw new DeployProviderTransientException("ECS/ALB promotion hit a transient AWS error.", ex);
+            }
+
             return SanitizedFailure(operation, ex);
         }
     }
@@ -1334,19 +1332,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         try
         {
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision))
-            {
-                await RestoreStableServiceWhenReadyAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                await AlbClient.UpdateListenerRuleWeightsAsync(
-                        target.ListenerRuleArn!,
-                        BuildWeights(target.CanaryTargetGroupArn!, 0, target.StableTargetGroupArn!, 100),
-                        target.Region,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await ReturnTrafficToStableAsync(operation, cancellationToken).ConfigureAwait(false);
 
             Log.RollbackRequested(logger, operation.OperationId, spec.TargetId, target.Cluster!, target.CanaryService!);
             return new DeployObservation
@@ -1394,6 +1380,11 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                     cancellationToken)
                 .ConfigureAwait(false);
             stableTaskDefinition = stable.TaskDefinitionArn;
+            if (IsStillRollingTo(stable, spec.CurrentRevision))
+            {
+                return StableRollbackInProgress(operation, stable);
+            }
+
             identityAuthoritative = !string.IsNullOrWhiteSpace(stableTaskDefinition);
         }
 
@@ -1427,11 +1418,21 @@ internal sealed partial class AwsEcsAlbDeployBackend(
     }
 
     private static bool IsAwsRuntimeException(Exception ex)
-        => ex is AmazonServiceException or AmazonClientException or HttpRequestException;
+        => ex is AmazonServiceException or AmazonClientException || IsConnectionFailure(ex);
+
+    private static bool IsUnreachable(Exception ex)
+        => ex is AmazonClientException || IsConnectionFailure(ex) || IsConnectionFailure(ex.InnerException);
+
+    // HttpClient reports its own timeout as a cancellation whose inner exception is a TimeoutException;
+    // a cancellation requested by the caller has no such inner exception.
+    private static bool IsConnectionFailure(Exception? ex)
+        => ex is HttpRequestException or IOException or TimeoutException or
+            OperationCanceledException { InnerException: TimeoutException };
 
     private static bool IsTransientAwsException(Exception ex)
     {
-        if (ex is HttpRequestException)
+        // AmazonClientException is raised before a request is sent, such as when the credential endpoint does not answer.
+        if (IsUnreachable(ex))
         {
             return true;
         }
@@ -1579,8 +1580,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             };
         }
 
-        var primary = state.Deployments.FirstOrDefault(
-            deployment => string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
+        var primary = PrimaryDeployment(state);
 
         if (primary == null)
         {

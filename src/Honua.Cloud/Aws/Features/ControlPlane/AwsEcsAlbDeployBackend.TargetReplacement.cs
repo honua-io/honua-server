@@ -15,14 +15,19 @@ internal sealed partial class AwsEcsAlbDeployBackend
     // wait covers one health-check cycle plus task start-up and no more.
     internal static readonly TimeSpan TargetReplacementGracePeriod = TimeSpan.FromMinutes(3);
 
+    internal const string ServiceUnsettledSinceParameterKey = "aws.ecs.service_unsettled.since";
+
+    // Longer than the replacement grace period, because adding capacity also takes the service out of steady state.
+    internal static readonly TimeSpan UnsettledServiceLimit = TimeSpan.FromMinutes(15);
+
     private static DeployObservation ObserveTargetReplacement(
         WorkflowOperationRecord operation,
         string? observedRevision,
         DeployObservation rollback)
     {
-        var parameters = operation.Deploy!.Parameters;
+        var parameters = WithoutUnsettledTime(operation.Deploy!.Parameters);
         var now = DateTimeOffset.UtcNow;
-        if (ReadTargetReplacementStartedAt(parameters) is not { } startedAt)
+        if (ReadTimestamp(parameters, TargetReplacementStartedAtParameterKey) is not { } startedAt)
         {
             return WaitingForTargetReplacement(operation, observedRevision,
                 new Dictionary<string, string>(parameters, StringComparer.Ordinal)
@@ -43,15 +48,83 @@ internal sealed partial class AwsEcsAlbDeployBackend
     private static DeployObservation ForgetTargetReplacementUnlessWaiting(DeployOperationSpec spec, DeployObservation observation)
     {
         if (observation.UpdatedDeployParameters is not null ||
-            !spec.Parameters.ContainsKey(TargetReplacementStartedAtParameterKey))
+            !(spec.Parameters.ContainsKey(TargetReplacementStartedAtParameterKey) ||
+              spec.Parameters.ContainsKey(ServiceUnsettledSinceParameterKey)))
         {
             return observation;
         }
 
         var parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal);
         parameters.Remove(TargetReplacementStartedAtParameterKey);
+        parameters.Remove(ServiceUnsettledSinceParameterKey);
         return observation with { UpdatedDeployParameters = parameters };
     }
+
+    // An exposed image candidate had already settled, so leaving steady state means that ECS is replacing or adding
+    // tasks. Carrying the parameters also keeps the start time of a target replacement that spans this reading.
+    private DeployObservation ObserveUnsettledService(WorkflowOperationRecord operation, DeployObservation observation)
+    {
+        var spec = operation.Deploy!;
+        if (!RequiresCheckpoint(operation) || spec.TrafficExposedAt is null)
+        {
+            return observation;
+        }
+
+        if (ReadTimestamp(spec.Parameters, ServiceUnsettledSinceParameterKey) is not { } unsettledSince)
+        {
+            return observation with
+            {
+                UpdatedDeployParameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal)
+                {
+                    [ServiceUnsettledSinceParameterKey] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+                }
+            };
+        }
+
+        return DateTimeOffset.UtcNow - unsettledSince > UnsettledServiceLimit
+            ? observation with { RollbackRecommended = true, Message = "The ECS service did not return to steady state in time; rollback is required." }
+            : observation with { UpdatedDeployParameters = spec.Parameters };
+    }
+
+    private enum CandidateReadiness
+    {
+        Ready,
+        Replacing,
+        Unhealthy
+    }
+
+    private static CandidateReadiness EvaluateCandidateReadiness(
+        AwsEcsServiceState service,
+        string candidateRevision,
+        AwsAlbTargetHealthState? health)
+    {
+        var convergence = EvaluateDeploymentConvergence(service, candidateRevision);
+        if (service.DesiredCount <= 0 ||
+            HasFailedRollout(service, candidateRevision) ||
+            !string.Equals(convergence.PrimaryTaskDefinitionArn, candidateRevision, StringComparison.Ordinal))
+        {
+            return CandidateReadiness.Unhealthy;
+        }
+
+        if (!convergence.IsConverged)
+        {
+            return health is null || HasOnlyPassingTargets(health) ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
+        }
+
+        var healthyCount = health?.HealthyCount ?? service.RunningCount;
+        if (healthyCount >= service.DesiredCount)
+        {
+            return CandidateReadiness.Ready;
+        }
+
+        return health is { IsReplacingTargets: true } ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
+    }
+
+    private static bool HasOnlyPassingTargets(AwsAlbTargetHealthState health)
+        => health.HealthyCount > 0 &&
+            health.Targets.All(target => target.State is { } state && PassingTargetStates.Contains(state));
+
+    private static readonly HashSet<string> PassingTargetStates = new(StringComparer.OrdinalIgnoreCase) { "healthy", "initial", "draining" };
 
     private static DeployObservation WaitingForTargetReplacement(
         WorkflowOperationRecord operation,
@@ -66,8 +139,15 @@ internal sealed partial class AwsEcsAlbDeployBackend
             UpdatedDeployParameters = parametersWithReplacementStart
         };
 
-    private static DateTimeOffset? ReadTargetReplacementStartedAt(IReadOnlyDictionary<string, string> parameters)
-        => parameters.TryGetValue(TargetReplacementStartedAtParameterKey, out var raw) &&
+    private static Dictionary<string, string> WithoutUnsettledTime(IReadOnlyDictionary<string, string> parameters)
+    {
+        var remaining = new Dictionary<string, string>(parameters, StringComparer.Ordinal);
+        remaining.Remove(ServiceUnsettledSinceParameterKey);
+        return remaining;
+    }
+
+    private static DateTimeOffset? ReadTimestamp(IReadOnlyDictionary<string, string> parameters, string key)
+        => parameters.TryGetValue(key, out var raw) &&
            DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var startedAt)
             ? startedAt
             : null;

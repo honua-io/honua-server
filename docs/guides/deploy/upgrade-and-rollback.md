@@ -384,7 +384,11 @@ An MCP agent follows the same path with a human approval in the middle; it never
 
 5. `honua_propose_rollback` — if the observation window regresses, propose rolling the target back to its prior succeeded revision (again approved by a human). That rollback is a new deploy of the prior digest through the same executor, or a typed refusal when no prior revision exists. On ECS and other non-Compose targets, approval goes through the restore gate and is refused unless `ControlPlane:Restore:Revisions` maps the prior revision's maximum supported schema number — see [Agent rollback and restore-gate configuration](#agent-rollback-and-restore-gate-configuration).
 
-For an ECS image convergence target, configure `aws.ecs.stable_service` as a distinct service. Before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
+For an ECS target, configure `aws.ecs.stable_service` as a distinct service, whether deploys name an image digest or a task definition revision. After the observation window the executor moves the stable service to the new revision and returns traffic to it. A task definition deploy is refused before any change when all traffic is on the canary service and the stable service has not settled on the same revision: update the stable service to the serving revision, wait until it is steady, then submit the deploy again.
+
+An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task.
+
+For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
 ### Governed restart and config
 

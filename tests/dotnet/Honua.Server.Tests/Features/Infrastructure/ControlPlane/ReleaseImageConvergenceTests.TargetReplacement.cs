@@ -140,6 +140,55 @@ public sealed partial class ReleaseImageConvergenceTests
         ecs.StableTaskDefinition.Should().Be(CurrentTaskDef);
     }
 
+    [Theory]
+    [InlineData(EcsServiceLayout.CanaryWithStableService)]
+    [InlineData(EcsServiceLayout.SingleService)]
+    public async Task EcsObservation_ServiceRollingBetweenReplacementReadings_KeepsTheReplacementStart(EcsServiceLayout layout)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), layout);
+        var replacing = WithTargetReplacementStartedAt(exposed, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(2));
+        ecs.RolloutState = "IN_PROGRESS";
+
+        var observation = await Backend(alb, ecs).ObserveAsync(replacing);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        (observation.UpdatedDeployParameters ?? replacing.Deploy!.Parameters).Should().Contain(
+            AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey,
+            replacing.Deploy!.Parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey]);
+    }
+
+    [Fact]
+    public async Task EcsObservation_ExposedServiceUnsettledForLessThanTheLimit_KeepsWaiting()
+        => (await ObserveUnsettledServiceAsync(unsettledMinutes: 14)).RollbackRecommended.Should().BeFalse();
+
+    [Fact]
+    public async Task EcsObservation_ExposedServiceUnsettledForLongerThanTheLimit_RollsBack()
+        => (await ObserveUnsettledServiceAsync(unsettledMinutes: 16)).RollbackRecommended.Should().BeTrue();
+
+    private static async Task<DeployObservation> ObserveUnsettledServiceAsync(int unsettledMinutes)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), EcsServiceLayout.CanaryWithStableService);
+        ecs.RolloutState = "IN_PROGRESS";
+        var first = await Backend(alb, ecs).ObserveAsync(exposed);
+        first.UpdatedDeployParameters.Should().ContainKey(AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey);
+
+        return await Backend(alb, ecs).ObserveAsync(exposed with
+        {
+            Deploy = exposed.Deploy! with
+            {
+                Parameters = new Dictionary<string, string>(first.UpdatedDeployParameters!, StringComparer.Ordinal)
+                {
+                    [AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] = DateTimeOffset.UtcNow.AddMinutes(-unsettledMinutes)
+                        .ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                }
+            }
+        });
+    }
+
     private static AmazonECSException TransientEcsError()
         => new("Rate exceeded") { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable, ErrorCode = "ThrottlingException" };
 

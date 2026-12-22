@@ -658,7 +658,9 @@ public sealed partial class ReleaseImageConvergenceTests
         };
 
         public Task<AwsAlbListenerRuleState> GetListenerRuleWeightsAsync(string ruleArn, string? region, CancellationToken cancellationToken = default)
-            => Task.FromResult(_rule);
+            => RuleLookupException is null ? Task.FromResult(_rule) : throw RuleLookupException;
+
+        public Exception? RuleLookupException { get; set; }
 
         public Task<AwsAlbListenerRuleState> UpdateListenerRuleWeightsAsync(
             string ruleArn,
