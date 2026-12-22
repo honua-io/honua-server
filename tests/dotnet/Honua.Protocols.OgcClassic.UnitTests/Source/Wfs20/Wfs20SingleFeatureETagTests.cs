@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
@@ -67,6 +68,7 @@ public sealed class Wfs20SingleFeatureETagTests
 
     [UnitTheory]
     [InlineData("exact")]
+    [InlineData("first-page")]
     [InlineData("paged")]
     [InlineData("encoded")]
     [InlineData("encoded-page")]
@@ -74,8 +76,10 @@ public sealed class Wfs20SingleFeatureETagTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task HandleGetFeatureAsync_ProjectedAliases_ExposesOnlyRequestedValuesWithoutETag(string path)
     {
-        var graphProvider = new TestMetadataV2GraphProvider(BuildAliasedGraph());
-        var reader = CreateAliasedReader(path);
+        var graph = BuildAliasedGraph();
+        var graphProvider = new TestMetadataV2GraphProvider(graph);
+        var reads = new List<MetadataV2Layer?>();
+        var reader = CreateAliasedReader(path, reads);
         var handler = CreateHandler(reader, graphProvider, new Wfs20Options
         {
             NumberMatchedPolicy = path is "paged" or "encoded-page"
@@ -86,6 +90,9 @@ public sealed class Wfs20SingleFeatureETagTests
 
         var result = await ExecuteSingleResourceGetFeatureAsync(handler, context, "city,amount,blocked,copy,geometry");
         await result.ExecuteAsync(context);
+        var publication = graph.Publications.Single();
+        reads.Should().NotBeEmpty().And.OnlyContain(layer => layer == publication);
+        LayerDefinitionFilterScope.Current.Should().BeNull();
         context.Response.Body.Position = 0;
         var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
@@ -103,8 +110,14 @@ public sealed class Wfs20SingleFeatureETagTests
         context.Response.Headers.ETag.ToString().Should().BeEmpty();
     }
 
-    private static IFeatureReader CreateAliasedReader(string path)
+    private static IFeatureReader CreateAliasedReader(string path, List<MetadataV2Layer?> reads)
     {
+        T RecordRead<T>(T value)
+        {
+            reads.Add(LayerDefinitionFilterScope.Current);
+            return value;
+        }
+
         var attributes = ImmutableDictionary<string, object?>.Empty
             .Add("name", "Maui").Add("qty", 4L).Add("secret", 42L).Add("total", -1L).Add("blocked", 42L);
         IFeatureReader reader;
@@ -113,20 +126,21 @@ public sealed class Wfs20SingleFeatureETagTests
             reader = Substitute.For<IFeatureReader, IGeoJsonFeatureStore, IPagedGeoJsonFeatureStore>();
             var row = EncodedGeoJsonFeature.Create(1, """{"type":"Point","coordinates":[1,2]}""", attributes);
             ((IGeoJsonFeatureStore)reader).QueryGeoJsonAsync(default, default, default)
-                .ReturnsForAnyArgs(QueryResult<EncodedGeoJsonFeature>.Create(1, [row]));
+                .ReturnsForAnyArgs(_ => RecordRead(QueryResult<EncodedGeoJsonFeature>.Create(1, [row])));
             ((IPagedGeoJsonFeatureStore)reader).QueryGeoJsonPageAsync(default, default, default)
-                .ReturnsForAnyArgs(PagedQueryResult<EncodedGeoJsonFeature>.Create([row]));
+                .ReturnsForAnyArgs(_ => RecordRead(PagedQueryResult<EncodedGeoJsonFeature>.Create([row])));
         }
         else
         {
             reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+            ((IPagedFeatureReader)reader).PrefersExactFirstPage(Arg.Any<FeatureQuery>()).Returns(path == "first-page");
             var row = Feature.Create(1, new NetTopologySuite.Geometries.Point(1, 2).AsBinary(), attributes);
-            reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [row]));
+            reader.QueryAsync(default, default, default).ReturnsForAnyArgs(_ => RecordRead(QueryResult<Feature>.Create(1, [row])));
             ((IPagedFeatureReader)reader).QueryPageAsync(default, default, default)
-                .ReturnsForAnyArgs(PagedQueryResult<Feature>.Create([row]));
+                .ReturnsForAnyArgs(_ => RecordRead(PagedQueryResult<Feature>.Create([row])));
         }
 
-        reader.CountAsync(default, default, default).ReturnsForAnyArgs(1L);
+        reader.CountAsync(default, default, default).ReturnsForAnyArgs(_ => RecordRead(1L));
         return reader;
     }
 

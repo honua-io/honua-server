@@ -1002,6 +1002,7 @@ internal sealed partial class Wfs20Handler
             return await BuildPagedCsvResultAsync(input, cancellationToken).ConfigureAwait(false);
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var contentType = GeoJsonContentType(normalizedFormat);
         var projection = PrepareGeoJsonProjection(descriptor, input.RequestedOutFields ?? query.OutFields);
 
