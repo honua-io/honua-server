@@ -201,19 +201,38 @@ def load_wire(path: Path) -> list[dict]:
     return lines
 
 
+def _url_matches_claimed(url: str, claimed_path: str) -> bool:
+    if not claimed_path:
+        return True
+    candidate_path = urlparse(url).path
+    if candidate_path == claimed_path:
+        return True
+    prefix = claimed_path.rsplit("/", 1)[0]
+    if not prefix or prefix == "/":
+        return False
+    return candidate_path == prefix or candidate_path.startswith(prefix + "/")
+
+
 def join_wire(observation: dict, wire: list[dict]) -> list[dict]:
     started = parse_time(observation["started_at"])
     finished = parse_time(observation["finished_at"])
+    claimed_path = urlparse(observation.get("primary_request_url") or "").path
     return [line for line in wire
             if started <= line["_at"] < finished
             and parse_time(line.get("completed_at", line["at"])) <= finished
-            and not line.get("roster_asset")]
+            and not line.get("roster_asset")
+            and bool((line.get("user_agent") or "").strip())
+            and _url_matches_claimed(line.get("url") or "", claimed_path)]
 
 
 def choose_request_url(observation: dict, exchanges: list[dict]) -> str | None:
     claimed = observation.get("primary_request_url") or ""
     claimed_path = urlparse(claimed).path
-    candidates = [line["url"] for line in exchanges if publishable(line["url"])]
+    successful = [
+        line for line in exchanges
+        if isinstance(line.get("status"), int) and 200 <= line["status"] < 400
+    ]
+    candidates = [line["url"] for line in successful if publishable(line["url"])]
     for candidate in candidates:
         if claimed_path and urlparse(candidate).path == claimed_path:
             return candidate
@@ -221,6 +240,35 @@ def choose_request_url(observation: dict, exchanges: list[dict]) -> str | None:
         if claimed_path and urlparse(candidate).path.startswith(claimed_path.rsplit("/", 1)[0]):
             return candidate
     return candidates[0] if candidates else None
+
+
+def _recompute_status(observation: dict, row: dict) -> tuple[str, list[str], str]:
+    checks = observation.get("checks")
+    if not isinstance(checks, list):
+        return "fail", [], "observation checks must be a list; " + observation["summary"]
+    governed = list(row.get("scenario_facets") or [])
+    exercised = [
+        facet for facet in governed
+        if any(isinstance(c, dict) and c.get("facet") == facet for c in checks)
+    ]
+    missing = [facet for facet in governed if facet not in exercised]
+    failed = [
+        f"{c.get('facet')}:{c.get('name')}"
+        for c in checks
+        if not isinstance(c, dict) or c.get("outcome") != "pass"
+    ]
+    if observation["status"] not in ("pass", "fail"):
+        raise ValueError(f"invalid observation status {observation['status']!r}")
+    if missing or failed:
+        parts = []
+        if failed:
+            parts.append("failed checks " + ", ".join(failed))
+        if missing:
+            parts.append("governed facets not exercised " + ", ".join(missing))
+        return "fail", exercised, "; ".join(parts)
+    if observation["status"] != "pass":
+        return "fail", exercised, observation["summary"]
+    return "pass", exercised, observation["summary"]
 
 
 def _build_wire_join(observation: dict, exchanges: list[dict]) -> dict:
@@ -244,16 +292,15 @@ def _process_observation(path: Path, run_ctx: dict) -> tuple[tuple, dict, dict, 
     if row is None:
         raise SystemExit(f"{path.name}: {observation['test_case_id']} is not a governed bounded-roster test id")
     exchanges = join_wire(observation, run_ctx["wire"])
-    status, notes = observation["status"], observation["summary"]
+    status, exercised_capabilities, notes = _recompute_status(observation, row)
     request_url = choose_request_url(observation, exchanges)
     if status == "pass" and not exchanges:
         status, notes = "fail", "no candidate-bound exchange on the wire in this cell's window; " + notes
     if status == "pass" and request_url is None:
-        status, notes = "fail", "no publishable request URL on the wire; " + notes
+        status, notes = "fail", "no publishable request URL on the wire (2xx/3xx); " + notes
     if request_url is None:
         request_url = observation.get("primary_request_url")
     wire_join = _build_wire_join(observation, exchanges)
-    exercised_capabilities = observation["exercised_capabilities"] or ["positive"]
     cell_ctx = {
         "row": row, "observation": observation, "status": status,
         "request_url": request_url, "exercised_capabilities": exercised_capabilities, "wire_join": wire_join,

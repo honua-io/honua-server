@@ -40,6 +40,11 @@ CUT_AT = "2026-09-16T20:00:00Z"
 
 
 def observation(status: str = "pass", **overrides) -> dict:
+    exercised = overrides.get(
+        "exercised_capabilities",
+        ["positive", "negative", "auth", "pagination", "limit", "media-schema"],
+    )
+    default_checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in exercised]
     value = {
         "schema": "honua.bounded-roster-observation/v1", "test_case_id": TEST_ID,
         "canonical_client": "PySTAC-Client", "client_lane": "py-pystac",
@@ -47,8 +52,8 @@ def observation(status: str = "pass", **overrides) -> dict:
         "surface": "stac", "operation": "serve.stac", "protocol_version": "STAC API 1.0.0",
         "protocol_profile": "core", "started_at": "2026-09-16T21:00:00.000000Z",
         "finished_at": "2026-09-16T21:00:10.000000Z", "duration_ms": 10000, "status": status,
-        "exercised_capabilities": ["positive", "negative", "auth", "pagination", "limit", "media-schema"],
-        "summary": "all checks passed", "primary_request_url": "http://honua:5000/stac/search", "checks": [],
+        "exercised_capabilities": exercised,
+        "summary": "all checks passed", "primary_request_url": "http://honua:5000/stac/search", "checks": default_checks,
     }
     value.update(overrides)
     return value
@@ -282,6 +287,57 @@ class EmitterTests(unittest.TestCase):
                 [observation(started_at="2026-09-16T21:00:10.000000Z", finished_at="2026-09-16T21:00:00.000000Z")],
                 [],
             )
+
+    def test_status_is_recomputed_from_checks_and_governed_facets(self):
+        base_wire = [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search")]
+        # Claimed pass with empty checks must fail.
+        receipts, _ = self.build([observation("pass", checks=[])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Claimed pass with a failed check must fail.
+        facets = ["positive", "negative", "auth", "pagination", "limit", "media-schema"]
+        checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in facets]
+        checks[0]["outcome"] = "fail"
+        receipts, _ = self.build([observation("pass", checks=checks)], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Claimed pass missing a required facet must fail.
+        receipts, _ = self.build([observation("pass", checks=checks[1:])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+    def test_wire_join_rejects_unrelated_endpoint_error_only_and_missing_user_agent(self):
+        facets = ["positive", "negative", "auth", "pagination", "limit", "media-schema"]
+        passing_checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in facets]
+        # Unrelated endpoint in window cannot substantiate /stac/search.
+        receipts, joins = self.build(
+            [observation("pass", checks=passing_checks)],
+            [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/healthz/ready", 200)],
+        )
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertEqual(0, joins[TEST_ID]["exchanges"])
+
+        # Only 404/401 error exchanges cannot substantiate a pass.
+        receipts, _ = self.build(
+            [observation("pass", checks=passing_checks)],
+            [
+                wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search", 404),
+                wire_line("2026-09-16T21:00:02+00:00", "http://honua:5000/stac/search", 401),
+            ],
+        )
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Missing user_agent cannot substantiate a pass.
+        no_ua = wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search", 200)
+        no_ua["user_agent"] = ""
+        receipts, joins = self.build([observation("pass", checks=passing_checks)], [no_ua])
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertEqual(0, joins[TEST_ID]["exchanges"])
 
 
 class CellKitTests(unittest.TestCase):
