@@ -62,6 +62,8 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
 
     public bool IsStoragePollFailing => _storagePollFailing;
 
+    internal IAlertDeliveryHealthTracker? DeliveryHealth { get; init; }
+
     public async Task<AlertDispatchBacklog> RefreshBacklogAsync(CancellationToken cancellationToken = default)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -80,6 +82,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         _isRunning = true;
         var lastBacklogRefresh = DateTimeOffset.MinValue;
         var lastRetentionSweep = DateTimeOffset.MinValue;
+        var selfCheckCompleted = false;
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -88,6 +91,11 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
                 {
                     var now = _time.GetUtcNow();
                     await using var scope = _scopeFactory.CreateAsyncScope();
+                    if (!selfCheckCompleted)
+                    {
+                        selfCheckCompleted = true;
+                        RunSinkConfigSelfCheck(scope.ServiceProvider, now);
+                    }
                     var services = new DispatchServices(scope.ServiceProvider);
                     var dispatchStore = services.DispatchStore;
 
@@ -204,6 +212,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
+            DeliveryHealth?.RecordFailure(item.ChannelType, now, "sink-missing");
             return;
         }
 
@@ -219,6 +228,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
+            DeliveryHealth?.RecordFailure(item.ChannelType, now, "event-missing");
             return;
         }
 
@@ -275,6 +285,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
 
             await services.CircuitBreaker.RecordSuccessAsync(item.ChannelType, admission, cancellationToken).ConfigureAwait(false);
             _metrics.RecordDeliverySucceeded(item.ChannelType, elapsedMs);
+            DeliveryHealth?.RecordSuccess(item.ChannelType, now);
             LogDelivered(_logger, item.DispatchId, item.ChannelType);
             return;
         }
@@ -293,6 +304,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);
+        DeliveryHealth?.RecordFailure(item.ChannelType, now, exhausted ? "exhausted" : "retryable");
         LogFailed(_logger, item.DispatchId, item.ChannelType, exhausted, result.Error ?? "Delivery failed.");
     }
 
@@ -376,6 +388,20 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         }
 
         return outcome != AlertDeadLetterOutcome.ClaimLost;
+    }
+
+    private void RunSinkConfigSelfCheck(IServiceProvider services, DateTimeOffset now)
+    {
+        if (DeliveryHealth is not AlertDeliveryHealthTracker tracker)
+        {
+            return;
+        }
+
+        var deliveryOptions = services.GetService<IOptions<AlertDeliveryOptions>>()?.Value;
+        if (deliveryOptions is not null)
+        {
+            tracker.RecordConfigurationSelfCheck(deliveryOptions, now);
+        }
     }
 
     private sealed class DispatchServices(IServiceProvider provider)

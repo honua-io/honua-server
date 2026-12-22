@@ -344,7 +344,7 @@ public sealed class OpsControlPlaneHardeningTests
     }
 
     [UnitTest]
-    public async Task OpsHeartbeatCoordinator_SkipsPublishWhenNotReady_AndReleasesLeaseOnPublishFailure()
+    public async Task OpsHeartbeatCoordinator_EmitsDegradedSnapshotWhenNotReady_AndReleasesLeaseOnPublishFailure()
     {
         var jobStore = Substitute.For<IExecutionJobStore>();
         jobStore.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
@@ -353,24 +353,58 @@ public sealed class OpsControlPlaneHardeningTests
         var readiness = Substitute.For<IReadinessCheckService>();
         readiness.CheckReadinessAsync(Arg.Any<CancellationToken>())
             .Returns(ReadinessResult.NotReady("migrations running", ReadinessReasonCodes.MigrationsInProgress));
+        var migrationState = new MigrationState();
+        migrationState.MarkFailed("migration error");
+        var alertTracker = new Honua.Alerts.AlertDeliveryHealthTracker();
+        alertTracker.RecordFailure(Honua.Core.Features.Alerts.Domain.AlertChannelType.AwsSns, DateTimeOffset.UtcNow, "retryable");
+
+        OpsHeartbeatSnapshot? observed = null;
+        publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatSnapshot>(s => observed = s), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
 
         var services = new ServiceCollection();
         services.AddScoped(_ => readiness);
+        services.AddSingleton(migrationState);
+        services.AddSingleton<Honua.Core.Features.Alerts.Abstractions.IAlertDeliveryHealthTracker>(alertTracker);
         await using var provider = services.BuildServiceProvider();
 
         var coordinator = new OpsHeartbeatCoordinator(jobStore, publisher, provider.GetRequiredService<IServiceScopeFactory>());
         await coordinator.PublishAsync("honua-stack", CancellationToken.None);
 
-        await publisher.DidNotReceiveWithAnyArgs().PublishAsync(default!, default);
-        await jobStore.DidNotReceiveWithAnyArgs().TryAcquireLeaseAsync(default!, default!, default, default);
+        observed.Should().NotBeNull();
+        observed!.IsReady.Should().BeFalse();
+        observed.MigrationFailed.Should().BeTrue();
+        observed.AlertDeliveryDegraded.Should().BeTrue();
+        observed.AlertDeliveryFailedCount.Should().Be(1);
 
         readiness.CheckReadinessAsync(Arg.Any<CancellationToken>()).Returns(ReadinessResult.Ready());
-        publisher.PublishAsync("honua-stack", Arg.Any<CancellationToken>())
+        publisher.PublishAsync("honua-stack", Arg.Any<OpsHeartbeatSnapshot>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("CloudWatch down")));
 
         var act = () => coordinator.PublishAsync("honua-stack", CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>();
         await jobStore.Received(1).ReleaseLeaseAsync("ops-heartbeat:honua-stack", Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task OpsHeartbeatCoordinator_EmitsDegradedSnapshotWithoutLeaseWhenDatabaseThrows_AndThrottles()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new InvalidOperationException("db unreachable"));
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        var captured = new List<OpsHeartbeatSnapshot>();
+        publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatSnapshot>(s => captured.Add(s)), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+
+        var coordinator = new OpsHeartbeatCoordinator(jobStore, publisher);
+        await coordinator.PublishAsync("honua-stack", CancellationToken.None);
+        await coordinator.PublishAsync("honua-stack", CancellationToken.None);
+
+        captured.Should().ContainSingle();
+        captured[0].IsReady.Should().BeFalse();
+        captured[0].FailedJobsCount.Should().BeNull();
+        captured[0].QueueBacklogDepth.Should().BeNull();
     }
 
     private sealed class SingleServiceEcsStub(string initialTaskDef, string registeredTaskDef) : IAwsEcsClient

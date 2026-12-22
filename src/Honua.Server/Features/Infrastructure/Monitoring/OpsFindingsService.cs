@@ -4,6 +4,7 @@
 using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.ControlPlane.Executors;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -26,6 +27,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
 
     internal const string RuleAlertDispatchBacklog = "alert-dispatch-backlog";
     internal const string RuleAlertDispatchChannelFailure = "alert-dispatch-channel-failure";
+    internal const string RuleAlertDeliveryDegraded = "alert-delivery-degraded";
     internal const string RulePlatformReleaseSkew = "platform-release-skew";
     internal const string RulePendingContractMigrations = "pending-contract-migrations";
     internal const string RuleGpQueueDepth = "gp-queue-depth";
@@ -61,6 +63,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     private readonly TimeProvider _clock;
     private readonly IManagedComposeObserver? _managedComposeObserver;
     private readonly OpsSelfChecks? _selfChecks;
+    private readonly IAlertDeliveryHealthTracker? _deliveryHealth;
     private readonly ICdnPurgeBudget? _cdnPurgeBudget;
 
     // A signal older than this window cannot authorize a proposal.
@@ -80,6 +83,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     {
         _managedComposeObserver = extendedSignals?.ManagedComposeObserver;
         _selfChecks = extendedSignals?.SelfChecks;
+        _deliveryHealth = extendedSignals?.DeliveryHealth;
         _cdnPurgeBudget = extendedSignals?.CdnPurgeBudget;
         _cacheObservability = extendedSignals?.CacheObservability;
         _options = options;
@@ -125,6 +129,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 _clock);
         EvaluateAlertDispatchBacklog(now, options, findings, alertObservation?.Backlog);
         EvaluateAlertDispatchChannelFailures(now, options, findings, alertObservation?.Backlog);
+        EvaluateAlertDeliveryHealth(now, findings);
         EvaluateLocalBackendSubstrate(now, findings);
         EvaluatePlatformReleaseSkew(now, findings);
         EvaluateDbBoundedAdmissionPressure(now, options, findings);
@@ -605,6 +610,44 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                     $"alert-dispatch-channel:{channelName}",
                 ],
                 RecommendedAction = action,
+            });
+        }
+    }
+
+    private void EvaluateAlertDeliveryHealth(DateTimeOffset now, List<OpsFinding> findings)
+    {
+        if (_deliveryHealth is null)
+        {
+            return;
+        }
+
+        foreach (var sink in _deliveryHealth.GetSummary().Sinks
+                     .Where(static s => s.Status != AlertSinkHealthStatus.Healthy))
+        {
+            var channelName = sink.Channel.ToExternalName();
+            var subject = new OpsFindingSubject { Channel = channelName };
+            var severity = sink.Status is AlertSinkHealthStatus.Unhealthy or AlertSinkHealthStatus.Misconfigured
+                ? OpsFindingSeverity.Critical
+                : OpsFindingSeverity.Warning;
+            var failureReason = sink.LastFailureClass ?? "delivery-failed";
+            var title = sink.Status == AlertSinkHealthStatus.Misconfigured
+                ? $"Alert sink {channelName} is misconfigured"
+                : $"Alert delivery is degraded on {channelName}";
+            var explanation = sink.Status == AlertSinkHealthStatus.Misconfigured
+                ? $"The {channelName} alert sink failed configuration self-check (status: misconfigured). Review sink configuration without exposing credentials."
+                : $"The {channelName} alert sink recorded {sink.ConsecutiveFailureCount} consecutive failure(s) ({sink.RecentFailureCount} total, last class: {failureReason}).";
+
+            findings.Add(new OpsFinding
+            {
+                Id = OpsFindingId.Create(RuleAlertDeliveryDegraded, subject),
+                Rule = RuleAlertDeliveryDegraded,
+                Severity = severity,
+                Title = title,
+                Explanation = explanation,
+                DetectedAt = sink.LastFailureAt ?? now,
+                Subject = subject,
+                EvidenceRefs = [$"alert-sink-health:{channelName}"],
+                RecommendedAction = null,
             });
         }
     }

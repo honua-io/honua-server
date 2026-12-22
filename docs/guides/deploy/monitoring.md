@@ -27,6 +27,56 @@ You'll wire up health probes, Prometheus metrics, OpenTelemetry export, and the 
 | `GET /api/v1/admin/observability/{errors,telemetry,events,migrations}` | admin | Error history, tracing status, Operate events, migration state |
 | `GET /api/v1/operate/status` | ops-reader or admin | **Server-authoritative aggregated status** — one server-computed verdict, per-domain rollups, and an explicitly sourced SLO posture |
 
+## Readiness probe contract
+
+Use `GET /healthz/live` only for container process liveness and `GET /healthz/ready`
+for load-balancer target-group gating and post-rollout synthetic probes:
+
+| Endpoint | HTTP status | Response body | Caching | Checks |
+| --- | --- | --- | --- | --- |
+| `GET /healthz/live` | `200` | `Healthy` (`text/plain; charset=utf-8`) | `Cache-Control: no-store` | Process alive only (non-cascading) |
+| `GET /healthz/ready` | `200` when ready, `503` when not ready | `Ready` or `Not Ready` (`text/plain; charset=utf-8`) | `Cache-Control: no-store` | Startup recovery / schema floor, migration lifecycle, database, cache, feature-change event store, alert control loops, referenced output store, and drain state |
+
+On `503`, `/healthz/ready` returns the generic body `Not Ready` and sets the
+`X-Honua-Readiness-Reason` header to a stable reason code (`migrations-failed`,
+`migrations-in-progress`, `migrations-not-completed`, `database-startup-degraded`,
+`schema-floor`, `database-unavailable`, `cache-unavailable`,
+`feature-change-event-storage-unavailable`, `alert-dispatch-stalled`,
+`alert-evaluation-stalled`, `gp-output-store-attestation-unavailable`, or
+`license-unavailable`). It never returns connection strings, secrets, or stack traces.
+
+**Timeout expectations:** dependency checks (database and cache) are coalesced and
+cached for `1s` with a `15s` internal probe deadline; local checks (drain, startup
+recovery, migrations, alert loop heartbeats, output-store attestation) run on every
+request. Configure load-balancer health checks with a `5s`–`10s` timeout and
+`15s`–`30s` interval, and expect `405` with `Allow: GET` on non-`GET` methods.
+
+## Heartbeat health metrics contract
+
+When `Observability:Heartbeat:StackName` is configured, the server publishes health
+metrics directly through `PutMetricData` (not log-derived metric filters) in one
+bounded request per ~60-second lease window (`Timeout = 10s`, `MaxErrorRetry = 0`):
+
+- **Namespace:** `Honua/Operations`
+- **Dimension:** `StackName` (single low-cardinality dimension; no job IDs, emails, URLs, or secrets)
+- **Unit:** `Count` for every metric
+- **Degraded behavior:** when the service is unready, `Heartbeat` is omitted so the
+  missing-data watchdog still fires, while the remaining health metrics continue to
+  emit real values (including a per-instance 60-second fallback throttle when the
+  database lease itself cannot be acquired). Optional database/self-check counts are
+  omitted rather than fabricated as `0` when their backing source is unavailable.
+
+| Metric name | Emitted when ready | Emitted when not ready | Semantics |
+| --- | --- | --- | --- |
+| `Heartbeat` | `1` | omitted | Liveness/readiness watchdog pulse |
+| `ReadinessHealthy` | `1` | `0` | Current `/healthz/ready` evaluation result |
+| `MigrationFailed` | `0` | `1` if migration failed, else `0` | Startup migration failure indicator |
+| `FailedJobsCount` | `>= 0` (when sampled) | `>= 0` (when sampled) | Failed background/import jobs in the last 24h |
+| `QueueBacklogDepth` | `>= 0` (when sampled) | `>= 0` (when sampled) | Active queued/provisioning/running job count |
+| `SelfCheckFailures` | `>= 0` (when sampled) | `>= 0` (when sampled) | Warning/critical findings from scheduled self-checks |
+| `AlertDeliveryDegraded` | `0` or `1` | `0` or `1` | `1` when any alert sink is degraded, unhealthy, or misconfigured |
+| `AlertDeliveryFailedCount` | `>= 0` | `>= 0` | Bounded recent alert-delivery failure count |
+
 ## External watchdog probe
 
 Use `/healthz/deep` as the external watchdog's explicit `DEEP_PATH`. Each GET checks

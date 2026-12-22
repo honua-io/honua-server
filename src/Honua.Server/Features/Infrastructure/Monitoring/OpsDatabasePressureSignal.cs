@@ -71,6 +71,8 @@ internal sealed class OpsFindingsExtendedSignals
 {
     public OpsSelfChecks? SelfChecks { get; init; }
 
+    public Honua.Core.Features.Alerts.Abstractions.IAlertDeliveryHealthTracker? DeliveryHealth { get; init; }
+
     public IManagedComposeObserver? ManagedComposeObserver { get; init; }
 
     public ICdnPurgeBudget? CdnPurgeBudget { get; init; }

@@ -66,6 +66,7 @@ internal static class OpsFindingEvidenceMap
         OpsFindingsService.RuleManagedComposeService => [ManagedComposeObserver.SourceId],
         OpsFindingsService.RuleAlertDispatchBacklog => AlertDispatchSources,
         OpsFindingsService.RuleAlertDispatchChannelFailure => AlertDispatchSources,
+        OpsFindingsService.RuleAlertDeliveryDegraded => AlertDispatchSources,
         OpsFindingsService.RulePlatformReleaseSkew => ControlPlaneSources,
         OpsFindingsService.RulePendingContractMigrations => DeployPreflightSources,
         OpsFindingsService.RuleGpQueueDepth => GpQueueSources,

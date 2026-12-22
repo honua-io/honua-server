@@ -104,6 +104,7 @@ internal static class ObservabilityServiceCollectionExtensions
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
             SelfChecks = sp.GetRequiredService<OpsSelfChecks>(),
+            DeliveryHealth = sp.GetService<Honua.Core.Features.Alerts.Abstractions.IAlertDeliveryHealthTracker>(),
             CdnPurgeBudget = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnPurgeBudget>(),
             CacheObservability = sp.GetService<IOpsCacheObservabilitySignal>(),
         });
