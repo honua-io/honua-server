@@ -17,14 +17,14 @@ internal sealed class PublicationScopedFeatureReader(
 {
     public async Task<QueryResult<Feature>> QueryAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
-        if (query.ObjectIds.IsDefaultOrEmpty)
+        if (query.ObjectIds is not { IsDefaultOrEmpty: false } objectIds)
         {
             return await inner.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         }
 
-        var served = query.ObjectIds.Where(publicationsByRow.Contains).ToHashSet();
+        var served = objectIds.Where(publicationsByRow.Contains).ToHashSet();
         var rows = new Dictionary<long, Feature>();
-        foreach (var addressed in RowsByPublication(query.ObjectIds))
+        foreach (var addressed in RowsByPublication(objectIds))
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(addressed.Key);
             var ids = addressed.ToImmutableArray();

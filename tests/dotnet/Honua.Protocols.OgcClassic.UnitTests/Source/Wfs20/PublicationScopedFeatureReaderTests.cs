@@ -64,7 +64,7 @@ public sealed class PublicationScopedFeatureReaderTests
         store.QueryAsync(default, default, default).ReturnsForAnyArgs(call =>
         {
             long[] served = LayerDefinitionFilterScope.Current == North ? [1, 3] : LayerDefinitionFilterScope.Current == South ? [2, 3] : [];
-            var rows = call.ArgAt<FeatureQuery>(1).ObjectIds.Intersect(served).Select(static id => Feature.Create(id, null)).ToImmutableArray();
+            var rows = call.ArgAt<FeatureQuery>(1).ObjectIds!.Value.Intersect(served).Select(static id => Feature.Create(id, null)).ToImmutableArray();
             return QueryResult<Feature>.Create(rows.Length, rows);
         });
         return store;
