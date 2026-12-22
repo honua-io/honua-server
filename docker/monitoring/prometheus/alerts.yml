@@ -60,3 +60,25 @@ groups:
           summary: "High database query latency (p95)"
           description: "P95 database query latency > 200ms for 10 minutes."
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#database-connections"
+
+  - name: honua.raster.alerts
+    rules:
+      - alert: HonuaRasterExecutionPhaseLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(raster_execution_phase_duration_bucket[15m])) by (le, placement, phase, outcome)) > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raster execution phase latency p95 exceeds 5 minutes"
+          description: "P95 raster execution phase duration for {{ $labels.placement }}/{{ $labels.phase }} ({{ $labels.outcome }}) exceeded 300s."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#memory-and-performance"
+
+      - alert: HonuaRasterAdmissionRejectionsHigh
+        expr: sum(rate(raster_execution_admission_rejections_total[10m])) by (placement, admission, outcome) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated raster execution admission rejections"
+          description: "Raster execution admission rejections for {{ $labels.placement }}/{{ $labels.admission }} exceeded 0.1/s for 10 minutes."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"

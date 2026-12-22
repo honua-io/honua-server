@@ -404,12 +404,18 @@ dotnet_diagnostic.CA1870.severity = error
 # IDisposable objects to hosts, harnesses, and assertions, accounting for 1,928 of 1,980
 # CA2000 baseline rows (83.5% of AnalyzerBaseline.tsv). Use 'none' so baseline capture
 # (which does not filter SARIF by severity level) does not re-record test findings.
+# S2077 (SQL formatting) stays enforced at warning severity (error under
+# TreatWarningsAsErrors) for src/ via scripts/ci/analyzer-baseline/sonar.globalconfig;
+# tests intentionally assemble SQL fixtures and negative probes.
 [tests/**/*.cs]
 dotnet_diagnostic.CA2000.severity = none
+dotnet_diagnostic.S2077.severity = none
 
-# S2925 (Thread.Sleep in tests) and S3415 (assertion argument order) are test-safety
-# rules enforced at warning severity (error under TreatWarningsAsErrors) for tests/ via
-# scripts/ci/analyzer-baseline/sonar.globalconfig. Keep them scoped out of src/.
+# S2699 (missing assertions), S2925 (Thread.Sleep in tests), and S3415 (assertion argument
+# order) are test-safety rules enforced at warning severity (error under
+# TreatWarningsAsErrors) for tests/ via scripts/ci/analyzer-baseline/sonar.globalconfig.
+# Keep them scoped out of src/.
 [src/**/*.cs]
+dotnet_diagnostic.S2699.severity = none
 dotnet_diagnostic.S2925.severity = none
 dotnet_diagnostic.S3415.severity = none
