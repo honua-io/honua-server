@@ -118,6 +118,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture cite-receipt "${PYTHON_BIN}" scripts/ci/cite-receipt.test.py
   run_fixture release-promise-receipt "${PYTHON_BIN}" scripts/ci/release_promise_receipt.test.py
   run_fixture rc2-rigor-proof "${PYTHON_BIN}" scripts/ci/test_emit_rc2_rigor_proof.py
+  run_fixture workflow-oidc-cache-provenance "${PYTHON_BIN}" scripts/ci/test_workflow_oidc_cache_provenance.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py
   run_fixture previous-image-compat "${PYTHON_BIN}" scripts/ci/previous-image-compat.test.py
   run_fixture serving-smoke-verdict "${PYTHON_BIN}" scripts/ci/serving-smoke-verdict.test.py
