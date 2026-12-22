@@ -86,25 +86,29 @@ public class NetworkTopologyRebuildAdminEndpointsTests
         return (doc.RootElement.GetProperty("generation").GetInt64(), doc.RootElement.GetProperty("rowVersion").GetInt64());
     }
 
-    private static object EdgeDto(string edgeId, string sourceVertex = "v1", string targetVertex = "v2", int srid = 4326) => new
+    private sealed record DraftEdge(string EdgeId, string SourceVertexId = "v1", string TargetVertexId = "v2")
     {
-        EdgeId = edgeId,
-        SourceVertexId = sourceVertex,
-        TargetVertexId = targetVertex,
-        GeometryGeoJson = """{"type":"LineString","coordinates":[[0,0],[1,1]]}""",
-        Srid = srid,
-        Attributes = new Dictionary<string, string?> { ["cost"] = "1.5" },
-    };
+        public int Srid { get; init; } = 4326;
 
-    private async Task<long> MakeGenerationDirtyAsync(string datasetId, long generation, long rowVersion, int srid = 4326)
+        public string GeometryGeoJson { get; } = """{"type":"LineString","coordinates":[[0,0],[1,1]]}""";
+
+        public Dictionary<string, string?> Attributes { get; } = new() { ["cost"] = "1.5" };
+    }
+
+    private sealed record DraftGeneration(string DatasetId, long Generation, long RowVersion);
+
+    private Task<long> MakeGenerationDirtyAsync(string datasetId, long generation, long rowVersion)
+        => StageEdgeAsync(new DraftGeneration(datasetId, generation, rowVersion), new DraftEdge($"e-{Guid.NewGuid():N}"));
+
+    private async Task<long> StageEdgeAsync(DraftGeneration draft, DraftEdge edge)
     {
-        var body = new { AddEdges = new[] { EdgeDto($"e-{Guid.NewGuid():N}", srid: srid) } };
-        using var message = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/edits")
+        var body = new { AddEdges = new[] { edge } };
+        using var message = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{draft.DatasetId}/generations/{draft.Generation}/edits")
         {
             Content = JsonContent.Create(body, options: _jsonOptions),
         };
         message.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        message.Headers.Add("If-Match", $"\"{rowVersion}\"");
+        message.Headers.Add("If-Match", $"\"{draft.RowVersion}\"");
         var response = await _client.SendAsync(message);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -205,7 +209,7 @@ public class NetworkTopologyRebuildAdminEndpointsTests
     {
         var datasetId = await RegisterDatasetAsync("srid", srid);
         var (generation, rowVersion) = await AllocateDraftAsync(datasetId);
-        await MakeGenerationDirtyAsync(datasetId, generation, rowVersion, srid);
+        await StageEdgeAsync(new DraftGeneration(datasetId, generation, rowVersion), new DraftEdge("e1") { Srid = srid });
         await using var scope = _fixture.Services.CreateAsyncScope();
         var builder = scope.ServiceProvider.GetRequiredService<NetworkTopologyShadowTopologyBuilder>();
 
@@ -234,7 +238,7 @@ public class NetworkTopologyRebuildAdminEndpointsTests
 
         var addEdgesBody = new
         {
-            AddEdges = new[] { EdgeDto("e1", "v1", "v2"), EdgeDto("e2", "v2", "v3") },
+            AddEdges = new[] { new DraftEdge("e1", "v1", "v2"), new DraftEdge("e2", "v2", "v3") },
         };
         using var editMessage = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/edits")
         {

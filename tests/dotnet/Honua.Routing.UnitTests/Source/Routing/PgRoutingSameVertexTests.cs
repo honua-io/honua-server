@@ -168,13 +168,13 @@ public sealed class PgRoutingSameVertexTests
     }
 
     [Theory]
-    [InlineData(true, 2)]
-    [InlineData(false, 0)]
+    [InlineData(4326, 2)]
+    [InlineData(3857, 0)]
     public async Task ShadowTopologyBuilder_CreatesGeographyGistIndexesOnlyForGeographicNetworks(
-        bool hasGeographicCoordinates,
+        int networkSrid,
         int expectedIndexCount)
     {
-        await using var session = new ShadowBuilderSqlSession(hasGeographicCoordinates);
+        await using var session = new ShadowBuilderSqlSession(networkSrid);
         var builder = new NetworkTopologyShadowTopologyBuilder(new SingleSessionFactory(session));
 
         var result = await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
@@ -199,7 +199,7 @@ public sealed class PgRoutingSameVertexTests
             => throw new NotSupportedException();
     }
 
-    private sealed class ShadowBuilderSqlSession(bool hasGeographicCoordinates) : ScriptedRoutingSqlSession
+    private sealed class ShadowBuilderSqlSession(int networkSrid) : ScriptedRoutingSqlSession
     {
         public override Task<IDatabaseSession> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
@@ -216,7 +216,7 @@ public sealed class PgRoutingSameVertexTests
         {
             if (sql.Contains("spatial_ref_sys", StringComparison.Ordinal))
             {
-                return [[hasGeographicCoordinates]];
+                return [[networkSrid == 4326]];
             }
 
             if (sql.Contains("FROM honua.network_topology_generations", StringComparison.Ordinal))
