@@ -404,7 +404,9 @@ public sealed partial class OgcTileCacheExportService
 
                     try
                     {
-                        var bytes = await FetchTileAsync(tileUri, request.RequestTimeoutSeconds, cancellationToken).ConfigureAwait(false);
+                        var bytes = await FetchTileAsync(
+                            new TileFetchRequest(tileUri, tileFormat, request.RequestTimeoutSeconds),
+                            cancellationToken).ConfigureAwait(false);
                         var status = await _sink.WriteTileAsync(new OgcTileCacheRecord
                         {
                             TileCacheId = targetTileCacheId!,
@@ -469,18 +471,27 @@ public sealed partial class OgcTileCacheExportService
         };
     }
 
-    private async Task<byte[]> FetchTileAsync(Uri tileUri, int timeoutSeconds, CancellationToken cancellationToken)
+    private readonly record struct TileFetchRequest(Uri TileUri, string ExpectedFormat, int TimeoutSeconds);
+
+    private async Task<byte[]> FetchTileAsync(TileFetchRequest request, CancellationToken cancellationToken)
     {
-        using var requestMessage = new HttpRequestMessage(HttpMethod.Get, tileUri);
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Get, request.TileUri);
         requestMessage.Headers.Accept.Clear();
         requestMessage.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("image/*"));
         requestMessage.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 30 : timeoutSeconds));
+        timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds));
 
         using var response = await _httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        if (!IsAllowedTileContentType(mediaType))
+        {
+            throw new InvalidOperationException(
+                $"WMTS tile response returned unexpected content type '{mediaType}'.");
+        }
 
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         using var buffer = new MemoryStream();
@@ -499,7 +510,65 @@ public sealed partial class OgcTileCacheExportService
             await buffer.WriteAsync(pool.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
         }
 
-        return buffer.ToArray();
+        var payload = buffer.ToArray();
+        if (payload.Length == 0)
+        {
+            throw new InvalidOperationException("WMTS tile response returned an empty body.");
+        }
+
+        if (IsRasterImageFormat(request.ExpectedFormat) && !HasImageSignature(payload))
+        {
+            throw new InvalidOperationException(
+                $"WMTS tile response body did not match a supported image signature for '{request.ExpectedFormat}'.");
+        }
+
+        return payload;
+    }
+
+    private static bool IsAllowedTileContentType(string? mediaType)
+        => string.IsNullOrWhiteSpace(mediaType)
+            || mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/vnd.mapbox-vector-tile", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/x-protobuf", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRasterImageFormat(string? format)
+        => !string.IsNullOrWhiteSpace(format) && format.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasImageSignature(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 8
+            && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+        {
+            return true;
+        }
+
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        {
+            return true;
+        }
+
+        if (bytes.Length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
+            && bytes[3] == '8' && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a')
+        {
+            return true;
+        }
+
+        if (bytes.Length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+            && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
+        {
+            return true;
+        }
+
+        if (bytes.Length >= 4
+            && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == 0x2A && bytes[3] == 0x00)
+                || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0x00 && bytes[3] == 0x2A)))
+        {
+            return true;
+        }
+
+        return bytes.Length >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
     }
 
     private static int ResolveZoomZeroColumnCount(
