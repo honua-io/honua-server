@@ -157,7 +157,6 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         var batchId = inputs.GetOrDefault("batchId", job.OperationId);
 
         long written = 0;
-        long acceptedOffset = 0;
         long rejected = 0;
         try
         {
@@ -181,57 +180,34 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             try
             {
                 var receiptKey = new ReceiptKey(schema, table, batchId);
-                await EnsureReceiptsTableAsync(connection, tx, schema, cancellationToken).ConfigureAwait(false);
-                var existingReceipt = await TryReadReceiptAsync(
-                    connection, tx, receiptKey, cancellationToken).ConfigureAwait(false);
-                if (existingReceipt is { } replay)
+                await EnsureReceiptsTableAsync(tx, schema, cancellationToken).ConfigureAwait(false);
+                if (await TryReadReceiptAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false) is { } replay)
                 {
-                    written = replay.Written;
-                    rejected = replay.Rejected;
+                    (written, rejected) = replay;
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
                 else
                 {
-                    await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (feature.Geometry is null)
+                    (written, rejected) = await WriteStreamBatchesAsync(
+                        new StreamWriteContext
                         {
-                            rejected++;
-                            continue;
-                        }
-
-                        SinkFeatureEncoder.RequireSourceSrid(feature.Geometry);
-                        buffer.Add(feature);
-                        if (buffer.Count >= batchSize)
-                        {
-                            await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-                            written += await InsertBatchAsync(
-                                connection, tx, schema, table, geometryColumn, targetSrid, buffer, batchId,
-                                idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, cancellationToken)
-                                .ConfigureAwait(false);
-                            // Advance by accepted input rows, never by inserted rows: conflicts on
-                            // replay must not shift the identity of subsequent batches.
-                            acceptedOffset += buffer.Count;
-                            buffer.Clear();
-                        }
-                    }
-
-                    if (buffer.Count > 0)
-                    {
-                        await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-                        written += await InsertBatchAsync(
-                            connection, tx, schema, table, geometryColumn, targetSrid, buffer, batchId,
-                            idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-                    await InsertReceiptAsync(
-                        tx, new CommitReceipt(receiptKey, written, rejected), cancellationToken)
-                        .ConfigureAwait(false);
-                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                            Connection = connection,
+                            Transaction = tx,
+                            Source = source,
+                            Context = context,
+                            Schema = schema,
+                            Table = table,
+                            GeometryColumn = geometryColumn,
+                            TargetSrid = targetSrid,
+                            BatchSize = batchSize,
+                            BatchId = batchId,
+                            IdempotencyColumn = idempotencyColumn,
+                            IdempotencyConstraint = idempotencyConstraint,
+                            IdempotencyKey = idempotencyKey,
+                            Buffer = buffer,
+                            ReceiptKey = receiptKey,
+                        },
+                        cancellationToken).ConfigureAwait(false);
                 }
             }
             catch
@@ -497,12 +473,83 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed class StreamWriteContext
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required IAsyncEnumerable<IFeature> Source { get; init; }
+        public required IJobExecutionContext Context { get; init; }
+        public required string Schema { get; init; }
+        public required string Table { get; init; }
+        public required string GeometryColumn { get; init; }
+        public required int TargetSrid { get; init; }
+        public required int BatchSize { get; init; }
+        public required string BatchId { get; init; }
+        public string? IdempotencyColumn { get; init; }
+        public string? IdempotencyConstraint { get; init; }
+        public string? IdempotencyKey { get; init; }
+        public required List<IFeature> Buffer { get; init; }
+        public required ReceiptKey ReceiptKey { get; init; }
+    }
+
+    private static async Task<(long Written, long Rejected)> WriteStreamBatchesAsync(
+        StreamWriteContext write,
+        CancellationToken cancellationToken)
+    {
+        long written = 0;
+        long rejected = 0;
+        long acceptedOffset = 0;
+        await foreach (var feature in write.Source.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (feature.Geometry is null)
+            {
+                rejected++;
+                continue;
+            }
+
+            SinkFeatureEncoder.RequireSourceSrid(feature.Geometry);
+            write.Buffer.Add(feature);
+            if (write.Buffer.Count >= write.BatchSize)
+            {
+                written += await FlushBatchAsync(write, acceptedOffset, cancellationToken).ConfigureAwait(false);
+                acceptedOffset += write.Buffer.Count;
+                write.Buffer.Clear();
+            }
+        }
+
+        if (write.Buffer.Count > 0)
+        {
+            written += await FlushBatchAsync(write, acceptedOffset, cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await write.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
+        await InsertReceiptAsync(
+            write.Transaction, new CommitReceipt(write.ReceiptKey, written, rejected), cancellationToken)
+            .ConfigureAwait(false);
+        await write.Transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        return (written, rejected);
+    }
+
+    private static async Task<long> FlushBatchAsync(
+        StreamWriteContext write,
+        long acceptedOffset,
+        CancellationToken cancellationToken)
+    {
+        await write.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
+        return await InsertBatchAsync(
+            write.Connection, write.Transaction, write.Schema, write.Table, write.GeometryColumn,
+            write.TargetSrid, write.Buffer, write.BatchId, write.IdempotencyColumn,
+            write.IdempotencyConstraint, write.IdempotencyKey, acceptedOffset, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     private readonly record struct ReceiptKey(string Schema, string Table, string BatchId);
 
     private readonly record struct CommitReceipt(ReceiptKey Key, long Written, long Rejected);
 
     private static async Task EnsureReceiptsTableAsync(
-        NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         string schema,
         CancellationToken cancellationToken)
@@ -518,12 +565,11 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             );
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<(long Written, long Rejected)?> TryReadReceiptAsync(
-        NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         ReceiptKey key,
         CancellationToken cancellationToken)
@@ -534,7 +580,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             WHERE table_name = @table AND batch_id = @batchId
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("table", key.Table);
         command.Parameters.AddWithValue("batchId", key.BatchId);
 

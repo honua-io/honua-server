@@ -54,32 +54,16 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(10, "Parsing CSV source", cancellationToken).ConfigureAwait(false);
 
-        var inputs = new StepInputReader(job.Spec.Parameters);
-        if (!inputs.TryGet("inline", out var inline) || string.IsNullOrWhiteSpace(inline))
+        var (parsedInputs, inputError) = ReadCsvInputs(job.Spec.Parameters);
+        if (inputError is not null)
         {
-            return JobExecutionResult.InvalidInput(
-                $"Invalid {HandledProcessId} inputs: requires an 'inline' CSV document.");
-        }
-
-        if (!TryReadDelimiter(job.Spec.Parameters, out var delimiter, out var delimiterError))
-        {
-            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {delimiterError}");
-        }
-
-        int? srid;
-        try
-        {
-            srid = inputs.OptionalSrid("srid");
-        }
-        catch (TransformInputException ex)
-        {
-            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.PublicMessage}");
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {inputError}");
         }
 
         CsvParseResult parsed;
         try
         {
-            parsed = ParseCsv(inline!, delimiter, srid, cancellationToken);
+            parsed = ParseCsv(parsedInputs!, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -103,51 +87,58 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         await context.PublishArtifactAsync(published.ArtifactReference, cancellationToken).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", cancellationToken).ConfigureAwait(false);
 
-        var warnings = parsed.InvalidWktRows > 0
-            ? new[]
-            {
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{parsed.InvalidWktRows} CSV row(s) had invalid WKT geometry.")
-            }
-            : null;
-        return JobExecutionResult.Succeeded(warnings);
+        return JobExecutionResult.Succeeded(FormatWarnings(parsed.InvalidWktRows));
     }
 
-    private static bool TryReadDelimiter(
-        IReadOnlyDictionary<string, string> parameters,
-        out char delimiter,
-        out string error)
+    private sealed record CsvParseRequest(string Body, char Delimiter, int? ExplicitSrid);
+
+    private static (CsvParseRequest? Request, string? Error) ReadCsvInputs(IReadOnlyDictionary<string, string> parameters)
+    {
+        var inputs = new StepInputReader(parameters);
+        if (!inputs.TryGet("inline", out var inline) || string.IsNullOrWhiteSpace(inline))
+        {
+            return (null, "requires an 'inline' CSV document.");
+        }
+
+        var (delimiter, delimiterError) = ReadDelimiter(parameters);
+        if (delimiterError is not null)
+        {
+            return (null, delimiterError);
+        }
+
+        try
+        {
+            return (new CsvParseRequest(inline!, delimiter, inputs.OptionalSrid("srid")), null);
+        }
+        catch (TransformInputException ex)
+        {
+            return (null, ex.PublicMessage);
+        }
+    }
+
+    private static (char Delimiter, string? Error) ReadDelimiter(IReadOnlyDictionary<string, string> parameters)
     {
         var key = $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.delimiter";
         if (!parameters.TryGetValue(key, out var raw) || raw.Length == 0)
         {
-            delimiter = ',';
-            error = string.Empty;
-            return true;
+            return (',', null);
         }
 
-        if (raw.Length != 1 || raw[0] is '\r' or '\n')
-        {
-            delimiter = ',';
-            error = "'delimiter' must be a single non-newline character.";
-            return false;
-        }
-
-        delimiter = raw[0];
-        error = string.Empty;
-        return true;
+        return raw.Length != 1 || raw[0] is '\r' or '\n'
+            ? (',', "'delimiter' must be a single non-newline character.")
+            : (raw[0], null);
     }
+
+    private static string[]? FormatWarnings(int invalidWktRows)
+        => invalidWktRows > 0
+            ? [string.Create(CultureInfo.InvariantCulture, $"{invalidWktRows} CSV row(s) had invalid WKT geometry.")]
+            : null;
 
     private readonly record struct CsvParseResult(List<IFeature> Features, int InvalidWktRows);
 
-    private static CsvParseResult ParseCsv(
-        string body,
-        char delimiter,
-        int? explicitSrid,
-        CancellationToken cancellationToken)
+    private static CsvParseResult ParseCsv(CsvParseRequest request, CancellationToken cancellationToken)
     {
-        var factory = new GeometryFactory(new PrecisionModel(), explicitSrid ?? 4326);
+        var factory = new GeometryFactory(new PrecisionModel(), request.ExplicitSrid ?? 4326);
 
         string[]? headers = null;
         int? wktIndex = null;
@@ -157,7 +148,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         var features = new List<IFeature>();
         var invalidWktRows = 0;
 
-        foreach (var fields in ReadRecords(body, delimiter, cancellationToken))
+        foreach (var fields in ReadRecords(request.Body, request.Delimiter, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (fields.Count == 0)
@@ -202,7 +193,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                 }
             }
 
-            var (geometry, invalidWkt) = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory, explicitSrid);
+            var (geometry, invalidWkt) = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory, request.ExplicitSrid);
             if (invalidWkt)
             {
                 invalidWktRows++;

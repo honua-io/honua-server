@@ -172,28 +172,7 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
     {
         var executor = _fixture.GetService<CopyFeaturesExecutor>();
         var operationId = Guid.NewGuid().ToString("N");
-        var job = new ExecutionJobRecord
-        {
-            OperationId = operationId,
-            Status = ExecutionJobStatus.Running,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Spec = new ExecutionJobSpec
-            {
-                Kind = ExecutionJobKind.Geoprocessing,
-                TargetKind = BatchComputeTargetKind.KubernetesJob,
-                Backend = "local",
-                WorkloadName = "geoprocessing:data-management.copy-features",
-                Parameters = new Dictionary<string, string>
-                {
-                    ["protocolProcessId"] = CopyFeaturesExecutor.HandledProcessId,
-                    [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = CopyFeaturesExecutor.HandledProcessId,
-                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.sourceLayerId"] = _sourceId.ToString(CultureInfo.InvariantCulture),
-                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.targetLayerName"] = "Replay copy " + operationId
-                }
-            }
-        };
-
+        var job = CreateCopyJob(operationId, "Replay copy " + operationId);
         var artifacts = new List<string>();
         var context = Substitute.For<IJobExecutionContext>();
         context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
@@ -212,6 +191,29 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         secondDoc.RootElement.GetProperty("layerId").GetInt32().Should().Be(firstDoc.RootElement.GetProperty("layerId").GetInt32());
         secondDoc.RootElement.GetProperty("featureCount").GetInt64().Should().Be(3);
     }
+
+    private ExecutionJobRecord CreateCopyJob(string operationId, string targetLayerName)
+        => new()
+        {
+            OperationId = operationId,
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = "geoprocessing:data-management.copy-features",
+                Parameters = new Dictionary<string, string>
+                {
+                    ["protocolProcessId"] = CopyFeaturesExecutor.HandledProcessId,
+                    [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = CopyFeaturesExecutor.HandledProcessId,
+                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.sourceLayerId"] = _sourceId.ToString(CultureInfo.InvariantCulture),
+                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.targetLayerName"] = targetLayerName
+                }
+            }
+        };
 
     private async Task AssertRows(int layerId, long[] expectedIds, int servedSrid = 4326)
     {
