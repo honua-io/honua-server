@@ -90,47 +90,53 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
         await propose.Should().ThrowAsync<GeoprocessingAuthorizationException>();
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ProposeAsync_AddressColumnWithoutGeocoderOrEntitlement_RefusesBeforeProposalSubmission(
-        bool includeCoordinator)
+    [UnitTest]
+    public async Task ProposeAsync_AddressColumnWithoutGeocoder_RefusesBeforeProposalSubmission()
     {
-        var importService = Substitute.For<IFileImportService>();
         var services = new ServiceCollection()
-            .AddSingleton(importService)
-            .AddSingleton(CreateAllowAllAuthorization());
-        if (includeCoordinator)
-        {
-            services.AddSingleton(Substitute.For<IGeocodeCoordinatorService>());
-            var license = Substitute.For<ILicenseEntitlementService>();
-            license.CheckEntitlement(IngestDatasetTool.GeocodeEntitlementKey)
-                .Returns(new LicenseEntitlementDecision(
-                    IngestDatasetTool.GeocodeEntitlementKey,
-                    false,
-                    HonuaEdition.Community,
-                    LicenseValidationState.NoLicenseConfigured,
-                    HonuaEdition.Enterprise,
-                    $"{IngestDatasetTool.GeocodeEntitlementKey} requires an active Enterprise entitlement."));
-            services.AddSingleton(license);
-        }
+            .AddSingleton(Substitute.For<IFileImportService>())
+            .AddSingleton(CreateAllowAllAuthorization())
+            .BuildServiceProvider();
 
-        var context = BuildContext(services.BuildServiceProvider(), OperatorScopeCatalog.Create);
+        var exception = await ProposeAddressColumnAsync(services);
+
+        exception.Message.Should().Contain("geocoding is not available");
+    }
+
+    [UnitTest]
+    public async Task ProposeAsync_AddressColumnWithoutEntitlement_RefusesBeforeProposalSubmission()
+    {
+        var license = Substitute.For<ILicenseEntitlementService>();
+        license.CheckEntitlement(IngestDatasetTool.GeocodeEntitlementKey)
+            .Returns(new LicenseEntitlementDecision(
+                IngestDatasetTool.GeocodeEntitlementKey,
+                false,
+                HonuaEdition.Community,
+                LicenseValidationState.NoLicenseConfigured,
+                HonuaEdition.Enterprise,
+                $"{IngestDatasetTool.GeocodeEntitlementKey} requires an active Enterprise entitlement."));
+        var services = new ServiceCollection()
+            .AddSingleton(Substitute.For<IFileImportService>())
+            .AddSingleton(CreateAllowAllAuthorization())
+            .AddSingleton(Substitute.For<IGeocodeCoordinatorService>())
+            .AddSingleton(license)
+            .BuildServiceProvider();
+
+        var exception = await ProposeAddressColumnAsync(services);
+
+        exception.Message.Should().Contain(IngestDatasetTool.GeocodeEntitlementKey);
+    }
+
+    private static async Task<GeoprocessingPreconditionFailedException> ProposeAddressColumnAsync(ServiceProvider services)
+    {
+        var context = BuildContext(services, OperatorScopeCatalog.Create);
         var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
         using var arguments = JsonDocument.Parse(
             """{"format":"csv","data":"address\n1 Main St\n","datasetName":"addresses","addressColumn":"address"}""");
 
         Func<Task> propose = () => tool.ProposeAsync(context, arguments.RootElement, CancellationToken.None);
 
-        var exception = await propose.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
-        if (includeCoordinator)
-        {
-            exception.Which.Message.Should().Contain(IngestDatasetTool.GeocodeEntitlementKey);
-        }
-        else
-        {
-            exception.Which.Message.Should().Contain("geocoding is not available");
-        }
+        return (await propose.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()).Which;
     }
 
     [UnitTheory]

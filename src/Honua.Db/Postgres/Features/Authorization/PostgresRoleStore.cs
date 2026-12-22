@@ -145,7 +145,8 @@ internal sealed class PostgresRoleStore : IRoleStore
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        var updated = await UpdateRoleDescriptionRowAsync(connection.Connection, transaction, roleId, description, cancellationToken).ConfigureAwait(false);
+        var context = new RoleDescriptionContext(connection.Connection, transaction, roleId, description);
+        var updated = await UpdateRoleDescriptionRowAsync(context, cancellationToken).ConfigureAwait(false);
         if (updated is null)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -157,11 +158,14 @@ internal sealed class PostgresRoleStore : IRoleStore
         return updated with { Permissions = permissions };
     }
 
+    private readonly record struct RoleDescriptionContext(
+        NpgsqlConnection Connection,
+        NpgsqlTransaction Transaction,
+        Guid RoleId,
+        string? Description);
+
     private async Task<RoleDefinition?> UpdateRoleDescriptionRowAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        Guid roleId,
-        string? description,
+        RoleDescriptionContext context,
         CancellationToken cancellationToken)
     {
         var sql = $"""
@@ -171,9 +175,9 @@ internal sealed class PostgresRoleStore : IRoleStore
             RETURNING name, description, is_built_in, created_at, updated_at
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("role_id", NpgsqlDbType.Uuid, roleId);
-        command.Parameters.AddWithValue("description", NpgsqlDbType.Text, (object?)description ?? DBNull.Value);
+        await using var command = new NpgsqlCommand(sql, context.Connection, context.Transaction);
+        command.Parameters.AddWithValue("role_id", NpgsqlDbType.Uuid, context.RoleId);
+        command.Parameters.AddWithValue("description", NpgsqlDbType.Text, (object?)context.Description ?? DBNull.Value);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -183,7 +187,7 @@ internal sealed class PostgresRoleStore : IRoleStore
 
         return new RoleDefinition
         {
-            RoleId = roleId,
+            RoleId = context.RoleId,
             Name = reader.GetString(0),
             Description = reader.IsDBNull(1) ? null : reader.GetString(1),
             IsBuiltIn = reader.GetBoolean(2),
