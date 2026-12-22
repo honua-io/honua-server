@@ -62,6 +62,7 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [InlineData("MULTILINESTRING (EMPTY,(1 2,3 4))")]
     [InlineData("LINESTRING (-0 0,0 -1,1000000 20000000,-9999999999999 9999999999999,10000000000000 -10000000000000)")]
     [InlineData("LINESTRING (-0.0001 0.00010001,0.001 -0.01230,0.99999999 -0.99999999,1.00000001 1.10000001)")]
+    [InlineData("LINESTRING (-987654.87654321 -100000.00000001,-0.12345678 0.5)")]
     public void WriteGeometry_PlainShapes_PreserveMaterializedGeoJsonBytes(string wkt)
     {
         var shape = new WKTReader().Read(wkt);

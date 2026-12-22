@@ -319,19 +319,20 @@ internal sealed partial class OgcFeaturesGeometryServices
         // A temporary leading 1 keeps all eight decimal places for values below one.
         var belowOne = scaled < 100_000_000;
         var padded = belowOne ? scaled + 100_000_000 : scaled;
-        if (!padded.TryFormat(dst[(start + 1)..], out var count, provider: CultureInfo.InvariantCulture))
+        if (!padded.TryFormat(dst[start..^1], out var count, provider: CultureInfo.InvariantCulture))
         {
             return 0;
         }
 
         if (belowOne)
         {
-            dst[start + 1] = (byte)'0';
+            dst[start] = (byte)'0';
         }
 
         var end = start + count + 1;
         var point = end - 9;
-        dst[(start + 1)..(point + 1)].CopyTo(dst[start..]);
+        // Make room for the decimal point by shifting the eight fractional digits together.
+        dst.Slice(point, 8).CopyTo(dst[(point + 1)..]);
         dst[point] = (byte)'.';
         while (dst[end - 1] == (byte)'0')
         {
