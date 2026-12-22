@@ -126,10 +126,18 @@ def _build_stub_modules(cfg: StubConfig) -> dict[str, types.ModuleType]:
     return {"osgeo": osgeo, "osgeo.gdal": gdal, "osgeo.ogr": ogr, "gdalkit": gdalkit, "rosterenv": rosterenv}
 
 
+_ACTIVE_HEADERS = None
+
+
 @contextmanager
-def _fake_session(_headers=None, **_cfg):
-    rec = types.SimpleNamespace(fetched=["http://honua:5000/test"], errors=[])
-    yield rec
+def _fake_session(headers=None, **_cfg):
+    global _ACTIVE_HEADERS
+    previous = _ACTIVE_HEADERS
+    _ACTIVE_HEADERS = headers
+    try:
+        yield types.SimpleNamespace(fetched=["http://honua:5000/test"], errors=[])
+    finally:
+        _ACTIVE_HEADERS = previous
 
 
 def _fake_open_failure(open_fn, connection: str, headers=None) -> str | None:
@@ -193,8 +201,11 @@ class CogServingFacetTests(unittest.TestCase):
             self.assertEqual(checks[facet]["outcome"], "fail", checks[facet])
 
     def test_accepts_valid_fixture_pixels_401_auth_404_negative_206_range_and_media_types(self):
-        def open_fn(path, *_a, **_kw):
-            if "roster_cog_protected" in path:
+        valid_headers = ({"X-API-Key": "valid"}, {"Authorization": "Bearer valid"})
+
+        def open_fn(path, *_a, headers=None, **_kw):
+            effective = headers if headers is not None else _ACTIVE_HEADERS
+            if "roster_cog_protected" in path and effective not in valid_headers:
                 raise RuntimeError("HTTP error code : 401")
             if "/14/1/1" in path:
                 raise RuntimeError("HTTP error code : 404")
@@ -210,12 +221,12 @@ class CogServingFacetTests(unittest.TestCase):
             return 200, {"content-type": "image/tiff; profile=cloud-optimized"}, b"II*\x00" + b"0" * 16
 
         checks = _run_cell(StubConfig(open_fn, probe_fn), "cog_serving")
-        for facet in ("positive", "negative", "metadata", "range-efficiency", "crs-axis", "media-schema"):
+        for facet in ("positive", "negative", "auth", "metadata", "range-efficiency", "crs-axis", "media-schema"):
             self.assertEqual(checks[facet]["outcome"], "pass", f"{facet}: {checks[facet]}")
 
 
 class MultidimFacetTests(unittest.TestCase):
-    """multidim() must assert (4,4), fixture pixels/fill, CRS/axes, media type, and valid-cred auth."""
+    """multidim() must assert (4,4), north-up fixture pixels/fill, CRS/axes, media type, and valid-cred auth."""
 
     def test_rejects_wrong_dimensions_pixels_crs_metadata_media_and_missing_valid_auth(self):
         def open_fn(path, *_a, **_kw):
@@ -237,11 +248,16 @@ class MultidimFacetTests(unittest.TestCase):
         for facet in ("positive", "auth", "metadata", "boundary", "crs-axis", "media-schema"):
             self.assertEqual(checks[facet]["outcome"], "fail", f"{facet}: {checks[facet]}")
 
-    def test_accepts_valid_4x4_fixture_and_valid_auth(self):
-        expected = [-9999.0] + [10.0 + i for i in range(1, 16)]
+    def test_accepts_valid_4x4_north_up_fixture_and_valid_auth(self):
+        expected_north_up = [
+            22.0, 23.0, 24.0, 25.0,
+            18.0, 19.0, 20.0, 21.0,
+            14.0, 15.0, 16.0, 17.0,
+            -9999.0, 11.0, 12.0, 13.0,
+        ]
         valid_spec = FakeDatasetSpec(
             size=(4, 4),
-            band=FakeBandSpec(expected, nodata=-9999.0, dtype="Float32"),
+            band=FakeBandSpec(expected_north_up, nodata=-9999.0, dtype="Float32"),
             metadata={"units": "degC"},
             srs_code="4326",
             geotransform=(-122.50, 0.05, 0.0, 37.85, 0.0, -0.05),

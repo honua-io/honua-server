@@ -180,7 +180,8 @@ server_metrics_status() {
             pf_pid=$!
             managed_port_forward=true
             for _ in 1 2 3 4 5; do
-                code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: ${ADMIN_API_KEY}" --max-time 5 "http://127.0.0.1:${local_port}/api/v1/metrics/health" 2>/dev/null || echo "000")
+                code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: ${ADMIN_API_KEY}" --max-time 5 "http://127.0.0.1:${local_port}/api/v1/metrics/health" 2>/dev/null) || true
+                code="${code:-000}"
                 if [[ "$code" != "000" ]]; then
                     break
                 fi

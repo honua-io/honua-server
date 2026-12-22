@@ -18,13 +18,7 @@ import urllib.request
 import gdalkit
 from cellkit import Cell, expect
 from osgeo import gdal, ogr
-from rosterenv import (
-    EXPIRED_BEARER,
-    WRONG_API_KEY,
-    api_key_headers,
-    bearer_headers,
-    url,
-)
+from rosterenv import EXPIRED_BEARER, WRONG_API_KEY, api_key_headers, bearer_headers, url
 
 VERSION = gdal.__version__
 CLIENT_DETAIL = gdal.VersionInfo("--version")
@@ -211,11 +205,9 @@ def _http_probe(target: str, headers: dict[str, str] | None = None) -> tuple[int
     request = urllib.request.Request(target, headers=headers or {}, method="GET")
     try:
         with urllib.request.urlopen(request, timeout=75) as response:
-            hdrs = {k.lower(): v for k, v in response.headers.items()}
-            return response.status, hdrs, response.read()
+            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
     except urllib.error.HTTPError as error:
-        hdrs = {k.lower(): v for k, v in error.headers.items()}
-        return error.code, hdrs, error.read()
+        return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
 
 
 def _is_tiff(body: bytes) -> bool:
@@ -223,24 +215,16 @@ def _is_tiff(body: bytes) -> bool:
 
 
 def _read_float32_grid(dataset) -> list[float]:
-    raw = dataset.GetRasterBand(1).ReadRaster(0, 0, dataset.RasterXSize, dataset.RasterYSize)
-    count = dataset.RasterXSize * dataset.RasterYSize
-    return list(struct.unpack(f"<{count}f", raw))
+    return list(struct.unpack(f"<{dataset.RasterXSize * dataset.RasterYSize}f",
+                              dataset.GetRasterBand(1).ReadRaster(0, 0, dataset.RasterXSize, dataset.RasterYSize)))
 
 
-def _check_cog_auth(check) -> None:
-    outcomes = {}
-    for label, headers in (
-        ("anonymous", None), ("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER),
-        ("api-key", api_key_headers()), ("oidc-bearer", bearer_headers()),
-    ):
-        dataset, error, _ = _open_cog_tile(headers, "roster_cog_protected", "png")
-        outcomes[label] = "served" if dataset is not None else (gdalkit.http_status_in(error) or error[:80])
-    expect(
-        all(outcomes[k] in (401, 403) for k in ("anonymous", "wrong-api-key", "expired-bearer"))
-        and all(outcomes[k] == "served" for k in ("api-key", "oidc-bearer")),
-        outcomes,
-    )
+def _assert_protected_auth(check, opener) -> None:
+    cred_sets = (("anonymous", None), ("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER),
+                 ("api-key", api_key_headers()), ("oidc-bearer", bearer_headers()))
+    outcomes = {label: opener(headers) for label, headers in cred_sets}
+    expect(all(outcomes[k] in (401, 403) for k in ("anonymous", "wrong-api-key", "expired-bearer"))
+           and all(outcomes[k] == "served" for k in ("api-key", "oidc-bearer")), outcomes)
     check.detail = f"{outcomes}"
 
 
@@ -257,27 +241,18 @@ def _check_cog_negative(check) -> None:
 def _check_cog_range(check) -> None:
     status, headers, body = _http_probe(_tile_url(fmt="cog"), {"Range": "bytes=0-63"})
     content_range = headers.get("content-range", "")
-    expect(status == 206, f"expected HTTP 206 for Range read, got {status}")
-    expect(content_range.lower().startswith("bytes 0-"), f"unexpected Content-Range: {content_range!r}")
-    expect(0 < len(body) <= 64, f"expected <= 64 bytes for Range read, got {len(body)}")
+    expect(status == 206 and content_range.lower().startswith("bytes 0-") and 0 < len(body) <= 64,
+           f"status={status}, content-range={content_range!r}, bytes={len(body)}")
     check.detail = f"status {status}; content-range {content_range}; bytes {len(body)}"
 
 
 def _check_cog_media(check) -> None:
     checked = {}
-    for fmt in ("png", "tiff", "cog"):
+    for fmt, ct_needle in (("png", "image/png"), ("tiff", "image/tiff"), ("cog", "tiff")):
         status, headers, body = _http_probe(_tile_url(fmt=fmt))
         ct = headers.get("content-type", "").lower()
-        expect(status == 200, f"format={fmt}: expected HTTP 200, got {status}")
-        if fmt == "png":
-            expect("image/png" in ct, f"format=png: unexpected content-type {ct!r}")
-            expect(body.startswith(b"\x89PNG\r\n\x1a\n"), "format=png: missing PNG signature")
-        elif fmt == "tiff":
-            expect("image/tiff" in ct, f"format=tiff: unexpected content-type {ct!r}")
-            expect(_is_tiff(body), "format=tiff: missing TIFF header")
-        else:
-            expect("tiff" in ct, f"format=cog: unexpected content-type {ct!r}")
-            expect(_is_tiff(body), "format=cog: missing TIFF/COG header")
+        sig_ok = body.startswith(b"\x89PNG\r\n\x1a\n") if fmt == "png" else _is_tiff(body)
+        expect(status == 200 and ct_needle in ct and sig_ok, f"format={fmt}: status={status}, ct={ct!r}, bytes={len(body)}")
         checked[fmt] = f"{status} {ct} ({len(body)}B)"
     check.detail = str(checked)
 
@@ -289,9 +264,13 @@ def _check_cog_dataset_facet(facet: str, check) -> None:
         expect(dataset.GetMetadata("IMAGE_STRUCTURE").get("LAYOUT") == "COG", dataset.GetMetadata("IMAGE_STRUCTURE"))
     else:
         srs = dataset.GetSpatialRef()
-        expect(srs is not None and srs.GetAuthorityCode(None) == "3857",
-               srs.ExportToWkt()[:80] if srs else "missing SRS")
+        expect(srs is not None and srs.GetAuthorityCode(None) == "3857", srs.ExportToWkt()[:80] if srs else "missing SRS")
     check.detail = f"{dataset.GetMetadata('IMAGE_STRUCTURE')}"
+
+
+def _cog_auth_probe(headers) -> object:
+    dataset, error, _ = _open_cog_tile(headers, "roster_cog_protected", "png")
+    return "served" if dataset is not None else (gdalkit.http_status_in(error) or error[:80])
 
 
 def cog_serving() -> None:
@@ -301,98 +280,52 @@ def cog_serving() -> None:
     served = {}
     with cell.check("positive", "read a WebMercatorQuad tile of the registered cloud COG") as c:
         dataset, error, record = _open_cog_tile(fmt="png")
-        expect(dataset is not None,
-               f"{_tile_url(fmt='png')} was not served: {error}; the registered S3 COG was never read "
-               f"(requests {record.fetched})")
+        expect(dataset is not None, f"{_tile_url(fmt='png')} was not served: {error}; requests {record.fetched}")
         values = sorted(set(bytes(dataset.GetRasterBand(1).ReadRaster(0, 0, dataset.RasterXSize, dataset.RasterYSize))) - {0})
         served["png"] = values
-        expect(values and all((value - 40) % 8 == 0 for value in values),
-               f"tile values do not match fixture gradient (40 + 8*k): {values[:10]}")
+        expect(values and all((v - 40) % 8 == 0 for v in values), f"unexpected pixel gradient: {values[:10]}")
         c.detail = f"values {values[:8]}"
-    handlers = {
-        "negative": _check_cog_negative,
-        "auth": _check_cog_auth,
-        "range-efficiency": _check_cog_range,
-        "media-schema": _check_cog_media,
-    }
-    dependent = (
-        ("negative", "a tile outside the registered COG is refused or empty"),
-        ("auth", "the protected mirror's tiles require a credential"),
-        ("metadata", "format=cog tiles carry COG layout metadata"),
-        ("range-efficiency", "COG tiles honour HTTP range reads"),
-        ("crs-axis", "tiles are georeferenced in EPSG:3857"),
-        ("media-schema", "png/tiff/cog formats carry their media types"),
-    )
+    handlers = {"negative": _check_cog_negative, "auth": lambda c: _assert_protected_auth(c, _cog_auth_probe),
+                "range-efficiency": _check_cog_range, "media-schema": _check_cog_media}
+    dependent = (("negative", "a tile outside the registered COG is refused or empty"),
+                 ("auth", "the protected mirror's tiles require a credential"),
+                 ("metadata", "format=cog tiles carry COG layout metadata"),
+                 ("range-efficiency", "COG tiles honour HTTP range reads"),
+                 ("crs-axis", "tiles are georeferenced in EPSG:3857"),
+                 ("media-schema", "png/tiff/cog formats carry their media types"))
     for facet, name in dependent:
         with cell.check(facet, name) as c:
             expect(served, "not exercisable: the registered cloud COG was not served (see the positive check)")
-            if facet in handlers:
-                handlers[facet](c)
-            else:
-                _check_cog_dataset_facet(facet, c)
+            handlers[facet](c) if facet in handlers else _check_cog_dataset_facet(facet, c)
     cell.write()
 
 
-# ---------------------------------------------------------------------------
-# multidimensional coverage (Zarr datacube)
-# ---------------------------------------------------------------------------
-
-EXPECTED_SST_T0 = [-9999.0] + [10.0 + ordinal for ordinal in range(1, 16)]
+# North-up order (ZarrGeoTiffRenderer.MapRows reverses ascending-latitude rows from storage).
+EXPECTED_SST_T0 = [22.0, 23.0, 24.0, 25.0, 18.0, 19.0, 20.0, 21.0,
+                   14.0, 15.0, 16.0, 17.0, -9999.0, 11.0, 12.0, 13.0]
 
 
-def _check_multidim_auth(check) -> None:
-    protected = "OGCAPI:" + url("/ogc/coverages/collections/5201")
-    outcomes = {
-        label: gdalkit.http_status_in(
-            gdalkit.open_failure(protected, headers, flags=gdal.OF_RASTER, open_options=["API=COVERAGE"])
-        )
-        for label, headers in (
-            ("anonymous", None), ("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER),
-        )
-    }
-    for label, headers in (("api-key", api_key_headers()), ("oidc-bearer", bearer_headers())):
-        error = gdalkit.open_failure(protected, headers, flags=gdal.OF_RASTER, open_options=["API=COVERAGE"])
-        outcomes[label] = "served" if error is None else (gdalkit.http_status_in(error) or error[:80])
-    expect(
-        all(outcomes[k] in (401, 403) for k in ("anonymous", "wrong-api-key", "expired-bearer"))
-        and all(outcomes[k] == "served" for k in ("api-key", "oidc-bearer")),
-        outcomes,
-    )
-    check.detail = f"{outcomes}"
+def _multidim_auth_probe(headers) -> object:
+    error = gdalkit.open_failure("OGCAPI:" + url("/ogc/coverages/collections/5201"), headers,
+                                 flags=gdal.OF_RASTER, open_options=["API=COVERAGE"])
+    return "served" if error is None else (gdalkit.http_status_in(error) or error[:80])
 
 
-def _check_multidim_metadata(target: str, check) -> None:
+def _check_multidim_meta_or_crs(target: str, facet: str, check) -> None:
     with gdalkit.session(None, **TIMEOUT):
         dataset = gdal.OpenEx("OGCAPI:" + target, gdal.OF_RASTER, open_options=["API=COVERAGE"])
-        expect(dataset is not None, "could not reopen coverage for metadata check")
+        expect(dataset is not None, f"could not reopen coverage for {facet} check")
         band = dataset.GetRasterBand(1)
         combined = {**(dataset.GetMetadata() or {}), **(band.GetMetadata() or {})}
-        nodata = band.GetNoDataValue()
+        nodata, srs, gt = band.GetNoDataValue(), dataset.GetSpatialRef(), dataset.GetGeoTransform()
         del dataset
-    expect(bool(combined) and nodata == -9999.0,
-           f"missing coverage metadata or nodata: meta={combined}, nodata={nodata!r}")
-    check.detail = f"meta={combined}; nodata={nodata}"
-
-
-def _check_multidim_crs(target: str, check) -> None:
-    with gdalkit.session(None, **TIMEOUT):
-        dataset = gdal.OpenEx("OGCAPI:" + target, gdal.OF_RASTER, open_options=["API=COVERAGE"])
-        expect(dataset is not None, "could not reopen coverage for crs-axis check")
-        srs = dataset.GetSpatialRef()
+    if facet == "metadata":
+        expect(bool(combined) and nodata == -9999.0, f"missing metadata/nodata: {combined}, nodata={nodata!r}")
+        check.detail = f"meta={combined}; nodata={nodata}"
+    else:
         code = srs.GetAuthorityCode(None) if srs else None
-        gt = dataset.GetGeoTransform()
-        del dataset
-    expect(code == "4326", f"expected EPSG:4326, got {code!r}")
-    expect(-122.6 <= gt[0] <= -122.3 and 37.6 <= gt[3] <= 37.9, f"unexpected geotransform {gt}")
-    check.detail = f"EPSG:{code}; geotransform={gt}"
-
-
-def _check_multidim_media(target: str, check) -> None:
-    status, headers, body = _http_probe(target + "/coverage")
-    ct = headers.get("content-type", "").lower()
-    expect(status == 200, f"coverage payload returned HTTP {status}")
-    expect("tiff" in ct and _is_tiff(body), f"expected GeoTIFF payload, got {ct!r} ({len(body)}B)")
-    check.detail = f"{status} {ct} ({len(body)}B)"
+        expect(code == "4326" and -122.6 <= gt[0] <= -122.3 and 37.6 <= gt[3] <= 37.9, f"EPSG:{code}; gt={gt}")
+        check.detail = f"EPSG:{code}; geotransform={gt}"
 
 
 def _open_multidim_positive(target: str, check) -> dict:
@@ -401,19 +334,23 @@ def _open_multidim_positive(target: str, check) -> dict:
             dataset = gdal.OpenEx("OGCAPI:" + target, gdal.OF_RASTER, open_options=["API=COVERAGE"])
         except RuntimeError as error:
             expect(False, f"GDAL OGCAPI could not open {target}: {error}; requests {record.fetched}")
-        expect(dataset is not None, f"GDAL OGCAPI returned None for {target}")
-        size = (dataset.RasterXSize, dataset.RasterYSize)
-        expect(size == (4, 4), f"expected (4, 4) coverage slice, got {size}")
+        expect(dataset is not None and (dataset.RasterXSize, dataset.RasterYSize) == (4, 4),
+               f"expected (4, 4) coverage slice for {target}")
         values = _read_float32_grid(dataset)
-        expect(len(values) == 16, f"expected 16 pixels, got {len(values)}")
-        expect(all(abs(actual - exp) < 1e-3 for actual, exp in zip(values, EXPECTED_SST_T0)),
-               f"t0 values mismatch: {values}")
         nodata = dataset.GetRasterBand(1).GetNoDataValue()
-        expect(nodata == -9999.0, f"expected nodata -9999.0, got {nodata!r}")
         del dataset
-    opened = {"size": size, "values": values, "nodata": nodata}
+    expect(len(values) == 16 and all(abs(a - e) < 1e-3 for a, e in zip(values, EXPECTED_SST_T0)) and nodata == -9999.0,
+           f"t0 mismatch: values={values}, nodata={nodata!r}")
+    opened = {"size": (4, 4), "values": values, "nodata": nodata}
     check.detail = f"{opened}"
     return opened
+
+
+def _check_multidim_boundary(values: list[float], check) -> None:
+    # North-up corners: NW (0,0)=22.0, NE (3,0)=25.0, SW (0,3)=-9999.0 (fill), SE (3,3)=13.0.
+    expect(len(values) == 16 and abs(values[0] - 22.0) < 1e-3 and abs(values[3] - 25.0) < 1e-3
+           and values[12] == -9999.0 and abs(values[15] - 13.0) < 1e-3, f"boundary cells mismatch: {values}")
+    check.detail = f"corners: NW={values[0]}, NE={values[3]}, SW={values[12]}, SE={values[15]}"
 
 
 def multidim() -> None:
@@ -421,39 +358,33 @@ def multidim() -> None:
                 protocol_version="OGC API - Coverages 1.0", protocol_profile="registered Zarr datacube")
     target = url("/ogc/coverages/collections/5200")
     cell.primary_request_url = target + "/coverage"
-    opened: dict = {}
     with cell.check("positive", "open the registered Zarr datacube as a coverage and read the t0 slice") as c:
         opened = _open_multidim_positive(target, c)
-    facets = (
-        ("negative", "an unknown datacube collection is a 404"),
-        ("auth", "the protected datacube requires a credential"),
-        ("metadata", "variables, dimensions and CF units are described"),
-        ("boundary", "an edge subset reads the boundary cells"),
-        ("crs-axis", "latitude/longitude axes map to the lon/lat extent"),
-        ("media-schema", "coverage payloads decode as GeoTIFF"),
-    )
-    for facet, name in facets:
+    for facet, name in (("negative", "an unknown datacube collection is a 404"),
+                        ("auth", "the protected datacube requires a credential"),
+                        ("metadata", "variables, dimensions and CF units are described"),
+                        ("boundary", "an edge subset reads the boundary cells"),
+                        ("crs-axis", "latitude/longitude axes map to the lon/lat extent"),
+                        ("media-schema", "coverage payloads decode as GeoTIFF")):
         with cell.check(facet, name) as c:
             if facet == "negative":
-                message = gdalkit.open_failure("OGCAPI:" + url("/ogc/coverages/collections/999999"), flags=gdal.OF_RASTER,
-                                               open_options=["API=COVERAGE"])
-                expect(gdalkit.http_status_in(message) == 404, message)
-                c.detail = message[:200]
+                msg = gdalkit.open_failure("OGCAPI:" + url("/ogc/coverages/collections/999999"),
+                                           flags=gdal.OF_RASTER, open_options=["API=COVERAGE"])
+                expect(gdalkit.http_status_in(msg) == 404, msg)
+                c.detail = msg[:200]
             elif facet == "auth":
-                _check_multidim_auth(c)
+                _assert_protected_auth(c, _multidim_auth_probe)
             else:
                 expect(opened, "not exercisable: the datacube coverage was not served (see the positive check)")
-                if facet == "metadata":
-                    _check_multidim_metadata(target, c)
-                elif facet == "boundary":
-                    values = opened["values"]
-                    expect(len(values) == 16 and values[0] == -9999.0 and abs(values[15] - 25.0) < 1e-3,
-                           f"boundary cells mismatch: {values}")
-                    c.detail = f"corners: (0,0)={values[0]}, (3,3)={values[15]}"
-                elif facet == "crs-axis":
-                    _check_multidim_crs(target, c)
+                if facet == "boundary":
+                    _check_multidim_boundary(opened["values"], c)
+                elif facet == "media-schema":
+                    status, headers, body = _http_probe(target + "/coverage")
+                    ct = headers.get("content-type", "").lower()
+                    expect(status == 200 and "tiff" in ct and _is_tiff(body), f"status={status}, ct={ct!r}")
+                    c.detail = f"{status} {ct} ({len(body)}B)"
                 else:
-                    _check_multidim_media(target, c)
+                    _check_multidim_meta_or_crs(target, facet, c)
     cell.write()
 
 

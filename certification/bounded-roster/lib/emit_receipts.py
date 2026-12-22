@@ -253,7 +253,7 @@ def _recompute_status(observation: dict, row: dict) -> tuple[str, list[str], str
     ]
     missing = [facet for facet in governed if facet not in exercised]
     failed = [
-        f"{c.get('facet')}:{c.get('name')}"
+        f"{c.get('facet')}:{c.get('name')}" if isinstance(c, dict) else f"invalid-check:{type(c).__name__}"
         for c in checks
         if not isinstance(c, dict) or c.get("outcome") != "pass"
     ]

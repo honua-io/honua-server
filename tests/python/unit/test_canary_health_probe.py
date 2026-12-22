@@ -114,3 +114,48 @@ monitor_canary_metrics
     assert requests, "expected /api/v1/metrics/health probe request"
     assert all(req.startswith(b"GET /api/v1/metrics/health HTTP/1.") for req in requests)
     assert all(b"X-API-Key: test-admin-key" in req or b"x-api-key: test-admin-key" in req for req in requests)
+
+
+def test_canary_retries_after_curl_connection_failure(tmp_path):
+    script = _load_canary_script()
+    attempts_file = tmp_path / "attempts"
+    harness = '''
+kubectl() {
+    if [[ "$1" == exec ]]; then return 0; fi
+    if [[ "$1" == port-forward ]]; then sleep 10; return 0; fi
+    return 126
+}
+curl() {
+    local count=0
+    [[ ! -f "$TEST_ATTEMPTS" ]] || read -r count < "$TEST_ATTEMPTS"
+    count=$((count + 1))
+    echo "$count" > "$TEST_ATTEMPTS"
+    if ((count == 1)); then
+        printf "000"
+        return 7
+    fi
+    printf "200"
+    return 0
+}
+date() {
+    local count=0
+    [[ ! -f "$TEST_CLOCK" ]] || read -r count < "$TEST_CLOCK"
+    echo $((count + 1)) > "$TEST_CLOCK"
+    if ((count < 2)); then echo 0; else echo 2; fi
+}
+sleep() { :; }
+monitor_canary_metrics
+'''
+    result = subprocess.run(
+        ["bash", "-c", script + harness, "probe-test", "test-image"],
+        env=os.environ | {
+            "TEST_CLOCK": str(tmp_path / "clock"),
+            "TEST_ATTEMPTS": str(attempts_file),
+            "PROMOTION_DELAY": "1",
+            "ADMIN_API_KEY": "test-admin-key",
+            "CANARY_PROBE_LOCAL_PORT": "19999",
+        },
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert int(attempts_file.read_text().strip()) >= 3

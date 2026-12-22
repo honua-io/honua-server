@@ -308,6 +308,12 @@ class EmitterTests(unittest.TestCase):
         _, result = self.only_result(receipts)
         self.assertEqual("fail", result["status"])
 
+        # Non-object check entries (e.g. null) must fail cleanly instead of raising AttributeError.
+        receipts, _ = self.build([observation("pass", checks=[None])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertIn("invalid-check:NoneType", result["notes"])
+
     def test_wire_join_rejects_unrelated_endpoint_error_only_and_missing_user_agent(self):
         facets = ["positive", "negative", "auth", "pagination", "limit", "media-schema"]
         passing_checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in facets]
