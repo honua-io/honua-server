@@ -174,16 +174,10 @@ internal static partial class SnowflakeFeatureQueryBuilder
         });
 
         AppendStatisticsHaving(context);
-        var hasOrderBy = query.OrderBy is { IsDefaultOrEmpty: false };
         RelationalFeatureStoreHelpers.AppendStatisticsOrderBy(new() { Sql = sb, Statistics = statistics, ResolvedGroupByColumns = resolvedGroupByColumns, Query = query, QuoteAttribute = SnowflakeIdentifier.QuoteAttribute });
         // LIMIT / OFFSET are inline integer literals, matching SELECT, so positional ? binds
-        // stay aligned with WhereParameters. OFFSET without ORDER BY is rejected by Snowflake,
-        // and the primary key is not in the grouped projection, so fall back to the first
-        // aggregate output column.
-        var fallbackOrder = groupByColumns.Count > 0
-            ? groupByColumns[0]
-            : SnowflakeIdentifier.QuoteAttribute(statistics[0].OutStatisticFieldName);
-        AppendStatisticsPagination(sb, query, fallbackOrder, hasOrderBy);
+        // stay aligned with WhereParameters.
+        AppendStatisticsPagination(sb, query);
 
         return new ParameterizedQuery(sb.ToString(), context.Parameters);
     }
@@ -264,21 +258,12 @@ internal static partial class SnowflakeFeatureQueryBuilder
             FormatOperator = HavingOperator,
         });
 
-    private static void AppendStatisticsPagination(
-        StringBuilder sb,
-        FeatureQuery query,
-        string fallbackOrderColumn,
-        bool hasOrderBy)
+    private static void AppendStatisticsPagination(StringBuilder sb, FeatureQuery query)
     {
         var offset = query.Offset.GetValueOrDefault(0);
         if (!query.Limit.HasValue && offset <= 0)
         {
             return;
-        }
-
-        if (!hasOrderBy && offset > 0)
-        {
-            sb.Append(" ORDER BY ").Append(fallbackOrderColumn);
         }
 
         if (query.Limit.HasValue)

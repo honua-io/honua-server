@@ -35,17 +35,46 @@ internal static class LayerSinkTableCreation
             columns.Append(CultureInfo.InvariantCulture, $",\n    {SqlIdentifier.QuoteIdentifier(name)} {type}");
         }
 
+        var geometryType = InferGeometryColumnType(rows);
         var schema = SqlIdentifier.QuoteIdentifier(request.Schema);
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS {schema};
             CREATE TABLE {schema}.{SqlIdentifier.QuoteIdentifier(request.Table)} (
                 {SqlIdentifier.QuoteIdentifier(keyColumn)} BIGSERIAL PRIMARY KEY,
-                {SqlIdentifier.QuoteIdentifier(geometryColumn)} geometry(Geometry, {srid.ToString(CultureInfo.InvariantCulture)}){columns}
+                {SqlIdentifier.QuoteIdentifier(geometryColumn)} {geometryType}{srid.ToString(CultureInfo.InvariantCulture)}){columns}
             );
             """;
         await using var command = new NpgsqlCommand(
             sql + ImportTableOwnership.MarkSql(request.Schema, request.Table), transaction.Connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string InferGeometryColumnType(IReadOnlyList<HonuaLayerSinkRow> rows)
+    {
+        var hasZ = false;
+        var hasM = false;
+        foreach (var row in rows)
+        {
+            if (row.WellKnownBinary is not { Length: >= 5 } wkb)
+            {
+                continue;
+            }
+
+            var typeCode = wkb[0] == 1
+                ? BitConverter.ToUInt32(wkb, 1)
+                : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(wkb.AsSpan(1, 4));
+            var isoDim = (typeCode & 0x0FFFFFFFu) / 1000u;
+            hasZ |= isoDim is 1 or 3 || (typeCode & 0x80000000u) != 0;
+            hasM |= isoDim is 2 or 3 || (typeCode & 0x40000000u) != 0;
+        }
+
+        return (hasZ, hasM) switch
+        {
+            (true, true) => "geometry(GeometryZM, ",
+            (true, false) => "geometry(GeometryZ, ",
+            (false, true) => "geometry(GeometryM, ",
+            _ => "geometry(Geometry, ",
+        };
     }
 
     private static List<(string Name, string Type)> InferFieldTypes(IReadOnlyList<HonuaLayerSinkRow> rows, string geometryColumn)

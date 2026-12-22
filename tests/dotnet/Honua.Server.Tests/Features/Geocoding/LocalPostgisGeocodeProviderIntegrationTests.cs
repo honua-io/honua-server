@@ -92,6 +92,24 @@ public sealed class LocalPostgisGeocodeProviderIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ForwardGeocodeAsync_RepeatedWordAddress_ReturnsExactMatch()
+    {
+        await InsertReferenceAsync(
+            "1 Main St, New York, New York 10001",
+            "1 main st new york new york 10001",
+            "1", "Main St", "New York", "New York", "10001", "US", "PointAddress",
+            -73.9967, 40.7505);
+
+        var results = await _provider.ForwardGeocodeAsync(
+            new ForwardGeocodeRequest("1 Main St, New York, New York 10001", 5, 4326),
+            CancellationToken.None);
+
+        var candidate = Assert.Single(results);
+        Assert.Equal(100.0, candidate.Score);
+        Assert.Equal("exact", candidate.MatchLevel);
+    }
+
+    [Fact]
     public async Task ForwardGeocodeAsync_CountryCodes_RestrictsStoredCountryBeforeRankingAndLimit()
     {
         // The Canadian record matches the query more tightly and would rank

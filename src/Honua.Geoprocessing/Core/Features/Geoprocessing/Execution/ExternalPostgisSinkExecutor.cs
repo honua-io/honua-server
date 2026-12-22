@@ -16,7 +16,6 @@ using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -30,6 +29,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
     public const string BatchIdPropertyKey = "__pipeline_batch_id";
 
     private const int DefaultBatchSize = 1000;
+    private const string ReceiptsTableName = "__honua_external_postgis_receipts";
 
     // Options is part of the canonical executor shape (artifact guardrails); the sink
     // result descriptor is tiny so the ceiling is not consulted, but the field keeps the
@@ -177,47 +177,62 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             await context.ReportProgressAsync(40, "Inserting features", cancellationToken).ConfigureAwait(false);
 
             await using var tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            var wkbWriter = new WKBWriter();
             var buffer = new List<IFeature>(batchSize);
             try
             {
-                await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+                var receiptKey = new ReceiptKey(schema, table, batchId);
+                await EnsureReceiptsTableAsync(connection, tx, schema, cancellationToken).ConfigureAwait(false);
+                var existingReceipt = await TryReadReceiptAsync(
+                    connection, tx, receiptKey, cancellationToken).ConfigureAwait(false);
+                if (existingReceipt is { } replay)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (feature.Geometry is null)
+                    written = replay.Written;
+                    rejected = replay.Rejected;
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
                     {
-                        rejected++;
-                        continue;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (feature.Geometry is null)
+                        {
+                            rejected++;
+                            continue;
+                        }
+
+                        SinkFeatureEncoder.RequireSourceSrid(feature.Geometry);
+                        buffer.Add(feature);
+                        if (buffer.Count >= batchSize)
+                        {
+                            await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
+                            written += await InsertBatchAsync(
+                                connection, tx, schema, table, geometryColumn, targetSrid, buffer, batchId,
+                                idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, cancellationToken)
+                                .ConfigureAwait(false);
+                            // Advance by accepted input rows, never by inserted rows: conflicts on
+                            // replay must not shift the identity of subsequent batches.
+                            acceptedOffset += buffer.Count;
+                            buffer.Clear();
+                        }
                     }
 
-                    SinkFeatureEncoder.RequireSourceSrid(feature.Geometry);
-                    buffer.Add(feature);
-                    if (buffer.Count >= batchSize)
+                    if (buffer.Count > 0)
                     {
                         await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
                         written += await InsertBatchAsync(
                             connection, tx, schema, table, geometryColumn, targetSrid, buffer, batchId,
-                            idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, wkbWriter, cancellationToken)
+                            idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, cancellationToken)
                             .ConfigureAwait(false);
-                        // Advance by accepted input rows, never by inserted rows: conflicts on
-                        // replay must not shift the identity of subsequent batches.
-                        acceptedOffset += buffer.Count;
-                        buffer.Clear();
                     }
-                }
 
-                if (buffer.Count > 0)
-                {
+                    cancellationToken.ThrowIfCancellationRequested();
                     await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-                    written += await InsertBatchAsync(
-                        connection, tx, schema, table, geometryColumn, targetSrid, buffer, batchId,
-                        idempotencyColumn, idempotencyConstraint, idempotencyKey, acceptedOffset, wkbWriter, cancellationToken)
+                    await InsertReceiptAsync(
+                        tx, new CommitReceipt(receiptKey, written, rejected), cancellationToken)
                         .ConfigureAwait(false);
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {
@@ -472,12 +487,79 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             CREATE SCHEMA IF NOT EXISTS "{schema}";
             CREATE TABLE IF NOT EXISTS "{schema}"."{table}" (
                 id          BIGSERIAL PRIMARY KEY,
-                "{geometryColumn}" geometry(Geometry, {targetSrid.ToString(CultureInfo.InvariantCulture)}),
-                attributes  JSONB NOT NULL
+                "{geometryColumn}" geometry,
+                attributes  JSONB NOT NULL,
+                CHECK (ST_SRID("{geometryColumn}") = {targetSrid.ToString(CultureInfo.InvariantCulture)})
             );
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct ReceiptKey(string Schema, string Table, string BatchId);
+
+    private readonly record struct CommitReceipt(ReceiptKey Key, long Written, long Rejected);
+
+    private static async Task EnsureReceiptsTableAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string schema,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
+                table_name         text NOT NULL,
+                batch_id           text NOT NULL,
+                features_written   bigint NOT NULL,
+                features_rejected  bigint NOT NULL,
+                committed_at       timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (table_name, batch_id)
+            );
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(long Written, long Rejected)?> TryReadReceiptAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ReceiptKey key,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT features_written, features_rejected
+            FROM "{key.Schema}"."{ReceiptsTableName}"
+            WHERE table_name = @table AND batch_id = @batchId
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("table", key.Table);
+        command.Parameters.AddWithValue("batchId", key.BatchId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? (reader.GetInt64(0), reader.GetInt64(1))
+            : null;
+    }
+
+    private static async Task InsertReceiptAsync(
+        NpgsqlTransaction transaction,
+        CommitReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            INSERT INTO "{receipt.Key.Schema}"."{ReceiptsTableName}" (table_name, batch_id, features_written, features_rejected)
+            VALUES (@table, @batchId, @written, @rejected)
+            ON CONFLICT (table_name, batch_id) DO NOTHING
+            """;
+
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("table", receipt.Key.Table);
+        command.Parameters.AddWithValue("batchId", receipt.Key.BatchId);
+        command.Parameters.AddWithValue("written", receipt.Written);
+        command.Parameters.AddWithValue("rejected", receipt.Rejected);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -494,7 +576,6 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         string? idempotencyConstraint,
         string? idempotencyKey,
         long acceptedOffset,
-        WKBWriter wkbWriter,
         CancellationToken cancellationToken)
     {
         var wkbs = new byte[features.Count][];
@@ -511,7 +592,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         for (var i = 0; i < features.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            wkbs[i] = wkbWriter.Write(features[i].Geometry!);
+            wkbs[i] = SinkFeatureEncoder.WriteWkb(features[i].Geometry!);
             srids[i] = features[i].Geometry!.SRID;
             attributes[i] = BuildAttributesJson(jsonWriter, bufferWriter, features[i], batchId);
             if (idempotencyKeys is not null)

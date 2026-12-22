@@ -135,9 +135,10 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         };
         var artifacts = new List<string>();
         var context = Substitute.For<IJobExecutionContext>();
-        context.When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(c => artifacts.Add(c.ArgAt<string>(0)));
         var result = await executor.ExecuteAsync(job, context, CancellationToken.None);
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        result.CompletedWithCommittedEffects.Should().BeTrue();
         artifacts.Should().ContainSingle();
         using var receipt = JsonDocument.Parse(Convert.FromBase64String(artifacts[0][(artifacts[0].IndexOf(',') + 1)..]));
         var root = receipt.RootElement;
@@ -164,6 +165,52 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         // The oracle is the literal fixture, never the copy's own output or a snapshot. The source
         // is served in its advertised SRID, which is the SRID the copy writes.
         await AssertRows(_sourceId, [11, 13, 15], advertisedSrid);
+    }
+
+    [Fact]
+    public async Task CopyFeatures_RepeatedOperationId_ReusesExistingCopiedLayer()
+    {
+        var executor = _fixture.GetService<CopyFeaturesExecutor>();
+        var operationId = Guid.NewGuid().ToString("N");
+        var job = new ExecutionJobRecord
+        {
+            OperationId = operationId,
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = "geoprocessing:data-management.copy-features",
+                Parameters = new Dictionary<string, string>
+                {
+                    ["protocolProcessId"] = CopyFeaturesExecutor.HandledProcessId,
+                    [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = CopyFeaturesExecutor.HandledProcessId,
+                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.sourceLayerId"] = _sourceId.ToString(CultureInfo.InvariantCulture),
+                    [ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.targetLayerName"] = "Replay copy " + operationId
+                }
+            }
+        };
+
+        var artifacts = new List<string>();
+        var context = Substitute.For<IJobExecutionContext>();
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(c => artifacts.Add(c.ArgAt<string>(0)));
+
+        var first = await executor.ExecuteAsync(job, context, CancellationToken.None);
+        var second = await executor.ExecuteAsync(job, context, CancellationToken.None);
+
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        second.Status.Should().Be(ExecutionJobStatus.Succeeded, second.ErrorMessage);
+        first.CompletedWithCommittedEffects.Should().BeTrue();
+        second.CompletedWithCommittedEffects.Should().BeTrue();
+        artifacts.Should().HaveCount(2);
+        using var firstDoc = JsonDocument.Parse(Convert.FromBase64String(artifacts[0][(artifacts[0].IndexOf(',') + 1)..]));
+        using var secondDoc = JsonDocument.Parse(Convert.FromBase64String(artifacts[1][(artifacts[1].IndexOf(',') + 1)..]));
+        secondDoc.RootElement.GetProperty("layerId").GetInt32().Should().Be(firstDoc.RootElement.GetProperty("layerId").GetInt32());
+        secondDoc.RootElement.GetProperty("featureCount").GetInt64().Should().Be(3);
     }
 
     private async Task AssertRows(int layerId, long[] expectedIds, int servedSrid = 4326)

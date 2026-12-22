@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -34,6 +36,39 @@ internal static partial class SinkFeatureEncoder
             ? geometry.SRID
             : throw new TransformInputException(
                 "'input' features carry no SRID, so they cannot be transformed into the destination's coordinate system.");
+
+    public static byte[] WriteWkb(NetTopologySuite.Geometries.Geometry geometry)
+    {
+        ArgumentNullException.ThrowIfNull(geometry);
+        var detector = new OrdinateDetector();
+        geometry.Apply(detector);
+        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: detector.HasZ, emitM: detector.HasM)
+            .Write(geometry);
+    }
+
+    private sealed class OrdinateDetector : ICoordinateSequenceFilter
+    {
+        public bool HasZ { get; private set; }
+
+        public bool HasM { get; private set; }
+
+        public bool Done => HasZ && HasM;
+
+        public bool GeometryChanged => false;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            if (!HasZ && seq.HasZ && !double.IsNaN(seq.GetZ(i)))
+            {
+                HasZ = true;
+            }
+
+            if (!HasM && seq.HasM && !double.IsNaN(seq.GetM(i)))
+            {
+                HasM = true;
+            }
+        }
+    }
 
     public static string BuildAttributesJson(IFeature feature, string batchId)
     {
