@@ -136,17 +136,22 @@ internal sealed class ImageServerMeasureHandler
 
             var response = operation.ToLowerInvariant() switch
             {
-                "esrimensurationpoint" => BuildPointResponse(rasterName, fromGeometry.Points[0]),
+                "esrimensurationpoint" => Results.Json(
+                    BuildPointResponse(rasterName, fromGeometry.Points[0]),
+                    ImageServerJsonContext.Default.ImageServerMeasureResponse),
                 "esrimensurationdistanceandangle" => await BuildDistanceResponseAsync(
-                    rasterName, fromGeometry.Points[0], toGeometry!.Value.Points[0], linearUnit, angularUnit, cancellationToken).ConfigureAwait(false),
-                "esrimensurationareaandperimeter" => await BuildAreaResponseAsync(
-                    rasterName, fromGeometry, linearUnit, areaUnit, cancellationToken).ConfigureAwait(false),
-                "esrimensurationcentroid" => BuildPointResponse(
-                    rasterName,
-                    CalculateCentroid(
-                        fromGeometry,
-                        fromGeometry.Srid is int centroidSrid
-                            && await ResolveSridIsGeographicAsync(centroidSrid, cancellationToken).ConfigureAwait(false))),
+                    context, rasterName, fromGeometry.Points[0], toGeometry!.Value.Points[0], linearUnit, angularUnit, cancellationToken).ConfigureAwait(false),
+                "esrimensurationareaandperimeter" => Results.Json(
+                    await BuildAreaResponseAsync(rasterName, fromGeometry, linearUnit, areaUnit, cancellationToken).ConfigureAwait(false),
+                    ImageServerJsonContext.Default.ImageServerMeasureResponse),
+                "esrimensurationcentroid" => Results.Json(
+                    BuildPointResponse(
+                        rasterName,
+                        CalculateCentroid(
+                            fromGeometry,
+                            fromGeometry.Srid is int centroidSrid
+                                && await ResolveSridIsGeographicAsync(centroidSrid, cancellationToken).ConfigureAwait(false))),
+                    ImageServerJsonContext.Default.ImageServerMeasureResponse),
                 _ => null
             };
 
@@ -159,7 +164,7 @@ internal sealed class ImageServerMeasureHandler
             ImageServerLog.MeasureCompleted(_logger, layerId, operation, stopwatch.Elapsed.TotalMilliseconds);
             scope.SetSuccess(1);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
-            return Results.Json(response, ImageServerJsonContext.Default.ImageServerMeasureResponse);
+            return response;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -350,7 +355,14 @@ internal sealed class ImageServerMeasureHandler
             {
                 if (ring.ValueKind != JsonValueKind.Array)
                 {
-                    continue;
+                    error = $"{parameterName} polygon rings must be arrays of numeric [x, y] pairs.";
+                    return false;
+                }
+
+                if (ring.GetArrayLength() == 0)
+                {
+                    error = $"{parameterName} polygon rings must not be empty.";
+                    return false;
                 }
 
                 var ringPoints = TryReadRingPoints(ring, srid);
@@ -360,11 +372,8 @@ internal sealed class ImageServerMeasureHandler
                     return false;
                 }
 
-                if (ringPoints.Length > 0)
-                {
-                    parsedRings.Add(ringPoints);
-                    points.AddRange(ringPoints);
-                }
+                parsedRings.Add(ringPoints);
+                points.AddRange(ringPoints);
             }
 
             if (points.Count < 4)
@@ -393,7 +402,7 @@ internal sealed class ImageServerMeasureHandler
                 pair[0].ValueKind != JsonValueKind.Number ||
                 pair[1].ValueKind != JsonValueKind.Number)
             {
-                continue;
+                return null;
             }
 
             if (!pair[0].TryGetDouble(out var x) || !pair[1].TryGetDouble(out var y) ||
@@ -415,7 +424,8 @@ internal sealed class ImageServerMeasureHandler
             Point = new ImageServerMeasurePointResult { Value = ToResponsePoint(point) }
         };
 
-    private async ValueTask<ImageServerMeasureResponse> BuildDistanceResponseAsync(
+    private async ValueTask<IResult> BuildDistanceResponseAsync(
+        HttpContext context,
         string? name,
         MeasurePoint from,
         MeasurePoint to,
@@ -423,20 +433,25 @@ internal sealed class ImageServerMeasureHandler
         string angularUnit,
         CancellationToken cancellationToken)
     {
-        var (distanceMeters, azimuthDegrees) = await ComputeGroundDistanceAndAzimuthAsync(
+        var (distanceMeters, azimuthDegrees, error) = await ComputeGroundDistanceAndAzimuthAsync(
             from, to, cancellationToken).ConfigureAwait(false);
+        if (error is not null)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(context, error);
+        }
 
         var (distance, distanceUnit) = ConvertLinear(distanceMeters, linearUnit);
         var (angle, angleUnit) = ConvertAngular(azimuthDegrees, angularUnit);
-        return new ImageServerMeasureResponse
+        var response = new ImageServerMeasureResponse
         {
             Name = name,
             Distance = CreateValue(distance, distanceUnit),
             AzimuthAngle = CreateValue(angle, angleUnit),
         };
+        return Results.Json(response, ImageServerJsonContext.Default.ImageServerMeasureResponse);
     }
 
-    private async ValueTask<(double DistanceMeters, double AzimuthDegrees)> ComputeGroundDistanceAndAzimuthAsync(
+    private async ValueTask<(double DistanceMeters, double AzimuthDegrees, string? Error)> ComputeGroundDistanceAndAzimuthAsync(
         MeasurePoint from,
         MeasurePoint to,
         CancellationToken cancellationToken)
@@ -450,17 +465,22 @@ internal sealed class ImageServerMeasureHandler
                 fromNormalized.X, fromNormalized.Y, toNormalized.X, toNormalized.Y);
             var azimuth = ImageServerMensurationMath.InitialBearingDegrees(
                 fromNormalized.X, fromNormalized.Y, toNormalized.X, toNormalized.Y);
-            return (distance, azimuth);
+            return (distance, azimuth, null);
         }
 
-        // Projected map units (or unknown SRID): planar fallback on the original coordinates,
+        if (fromNormalized.Space != toNormalized.Space ||
+            (from.Srid.HasValue && to.Srid.HasValue && from.Srid.Value != to.Srid.Value))
+        {
+            return (0d, 0d, "Cross-SRID measurement requires a configured coordinate transform service.");
+        }
+
+        // Same projected CRS (or unknown SRID): planar fallback on the original coordinates,
         // with the CRS linear unit converted to meters (US survey-foot State Plane zones are
-        // not metric). Both operands share the request's geometryType/SRID, so a space
-        // mismatch is a corner case handled conservatively as planar.
+        // not metric).
         var metersPerUnit = await ResolveMetersPerUnitAsync(from.Srid ?? to.Srid, cancellationToken).ConfigureAwait(false);
         var planarDistance = ImageServerMensurationMath.PlanarDistanceMeters(from.X, from.Y, to.X, to.Y) * metersPerUnit;
         var planarAzimuth = ImageServerMensurationMath.PlanarBearingDegrees(from.X, from.Y, to.X, to.Y);
-        return (planarDistance, planarAzimuth);
+        return (planarDistance, planarAzimuth, null);
     }
 
     private async Task<IResult> MeasureShadowHeightAsync(
@@ -486,8 +506,12 @@ internal sealed class ImageServerMeasureHandler
             return StandardErrorHelpers.CreateNotImplemented(context, SunGeometryMissing);
         }
 
-        var (shadowLengthMeters, _) = await ComputeGroundDistanceAndAzimuthAsync(from, to, cancellationToken)
+        var (shadowLengthMeters, _, distanceError) = await ComputeGroundDistanceAndAzimuthAsync(from, to, cancellationToken)
             .ConfigureAwait(false);
+        if (distanceError is not null)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(context, distanceError);
+        }
         var heightMeters = ImageServerMensurationMath.ShadowHeightMeters(shadowLengthMeters, sun.SunElevationDegrees);
         var (height, unit) = ConvertLinear(heightMeters, linearUnit);
 
@@ -660,15 +684,21 @@ internal sealed class ImageServerMeasureHandler
         var weightedY = 0d;
         var totalWeight = 0d;
         var exterior = convertedRings[0];
+        var (referenceLon, _) = unwrapLongitudes
+            ? ImageServerMensurationMath.SignedAreaCentroid(exterior, unwrapLongitudes: true)
+            : (0d, 0d);
         for (var r = 0; r < convertedRings.Length; r++)
         {
             var ring = convertedRings[r];
-            var area = ImageServerMensurationMath.PlanarRingAreaSquareMeters(ring);
+            var area = ImageServerMensurationMath.PlanarRingAreaSquareMeters(ring, unwrapLongitudes);
             var sign = r > 0 && ImageServerMensurationMath.IsInteriorHoleRing(ring, exterior, unwrapLongitudes)
                 ? -1d
                 : 1d;
             var (rx, ry) = ImageServerMensurationMath.SignedAreaCentroid(ring, unwrapLongitudes);
-            weightedX += sign * area * rx;
+            var alignedX = unwrapLongitudes
+                ? referenceLon + Wgs84Vincenty.NormalizeLongitudeDelta(rx - referenceLon)
+                : rx;
+            weightedX += sign * area * alignedX;
             weightedY += sign * area * ry;
             totalWeight += sign * area;
         }
@@ -679,7 +709,13 @@ internal sealed class ImageServerMeasureHandler
             return new MeasurePoint(fallbackX, fallbackY, null, geometry.Srid);
         }
 
-        return new MeasurePoint(weightedX / totalWeight, weightedY / totalWeight, null, geometry.Srid);
+        var centroidX = weightedX / totalWeight;
+        if (unwrapLongitudes)
+        {
+            centroidX = Wgs84Vincenty.WrapLongitude(centroidX);
+        }
+
+        return new MeasurePoint(centroidX, weightedY / totalWeight, null, geometry.Srid);
     }
 
     private static double GeodesicPerimeterMeters((double X, double Y)[] ring)
@@ -795,9 +831,31 @@ internal sealed class ImageServerMeasureHandler
             {
                 space = ringSpace;
             }
+            else if (ringSpace != space)
+            {
+                // Keep every ring in the same coordinate space instead of mixing degrees and meters.
+                var planarRings = new (double X, double Y)[sourceRings.Count][];
+                for (var r = 0; r < sourceRings.Count; r++)
+                {
+                    planarRings[r] = ToPlanarPoints(sourceRings[r]);
+                }
+
+                return (planarRings, MeasureSpace.PlanarMeters);
+            }
         }
 
         return (normalizedRings, space);
+    }
+
+    private static (double X, double Y)[] ToPlanarPoints(MeasurePoint[] points)
+    {
+        var planar = new (double X, double Y)[points.Length];
+        for (var i = 0; i < points.Length; i++)
+        {
+            planar[i] = (points[i].X, points[i].Y);
+        }
+
+        return planar;
     }
 
     private async ValueTask<((double X, double Y)[] Coordinates, MeasureSpace Space)> NormalizeSingleRingAsync(
@@ -844,13 +902,7 @@ internal sealed class ImageServerMeasureHandler
             }
         }
 
-        var planar = new (double X, double Y)[points.Length];
-        for (var i = 0; i < points.Length; i++)
-        {
-            planar[i] = (points[i].X, points[i].Y);
-        }
-
-        return (planar, MeasureSpace.PlanarMeters);
+        return (ToPlanarPoints(points), MeasureSpace.PlanarMeters);
     }
 
     private static ImageServerMeasureValue CreateValue(double value, string unit)

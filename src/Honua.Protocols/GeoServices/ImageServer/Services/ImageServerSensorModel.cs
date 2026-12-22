@@ -301,10 +301,10 @@ internal static class ImageServerSensorModel
         switch (element.ValueKind)
         {
             case JsonValueKind.Number when element.TryGetDouble(out value):
-                return true;
+                return double.IsFinite(value);
             case JsonValueKind.String when double.TryParse(
                 element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value):
-                return true;
+                return double.IsFinite(value);
             default:
                 return false;
         }
@@ -326,12 +326,13 @@ internal static class ImageServerSensorModel
                 var idx = 0;
                 foreach (var item in element.EnumerateArray())
                 {
-                    if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var d))
+                    if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var d) && double.IsFinite(d))
                     {
                         coeffs[idx++] = d;
                     }
                     else if (item.ValueKind == JsonValueKind.String &&
-                             double.TryParse(item.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+                             double.TryParse(item.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+                             double.IsFinite(parsed))
                     {
                         coeffs[idx++] = parsed;
                     }
@@ -356,7 +357,8 @@ internal static class ImageServerSensorModel
                     var valid = true;
                     for (var j = 0; j < RpcModel.PolynomialTermCount; j++)
                     {
-                        if (!double.TryParse(parts[j], NumberStyles.Float, CultureInfo.InvariantCulture, out coeffs[j]))
+                        if (!double.TryParse(parts[j], NumberStyles.Float, CultureInfo.InvariantCulture, out coeffs[j]) ||
+                            !double.IsFinite(coeffs[j]))
                         {
                             valid = false;
                             break;

@@ -193,8 +193,17 @@ internal static class ImageServerMensurationMath
             return true;
         }
 
-        var testPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes);
-        return IsPointInRing(testPoint.X, testPoint.Y, exteriorRing);
+        if (!unwrapLongitudes)
+        {
+            var testPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: false);
+            return IsPointInRing(testPoint.X, testPoint.Y, exteriorRing);
+        }
+
+        var unwrappedExterior = UnwrapRing(exteriorRing);
+        var wrappedTestPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: true);
+        var refLon = ComputeLongitudeMidpoint(unwrappedExterior);
+        var alignedTestX = refLon + Wgs84Vincenty.NormalizeLongitudeDelta(wrappedTestPoint.X - refLon);
+        return IsPointInRing(alignedTestX, wrappedTestPoint.Y, unwrappedExterior);
     }
 
     private static double SignedRingArea(IReadOnlyList<(double X, double Y)> ring, bool unwrapLongitudes)
@@ -279,21 +288,31 @@ internal static class ImageServerMensurationMath
     }
 
     internal static double PlanarRingAreaSquareMeters(IReadOnlyList<(double X, double Y)> ring)
+        => PlanarRingAreaSquareMeters(ring, unwrapLongitudes: false);
+
+    internal static double PlanarRingAreaSquareMeters(
+        IReadOnlyList<(double X, double Y)> ring,
+        bool unwrapLongitudes)
     {
         if (ring.Count < 3)
         {
             return 0d;
         }
 
-        var area = 0d;
-        for (var i = 0; i < ring.Count; i++)
+        if (!unwrapLongitudes)
         {
-            var j = (i + 1) % ring.Count;
-            area += ring[i].X * ring[j].Y;
-            area -= ring[j].X * ring[i].Y;
+            var area = 0d;
+            for (var i = 0; i < ring.Count; i++)
+            {
+                var j = (i + 1) % ring.Count;
+                area += ring[i].X * ring[j].Y;
+                area -= ring[j].X * ring[i].Y;
+            }
+
+            return Math.Abs(area) / 2d;
         }
 
-        return Math.Abs(area) / 2d;
+        return Math.Abs(SignedRingArea(ring, unwrapLongitudes: true));
     }
 
     internal static (double X, double Y) SignedAreaCentroid(
@@ -365,6 +384,38 @@ internal static class ImageServerMensurationMath
         }
 
         return (x / count, y / count);
+    }
+
+    internal static (double X, double Y)[] UnwrapRing(IReadOnlyList<(double X, double Y)> ring)
+    {
+        var result = new (double X, double Y)[ring.Count];
+        if (ring.Count == 0)
+        {
+            return result;
+        }
+
+        result[0] = ring[0];
+        for (var i = 1; i < ring.Count; i++)
+        {
+            var delta = Wgs84Vincenty.NormalizeLongitudeDelta(ring[i].X - result[i - 1].X);
+            result[i] = (result[i - 1].X + delta, ring[i].Y);
+        }
+
+        return result;
+    }
+
+    private static double ComputeLongitudeMidpoint((double X, double Y)[] unwrappedRing)
+    {
+        var minX = unwrappedRing[0].X;
+        var maxX = unwrappedRing[0].X;
+        for (var i = 1; i < unwrappedRing.Length; i++)
+        {
+            var x = unwrappedRing[i].X;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+        }
+
+        return (minX + maxX) / 2d;
     }
 
     private static void UnwrapLongitudesInPlace(double[] lons)
