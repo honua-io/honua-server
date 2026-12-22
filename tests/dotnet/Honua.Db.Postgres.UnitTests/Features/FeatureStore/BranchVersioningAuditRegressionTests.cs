@@ -61,4 +61,50 @@ public sealed class BranchVersioningAuditRegressionTests
         conflict.Should().NotBeNull();
         conflict!.ConflictType.Should().Be(ReplicaConflictType.DuplicateInsert);
     }
+
+    [UnitTest]
+    public void BuildImageVisibilitySql_NullFilterMap_ReturnsTrue()
+    {
+        var parameters = new List<object>();
+
+        var sql = PostgresVersionManager.BuildImageVisibilitySql(
+            layerFilters: null,
+            OverlayImageKind.Current,
+            parameters);
+
+        sql.Should().Be("TRUE");
+    }
+
+    [UnitTest]
+    public void BuildImageVisibilitySql_EmptyFilterMap_ReturnsFalse()
+    {
+        var parameters = new List<object>();
+
+        var sql = PostgresVersionManager.BuildImageVisibilitySql(
+            new Dictionary<int, Honua.Core.Queries.Filters.SqlFragment?>(),
+            OverlayImageKind.Current,
+            parameters);
+
+        sql.Should().Be("FALSE");
+    }
+
+    [UnitTest]
+    public void BuildImageVisibilitySql_UnlistedLayer_DefaultsToFalse()
+    {
+        var parameters = new List<object>();
+        var filters = new Dictionary<int, Honua.Core.Queries.Filters.SqlFragment?>
+        {
+            [5] = null,
+            [7] = new("attributes->>'region' = @p0", ["north"]),
+        };
+
+        var sql = PostgresVersionManager.BuildImageVisibilitySql(
+            filters,
+            OverlayImageKind.Current,
+            parameters);
+
+        sql.Should().Contain("WHEN ve.layer_id = $1 THEN TRUE");
+        sql.Should().Contain("WHEN ve.layer_id = $2 THEN (");
+        sql.Should().EndWith("ELSE FALSE END");
+    }
 }
