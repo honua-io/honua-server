@@ -5,11 +5,14 @@ using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -75,16 +78,95 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, key)).Should().Be(2);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertOnAFloatField_UpdatesTheEqualKeyAndAddsTheNeighbouringOne()
+    {
+        await AddGaugeFieldAsync();
+        await InsertGaugeAsync("tenth", "0.1");
+        await InsertGaugeAsync("large", "16777216");
+
+        AssertApplied(await PostUpsertOnAsync("gauge", WithGauge("tenth-renamed", 0.1), WithGauge("large-next", 16777217)));
+
+        (await CountStoredAsync("tenth")).Should().Be(0);
+        (await CountStoredAsync("tenth-renamed")).Should().Be(1);
+        (await CountStoredAsync("large")).Should().Be(1, "16777217 is another stored key, although both round to one single");
+        (await CountStoredAsync("large-next")).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertOnALayerPublishedFromASourceTable_IsRefusedBeforeAnyKeyLookup()
+    {
+        await AddGaugeFieldAsync();
+        await InsertGaugeAsync("source-stored", "0.1");
+        BindTestLayerToASourceConnection();
+
+        var body = await PostUpsertOnAsync("gauge", WithGauge("source-renamed", 0.1));
+
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeTrue(body);
+        (await CountStoredAsync("source-stored")).Should().Be(1);
+        (await CountStoredAsync("source-renamed")).Should().Be(0);
+    }
+
+    private static void AssertApplied(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+        document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+    }
+
+    private Task AddGaugeFieldAsync()
+        => _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, static resource => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields, new MetadataV2Field { Name = "gauge", Type = MetadataV2FieldType.Float, Nullable = true }]
+        });
+
+    private async Task InsertGaugeAsync(string name, string gauge)
+    {
+        var objectId = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, name);
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE features SET attributes = attributes || jsonb_build_object('gauge', @gauge::numeric) WHERE objectid = @objectId";
+        command.Parameters.AddWithValue("gauge", gauge);
+        command.Parameters.AddWithValue("objectId", objectId);
+        (await command.ExecuteNonQueryAsync()).Should().Be(1);
+    }
+
+    private Task<long> CountStoredAsync(string name)
+        => _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, name);
+
+    private void BindTestLayerToASourceConnection()
+    {
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var resourceId = snapshot.Graph.Publications.First(static publication => publication.LayerIndex == WebAppFixture.TestLayerId).ResourceId;
+        var provider = (TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>();
+        provider.SetGraph(snapshot.Graph with
+        {
+            Revision = snapshot.Graph.Revision + 1,
+            StorageBindings = [.. snapshot.Graph.StorageBindings.Select(binding =>
+                binding.ResourceId == resourceId ? binding with { ConnectionId = "source-connection" } : binding)]
+        }, schema: _fixture.CurrentSchema);
+    }
+
+    private static object WithGauge(string name, double gauge)
+        => new { attributes = new Dictionary<string, object?> { ["name"] = name, ["gauge"] = gauge }, geometry = new { x = -157.8, y = 21.3 } };
+
     private static object WithPoint(string name)
         => new { attributes = new Dictionary<string, object?> { ["name"] = name }, geometry = new { x = -157.8, y = 21.3 } };
 
-    private async Task<string> PostUpsertAsync(params object[] features)
+    private Task<string> PostUpsertAsync(params object[] features) => PostUpsertOnAsync("name", features);
+
+    private async Task<string> PostUpsertOnAsync(string matchingField, params object[] features)
     {
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["edits"] = JsonSerializer.Serialize(features),
             ["upsert"] = "true",
-            ["upsertMatchingField"] = "name",
+            ["upsertMatchingField"] = matchingField,
             ["rollbackOnFailure"] = "false",
             ["f"] = "json",
         });

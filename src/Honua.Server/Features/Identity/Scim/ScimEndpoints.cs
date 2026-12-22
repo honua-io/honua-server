@@ -779,7 +779,7 @@ internal static partial class ScimEndpoints
 
         foreach (var op in patch.Operations!)
         {
-            if (!TryReadMemberOperation(op, out var operation))
+            if (ReadMemberOperation(op) is not { } operation)
             {
                 change = new ScimGroupMemberChange();
                 return false;
@@ -801,22 +801,15 @@ internal static partial class ScimEndpoints
         return resolved;
     }
 
-    private static bool TryReadMemberOperation(
-        ScimPatchOperation op,
-        out (string Verb, List<string> Ids) operation)
+    private static (string Verb, List<string> Ids)? ReadMemberOperation(ScimPatchOperation op)
     {
         var verb = op.Op?.Trim().ToLowerInvariant();
-        if (verb is not ("add" or "remove")
-            || !string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase)
-            || op.Value is null
-            || ReadMemberValues(op.Value.Value) is not { } ids)
-        {
-            operation = default;
-            return false;
-        }
-
-        operation = (verb, ids);
-        return true;
+        return verb is "add" or "remove"
+            && string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase)
+            && op.Value is { } value
+            && ReadMemberValues(value) is { } ids
+                ? (verb, ids)
+                : null;
     }
 
     private static List<string>? ReadMemberValues(JsonElement value)
