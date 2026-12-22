@@ -56,11 +56,11 @@ def exempt(path: str) -> bool:
             or path in ROUTING_DATA_FILES
             or path in LAMBDA_PREVIEW_FILES
             or path in REDACTION_FILES
-            or path.startswith(RECORDED_RUN_ROOTS)
+            or path.startswith(RECORDED_RUN_ROOTS + HISTORICAL_RECORD_ROOTS)
             or name.name in GENERATED_DEPENDENCY_RECORDS
             or name.name.casefold() in {"changelog", "changelog.md", "changelog.rst", "changelog.txt",
                                         "third-party-notices.md", "third-party-notices.txt"}
-            or path.casefold().startswith(("docs/changelog/", *HISTORICAL_RECORD_ROOTS)))
+            or path.casefold().startswith("docs/changelog/"))
 
 
 def git_diff(revisions, options):
