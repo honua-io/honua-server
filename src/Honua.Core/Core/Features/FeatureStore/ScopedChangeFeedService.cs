@@ -138,7 +138,9 @@ public sealed class ScopedChangeFeedService
                 SinceGeneration = sinceGen,
                 ThroughGeneration = options.ThroughGen,
                 LayerIds = [options.LayerId],
-                Limit = int.MaxValue
+                Limit = options.PageSize + 1,
+                AfterGeneration = options.Cursor?.AfterGeneration,
+                AfterObjectId = options.Cursor?.AfterObjectId
             },
             cancellationToken).ConfigureAwait(false);
 

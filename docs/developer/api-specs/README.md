@@ -175,6 +175,17 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 > cursor is advanced only by an explicit `POST /sync-cursor` after local
 > persistence succeeds. The endpoints are part of the
 > supported public interface.
+>
+> The scoped change-feed endpoint (`GET /layers/{layerId}/change-feed`)
+> pulls permission- and `bbox`-scoped changes from the canonical feature
+> change log with deterministic keyset cursor paging (`cursor`, `pageSize`).
+> Deletions, rows no longer readable, and rows leaving `bbox` are returned
+> as payload-free tombstones (`PermissionRevoked` is coalesced to `Deleted`
+> on the wire). Cursors older than the retention floor or compaction marker
+> return `status: "ResyncRequired"` with `resyncFloorGeneration`. Retention
+> and paging bounds are configured under `FieldCollection:ChangeFeed`:
+> `RetentionGenerations` (default `10000`), `DefaultPageSize` (default `100`),
+> and `MaxPageSize` (default `1000`).
 
 ## Forms API
 

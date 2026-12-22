@@ -12,6 +12,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
@@ -564,6 +565,7 @@ internal sealed partial class Wfs20Handler
         var queryResults = new List<(LayerQueryPlan Plan, ImmutableArray<Feature> Features)>(planSet.Plans.Length);
         foreach (var plan in planSet.Plans)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
             var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.GmlQuery, cancellationToken)
                 .ConfigureAwait(false);
             queryResults.Add((plan, result.Items));

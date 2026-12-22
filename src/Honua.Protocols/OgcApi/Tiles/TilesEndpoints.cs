@@ -749,6 +749,7 @@ internal static partial class TilesEndpoints
                 return tileProviderError;
             }
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             return await VectorTileExecution.ExecuteAsync(
                 context,
                 resolvedTileProvider!,
@@ -905,6 +906,7 @@ internal static partial class TilesEndpoints
 
         try
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             await foreach (var features in RasterMapRenderingPipeline
                 .ReadDrawBatchesAsync(source, stylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
             {
@@ -1410,7 +1412,7 @@ internal static partial class TilesEndpoints
             foreach (var publication in snapshot.Graph.Publications)
             {
                 if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-                    !MetadataV2ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol))
+                    !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiTilesProtocol))
                 {
                     continue;
                 }
@@ -1681,7 +1683,7 @@ internal static partial class TilesEndpoints
             },
             publication => !requireProtocol ||
                 (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService) &&
-                 MetadataV2ServiceProtocols.IsProtocolEnabled(candidateService, OgcApiTilesProtocol)),
+                 MetadataV2ServiceProtocols.IsProtocolEnabled(candidateService, publication, OgcApiTilesProtocol)),
             publication => MetadataV2ServiceProtocols.IsPreferredPublicationType(
                 OgcApiTilesProtocol,
                 publication.PublicationType));
