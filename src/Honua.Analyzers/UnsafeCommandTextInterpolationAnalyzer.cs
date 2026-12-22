@@ -238,12 +238,17 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         HashSet<ILocalSymbol> visitedLocals)
     {
         if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is IMethodSymbol method
-            && IsFormattingInvocation(method, out var skipFormatProvider))
+            && IsFormattingInvocation(method, out var skipFormatProvider, out var skipInitialBuffer))
         {
             for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
             {
                 var arg = invocation.ArgumentList.Arguments[i];
                 if (skipFormatProvider && i == 0 && IsFormatProvider(arg.Expression, context))
+                {
+                    continue;
+                }
+
+                if (skipInitialBuffer && i == 1 && IsCharSpanParameter(method))
                 {
                     continue;
                 }
@@ -261,9 +266,10 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static bool IsFormattingInvocation(IMethodSymbol method, out bool skipFormatProvider)
+    private static bool IsFormattingInvocation(IMethodSymbol method, out bool skipFormatProvider, out bool skipInitialBuffer)
     {
         skipFormatProvider = false;
+        skipInitialBuffer = false;
         if (method.ContainingType?.SpecialType == SpecialType.System_String)
         {
             if (string.Equals(method.Name, "Format", StringComparison.Ordinal))
@@ -275,6 +281,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             if (string.Equals(method.Name, "Create", StringComparison.Ordinal))
             {
                 skipFormatProvider = true;
+                skipInitialBuffer = IsCharSpanParameter(method);
                 return method.Parameters.Length > 0 && IsFormatProviderType(method.Parameters[0].Type);
             }
 
@@ -285,6 +292,16 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             && (string.Equals(method.Name, "Invariant", StringComparison.Ordinal)
                 || string.Equals(method.Name, "CurrentCulture", StringComparison.Ordinal));
     }
+
+    private static bool IsCharSpanParameter(IMethodSymbol method)
+        => method.Parameters.Length > 1
+            && method.Parameters[1].Type is INamedTypeSymbol
+            {
+                Name: "Span",
+                TypeArguments: [{ SpecialType: SpecialType.System_Char }],
+                ContainingNamespace: { } ns
+            }
+            && string.Equals(ns.ToDisplayString(FullTypeNameFormat), "System", StringComparison.Ordinal);
 
     private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
         => IsFormatProviderType(context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type);

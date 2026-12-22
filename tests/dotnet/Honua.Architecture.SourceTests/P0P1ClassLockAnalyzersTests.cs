@@ -124,6 +124,9 @@ public sealed class P0P1ClassLockAnalyzersTests
                     var formatted = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
                     cmd.CommandText = formatted;
 
+                    System.Span<char> scratch = stackalloc char[32];
+                    cmd.CommandText = string.Create(System.Globalization.CultureInfo.InvariantCulture, scratch, $"SELECT * FROM {FixedTable}");
+
                     var built = "SELECT * FROM ";
                     built += userInput;
                     cmd.CommandText = built;
@@ -371,6 +374,7 @@ public sealed class P0P1ClassLockAnalyzersTests
         {
             typeof(object).Assembly,
             typeof(Task).Assembly,
+            typeof(System.ComponentModel.Component).Assembly,
             typeof(DbCommand).Assembly,
             typeof(IDbCommand).Assembly,
             typeof(JsonSerializer).Assembly,
