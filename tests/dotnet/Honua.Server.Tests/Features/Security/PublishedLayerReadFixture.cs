@@ -5,8 +5,8 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Middleware;
@@ -57,6 +57,8 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
             await InsertAsync(RelatedLayerId, -122.75, new() { ["name"] = OtherChild, ["related_id"] = origin });
         }
 
+        await InsertAsync(RelatedLayerId, -122.25, new() { ["name"] = OtherChild });
+        App.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create", "Update", "Delete"]);
         App.MutateV2Graph(PublishTwice);
     }
 
@@ -91,6 +93,8 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         return await command.ExecuteScalarAsync() as string;
     }
 
+    public async Task<JsonElement> GetJsonAsync(string path) => await ReadJsonAsync(await App.Client.GetAsync(path));
+
     public async Task<JsonElement> PostJsonAsync(string path, object body)
     {
         using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
@@ -103,10 +107,10 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         return await ReadJsonAsync(await App.Client.PostAsync(path, content));
     }
 
-    internal async Task<JsonElement> InvokeToolAsync(IMcpTool tool, object arguments)
+    internal async Task<McpToolsCallResult> InvokeToolAsync(IMcpTool tool, object arguments)
     {
         using var scope = App.Services.CreateScope();
-        ((SchemaContext)scope.ServiceProvider.GetRequiredService<ISchemaContext>()).CurrentSchema = App.CurrentSchema;
+        _ = new SchemaContext { CurrentSchema = App.CurrentSchema };
         var context = new DefaultHttpContext
         {
             RequestServices = scope.ServiceProvider,
@@ -119,7 +123,7 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         };
         var result = await tool.InvokeAsync(context, JsonSerializer.SerializeToElement(arguments), CancellationToken.None);
         result.IsError.Should().BeFalse(result.StructuredContent?.ToString());
-        return result.StructuredContent!.Value;
+        return result;
     }
 
     public static void ShouldDrawPublishedRowOnly(byte[] png)
@@ -142,6 +146,7 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
             var body = await response.Content.ReadAsStringAsync();
             response.IsSuccessStatusCode.Should().BeTrue(body);
             using var json = JsonDocument.Parse(body);
+            json.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
             return json.RootElement.Clone();
         }
     }
@@ -169,7 +174,11 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
             ],
             Publications =
             [
-                .. published.Select(static layer => layer with { PermanentFilter = NameFilter(layer, PublishedRow, PublishedChild) }),
+                .. published.Select(static layer => layer with
+                {
+                    IsPrimary = true,
+                    PermanentFilter = NameFilter(layer, PublishedRow, PublishedChild),
+                }),
                 .. others,
             ],
         };

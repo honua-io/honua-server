@@ -28,7 +28,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [Endpoint("GET /static/{serviceId}/bbox/{bbox}/{dimensions}.{format}")]
     [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
     [InlineData($"/static/{WebAppFixture.TestServiceId}/bbox/{PublishedLayerReadFixture.Extent}/64x64.png")]
-    [InlineData($"/ogc/maps/collections/0/map?bbox={PublishedLayerReadFixture.Extent}&width=64&height=64&f=png")]
+    [InlineData($"/ogc/maps/collections/1/map?bbox={PublishedLayerReadFixture.Extent}&width=64&height=64&f=png")]
     public async Task MapImage_LayerPublishedTwice_DrawsTheRowsOfThePublishedLayer(string url)
     {
         using var response = await fixture.App.Client.GetAsync(url);
@@ -81,7 +81,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
         });
 
         PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(
-            output.GetProperty("image").GetProperty("base64").GetBytesFromBase64());
+            Convert.FromBase64String(output.Content.Single(static block => block.Type == "image").Data!));
     }
 
     [IntegrationTest]
@@ -95,7 +95,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
             new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
             new { serviceId = WebAppFixture.TestServiceId, serviceLayerIndex = 0 });
 
-        output.GetProperty("rowCount").GetInt64().Should().Be(1);
+        output.StructuredContent!.Value.GetProperty("rowCount").GetInt64().Should().Be(1);
     }
 
     [IntegrationTest]
@@ -168,10 +168,10 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [InterfaceOperation(TestProtocols.ODataV4, "Expand")]
     public async Task ODataExpand_LayersPublishedTwice_FiltersRelatedRows()
     {
-        var body = await fixture.App.Client.GetStringAsync(
-            $"/odata/Features(0)?$filter=ObjectId eq {fixture.PublishedId}&$expand=Test_Relationship");
+        var expanded = await fixture.GetJsonAsync(
+            $"/odata/Features(0)?$filter=ObjectId eq {fixture.PublishedId}&$expand=TestRelationship");
 
-        body.Should().Contain(PublishedLayerReadFixture.PublishedChild).And.NotContain(PublishedLayerReadFixture.OtherChild);
+        expanded.GetRawText().Should().Contain(PublishedLayerReadFixture.PublishedChild).And.NotContain(PublishedLayerReadFixture.OtherChild);
     }
 
     [IntegrationTheory]
