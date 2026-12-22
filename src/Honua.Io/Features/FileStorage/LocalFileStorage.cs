@@ -31,9 +31,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         : base(logger, progressStore)
     {
         _options = options.Value ?? throw new ArgumentNullException(nameof(options));
-        _basePath = string.IsNullOrWhiteSpace(_options.BasePath)
-            ? Directory.GetCurrentDirectory()
-            : Path.TrimEndingDirectorySeparator(_options.BasePath);
+        _basePath = _options.ResolveBasePath();
         // ".metadata" is a compile-time relative literal, so it cannot be rooted and this
         // combine can never silently drop _basePath.
         _metadataPath = Path.Join(_basePath, ".metadata");

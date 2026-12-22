@@ -45,6 +45,12 @@
       "path": "/coordinate-systems"
     },
     {
+      "operationId": "abortUploadSession",
+      "catalogOperationId": null,
+      "method": "DELETE",
+      "path": "/upload-sessions/{sessionId}"
+    },
+    {
       "operationId": "acknowledgeImportReport",
       "catalogOperationId": null,
       "method": "POST",
@@ -193,6 +199,12 @@
       "catalogOperationId": null,
       "method": "POST",
       "path": "/migration/runs/{runId}/complete"
+    },
+    {
+      "operationId": "completeUploadSession",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/upload-sessions/{sessionId}/complete"
     },
     {
       "operationId": "convergePlatformRelease",
@@ -361,6 +373,12 @@
       "catalogOperationId": "admin.tenant.create",
       "method": "POST",
       "path": "/tenants"
+    },
+    {
+      "operationId": "createUploadSession",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/upload-sessions"
     },
     {
       "operationId": "deactivateSceneDataset",
@@ -693,6 +711,12 @@
       "path": "/metadata/layers/{storageLayerId}/drawing-info"
     },
     {
+      "operationId": "getAdminLayerExtrusion",
+      "catalogOperationId": "admin.layer.extrusion.get",
+      "method": "GET",
+      "path": "/metadata/layers/{storageLayerId}/extrusion"
+    },
+    {
       "operationId": "getAdminLayerFields",
       "catalogOperationId": "admin.layer.fields.get",
       "method": "GET",
@@ -733,6 +757,12 @@
       "catalogOperationId": "admin.layer.spatial.get",
       "method": "GET",
       "path": "/metadata/layers/{storageLayerId}/spatial"
+    },
+    {
+      "operationId": "getAdminLayerStatus",
+      "catalogOperationId": "admin.layer.status.get",
+      "method": "GET",
+      "path": "/metadata/layers/{storageLayerId}/status"
     },
     {
       "operationId": "getAdminLayerStyle",
@@ -1497,6 +1527,12 @@
       "path": "/scenes/jobs/{jobId}"
     },
     {
+      "operationId": "getSceneUsage",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/scenes/usage"
+    },
+    {
       "operationId": "getServiceReplica",
       "catalogOperationId": null,
       "method": "GET",
@@ -1561,6 +1597,12 @@
       "catalogOperationId": null,
       "method": "GET",
       "path": "/tile-operations/jobs/{jobId}"
+    },
+    {
+      "operationId": "getUploadSession",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/upload-sessions/{sessionId}"
     },
     {
       "operationId": "getZarrStore",
@@ -2181,6 +2223,12 @@
       "path": "/connections/{id}/layers"
     },
     {
+      "operationId": "putUploadSessionPart",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/upload-sessions/{sessionId}/parts/{partNumber}"
+    },
+    {
       "operationId": "queryMetadataEnvironmentBindings",
       "catalogOperationId": null,
       "method": "POST",
@@ -2469,6 +2517,12 @@
       "path": "/metadata/layers/{storageLayerId}/drawing-info"
     },
     {
+      "operationId": "setAdminLayerExtrusion",
+      "catalogOperationId": "admin.layer.extrusion.set",
+      "method": "PUT",
+      "path": "/metadata/layers/{storageLayerId}/extrusion"
+    },
+    {
       "operationId": "setAdminLayerPopupInfo",
       "catalogOperationId": "admin.layer.popup-info.set",
       "method": "PUT",
@@ -2491,6 +2545,12 @@
       "catalogOperationId": "admin.layer.spatial.set",
       "method": "PUT",
       "path": "/metadata/layers/{storageLayerId}/spatial"
+    },
+    {
+      "operationId": "setAdminLayerStatus",
+      "catalogOperationId": "admin.layer.status.set",
+      "method": "PUT",
+      "path": "/metadata/layers/{storageLayerId}/status"
     },
     {
       "operationId": "setAgentAuthorityCeiling",

@@ -794,6 +794,7 @@ internal sealed class SceneGlbAssetReader
         foreach (var definition in schema.EnumerateObject())
         {
             RejectMetadataModifiers(definition.Value);
+            RejectNonScalarNoData(definition.Value);
         }
 
         var propertyCount = 0;
@@ -816,6 +817,8 @@ internal sealed class SceneGlbAssetReader
             }
 
             RejectMetadataModifiers(property.Value);
+            RejectPropertyNoData(property.Value);
+
             var definition = schema.GetProperty(property.Name);
             if (definition.TryGetProperty("array", out var array) && array.GetBoolean())
             {
@@ -876,9 +879,11 @@ internal sealed class SceneGlbAssetReader
                     throw new InvalidDataException("Scalar property buffer is truncated.");
                 }
 
+                var noData = ReadNoData(definition, component);
                 for (var row = 0; row < count; row++)
                 {
-                    rows[row][property.Name] = ReadStructuralScalar(values, row * width, component);
+                    var value = ReadStructuralScalar(values, row * width, component);
+                    rows[row][property.Name] = value.Equals(noData) ? null : value;
                 }
             }
             else
@@ -890,11 +895,27 @@ internal sealed class SceneGlbAssetReader
         return Features(rows);
     }
 
+    private static void RejectNonScalarNoData(JsonElement definition)
+    {
+        if (definition.TryGetProperty("noData", out _) && definition.GetProperty("type").GetString() != "SCALAR")
+        {
+            throw new InvalidDataException("Only scalar metadata may declare a noData value.");
+        }
+    }
+
+    private static void RejectPropertyNoData(JsonElement property)
+    {
+        if (property.TryGetProperty("noData", out _))
+        {
+            throw new InvalidDataException("A noData value must be declared by the metadata class.");
+        }
+    }
+
     private static void RejectMetadataModifiers(JsonElement declaration)
     {
         // Publishing raw values for these declarations would silently change the
         // source's meaning. This serving profile requires them to be baked.
-        foreach (var name in new[] { "normalized", "offset", "scale", "noData", "default" })
+        foreach (var name in new[] { "normalized", "offset", "scale", "default" })
         {
             if (declaration.TryGetProperty(name, out _))
             {
@@ -902,6 +923,16 @@ internal sealed class SceneGlbAssetReader
             }
         }
     }
+
+    // The result has the type ReadStructuralScalar returns for the component, so the two compare exactly.
+    private static object? ReadNoData(JsonElement definition, string? component)
+        => !definition.TryGetProperty("noData", out var noData) ? null
+            : component switch
+            {
+                "FLOAT32" or "FLOAT64" => (object)noData.GetDouble(),
+                "UINT64" => (object)noData.GetUInt64(),
+                _ => (object)noData.GetInt64()
+            };
 
     private static List<SceneCachedFeature> Features(Dictionary<string, object?>[] rows)
     {
