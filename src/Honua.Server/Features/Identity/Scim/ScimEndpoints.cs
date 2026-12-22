@@ -520,7 +520,7 @@ internal static partial class ScimEndpoints
             return ScimErrorResult(StatusCodes.Status400BadRequest, "At least one PATCH operation is required.", "invalidValue");
         }
 
-        if (!TryResolveMemberPatch(patch, out var change))
+        if (ResolveMemberPatch(patch.Operations) is not { } change)
         {
             return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'members' attribute is patchable, and each member needs a 'value'.", "invalidValue");
         }
@@ -771,18 +771,16 @@ internal static partial class ScimEndpoints
         }
     }
 
-    private static bool TryResolveMemberPatch(ScimPatchRequest patch, out ScimGroupMemberChange change)
+    private static ScimGroupMemberChange? ResolveMemberPatch(IReadOnlyList<ScimPatchOperation> operations)
     {
         var add = new List<string>();
         var remove = new List<string>();
-        var resolved = false;
 
-        foreach (var op in patch.Operations!)
+        foreach (var op in operations)
         {
             if (ReadMemberOperation(op) is not { } operation)
             {
-                change = new ScimGroupMemberChange();
-                return false;
+                return null;
             }
 
             if (operation.Verb == "add")
@@ -793,12 +791,9 @@ internal static partial class ScimEndpoints
             {
                 remove.AddRange(operation.Ids);
             }
-
-            resolved = true;
         }
 
-        change = new ScimGroupMemberChange { Add = add, Remove = remove };
-        return resolved;
+        return new ScimGroupMemberChange { Add = add, Remove = remove };
     }
 
     private static (string Verb, List<string> Ids)? ReadMemberOperation(ScimPatchOperation op)
