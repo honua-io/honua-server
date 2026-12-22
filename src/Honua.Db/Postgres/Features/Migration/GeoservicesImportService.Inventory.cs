@@ -380,7 +380,7 @@ internal sealed partial class GeoservicesImportService
             return null;
         }
 
-        var query = CreatePartnerQuery(record, isOrigin, missingKey);
+        var query = CreatePartnerQuery(record, isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin", missingKey);
         var matches = relationshipIndices
             .Where(otherIndex => otherIndex != index)
             .Select(otherIndex => classifications[otherIndex])
@@ -402,13 +402,13 @@ internal sealed partial class GeoservicesImportService
 
     private static RelationshipPartnerQuery CreatePartnerQuery(
         MigrationFidelityClassificationRecord record,
-        bool isOrigin,
+        string partnerRole,
         string keyName)
         => new()
         {
             Record = record,
             RelationshipId = record.Metadata["relationshipId"],
-            PartnerRole = isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin",
+            PartnerRole = partnerRole,
             KeyName = keyName
         };
 
