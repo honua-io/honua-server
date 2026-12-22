@@ -193,7 +193,100 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         result.HasMoreResults.Should().Be(expectedTotal > 1 + expectedRows);
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
-        observer.Count.Should().Be(expectedRows == 3 ? 3 : 2);
+        observer.Count.Should().Be(expectedTotal > 1 + expectedRows ? 3 : 2);
+    }
+
+    [IntegrationTheory]
+    [InlineData(5, 2)]
+    [InlineData(6, 3)]
+    public async Task QueryAsync_FullSpatialPageAfterCount_DetectsDeletedLastMatch(int deletedId, int expectedTotal)
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.points (id, geom, tenant) VALUES
+                (5, ST_SetSRID(ST_MakePoint(2,2),4326), 'a'),
+                (6, ST_SetSRID(ST_MakePoint(3,3),4326), 'a');
+            """);
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+            fixture.ExecuteAsync($"DELETE FROM {_schema}.points WHERE id = {deletedId}").GetAwaiter().GetResult());
+        var pool = CreateObservedPool();
+        var query = new FeatureQuery { Offset = 1, Limit = 1, SpatialFilter = TenantViewport() };
+
+        var result = await CreateReader(pool).QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.TotalCount.Should().Be(expectedTotal);
+        result.HasMoreResults.Should().Be(expectedTotal > 2);
+        observer.Count.Should().Be(2);
+        pool.Received(1).Get();
+    }
+
+    [IntegrationTheory]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    public async Task QueryAsync_OffsetProbe_DoesNotTransformUnservedGeometry(int matchesAtCount, int expectedReads)
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($"ALTER TABLE {_schema}.points ALTER COLUMN geom TYPE geometry");
+        var insert = $"INSERT INTO {_schema}.points (id, geom, tenant) VALUES (5, ST_MakePoint(1,1), 'a')";
+        if (matchesAtCount == 3)
+        {
+            await fixture.ExecuteAsync(insert);
+        }
+
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: matchesAtCount == 2
+            ? () => fixture.ExecuteAsync(insert).GetAwaiter().GetResult()
+            : null);
+        var query = new FeatureQuery { Offset = 1, Limit = 1, OutputSrid = 32631 };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        new WKBReader().Read(result.Items[0].Geometry!).Coordinate.X.Should().BeApproximately(277438, 1);
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+        observer.Count.Should().Be(expectedReads);
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_OffsetProbe_PreservesDistanceWithDescendingOrder()
+    {
+        var query = new FeatureQuery
+        {
+            Offset = 1,
+            Limit = 1,
+            OrderBy = [new OrderByClause("id", ascending: false)],
+            SpatialFilter = TenantViewport() with { ReturnDistance = true },
+            ExcludeGeometry = true
+        };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Geometry.Should().BeNull();
+        result.Items[0].Attributes["distance"].Should().Be(0d);
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_OffsetProbe_DoesNotConvertUnservedJsonToJsonb()
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($$"""
+            ALTER TABLE {{_schema}}.points ALTER COLUMN secret TYPE json USING to_json(secret);
+            UPDATE {{_schema}}.points SET tenant = 'a', secret = '1e1000000'::json WHERE id = 3;
+            """);
+        using var observer = ObserveSelectCommands();
+        var query = new FeatureQuery { Offset = 1, Limit = 1, ExcludeGeometry = true };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Attributes["secret"].Should().Be("two");
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+        observer.Count.Should().Be(2);
     }
 
     [IntegrationTheory]

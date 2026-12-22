@@ -23,6 +23,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public bool ProbesNextPage { get; init; }
 
+        public string? ServedRowCondition { get; set; }
+
+        public string ForServedRows(string expression) =>
+            ServedRowCondition is { } condition ? FiniteGeometrySql.NullUnless(condition, expression) : expression;
+
         public void BindTo(NpgsqlParameterCollection parameters)
         {
             foreach (var value in _parameters)

@@ -234,47 +234,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             : await ReadCountThenPageAsync(connection, query, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<QueryResult<Feature>> ReadCountThenPageAsync(
-        NpgsqlConnectionLease connection,
-        FeatureQuery query,
-        CancellationToken cancellationToken)
-    {
-        var offset = query.Offset.GetValueOrDefault();
-        var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
-        var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
-
-        // Leave invalid limits and offsets to PostgreSQL when a page would otherwise be read.
-        var validPage = offset >= 0 && query.Limit is not < 0;
-        if (totalCount == 0 || (validPage && (totalCount <= offset || query.Limit == 0)))
-        {
-            return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, validPage && totalCount > offset);
-        }
-
-        var options = CountedPageOptions(query, totalCount, connection);
-        var page = await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
-        if (page.Items.IsEmpty && offset > 0)
-        {
-            // An empty later page cannot tell how many earlier rows survived a concurrent delete.
-            var remaining = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
-            return QueryResult<Feature>.Create(remaining, page.Items, hasMoreResults: false);
-        }
-
-        var end = (long)offset + page.Items.Length;
-        if (query.Limit is not int pageLimit || page.Items.Length < pageLimit)
-        {
-            return QueryResult<Feature>.Create(end, page.Items, hasMoreResults: false);
-        }
-
-        // Recount once after inserts, preserving at least the rows already observed.
-        var observed = page.HasMoreResults ? end + 1 : end;
-        if (observed > totalCount)
-        {
-            totalCount = Math.Max(observed, await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
-        }
-
-        return QueryResult<Feature>.Create(totalCount, page.Items, end < totalCount);
-    }
-
     private async Task<QueryResult<Feature>> ReadFirstPageThenCountAsync(
         NpgsqlConnectionLease connection,
         FeatureQuery query,
@@ -726,6 +685,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     {
         var (projection, probeLimit) = selection;
         var sql = CreateFeatureSelectBuilder(selection, comparison);
+        if (probeLimit && projection is FeatureSelectProjection.Default or FeatureSelectProjection.Json)
+        {
+            GuardOffsetProbeProjection(sql, query);
+        }
 
         AppendFeatureProjection(sql, query, projection);
         if (query.Distinct)
@@ -775,7 +738,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         else
         {
             sql.Append(CultureInfo.InvariantCulture, "SELECT ").Append(_primaryKeyColumn).Append("::bigint AS objectid,\n       ")
-                .Append(geometrySelect).Append(" AS geometry,\n       ");
+                .Append(sql.ForServedRows(geometrySelect)).Append(" AS geometry,\n       ");
         }
 
         AppendAttributesProjection(sql, query, projection);
@@ -803,9 +766,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private void AppendAttributesProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
     {
+        if (sql.ServedRowCondition is { } condition)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $"CASE WHEN {condition} THEN ");
+        }
+
         if (projection == FeatureSelectProjection.Json || !TryAppendNativeAttributesProjection(query, sql))
         {
             sql.Append(CultureInfo.InvariantCulture, BuildAttributesJsonbExpression(query, sql));
+        }
+
+        if (sql.ServedRowCondition is not null)
+        {
+            sql.Append(CultureInfo.InvariantCulture, " END");
         }
     }
 
@@ -2319,7 +2292,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // query geometry under the `distance` attribute. The distance expression is the
         // same ST_Distance computation the KNN ordering uses; it works for every spatial
         // relationship because it only needs a valid filter geometry.
-        return $", {BuildNearestNeighborDistanceExpression(query, sql)} AS {FeatureQueryEncoding.InternalDistanceColumn}";
+        var distance = sql.ForServedRows(BuildNearestNeighborDistanceExpression(query, sql));
+        return $", {distance} AS {FeatureQueryEncoding.InternalDistanceColumn}";
     }
 
     private string BuildNearestNeighborOrderExpression(FeatureQuery query, SqlBuilder sql)

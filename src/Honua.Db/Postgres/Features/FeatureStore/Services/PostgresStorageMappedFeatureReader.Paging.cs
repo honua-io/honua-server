@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -14,12 +15,56 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private const int MinKeySeekOffset = 10_000;
     private const int MaxKeySeekPageSize = 1_000;
 
-    // At READ COMMITTED a full page ending at the earlier count can hide newly inserted matches.
+    private async Task<QueryResult<Feature>> ReadCountThenPageAsync(
+        NpgsqlConnectionLease connection,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+    {
+        var offset = query.Offset.GetValueOrDefault();
+        var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
+        var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
+
+        // Leave invalid limits and offsets to PostgreSQL when a page would otherwise be read.
+        var validPage = offset >= 0 && query.Limit is not < 0;
+        if (totalCount == 0 || (validPage && (totalCount <= offset || query.Limit == 0)))
+        {
+            return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, validPage && totalCount > offset);
+        }
+
+        var options = CountedPageOptions(query, connection);
+        var page = await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
+        if (page.Items.IsEmpty && offset > 0)
+        {
+            // An empty later page cannot tell how many earlier rows survived a concurrent delete.
+            var remaining = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
+            return QueryResult<Feature>.Create(remaining, page.Items, hasMoreResults: false);
+        }
+
+        var end = (long)offset + page.Items.Length;
+        if (PageProvesTotal(query.Limit, options.PagingMode, page))
+        {
+            return QueryResult<Feature>.Create(end, page.Items, hasMoreResults: false);
+        }
+
+        // Recount once after inserts, preserving at least the rows already observed.
+        var observed = page.HasMoreResults ? end + 1 : end;
+        if (observed > totalCount)
+        {
+            totalCount = Math.Max(observed, await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
+        }
+
+        return QueryResult<Feature>.Create(totalCount, page.Items, end < totalCount);
+    }
+
+    private static bool PageProvesTotal(int? limit, FeatureReadPagingMode paging, PagedQueryResult<Feature> page)
+        => limit is null || page.Items.Length < limit.Value ||
+            (paging == FeatureReadPagingMode.ProbeNextPage && !page.HasMoreResults);
+
+    // At READ COMMITTED inserts or deletes can make any full page the last one.
     // Keep caller-managed transactions and budgeted reads on their original statement shape.
-    private static FeatureReadOpenOptions CountedPageOptions(FeatureQuery query, long totalCount, NpgsqlConnectionLease connection)
+    private static FeatureReadOpenOptions CountedPageOptions(FeatureQuery query, NpgsqlConnectionLease connection)
     {
         var probe = query.Offset is > 0 && query.Limit is > 0 and < int.MaxValue &&
-            (long)query.Offset.Value + query.Limit.Value == totalCount &&
             !query.Distinct && !query.IncludeReadStateToken && query.StatementBudget is null &&
             connection.Transaction is null && System.Transactions.Transaction.Current is null;
         var paging = probe ? FeatureReadPagingMode.ProbeNextPage : FeatureReadPagingMode.Exact;
@@ -63,8 +108,39 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         AppendConditions(sql, conditions, "WHERE");
         sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
         AppendPagination(sql, query, probeLimit);
-        sql.Append(CultureInfo.InvariantCulture,
-            $") AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
+        AppendPageOrder(sql, page);
+    }
+
+    private void GuardOffsetProbeProjection(SqlBuilder sql, FeatureQuery query)
+    {
+        if (query.Offset is not > 0 || query.Limit is not > 0 || query.Distinct || IsNearestNeighborQuery(query))
+        {
+            return;
+        }
+
+        if (NeedsPageGeometry(query) || !query.ExcludeAttributes)
+        {
+            // Keep validating the probe key. Conversions on unserved rows can fail independently of the page.
+            sql.ServedRowCondition = $"pg_catalog.row_number() OVER served <= {sql.AddParameter(query.Limit.Value)}";
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(_geometryColumn))]
+    private bool NeedsPageGeometry(FeatureQuery query) =>
+        _geometryColumn is not null &&
+        (!query.ExcludeGeometry || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true });
+
+    private static void AppendPageOrder(SqlBuilder sql, PagedSourceColumns page)
+    {
+        var order = string.Join(", ", page.OuterOrder);
+        sql.Append(CultureInfo.InvariantCulture, ") AS page_source");
+        if (sql.ServedRowCondition is not null)
+        {
+            // Number only the bounded page, after filtering, ordering and skipping the offset.
+            sql.Append(CultureInfo.InvariantCulture,
+                $" WINDOW served AS (ORDER BY {order} ROWS UNBOUNDED PRECEDING)");
+        }
+        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {order}");
     }
 
     private (List<string> Columns, HashSet<string> Names) BuildPageColumns(SqlBuilder sql, FeatureQuery query)
@@ -83,8 +159,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
         }
 
-        if (_geometryColumn is not null &&
-            (!query.ExcludeGeometry || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true }))
+        if (NeedsPageGeometry(query))
         {
             AddColumn(_geometryColumn);
         }
@@ -184,7 +259,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 (SELECT {projection} FROM {_qualifiedTableName}
                  WHERE NOT EXISTS (SELECT FROM key_seek)
                  ORDER BY {key} LIMIT {take} OFFSET {skip})
-            ) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}
             """);
+        AppendPageOrder(sql, page);
     }
 }
