@@ -60,6 +60,19 @@ class RetiredCacheTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.check().returncode, 0)
 
+    def test_adr_historical_records_pass_and_other_docs_fail(self):
+        exempt_path = "docs/adr/0082-postgres-control-plane-state.md"
+        rejected_paths = ["docs/concepts/other.md", "docs/adr-extra/note.md"]
+        self.write(exempt_path, "Redis\n")
+        for path in rejected_paths:
+            self.write(path, "Redis\n")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn(exempt_path, result.stdout)
+        for path in rejected_paths:
+            self.assertIn(f"{path}:1:", result.stdout)
+
     def test_architecture_guard_exemption_is_exact(self):
         path = "tests/dotnet/Honua.Architecture.SourceTests/RetiredCacheDependencyTestsCopy.cs"
         self.write(path, "Redis\n")

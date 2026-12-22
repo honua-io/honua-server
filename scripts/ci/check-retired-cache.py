@@ -29,6 +29,9 @@ ROUTING_DATA_FILES = {
 # Recorded CI runs list the files those runs changed; history is not rewritten.
 RECORDED_RUN_ROOTS = ("eng/ci/fixtures/shard-promotion/",)
 
+# Architecture decision records are historical notes documenting decisions such as cache retirement.
+HISTORICAL_RECORD_ROOTS = ("docs/adr/",)
+
 # The Lambda preview certification harness is outside the ECS-on-Fargate scope of the cache
 # retirement and keeps its wording until it is reworked.
 LAMBDA_PREVIEW_FILES = {
@@ -57,7 +60,7 @@ def exempt(path: str) -> bool:
             or name.name in GENERATED_DEPENDENCY_RECORDS
             or name.name.casefold() in {"changelog", "changelog.md", "changelog.rst", "changelog.txt",
                                         "third-party-notices.md", "third-party-notices.txt"}
-            or path.casefold().startswith("docs/changelog/"))
+            or path.casefold().startswith(("docs/changelog/", *HISTORICAL_RECORD_ROOTS)))
 
 
 def git_diff(revisions, options):
