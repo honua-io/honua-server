@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
 
@@ -75,7 +76,48 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return LocalMetricConversion.Native(valueMeters / crs.MetersPerNativeUnit);
     }
 
-    public static GeometryServiceLocalMetricSpace? CreateForGeographic(
+    // Each line of a multipart line is measured in its own space, so distant parts do not affect it.
+    public static Geometry Transform(
+        Geometry geometry,
+        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
+        Func<Geometry, Geometry> transform)
+    {
+        if (metric.Conversion.Mode == LocalMetricMode.Native || geometry is not MultiLineString || geometry.NumGeometries <= 1)
+        {
+            return TransformPart(geometry, metric, transform);
+        }
+
+        var lines = Enumerable.Range(0, geometry.NumGeometries)
+            .Select(i => TransformPart(geometry.GetGeometryN(i), metric, transform))
+            .SelectMany(static part => LineStringExtracter.GetLines(part).OfType<LineString>())
+            .Where(static line => !line.IsEmpty)
+            .ToArray();
+
+        return lines.Length switch
+        {
+            0 => geometry.Factory.CreateEmpty(Dimension.Curve),
+            1 => lines[0],
+            _ => geometry.Factory.CreateMultiLineString(lines)
+        };
+    }
+
+    private static Geometry TransformPart(
+        Geometry geometry,
+        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
+        Func<Geometry, Geometry> transform)
+    {
+        var space = metric.Conversion.Mode switch
+        {
+            LocalMetricMode.Geographic => CreateForGeographic(geometry, metric.Conversion.AngularUnitToRadians, metric.Scaling),
+            LocalMetricMode.WebMercator => CreateForWebMercator(geometry, metric.Scaling),
+            _ => null
+        };
+        return space is null
+            ? transform(geometry)
+            : space.FromMetricCopy(transform(space.ToMetricCopy(geometry)));
+    }
+
+    private static GeometryServiceLocalMetricSpace? CreateForGeographic(
         Geometry geometry,
         double angularUnitToRadians,
         LocalMetricScaling scaling)
@@ -112,7 +154,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return Math.Sqrt(1d - (Wgs84EccentricitySquared * sinPhi * sinPhi));
     }
 
-    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry, LocalMetricScaling scaling)
+    private static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry, LocalMetricScaling scaling)
     {
         var origin = ReadOrigin(geometry, scaling);
         if (origin is null)
@@ -127,7 +169,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return new GeometryServiceLocalMetricSpace(origin.Value, new LocalMetricScale(metersPerMercatorUnit, metersPerMercatorUnit));
     }
 
-    public Geometry ToMetricCopy(Geometry geometry)
+    private Geometry ToMetricCopy(Geometry geometry)
     {
         var copy = geometry.Copy();
         copy.Apply(new ForwardScaleFilter(origin, scale));
@@ -135,7 +177,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return copy;
     }
 
-    public Geometry FromMetricCopy(Geometry metricGeometry)
+    private Geometry FromMetricCopy(Geometry metricGeometry)
     {
         if (metricGeometry.IsEmpty)
         {

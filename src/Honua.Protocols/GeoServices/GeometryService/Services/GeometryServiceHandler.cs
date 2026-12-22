@@ -2848,15 +2848,10 @@ internal sealed partial class GeometryServiceHandler(
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
         var results = parameters.GeometryJsonStrings
-            .Select(geomJson =>
-            {
-                var geometry = ReadGeometry(geomJson);
-                var offsetGeometry = TransformLinePartsInLocalMetricSpace(
-                    geometry,
-                    (parameters.MetricConversion, LocalMetricScaling.EnvelopeCentre),
-                    part => GeometryServiceOffset.Draw(part, joinStyle, parameters));
-                return parameters.ResultBudget.Add(writer.Write(offsetGeometry));
-            })
+            .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceLocalMetricSpace.Transform(
+                ReadGeometry(geomJson),
+                (parameters.MetricConversion, LocalMetricScaling.EnvelopeCentre),
+                part => GeometryServiceOffset.Draw(part, joinStyle, parameters)))))
             .ToList();
 
         var response = ConvertToResponse(results, parameters.SR, parameters.GeometryType);
@@ -3603,58 +3598,12 @@ internal sealed partial class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
     }
 
-    private static GeometryServiceLocalMetricSpace? ResolveLocalMetricSpace(
-        Geometry geometry,
-        LocalMetricConversion conversion,
-        LocalMetricScaling scaling)
-        => conversion.Mode switch
-        {
-            LocalMetricMode.Geographic => GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians, scaling),
-            LocalMetricMode.WebMercator => GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry, scaling),
-            _ => null
-        };
-
-    private static Geometry TransformLinePartsInLocalMetricSpace(
-        Geometry geometry,
-        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
-        Func<Geometry, Geometry> transform)
-    {
-        if (metric.Conversion.Mode == LocalMetricMode.Native || geometry is not MultiLineString || geometry.NumGeometries <= 1)
-        {
-            return TransformSinglePartInLocalMetricSpace(geometry, metric, transform);
-        }
-
-        var lines = Enumerable.Range(0, geometry.NumGeometries)
-            .Select(i => TransformSinglePartInLocalMetricSpace(geometry.GetGeometryN(i), metric, transform))
-            .SelectMany(static part => NetTopologySuite.Geometries.Utilities.LineStringExtracter.GetLines(part).OfType<LineString>())
-            .Where(static line => !line.IsEmpty)
-            .ToArray();
-
-        return lines.Length switch
-        {
-            0 => geometry.Factory.CreateEmpty(Dimension.Curve),
-            1 => lines[0],
-            _ => geometry.Factory.CreateMultiLineString(lines)
-        };
-    }
-
-    private static Geometry TransformSinglePartInLocalMetricSpace(
-        Geometry geometry,
-        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
-        Func<Geometry, Geometry> transform)
-    {
-        var space = ResolveLocalMetricSpace(geometry, metric.Conversion, metric.Scaling);
-        return space is null
-            ? transform(geometry)
-            : space.FromMetricCopy(transform(space.ToMetricCopy(geometry)));
-    }
-
     // The simplifier repairs a polygon it made invalid with a zero-width buffer, which nodes it;
     // lines are simplified without a repair.
     private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
     {
         parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(geometry)]);
-        return TransformLinePartsInLocalMetricSpace(
+        return GeometryServiceLocalMetricSpace.Transform(
             geometry,
             (parameters.MetricConversion, LocalMetricScaling.LargestInEnvelope),
             part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
