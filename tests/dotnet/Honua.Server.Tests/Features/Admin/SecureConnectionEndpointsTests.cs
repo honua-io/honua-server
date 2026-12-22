@@ -1260,7 +1260,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
     }
 
     // Create resolves a secret reference before storing it, so the shared test variable holds a usable string.
-    private static IDisposable UseResolvableTestSecret()
+    private static EnvScope UseResolvableTestSecret()
     {
         const string name = "HONUA_TEST_DB_CONNECTION";
         var previous = Environment.GetEnvironmentVariable(name);

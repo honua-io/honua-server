@@ -132,6 +132,7 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
         }
         catch (IOException)
         {
+            // Best-effort cleanup of the isolated per-run storage directory.
         }
     }
 }
