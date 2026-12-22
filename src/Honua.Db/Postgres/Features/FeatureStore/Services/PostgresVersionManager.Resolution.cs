@@ -195,6 +195,7 @@ internal sealed partial class PostgresVersionManager
                     modified_at = now()
                 FROM {featuresTable} f
                 WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND (ve.base_attributes IS NOT NULL OR ve.base_geometry IS NOT NULL)
                   AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
                   AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
                   AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
@@ -206,6 +207,7 @@ internal sealed partial class PostgresVersionManager
                     attributes = ve.base_attributes,
                     modified_at = now()
                 WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND (ve.base_attributes IS NOT NULL OR ve.base_geometry IS NOT NULL)
                   AND NOT EXISTS (
                       SELECT 1 FROM {featuresTable} f
                       WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)

@@ -59,11 +59,17 @@ internal sealed partial class ODataBatchHandler
         MetadataV2Service? Service,
         IFeatureReader Reader);
 
+    internal readonly record struct BatchExecutionResult(
+        ODataBatchResponse Response,
+        ImmutableArray<ODataBatchRequestItem> ResolvedRequests);
+
     private sealed record BatchRun(HttpContext Context, string BaseUrl)
     {
         public List<ODataBatchResponseItem> Responses { get; } = [];
 
         public Dictionary<string, ODataBatchResponseItem> ResponsesById { get; } = new(StringComparer.Ordinal);
+
+        public List<ODataBatchRequestItem> ResolvedRequests { get; } = [];
 
         public void Record(ODataBatchResponseItem response)
         {
@@ -84,6 +90,13 @@ internal sealed partial class ODataBatchHandler
         ODataBatchRequest batchRequest,
         string baseUrl,
         CancellationToken cancellationToken)
+        => (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
+
+    internal async Task<BatchExecutionResult> ProcessBatchWithResolvedRequestsAsync(
+        HttpContext context,
+        ODataBatchRequest batchRequest,
+        string baseUrl,
+        CancellationToken cancellationToken)
     {
         var run = new BatchRun(context, baseUrl);
         foreach (var segment in SplitIntoSegments(batchRequest.Requests))
@@ -94,6 +107,7 @@ internal sealed partial class ODataBatchHandler
                 continue;
             }
 
+            run.ResolvedRequests.AddRange(segment.Requests);
             var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
             foreach (var response in groupResponses)
             {
@@ -101,10 +115,12 @@ internal sealed partial class ODataBatchHandler
             }
         }
 
-        return new ODataBatchResponse
-        {
-            Responses = run.Responses.ToArray()
-        };
+        return new BatchExecutionResult(
+            new ODataBatchResponse
+            {
+                Responses = run.Responses.ToArray()
+            },
+            run.ResolvedRequests.ToImmutableArray());
     }
 
     // A group split by other requests is refused whole, before any of its parts run.
@@ -172,6 +188,7 @@ internal sealed partial class ODataBatchHandler
             run.ResponsesById.TryGetValue(dependency, out var dependencyResponse) && dependencyResponse.Status >= 400);
         if (!string.IsNullOrWhiteSpace(failedDependency))
         {
+            run.ResolvedRequests.Add(request);
             return CreateErrorResponse(
                 request.Id,
                 424,
@@ -181,6 +198,7 @@ internal sealed partial class ODataBatchHandler
 
         if (!TryResolveContentIdReferences(request, run.ResponsesById, out var resolvedRequest, out var resolutionError))
         {
+            run.ResolvedRequests.Add(request);
             return CreateErrorResponse(
                 request.Id,
                 400,
@@ -188,6 +206,7 @@ internal sealed partial class ODataBatchHandler
                 resolutionError ?? "Invalid Content-ID reference.");
         }
 
+        run.ResolvedRequests.Add(resolvedRequest);
         return await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
     }
 

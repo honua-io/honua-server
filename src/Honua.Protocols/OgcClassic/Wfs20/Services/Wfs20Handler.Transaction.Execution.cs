@@ -19,7 +19,7 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    internal sealed class WfsPreparedEditRequest
+    internal sealed record WfsPreparedEditRequest
     {
         public PublicationEditStore? EditStore { get; init; }
         public required int LayerId { get; init; }
@@ -64,7 +64,13 @@ internal sealed partial class Wfs20Handler
                 return (FeatureEditGate.RejectedResult(editBatch, lockRejections), null);
             }
 
-            var unlockedRequest = request;
+            var unlockedRequest = request with
+            {
+                RequestGeometryChangedFlags = FilterGeometryChangedFlags(
+                    editBatch,
+                    request.RequestGeometryChangedFlags,
+                    lockRejections)
+            };
             var (partialResult, partialAfterHook) = await ExecuteUnlockedEditCoreAsync(
                 context, unlockedRequest, remainingAfterLocks, cancellationToken).ConfigureAwait(false);
             return (FeatureEditGate.WithRejectedRows(partialResult, editBatch, lockRejections), partialAfterHook);

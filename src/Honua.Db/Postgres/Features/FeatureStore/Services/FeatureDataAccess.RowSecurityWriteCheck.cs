@@ -172,7 +172,7 @@ internal sealed partial class FeatureDataAccess
         ApplyCommandTimeout(command, _queryTimeoutSeconds);
         foreach (var parameter in parameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(NormalizeParameterValue(parameter));
         }
 
         var visible = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);

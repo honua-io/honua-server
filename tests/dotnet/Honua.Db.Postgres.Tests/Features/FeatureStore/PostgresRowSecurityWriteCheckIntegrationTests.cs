@@ -116,6 +116,20 @@ public sealed partial class PostgresRowSecurityWriteCheckIntegrationTests(Postgr
     }
 
     [IntegrationTest]
+    public async Task RowSecurityWriteCheck_NormalizesUnspecifiedDateTimeAndNonUtcDateTimeOffset()
+    {
+        var unspecifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        var nonUtcOffset = new DateTimeOffset(2026, 1, 1, 2, 0, 0, TimeSpan.FromHours(2));
+        _rowPolicies.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("((@p0)::timestamptz = (@p1)::timestamptz)", [unspecifiedUtc, nonUtcOffset]));
+
+        var result = await _store.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(
+            creates: [Row(0, "north", "tz-test")]));
+
+        result.CreateResults.Should().ContainSingle().Which.IsSuccess.Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task ApplyEdits_OrderedBatchWithRollback_OutOfScopeAddRollsBackWholeBatch()
     {
         var result = await _store.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(

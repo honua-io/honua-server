@@ -1054,8 +1054,11 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var normalizedPropertyName = NormalizeTransactionPropertyReference(nameElement.Value);
-            if (normalizedPropertyName.Equals("boundedBy", StringComparison.OrdinalIgnoreCase))
+            var rawPropertyName = nameElement.Value.Trim();
+            var normalizedPropertyName = NormalizeTransactionPropertyReference(rawPropertyName);
+            var propertyNamespace = ResolveTransactionPropertyNamespace(nameElement, rawPropertyName);
+            if (normalizedPropertyName.Equals("boundedBy", StringComparison.OrdinalIgnoreCase) &&
+                IsGmlTransactionProperty(rawPropertyName, propertyNamespace))
             {
                 throw new WfsTransactionException(
                     "InvalidValue",
@@ -1068,8 +1071,8 @@ internal sealed partial class Wfs20Handler
 
             if (TryResolveReservedGmlTransactionAttributeName(
                 resource,
-                nameElement.Value.Trim(),
-                namespaceName: null,
+                rawPropertyName,
+                propertyNamespace,
                 out var reservedAttributeName))
             {
                 attributes[reservedAttributeName] = valueElement == null
@@ -1095,7 +1098,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var fieldResolution = ResolveTransactionField(resource, nameElement.Value.Trim());
+            var fieldResolution = ResolveTransactionField(resource, rawPropertyName, propertyNamespace);
             if (!fieldResolution.HasValue)
             {
                 continue;
@@ -1241,17 +1244,25 @@ internal sealed partial class Wfs20Handler
         }
 
         var filterChildren = filterElement?.Elements().ToArray() ?? [];
-        var resourceIdValues = filterElement == null
+        var resourceIdElements = filterElement == null
             ? []
             : filterElement
                 .Descendants()
                 .Where(element => string.Equals(element.Name.LocalName, "ResourceId", StringComparison.OrdinalIgnoreCase))
-                .Select(element => element.Attributes()
-                    .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "rid", StringComparison.OrdinalIgnoreCase))
-                    ?.Value)
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Cast<string>()
                 .ToArray();
+        var resourceIdValues = new string[resourceIdElements.Length];
+        for (var i = 0; i < resourceIdElements.Length; i++)
+        {
+            var rid = resourceIdElements[i].Attributes()
+                .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "rid", StringComparison.OrdinalIgnoreCase))
+                ?.Value;
+            if (string.IsNullOrWhiteSpace(rid))
+            {
+                throw new ArgumentException("ResourceId must include a non-empty rid attribute.");
+            }
+
+            resourceIdValues[i] = rid;
+        }
         var resourceIds = resourceIdValues.Length == 0
             ? null
             : string.Join(',', resourceIdValues);
@@ -1502,7 +1513,7 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static string NormalizeTransactionPropertyReference(string rawName)
+    private static string ExtractTransactionPropertySegment(string rawName)
     {
         var normalized = rawName.Trim();
         var lastSlash = normalized.LastIndexOf('/');
@@ -1522,6 +1533,12 @@ internal sealed partial class Wfs20Handler
             normalized = normalized[..predicateIndex];
         }
 
+        return normalized.Trim();
+    }
+
+    private static string NormalizeTransactionPropertyReference(string rawName)
+    {
+        var normalized = ExtractTransactionPropertySegment(rawName);
         var colonIndex = normalized.LastIndexOf(':');
         if (colonIndex >= 0 && colonIndex < normalized.Length - 1)
         {
@@ -1529,6 +1546,33 @@ internal sealed partial class Wfs20Handler
         }
 
         return normalized.Trim();
+    }
+
+    private static string? ResolveTransactionPropertyNamespace(XElement nameElement, string rawName)
+    {
+        var segment = ExtractTransactionPropertySegment(rawName);
+        var colonIndex = segment.IndexOf(':');
+        if (colonIndex > 0 && colonIndex < segment.Length - 1)
+        {
+            var prefix = segment[..colonIndex].Trim();
+            return nameElement.GetNamespaceOfPrefix(prefix)?.NamespaceName;
+        }
+
+        return nameElement.GetDefaultNamespace().NamespaceName;
+    }
+
+    private static bool IsGmlTransactionProperty(string rawName, string? namespaceName)
+    {
+        if (namespaceName is not null)
+        {
+            return string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
+                   string.Equals(namespaceName, GmlLegacyNamespace, StringComparison.Ordinal);
+        }
+
+        var segment = ExtractTransactionPropertySegment(rawName);
+        var colonIndex = segment.IndexOf(':');
+        return colonIndex > 0 &&
+               segment.AsSpan(0, colonIndex).Trim().Equals("gml", StringComparison.OrdinalIgnoreCase);
     }
 
 
@@ -1540,9 +1584,7 @@ internal sealed partial class Wfs20Handler
     {
         attributeName = null;
 
-        var isGmlProperty = string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
-            rawName.StartsWith("gml:", StringComparison.OrdinalIgnoreCase);
-        if (!isGmlProperty)
+        if (!IsGmlTransactionProperty(rawName, namespaceName))
         {
             return false;
         }
@@ -1581,9 +1623,7 @@ internal sealed partial class Wfs20Handler
     {
         field = null;
 
-        var isGmlProperty = string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
-            rawName.StartsWith("gml:", StringComparison.OrdinalIgnoreCase);
-        if (!isGmlProperty)
+        if (!IsGmlTransactionProperty(rawName, namespaceName))
         {
             return false;
         }
@@ -2561,6 +2601,15 @@ internal sealed partial class Wfs20Handler
                     createResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedCreates).ToImmutableArray(),
                     updateResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedUpdates).ToImmutableArray(),
                     deleteResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedDeletes).ToImmutableArray());
+            }
+
+            if (writerTransaction is not null && !layerResult.IsSuccess)
+            {
+                await writerTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return FeatureEditResult.Rollback(
+                    layerResult.CreateResults,
+                    layerResult.UpdateResults,
+                    layerResult.DeleteResults);
             }
 
             createdCount += layerResult.CreatedCount;

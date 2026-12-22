@@ -2045,7 +2045,7 @@ internal static partial class FeatureServerEndpoints
             property => string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static long? TryReadObjectId(GeoServicesFeature feature, MetadataV2Object resource)
+    internal static long? TryReadObjectId(GeoServicesFeature feature, MetadataV2Object resource)
     {
         if (feature.Attributes is null)
         {
@@ -2057,7 +2057,8 @@ internal static partial class FeatureServerEndpoints
         // to fields named 'objectid' or 'id'. Only if the schema yields no match do we fall
         // through to the legacy hardcoded name list for backward compatibility with ad-hoc payloads.
         var schemaOidName = resource.FindPrimaryIdField()?.Name;
-        if (schemaOidName is not null && feature.Attributes.TryGetValue(schemaOidName, out var schemaValue) &&
+        if (schemaOidName is not null &&
+            TryGetAttributeValueIgnoreCase(feature.Attributes, schemaOidName, out var schemaValue) &&
             FeatureServerValueParser.TryConvertToLong(schemaValue, out var schemaObjectId))
         {
             return schemaObjectId;
@@ -2076,6 +2077,29 @@ internal static partial class FeatureServerEndpoints
         }
 
         return null;
+    }
+
+    private static bool TryGetAttributeValueIgnoreCase(
+        Dictionary<string, object?> attributes,
+        string name,
+        out object? value)
+    {
+        if (attributes.TryGetValue(name, out value))
+        {
+            return true;
+        }
+
+        foreach (var (key, candidate) in attributes)
+        {
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = candidate;
+                return true;
+            }
+        }
+
+        value = null;
+        return false;
     }
 
     private static async Task<IResult> HandleUnRegisterReplica(

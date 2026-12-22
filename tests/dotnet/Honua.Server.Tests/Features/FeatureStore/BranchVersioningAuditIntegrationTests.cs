@@ -265,6 +265,117 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         pending.Should().ContainSingle("conflict status must roll back when overlay update fails");
     }
 
+    [IntegrationTest]
+    public async Task ApplyEdits_DeletedVersion_FailsAndWritesNoOverlayRow()
+    {
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+        var ctx = VersionContext.ForVersion(version);
+        await manager.DeleteAsync(version.VersionId, CancellationToken.None);
+
+        var result = await store.ApplyEditsAsync(
+            PointsLayerId,
+            FeatureEditBatch.Create(creates: [BuildFeature("ShouldFail", (1, 1))], versionContext: ctx),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.WasRolledBack.Should().BeTrue();
+        await using var conn = await OpenSchemaConnectionAsync();
+        await using var cmd = new NpgsqlCommand(
+            "SELECT COUNT(*) FROM honua.version_edits WHERE version_id = $1", conn);
+        cmd.Parameters.AddWithValue(version.VersionId);
+        Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture).Should().Be(0);
+    }
+
+    [IntegrationTest]
+    public async Task ResolveConflicts_TakeBaseOnDuplicateInsert_IsRefusedAndConflictRemainsPending()
+    {
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+        var ctx = VersionContext.ForVersion(version);
+        const long sharedOid = 999001;
+
+        await using (var conn = await OpenSchemaConnectionAsync())
+        {
+            await using (var cmd = new NpgsqlCommand($$"""
+                INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
+                VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 1, ST_SetSRID(ST_MakePoint(1, 1), 4326), '{"name":"branch"}'::jsonb, NULL, NULL)
+                """, conn))
+            {
+                cmd.Parameters.AddWithValue(version.VersionId);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            await using (var cmd = new NpgsqlCommand($$"""
+                INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+                VALUES ({{sharedOid}}, {{PointsLayerId}}, ST_SetSRID(ST_MakePoint(2, 2), 4326), '{"name":"default"}'::jsonb)
+                """, conn))
+            {
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            await using (var cmd = new NpgsqlCommand($$"""
+                INSERT INTO honua.version_conflicts (version_id, layer_id, objectid, conflict_type, status, default_attributes, default_geometry_wkt)
+                VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 0, 0, '{"name":"default"}'::jsonb, 'POINT(2 2)')
+                """, conn))
+            {
+                cmd.Parameters.AddWithValue(version.VersionId);
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        var resolved = await manager.ResolveConflictsAsync(
+            version.VersionId,
+            [new VersionConflictResolution(PointsLayerId, sharedOid, VersionConflictResolutionChoice.TakeBase)],
+            CancellationToken.None);
+
+        resolved.Resolved.Should().Be(0);
+        resolved.Remaining.Should().Be(1);
+        resolved.CanPost.Should().BeFalse();
+        var pending = await manager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        pending.Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task VersionOverlayRlsSql_NormalizesUnspecifiedDateTimeAndNonUtcDateTimeOffset()
+    {
+        var manager = CreateVersionManager();
+        var version = await CreatePublicVersionAsync(manager);
+        const long objectId = 999002;
+        var unspecifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        var nonUtcOffset = new DateTimeOffset(2026, 1, 1, 2, 0, 0, TimeSpan.FromHours(2));
+
+        await using var conn = await OpenSchemaConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var insertCmd = new NpgsqlCommand($$"""
+            INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, geometry, attributes)
+            VALUES ($1, {{PointsLayerId}}, {{objectId}}, 1, ST_SetSRID(ST_MakePoint(1, 1), 4326), '{"name":"tz"}'::jsonb)
+            """, conn, tx))
+        {
+            insertCmd.Parameters.AddWithValue(version.VersionId);
+            await insertCmd.ExecuteNonQueryAsync();
+        }
+
+        var predicate = new VersionOverlayRlsSql.OverlayRlsPredicate(
+            new Honua.Core.Queries.Filters.SqlFragment("((@p0)::timestamptz = (@p1)::timestamptz)", [unspecifiedUtc, nonUtcOffset]),
+            OverlayImageKind.Current);
+        var matches = await VersionOverlayRlsSql.MatchesImageAsync(
+            new VersionOverlayRlsSql.OverlayRlsCheck
+            {
+                Connection = conn,
+                Transaction = tx,
+                VersionId = version.VersionId,
+                LayerId = PointsLayerId,
+                ObjectId = objectId
+            },
+            predicate,
+            CancellationToken.None);
+
+        matches.Should().BeTrue();
+    }
+
     private async Task<(PostgresFeatureStoreRefactored Store, PostgresVersionManager Manager, Guid VersionId, long Oid)>
         SetupConflictWithUnseenDefaultEditAsync()
     {
