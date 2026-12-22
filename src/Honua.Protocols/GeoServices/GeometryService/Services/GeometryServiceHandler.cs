@@ -3715,6 +3715,9 @@ internal sealed partial class GeometryServiceHandler(
             throw new GeometryServiceLimitException(GeometryServiceResultBudget.RefusalMessage);
         }
 
+        var executionSrid = parameters.Geodesic ? 4326 : bufferSrid;
+        var bufferPlanes = new BufferPlane?[inputWkbs.Length];
+
         foreach (var requestedDistance in parameters.Distances)
         {
             var distance = requestedDistance * parameters.DistanceUnitToMetersFactor;
@@ -3725,39 +3728,29 @@ internal sealed partial class GeometryServiceHandler(
 
             var bufferedAtDistance = new List<byte[]>(inputWkbs.Length);
 
-            foreach (var inputWkb in inputWkbs)
+            for (var i = 0; i < inputWkbs.Length; i++)
             {
-                var wkb = inputWkb;
-
-                if (parameters.Geodesic && parameters.InSR != 4326)
+                var wkb = inputWkbs[i];
+                if (executionSrid != parameters.InSR)
                 {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, 4326, ct).ConfigureAwait(false);
-                }
-                else if (!parameters.Geodesic && bufferSrid != parameters.InSR)
-                {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, bufferSrid, ct).ConfigureAwait(false);
+                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, executionSrid, ct).ConfigureAwait(false);
                 }
 
-                if (parameters.Geodesic)
-                {
-                    parameters.OverlayBudget.Check(wkb);
-                }
-                else
-                {
-                    parameters.OverlayBudget.CheckBuffer(wkb, distance);
-                }
+                var plane = bufferPlanes[i] ??= await _operationService
+                    .ProjectToBufferPlaneAsync(wkb, executionSrid, ct)
+                    .ConfigureAwait(false);
+                parameters.OverlayBudget.CheckBuffer(plane.Wkb, distance / plane.MetersPerUnit);
+
                 var result = await _operationService.BufferAsync(
                     wkb,
-                    parameters.Geodesic ? 4326 : bufferSrid,
+                    executionSrid,
                     distance,
                     parameters.Geodesic,
                     ct).ConfigureAwait(false);
 
-                // Project to output SR. For geodesic, the result is in SRID 4326.
-                var resultSrid = parameters.Geodesic ? 4326 : bufferSrid;
-                if (resultSrid != outputSrid)
+                if (executionSrid != outputSrid)
                 {
-                    result = await _operationService.ProjectAsync(result, resultSrid, outputSrid, ct).ConfigureAwait(false);
+                    result = await _operationService.ProjectAsync(result, executionSrid, outputSrid, ct).ConfigureAwait(false);
                 }
 
                 bufferedAtDistance.Add(parameters.ResultBudget.Add(result));
