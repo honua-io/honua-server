@@ -160,9 +160,12 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
         try
         {
             var layerId = Random.Shared.Next(100_000, int.MaxValue);
-            await AddValidationLayerAsync(new ValidationLayerSpec(layerId, table, $"{_schema}.{table}", 3857, "geom",
-                [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("name", MetadataV2FieldType.String), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
-                new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["schemaName"] = Elem(_schema), ["tableName"] = Elem(table), ["primaryKeyColumn"] = Elem("id"), ["geometryColumn"] = Elem("geom"), ["storageSrid"] = Elem(3857) }));
+            await AddValidationLayerAsync(new ValidationLayerSpec
+            {
+                LayerId = layerId, Name = table, Locator = $"{_schema}.{table}", Srid = 3857, GeometryField = "geom",
+                Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("name", MetadataV2FieldType.String), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
+                Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["schemaName"] = Elem(_schema), ["tableName"] = Elem(table), ["primaryKeyColumn"] = Elem("id"), ["geometryColumn"] = Elem("geom"), ["storageSrid"] = Elem(3857) }
+            });
 
             using var response = await _client.GetAsync($"/api/v1/admin/metadata/layers/{layerId}/validation");
             response.Be200Ok();
@@ -183,9 +186,12 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
     public async Task GetLayerValidation_WithManagedFeatureStoreLayer_ReturnsValid()
     {
         var layerId = Random.Shared.Next(100_000, int.MaxValue);
-        await AddValidationLayerAsync(new ValidationLayerSpec(layerId, "Managed Layer", "features", 4326, "geometry",
-            [Field("objectid", MetadataV2FieldType.Integer, "id.primary"), Field("population", MetadataV2FieldType.Integer), Field("geometry", MetadataV2FieldType.Geometry, "geometry.primary")],
-            new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["tableName"] = Elem("features"), ["primaryKeyColumn"] = Elem("objectid"), ["geometryColumn"] = Elem("geometry"), ["storageSrid"] = Elem(4326), ["attributesColumn"] = Elem("attributes"), ["layerDiscriminatorColumn"] = Elem("layer_id") }));
+        await AddValidationLayerAsync(new ValidationLayerSpec
+        {
+            LayerId = layerId, Name = "Managed Layer", Locator = "features", Srid = 4326, GeometryField = "geometry",
+            Fields = [Field("objectid", MetadataV2FieldType.Integer, "id.primary"), Field("population", MetadataV2FieldType.Integer), Field("geometry", MetadataV2FieldType.Geometry, "geometry.primary")],
+            Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["tableName"] = Elem("features"), ["primaryKeyColumn"] = Elem("objectid"), ["geometryColumn"] = Elem("geometry"), ["storageSrid"] = Elem(4326), ["attributesColumn"] = Elem("attributes"), ["layerDiscriminatorColumn"] = Elem("layer_id") }
+        });
 
         using var response = await _client.GetAsync($"/api/v1/admin/metadata/layers/{layerId}/validation");
         response.Be200Ok();
@@ -201,8 +207,12 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
     public async Task ValidateLayerAsync_WithExternalConnectionId_UsesConnectionResolverInsteadOfServerConnection()
     {
         var externalConnectionId = Guid.NewGuid();
-        var graph = BuildValidationGraph(
-            new ValidationLayerSpec(9001, "External", "public.ext_table", 4326, "geom", [Field("id", MetadataV2FieldType.Integer, "id.primary")], [], externalConnectionId.ToString("D")));
+        var graph = BuildValidationGraph(new ValidationLayerSpec
+        {
+            LayerId = 9001, Name = "External", Locator = "public.ext_table", Srid = 4326, GeometryField = "geom",
+            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary")],
+            Options = [], ConnectionId = externalConnectionId.ToString("D")
+        });
         var serverConnections = Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>();
         var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
         SubstituteExtensions.Returns(
@@ -222,9 +232,17 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
         await serverConnections.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
     }
 
-    private sealed record ValidationLayerSpec(
-        int LayerId, string Name, string Locator, int Srid, string GeometryField,
-        MetadataV2Field[] Fields, Dictionary<string, JsonElement> Options, string? ConnectionId = null);
+    private sealed record ValidationLayerSpec
+    {
+        public required int LayerId { get; init; }
+        public required string Name { get; init; }
+        public required string Locator { get; init; }
+        public required int Srid { get; init; }
+        public required string GeometryField { get; init; }
+        public required MetadataV2Field[] Fields { get; init; }
+        public required Dictionary<string, JsonElement> Options { get; init; }
+        public string? ConnectionId { get; init; }
+    }
 
     private static JsonElement Elem<T>(T value) => JsonSerializer.SerializeToElement(value);
 

@@ -113,7 +113,8 @@ public sealed class ConsoleJobRetryGuardTests
     [UnitTest]
     public async Task GetActionsAndDiagnostics_UnpublishedExport_ReportRetryDisallowed()
     {
-        var job = CreateUnpublishedExportJob("exp-1", out var createdAt);
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var job = CreateUnpublishedExportJob("exp-1", createdAt);
         using var services = BuildUnpublishedExportServices(job, createdAt);
         var console = CreateConsole(services);
 
@@ -127,31 +128,27 @@ public sealed class ConsoleJobRetryGuardTests
         diagnostics.Attempt.Retry.DisabledReason.Should().Contain("unpublished");
     }
 
-    private static ExecutionJobRecord CreateUnpublishedExportJob(string exportId, out DateTimeOffset createdAt)
+    private static ExecutionJobRecord CreateUnpublishedExportJob(string exportId, DateTimeOffset createdAt) => new()
     {
-        createdAt = DateTimeOffset.UtcNow.AddMinutes(-10);
-        return new ExecutionJobRecord
+        OperationId = "export-job-1",
+        Status = ExecutionJobStatus.Failed,
+        AttemptCount = 1,
+        CreatedAt = createdAt,
+        UpdatedAt = createdAt,
+        RetryPolicy = new JobRetryPolicy { MaxAttempts = 3 },
+        Spec = new ExecutionJobSpec
         {
-            OperationId = "export-job-1",
-            Status = ExecutionJobStatus.Failed,
-            AttemptCount = 1,
-            CreatedAt = createdAt,
-            UpdatedAt = createdAt,
-            RetryPolicy = new JobRetryPolicy { MaxAttempts = 3 },
-            Spec = new ExecutionJobSpec
+            Kind = ExecutionJobKind.TileCache,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
+            Backend = "local",
+            WorkloadName = "tile-export",
+            Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                Kind = ExecutionJobKind.TileCache,
-                TargetKind = BatchComputeTargetKind.LocalProcess,
-                Backend = "local",
-                WorkloadName = "tile-export",
-                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    [TileCacheJobParameterKeys.Operation] = TileCacheExecutionSpecBuilder.ExportOperation,
-                    [TileCacheJobParameterKeys.ExportId] = exportId
-                }
+                [TileCacheJobParameterKeys.Operation] = TileCacheExecutionSpecBuilder.ExportOperation,
+                [TileCacheJobParameterKeys.ExportId] = exportId
             }
-        };
-    }
+        }
+    };
 
     private static ServiceProvider BuildUnpublishedExportServices(ExecutionJobRecord job, DateTimeOffset createdAt)
     {
