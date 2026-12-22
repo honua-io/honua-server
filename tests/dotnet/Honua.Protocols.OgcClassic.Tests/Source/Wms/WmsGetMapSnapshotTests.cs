@@ -101,7 +101,10 @@ public sealed class WmsGetMapSnapshotTests : IAsyncLifetime
         var rows = _fixture.GetService<IRlsPolicyStore>();
         var mask = await masks.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "*", Service = WebAppFixture.TestServiceId, Layer = layerName, Attribute = "description"
+            Role = "*",
+            Service = WebAppFixture.TestServiceId,
+            Layer = layerName,
+            Attribute = "description"
         });
         RlsPolicy? restriction = null;
         try
