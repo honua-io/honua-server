@@ -901,6 +901,12 @@ internal sealed partial class ConsoleJobService(
 
         if (IsLocalBackend(job))
         {
+            if (serviceProvider.GetService<RuntimeProfileAvailability>() is { } availability
+                && !await availability.LocalQueueServesAsync(job.Spec.RuntimeProfile, cancellationToken).ConfigureAwait(false))
+            {
+                return RetryDispatch.Disabled(RetryDisabledReasons.WorkerMissing);
+            }
+
             var queue = serviceProvider.GetService<IJobQueue>();
             return queue == null
                 ? RetryDispatch.Disabled(RetryDisabledReasons.JobQueueUnavailable)
@@ -965,6 +971,7 @@ internal sealed partial class ConsoleJobService(
         return retryDisabledReason switch
         {
             RetryDisabledReasons.JobQueueUnavailable => "job queue unavailable",
+            RetryDisabledReasons.WorkerMissing => "no worker runs this operation",
             RetryDisabledReasons.BackendUnavailable => "job backend unavailable",
             RetryDisabledReasons.BackendCapabilityUnavailable => "job backend retry capability unavailable",
             RetryDisabledReasons.BackendRetryUnsupported => "job backend does not support retry",
@@ -979,6 +986,8 @@ internal sealed partial class ConsoleJobService(
         throw retryDisabledReason switch
         {
             RetryDisabledReasons.JobQueueUnavailable => new ConsoleJobServiceUnavailableException("Job queue is unavailable."),
+            RetryDisabledReasons.WorkerMissing => new ConsoleJobConflictException(
+                "No worker in this installation runs this job's runtime profile. Start one, or register a workload that declares it under ControlPlane:ExecutionWorkloads, then retry."),
             RetryDisabledReasons.BackendUnavailable => new ConsoleJobServiceUnavailableException("Job backend is unavailable."),
             RetryDisabledReasons.BackendCapabilityUnavailable => new ConsoleJobServiceUnavailableException("Job backend retry capabilities could not be loaded."),
             RetryDisabledReasons.BackendRetryUnsupported => new ConsoleJobConflictException("The selected job backend does not support retry."),
@@ -1414,6 +1423,7 @@ internal sealed partial class ConsoleJobService(
     private static class RetryDisabledReasons
     {
         public const string JobQueueUnavailable = "job_queue_unavailable";
+        public const string WorkerMissing = "worker_missing";
         public const string BackendUnavailable = "backend_unavailable";
         public const string BackendCapabilityUnavailable = "backend_capability_unavailable";
         public const string BackendRetryUnsupported = "backend_retry_unsupported";

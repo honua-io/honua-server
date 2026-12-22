@@ -577,7 +577,30 @@ public sealed class RasterGpuRoutingTests
         job.RetryPolicy.Should().BeNull();
     }
 
-    private static AnalysisPlan CreateGpuTierViewshedPlan() => new()
+    [UnitTest]
+    public async Task EnsurePlanExecutionTierAuthorized_GpuTierBeforeRasterSizesAreResolved_IsNotRefused()
+    {
+        var jobService = CreateJobService(CreateRasterGpuEnabledOptions(), isEntitled: true, out _);
+
+        var act = () => jobService.EnsurePlanExecutionTierAuthorizedAsync(CreateGpuTierViewshedPlan(), CreatePrincipal());
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [UnitTest]
+    public async Task SubmitJobAsync_RasterTooSmallForTheGpuWithoutANativeWorker_IsRefused()
+    {
+        var jobService = CreateJobService(CreateRasterGpuEnabledOptions(), isEntitled: true, out var store, withGpuBridge: false);
+
+        var act = () => jobService.SubmitJobAsync(CreateViewshedPlan(computeTier: "auto"), idempotencyKey: null, CreatePrincipal());
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*'surface.viewshed'*native GDAL worker*");
+        await store.DidNotReceiveWithAnyArgs().TryCreateAsync(default!, default, default);
+    }
+
+    private static AnalysisPlan CreateGpuTierViewshedPlan() => CreateViewshedPlan(computeTier: "gpu");
+
+    private static AnalysisPlan CreateViewshedPlan(string computeTier) => new()
     {
         PlanId = "submit-viewshed-gpu-bridge",
         IntentId = "intent-viewshed-gpu-bridge",
@@ -593,7 +616,7 @@ public sealed class RasterGpuRoutingTests
                     ["source"] = StubBase64,
                     ["observerX"] = "10",
                     ["observerY"] = "20",
-                    ["computeTier"] = "gpu",
+                    ["computeTier"] = computeTier,
                 },
             },
         ],

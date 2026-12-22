@@ -71,6 +71,7 @@ internal static class PostgresJobSubstrateServiceCollectionExtensions
         services.TryAddSingleton<IJobQueue>(provider => provider.GetRequiredService<PostgresJobQueue>());
         services.TryAddSingleton<IQueueClaimReconciler>(provider => provider.GetRequiredService<PostgresJobQueue>());
         services.TryAddSingleton<IExecutionLogStore, PostgresExecutionLogStore>();
+        services.TryAddSingleton<IJobWorkerPresence, PostgresJobWorkerPresence>();
         return true;
     }
 
