@@ -209,6 +209,65 @@ public sealed class MapServerImageContractTests
 
     [UnitTest]
     [Operation(Operations.Export)]
+    public void TryParseBbox_OverLimit_RejectsBeforeSplitting()
+    {
+        var oversized = new string(',', RasterParsingHelpers.MaxBboxLength + 1);
+        MapServerEndpoints.TryParseBbox(oversized, true, out _).Should().BeFalse();
+
+        var accepted = false;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 16; i++)
+        {
+            accepted |= MapServerEndpoints.TryParseBbox(oversized, true, out _);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        accepted.Should().BeFalse();
+        allocated.Should().BeLessThan(1024L, "the length limit should apply before allocating an array of tokens");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public void TryParseBbox_PaddedView_UsesOneParseBudget()
+    {
+        const string padded = "-181,-91,181,91";
+        RasterParsingHelpers.TryParseBoundingBox(padded, out _, out _, out _, out _).Should().BeTrue();
+        MapServerEndpoints.TryParseBbox(padded, true, out _).Should().BeTrue();
+
+        var valid = true;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 64; i++)
+        {
+            valid &= RasterParsingHelpers.TryParseBoundingBox(padded, out _, out _, out _, out _);
+        }
+
+        var between = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 64; i++)
+        {
+            valid &= MapServerEndpoints.TryParseBbox(padded, true, out _);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - between;
+        valid.Should().BeTrue();
+        allocated.Should().BeLessThan(between - before + 1024L, "axis fallback should reuse parsed ordinates");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public void TryParseBbox_Geographic_PrefersInRangeAxesBeforeAllowingPadding()
+    {
+        MapServerEndpoints.TryParseBbox("-90,-180,90,180", true, out var swapped).Should().BeTrue();
+        swapped.Should().Be(new SkiaMapRenderer.RenderExtent(-180, -90, 180, 90));
+        MapServerEndpoints.TryParseBbox("-181,91,181,-91", true, out var padded).Should().BeTrue();
+        padded.Should().Be(new SkiaMapRenderer.RenderExtent(-181, -91, 181, 91));
+        MapServerEndpoints.TryParseBbox("-90,-180,90,180", false, out var projected).Should().BeTrue();
+        projected.Should().Be(new SkiaMapRenderer.RenderExtent(-90, -180, 90, 180));
+        MapServerEndpoints.TryParseBbox("1,2,3,4,5,6", true, out _).Should().BeFalse();
+        MapServerEndpoints.TryParseBbox("1,NaN,3,4", true, out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
     public void DescribeExportTilesTransferLimit_NamesRequestedCountAndRefusesPackage()
     {
         var message = MapServerEndpoints.DescribeExportTilesTransferLimit(1200, 64);

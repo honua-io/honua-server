@@ -493,7 +493,7 @@ internal static partial class MapServerEndpoints
 
         srid = parsedSrid ?? SpatialReference.WGS84.Wkid;
         var isGeographic = SpatialReference.Create(srid).IsGeographic;
-        if (!TryParseBbox(trimmed, AxisOrder.EastNorth, isGeographic, out extent))
+        if (!TryParseBbox(trimmed, isGeographic, out extent))
         {
             error = "Invalid exportExtent parameter. Expected xmin,ymin,xmax,ymax or an extent JSON object.";
             return false;

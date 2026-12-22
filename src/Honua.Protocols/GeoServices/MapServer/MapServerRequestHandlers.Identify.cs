@@ -262,7 +262,6 @@ internal static partial class MapServerEndpoints
             // order (NorthEast) silently transposes extents where |lon|<=90.
             if (!TryParseBbox(
                     normalizedMapExtent,
-                    AxisOrder.EastNorth,
                     mapExtentCrsDefinition.IsGeographic,
                     out var mapExtent))
             {

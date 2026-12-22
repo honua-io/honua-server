@@ -26,6 +26,7 @@ using Honua.Infrastructure.Rendering;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Primitives;
 using SkiaSharp;
+using BoundingBoxOrdinates = Honua.Core.Features.Validation.BoundingBoxOrdinates;
 using static Honua.Infrastructure.Rendering.RasterMapRenderingPipeline;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -131,33 +132,25 @@ internal static partial class MapServerEndpoints
 
             var bboxSrRaw = GetValue(values, "bboxSR");
             var imageSrRaw = GetValue(values, "imageSR");
-            var bboxSrid = TryParseSrid(bboxSrRaw);
-            if (!string.IsNullOrWhiteSpace(bboxSrRaw) && !bboxSrid.HasValue)
+            var hasBboxCrs = SpatialReferenceHelpers.TryParseCrsDefinition(bboxSrRaw, out var bboxCrs);
+            if (!hasBboxCrs && !string.IsNullOrWhiteSpace(bboxSrRaw))
             {
                 return CreateExportBadRequest(context, responseFormat, "Invalid bboxSR parameter.");
             }
 
-            var imageSrid = TryParseSrid(imageSrRaw);
+            // Omitted references default independently to the advertised Web Mercator tile cache.
+            var bboxSrid = hasBboxCrs ? bboxCrs.Srid : CachedMapSpatialReferenceId;
+            var imageSrid = string.Equals(bboxSrRaw, imageSrRaw, StringComparison.Ordinal)
+                ? bboxSrid
+                : TryParseSrid(imageSrRaw);
             if (!string.IsNullOrWhiteSpace(imageSrRaw) && !imageSrid.HasValue)
             {
                 return CreateExportBadRequest(context, responseFormat, "Invalid imageSR parameter.");
             }
 
-            var serviceSrid = ResolveExportServiceSrid(service, publishedLayers);
-            // The service resource advertises the Web Mercator tile cache.
-            // Clients that omit bboxSR/imageSR therefore send coordinates in that
-            // CRS. serviceSrid stays the native CRS used to read features.
-            bboxSrid ??= CachedMapSpatialReferenceId;
             imageSrid ??= CachedMapSpatialReferenceId;
-            var bboxCrsDefinition = SpatialReferenceHelpers.TryParseCrsDefinition(
-                bboxSrRaw ?? bboxSrid.Value.ToString(CultureInfo.InvariantCulture),
-                out var resolvedBboxDefinition)
-                ? resolvedBboxDefinition
-                : new CrsDefinition(
-                    string.Empty,
-                    bboxSrid.Value,
-                    AxisOrder.EastNorth,
-                    SpatialReference.Create(bboxSrid.Value).IsGeographic);
+            var serviceSrid = ResolveExportServiceSrid(service, publishedLayers);
+            var isGeographic = hasBboxCrs ? bboxCrs.IsGeographic : SpatialReference.Create(bboxSrid).IsGeographic;
 
             if (!TryNormalizeMapEnvelope(bboxValue, "bbox", out var normalizedBbox, out var bboxError))
             {
@@ -168,7 +161,7 @@ internal static partial class MapServerEndpoints
             // regardless of the bboxSR datum. GSR never sends lat/lon-first bbox strings;
             // passing the geographic CRS axis order (NorthEast) silently transposes extents
             // where |lon|<=90 (Europe, Africa, India, etc.).
-            if (!TryParseBbox(normalizedBbox, AxisOrder.EastNorth, bboxCrsDefinition.IsGeographic, out var extent))
+            if (!TryParseBbox(normalizedBbox, isGeographic, out var extent))
             {
                 return CreateExportBadRequest(context, responseFormat,
                     "Invalid or missing bbox parameter. Expected an Esri JSON envelope or xmin,ymin,xmax,ymax.");
@@ -177,7 +170,7 @@ internal static partial class MapServerEndpoints
             var transformResult = await TryTransformExtentAsync(
                 context,
                 extent,
-                bboxSrid.Value,
+                bboxSrid,
                 imageSrid.Value,
                 cancellationToken);
             if (!transformResult.IsSuccess)
@@ -323,10 +316,10 @@ internal static partial class MapServerEndpoints
 
             var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
                 context.RequestServices.GetService<ICrsRegistry>(),
-                bboxSrid.Value,
+                bboxSrid,
                 cancellationToken).ConfigureAwait(false);
             var scaleDenominator = CoordinateTransformer.CalculateScaleDenominator(
-                extent, imageWidth, dpi, bboxSrid.Value, linearUnitFactor);
+                extent, imageWidth, dpi, bboxSrid, linearUnitFactor);
 
             // GSR layer min/max scale gating (IsLayerVisibleAtScale) and MapLibre minzoom/maxzoom
             // gating are independent: the former is layer metadata, the latter belongs to the bound
@@ -344,7 +337,7 @@ internal static partial class MapServerEndpoints
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
 
             var totalFeatureCount = 0;
-            var spatialFilter = CreateBboxSpatialFilter(extent, bboxSrid.Value);
+            var spatialFilter = CreateBboxSpatialFilter(extent, bboxSrid);
 
             // Release the native pixel buffer before JSON exports await temporary storage.
             byte[] imageBytes;
@@ -599,113 +592,64 @@ internal static partial class MapServerEndpoints
         return Results.Bytes(imageBytes, responseContentType);
     }
 
-    private static bool TryParseBbox(
+    internal static bool TryParseBbox(
         string? bbox,
-        AxisOrder axisOrder,
         bool isGeographic,
         out SkiaMapRenderer.RenderExtent extent)
     {
         extent = default;
-        if (bbox is null)
+        if (bbox is null || bbox.Length > RasterParsingHelpers.MaxBboxLength)
         {
             return false;
         }
 
-        if (!TryParseBoundingBoxWithMapServerAxisFallback(
-                axisOrder == AxisOrder.EastNorth ? OrderPositionalBboxY(bbox) : bbox,
-                axisOrder,
-                isGeographic,
-                out var minX,
-                out var minY,
-                out var maxX,
-                out var maxY))
+        var parsed = BoundingBoxOrdinates.Parse(bbox);
+        if (RasterParsingHelpers.ReadBoundingBox(parsed, AxisOrder.EastNorth) is not { } box)
         {
             return false;
         }
 
-        if (minY >= maxY)
-            return false;
+        // Positional envelopes may list Y max-first. Named envelopes are validated before normalization.
+        if (box.MinY > box.MaxY)
+        {
+            box = box with { MinY = box.MaxY, MaxY = box.MinY };
+        }
 
-        if (minX >= maxX && !CoordinateTransformer.IsWrappedGeographicExtent(new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY)))
+        if (ResolveMapServerBounds(box, isGeographic) is not { } bounds)
+        {
             return false;
+        }
 
-        extent = new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY);
+        var candidate = new SkiaMapRenderer.RenderExtent(bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY);
+        if (bounds.MinX >= bounds.MaxX && !CoordinateTransformer.IsWrappedGeographicExtent(candidate))
+        {
+            return false;
+        }
+
+        extent = candidate;
         return true;
     }
 
-    // The positional xmin,ymin,xmax,ymax form may list the y values max-first (a GSR dynamic
-    // map layer does); it names the same envelope, so order y before any parse or axis fallback.
-    private static string OrderPositionalBboxY(string bbox)
+    private static BoundingBox? ResolveMapServerBounds(BoundingBox box, bool isGeographic)
     {
-        var parts = bbox.Split(',');
-        if (parts.Length != 4
-            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var first)
-            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var second)
-            || !(first > second))
+        if (isGeographic)
         {
-            return bbox;
+            if (RasterParsingHelpers.IsValidGeographicBox(box))
+            {
+                return box;
+            }
+
+            // Prefer an in-range lat/lon envelope to a padded lon/lat view.
+            var swapped = BoundingBox.Create(box.MinY, box.MinX, box.MaxY, box.MaxX);
+            if (RasterParsingHelpers.IsValidGeographicBox(swapped))
+            {
+                return swapped;
+            }
         }
 
-        return string.Join(',', parts[0], parts[3], parts[2], parts[1]);
+        // Padded geographic views use the same ordering and finite limits on both axes.
+        return RasterParsingHelpers.IsValidProjectedBox(box) ? box : null;
     }
-
-    private static bool TryParseBoundingBoxWithMapServerAxisFallback(
-        string bbox,
-        AxisOrder axisOrder,
-        bool isGeographic,
-        out double minX,
-        out double minY,
-        out double maxX,
-        out double maxY)
-    {
-        if (TryParseMapServerBoundingBox(bbox, axisOrder, isGeographic, out minX, out minY, out maxX, out maxY))
-        {
-            return true;
-        }
-
-        if (!isGeographic)
-        {
-            return false;
-        }
-
-        // Strict geographic parsing still accepts an in-range NorthEast envelope
-        // whose EastNorth reading is out of range. That fallback has to win before
-        // the relaxed parse, which would otherwise keep the wrong axis order.
-        var fallbackAxisOrder = axisOrder == AxisOrder.NorthEast
-            ? AxisOrder.EastNorth
-            : AxisOrder.NorthEast;
-        if (TryParseMapServerBoundingBox(bbox, fallbackAxisOrder, isGeographic: true, out minX, out minY, out maxX, out maxY))
-        {
-            return true;
-        }
-
-        // A geographic view padded past ±180/±90 is still a finite, ordered
-        // envelope. RasterParsingHelpers rejects that range before MapServer can
-        // see the ordinates, so retry without the geographic range gate.
-        if (TryParseMapServerBoundingBox(bbox, axisOrder, isGeographic: false, out minX, out minY, out maxX, out maxY))
-        {
-            return true;
-        }
-
-        return TryParseMapServerBoundingBox(bbox, fallbackAxisOrder, isGeographic: false, out minX, out minY, out maxX, out maxY);
-    }
-
-    private static bool TryParseMapServerBoundingBox(
-        string bbox,
-        AxisOrder axisOrder,
-        bool isGeographic,
-        out double minX,
-        out double minY,
-        out double maxX,
-        out double maxY)
-        => RasterParsingHelpers.TryParseBoundingBox(
-            bbox,
-            axisOrder,
-            isGeographic,
-            out minX,
-            out minY,
-            out maxX,
-            out maxY);
 
     private static bool TryParseSize(
         string? size,
