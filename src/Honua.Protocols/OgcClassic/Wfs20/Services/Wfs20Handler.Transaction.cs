@@ -836,10 +836,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId: 0,
-            payload.Geometry,
-            sanitizedAttributes,
-            geometrySupplied: true,
+            (0L, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -863,10 +860,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId,
-            payload.Geometry,
-            sanitizedAttributes,
-            geometrySupplied: true,
+            (objectId, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -883,22 +877,22 @@ internal sealed partial class Wfs20Handler
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
-        var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
+        var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateUpdate(
             resource,
-            sanitizedChanges,
-            ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true));
-
-        var changed = await CreateTransactionFeatureAsync(
-            resource,
-            existing.Id,
-            changes.GeometrySpecified ? changes.Geometry : existing.Geometry,
-            validatedChanges,
-            geometrySupplied: changes.GeometrySpecified,
-            cancellationToken).ConfigureAwait(false);
-        return changed with
+            new AttributeUpdate(sanitizedChanges, existing.Attributes),
+            ValidationExtensions.AttributeValidationMode.Strict));
+        if (resource.FindDeclaredIntegerPrimaryIdField() is { } serverAssignedKey)
         {
-            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(changed.Attributes)),
+            validatedChanges = validatedChanges.Remove(serverAssignedKey.Name);
+        }
+
+        // An existing geometry carried through a property-only Update is not re-typed.
+        var geometry = RequireValidGeometry(changes.GeometrySpecified
+            ? await Edits.MutationValidator.ValidateGeometryAsync(resource, changes.Geometry, cancellationToken).ConfigureAwait(false)
+            : await Edits.MutationValidator.ValidateGeometryAsync(existing.Geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false));
+        return Feature.Create(existing.Id, geometry) with
+        {
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(validatedChanges)),
             ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
         };
     }
@@ -917,17 +911,21 @@ internal sealed partial class Wfs20Handler
 
     private async Task<Feature> CreateTransactionFeatureAsync(
         MetadataV2Object resource,
-        long objectId,
-        byte[]? geometry,
-        ImmutableDictionary<string, object?> attributes,
-        bool geometrySupplied,
+        (long ObjectId, byte[]? Geometry, ImmutableDictionary<string, object?> Attributes) feature,
         CancellationToken cancellationToken)
     {
-        // Enforce the layer geometry type and CRS checks on every geometry the transaction supplies;
-        // an existing geometry carried through a property-only Update is not re-typed.
-        var geometryValidation = geometrySupplied
-            ? await Edits.MutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken).ConfigureAwait(false)
-            : await Edits.MutationValidator.ValidateGeometryAsync(geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false);
+        var validatedGeometry = RequireValidGeometry(
+            await Edits.MutationValidator.ValidateGeometryAsync(resource, feature.Geometry, cancellationToken).ConfigureAwait(false));
+        var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
+            resource,
+            feature.Attributes,
+            ValidationExtensions.AttributeValidationMode.Strict));
+
+        return Feature.Create(feature.ObjectId, validatedGeometry, validatedAttributes);
+    }
+
+    private static byte[]? RequireValidGeometry(GeometryMutationResult geometryValidation)
+    {
         if (!geometryValidation.IsValid)
         {
             // The shared mutation validator returns authored validation details. Mark this
@@ -938,12 +936,7 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
-            resource,
-            attributes,
-            ValidationExtensions.AttributeValidationMode.Strict));
-
-        return Feature.Create(objectId, geometryValidation.Geometry, validatedAttributes);
+        return geometryValidation.Geometry;
     }
 
 

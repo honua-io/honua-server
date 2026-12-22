@@ -169,7 +169,7 @@ sanctioning custom-code dispatch on Kubernetes, Azure, or the server host.
 ## References
 
 - ADR-0057: Geoprocessing capability boundaries
-- ADR-0060: Two-Plane Operability Architecture — substrate-neutral executors
+- [ADR-0060: Two-Plane Operability Architecture — substrate-neutral executors](0060-two-plane-operability-architecture.md)
 - honua-io/honua-server#2672 (`LocalProcessCustomCodeBackend`) — evaluated and **closed** as a no-go (local-process custom-code execution)
 - Sanctioned worker images: `docker/worker-customcode-python`, `docker/worker-customcode-dotnet`
 
