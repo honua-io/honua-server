@@ -12,7 +12,7 @@ Accepted
 
 ## Context
 The MVP needs protection against abuse and runaway queries. Application-level rate limiting added
-complexity (configuration, testing, external cache options) and still enforced limits per instance rather than
+complexity (configuration, testing, Redis options) and still enforced limits per instance rather than
 globally across a load balancer.
 
 ## Decision
@@ -23,7 +23,7 @@ Remove application-level rate limiting from Honua Server. Rate limiting is enfor
 
 ### Positive
 - Simplifies the application pipeline and configuration surface.
-- Avoids per-instance limits and external cache dependencies.
+- Avoids per-instance limits and Redis dependencies.
 - Edge providers can add WAF/DDoS protections alongside rate limits.
 
 ### Negative

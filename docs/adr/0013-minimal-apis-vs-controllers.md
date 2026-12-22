@@ -8,7 +8,7 @@ description: "Mandates ASP.NET Core Minimal APIs exclusively and forbids MVC con
 ## Status
 Accepted
 
-> **Amendment (2026-12-21):** Decision stands on `origin/trunk` (`DependencyRulesTests.Server_ShouldNotUseControllers` verifies no `ControllerBase` or `[ApiController]` types exist under `src/`). Stale details below: the runtime now targets `.NET 11` (not `.NET 8+`), protocol slices have moved under `src/Honua.Protocols.*`, OpenAPI is used instead of Swagger, the `IRateLimitService`/`IEmailService` god-controller example is illustrative, and endpoint dependency-limit checks now live in `tests/dotnet/Honua.Architecture.Tests/DependencyInjectionLimitsTests.cs`.
+> **Amendment (2026-12-21):** Decision stands on `origin/trunk` (`DependencyRulesTests.Server_ShouldNotUseControllers` verifies no `ControllerBase` or `[ApiController]` types exist under `src/`). Stale details below: the runtime now targets `.NET 11` (not `.NET 8+`), protocol slices have moved under `src/Honua.Protocols.*`, OpenAPI is used instead of Swagger, the `IRateLimitService`/`IEmailService` god-controller example is illustrative, and endpoint dependency-limit checks now live in `tests/dotnet/Honua.Architecture.Tests/DependencyInjectionLimitsTests.cs`. The error-handling examples were corrected so they no longer return raw exception text to clients.
 
 ## Context
 

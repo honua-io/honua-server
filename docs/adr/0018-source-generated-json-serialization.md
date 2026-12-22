@@ -8,7 +8,7 @@ description: "Mandates System.Text.Json source generators exclusively for Native
 ## Status
 Accepted
 
-> **Amendment (2026-12-21):** Strongly enforced on `origin/trunk` with 298 `JsonSerializerContext` definitions across `src/` and Roslyn analyzer `HN0005` (`src/Honua.Analyzers/ReflectionJsonSerializerAnalyzer.cs`), which rejects reflection-based generic `JsonSerializer.(Serialize|Deserialize)*<T>` calls in AOT-eligible assemblies. Context names in the examples below are illustrative; unverified historical benchmark figures were removed.
+> **Amendment (2026-12-21):** Strongly enforced on `origin/trunk` with roughly 300 `JsonSerializerContext` definitions across `src/` and Roslyn analyzer `HN0005` (`src/Honua.Analyzers/ReflectionJsonSerializerAnalyzer.cs`), which rejects reflection-based generic `JsonSerializer.(Serialize|Deserialize)*<T>` calls in AOT-eligible assemblies. Context names in the examples below are illustrative; unverified historical benchmark figures were removed.
 
 ## Context
 
@@ -25,7 +25,7 @@ Traditional JSON serialization approaches have limitations:
 
 The application serves various JSON formats:
 - GeoJSON for OGC API Features
-- Esri JSON for GeoServices REST
+- GeoServices JSON for GeoServices REST
 - OData JSON for OData v4 protocol
 - Custom administrative and configuration APIs
 
@@ -78,7 +78,7 @@ internal partial class ODataJsonContext : JsonSerializerContext
 
 **Protocol-Specific Optimizations**
 - GeoJSON: Optimized coordinate array handling
-- Esri JSON: Efficient geometry serialization
+- GeoServices JSON: Efficient geometry serialization
 - OData: Metadata-aware serialization
 
 ## Consequences

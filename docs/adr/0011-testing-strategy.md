@@ -9,7 +9,7 @@ description: "Requires 100% API-surface and operation coverage via EndpointRegis
 
 Accepted. Extended by ADR-0037 (`0037-unified-ci-test-tier-strategy.md`), which adds the `Tier=Fast|Integration|Slow` xUnit trait and defines the PR / scheduled full integration / nightly execution schedule. This ADR continues to define **what** is tested (API-surface and operation coverage); ADR-0037 defines **when and where** each test runs.
 
-> **Amendment (2026-12-21):** Per founder ruling (21 Dec 2026), **no line or branch code-coverage targets apply**; the 80% line / 70% branch (and staged 40%/30%) targets below are superseded. **API-surface and operation coverage (100% via `EndpointRegistry` and `OperationRegistry`) stands** and is enforced on `origin/trunk` by `tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs`, `EndpointRegistryDriftTests.cs`, and `OperationCoverageTests.cs`. `EndpointRegistry` is now split across 33 partial files under `src/Honua.Server/EndpointRegistry*.cs`.
+> **Amendment (2026-12-21):** Per founder ruling (21 Dec 2026), **no line or branch code-coverage targets apply**; the 80% line / 70% branch (and staged 40%/30%) targets below are superseded. **API-surface and operation coverage (100% via `EndpointRegistry` and `OperationRegistry`) stands** and is enforced on `origin/trunk` by `tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs`, `EndpointRegistryDriftTests.cs`, and `OperationCoverageTests.cs`. `EndpointRegistry` is now split across 33 partial files under `src/Honua.Server/EndpointRegistry*.cs`, and the `OperationRegistry` protocol lists below were updated to match trunk.
 
 ## Context
 

@@ -6,7 +6,7 @@ description: "Splits asynchronous work into reconciled workflow operations and r
 # ADR-0025: Multi-Provider Operation Architecture
 
 ## Status
-Accepted. Superseded in part by **ADR-0093** (`0093-postgres-job-substrate.md`, originally drafted as ADR-0081): the "Former External Cache and
+Accepted. Superseded in part by **ADR-0096** (`0096-postgres-job-substrate.md`, originally drafted as ADR-0081): the "Redis and
 Durability" section no longer applies to execution jobs, the job queue, job logs and geoprocessing
 result packages, which are stored in PostgreSQL.
 **ADR-0082** (`0082-postgres-control-plane-state.md`) supersedes the remaining cache-service
@@ -37,7 +37,7 @@ Key constraints:
 3. Serverless deploy targets run with out-of-band migrations. Honua already
    documents `HONUA_SKIP_MIGRATIONS=true` for serverless targets, so deploy
    control must not assume a startup-migration lifecycle.
-4. The former external cache was part of Honua's earlier multi-node coordination story. It was the
+4. Redis is already part of Honua's multi-node coordination story. It is the
    correct hot state layer for operation coordination, leases, active indexes,
    and short-lived workflow state.
 5. Geoprocessing may legitimately use provider-native execution systems such as
@@ -66,7 +66,7 @@ Workflow operations are reconciled state machines. They are used for:
 
 Characteristics:
 
-- durable external-cache-backed state (superseded by PostgreSQL) with no in-memory fallback as the authoritative
+- durable Redis-backed state with no in-memory fallback as the authoritative
   record
 - desired state and observed state tracked explicitly
 - distributed lease-based reconciliation
@@ -121,9 +121,9 @@ Execution job states remain batch-oriented:
 - `failed`
 - `cancelled`
 
-### Former External Cache and Durability
+### Redis and Durability
 
-The retired external cache was the original hot coordination store for operations:
+Redis is the hot coordination store for operations:
 
 - operation records by ID
 - active-operation indexes
@@ -131,8 +131,8 @@ The retired external cache was the original hot coordination store for operation
 - reconciliation leases
 - retry scheduling metadata
 
-The retired external cache was the first durable coordination layer for this architecture. Honua planned to
-later mirror operation history or audit trails into PostgreSQL; in the current architecture, PostgreSQL is
+Redis is the first durable coordination layer for this architecture. Honua may
+later mirror operation history or audit trails into PostgreSQL, but Redis is
 the system-of-record for active workflow and job coordination.
 
 ### Provider Capability Model
@@ -175,7 +175,7 @@ internals.
   them into a single fake job model.
 - AWS Batch becomes a clean backend for geoprocessing without contaminating
   deploy semantics.
-- External-cache-backed leases and state (superseded by PostgreSQL) make multi-node control-plane coordination
+- Redis-backed leases and state make multi-node control-plane coordination
   explicit and survivable.
 - Provider capability modeling keeps the control plane honest about what each
   backend can actually do.
@@ -184,14 +184,14 @@ internals.
 
 - This introduces more types and interfaces than a single generic job service.
 - Deploy control and batch execution now require separate state machines.
-- The external cache store became a critical part of control-plane coordination and had to be
+- Redis becomes a critical part of control-plane coordination and must be
   treated as required infrastructure for multi-provider operation control.
 
 ### Follow-On Work
 
 - Introduce dedicated operation store interfaces for workflow operations and
   execution jobs.
-- Implement durable operation stores with lease semantics (originally planned on the retired external cache; now implemented on PostgreSQL).
+- Implement Redis-backed operation stores with lease semantics.
 - Add deploy backend adapters for Kubernetes and AWS Lambda.
 - Add batch compute backend adapters for AWS Batch (the Kubernetes Jobs adapter ships as `honua-kubernetes-job`).
 - Add control-plane endpoints for planning, submission, observation, and

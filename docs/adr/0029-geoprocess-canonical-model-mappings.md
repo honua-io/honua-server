@@ -23,9 +23,9 @@ For raster processes, ADR-0071 (`0071-raster-execution-boundary.md`) is the
 controlling engine and placement decision. As of ADR-0071's 2026-08-11
 single-engine amendment (honua-server#3085, #3167), ordinary non-ML
 `raster.*` and `surface.*` GP executes on the isolated GDAL worker. Managed
-imagery inference retains the specialized-runtime exception defined by
-ADR-0057 (`0057-geoprocessing-capability-boundaries.md`). (The former ADR-0073
-photogrammetry-worker exception is obsolete and not restored.) The PostGIS
+imagery inference and orthomosaic production retain the specialized-runtime
+exceptions defined by ADR-0057
+and ADR-0073. The PostGIS
 primitives introduced by this ADR are retired from GP routing and remain
 non-routable analysis implementation details, not serving/storage registration
 capabilities or an alternative GP execution path. Local vs. AWS Batch placement

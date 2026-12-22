@@ -8,7 +8,7 @@ description: "Establishes AOT-first compilation, source-generated JSON/logging, 
 ## Status
 Accepted
 
-> **Amendment (2026-12-21):** Core strategies stand on `origin/trunk`: Native AOT (`<PublishAot>true</PublishAot>` in `src/Honua.Server/Honua.Server.csproj`), source-generated JSON (298 `JsonSerializerContext` definitions across `src/`), `[LoggerMessage]`, raw Npgsql, `ArrayPool`/`stackalloc`, and `IMemoryCache`. Stale/superseded parts below:
+> **Amendment (2026-12-21):** Core strategies stand on `origin/trunk`: Native AOT (`<PublishAot>true</PublishAot>` in `src/Honua.Server/Honua.Server.csproj`), source-generated JSON (roughly 300 `JsonSerializerContext` definitions across `src/`), `[LoggerMessage]`, raw Npgsql, `ArrayPool`/`stackalloc`, and `IMemoryCache`. Stale/superseded parts below:
 > - **L2 distributed caching (`DistributedResponseCache`, `IDistributedCache`, Phase 2 "Distributed caching") is superseded** — the retired external cache has been removed from Honua Server (see ADR-0082 / ADR-0083).
 > - The `SslMode.Disable` snippet is insecure and stale.
 > - "Serverless deployment" framing reflects an earlier target; ECS Fargate is the sole certified deployment target.

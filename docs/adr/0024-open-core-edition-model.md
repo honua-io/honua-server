@@ -14,7 +14,7 @@ Accepted
 > - **Envelope & signing:** Upgraded from v1 / Ed25519 to `honua.license/v2` / **ML-DSA-65** (`FileBackedLicenseService.cs`, `MlDsaLicenseSignatureVerifier.cs`, ADR-0033).
 > - **Retired external cache:** The former L2 cache, streams, and external-cache entitlement key are removed (including the 2026-11-09 known-exception note below — durable jobs and approvals are PostgreSQL-backed).
 > - **Single-tenant only:** Multi-tenancy is not offered or supported for customer deployments.
-> - **No federated queries:** Federated cross-instance / external source proxy queries are not present on `origin/trunk`.
+> - **Federated queries not implemented:** the Enterprise row below records the edition assignment; the capability is not present on `origin/trunk`.
 > - **Rate limiting:** Volumetric rate limiting belongs at the edge/WAF (ADR-0004).
 > - **Deployment:** ECS Fargate with the CloudFormation installer is the sole certified deployment target (Helm, Terraform, Lambda, and .NET Aspire references below are historical).
 > - **No server-side model calls / Studio:** Honua Server makes no model calls, and Studio was retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) (superseding the "AI Spatial Agent" / "Private Operator Copilot" / Maputnik phrasing below).
@@ -100,10 +100,10 @@ Everything in Community, plus:
 
 | Area | Included | EnterpriseReady Pillar |
 |------|----------|----------------------|
-| **Distributed Cache** | _Superseded (2026-12-21): retired external cache removed_; output caching and CDN shared caching remain | Deployment Options |
+| **Distributed Cache** | Redis L2 cache with fallback, output caching, tile cache seeding — makes multi-node and serverless coherent | Deployment Options |
 | **gRPC Streaming** | `QueryFeaturesStream` RPC for high-throughput binary streaming with server-side paging | Product Assurance |
 | **MCP gRPC Transport** | MCP server over gRPC-Web (lower latency than REST) | Product Assurance |
-| **CDC + Event Bus** | Feature change events via webhooks and the PostgreSQL event log (former external streams removed) — real-time notifications on edits | Integrations |
+| **CDC + Event Bus** | Feature change events via webhooks and Redis Streams — real-time notifications on edits | Integrations |
 | **Real-Time Streaming** | WebSocket/SSE feature subscriptions with spatial and attribute filters | Integrations |
 | **Spatial Analytics API** | Server-side clustering (DBSCAN), density heatmaps, spatial joins, buffer analytics, and data enrichment (which runs on spatial join) — PostGIS power as clean endpoints | Product Assurance |
 | **AI Spatial Agent** | Natural language spatial query translation; anomaly detection (statistical outliers on geometry/attributes); auto-documentation (ISO 19115/FGDC metadata generation from layer schemas); schema suggestion (field type, index, and spatial reference recommendations for imported data) — all via enhanced MCP | Product Assurance |
@@ -133,7 +133,7 @@ Everything in Pro, plus:
 | **Change Management** | Advanced GitOps automation, drift detection and organisational approval workflows; essential rollback/recovery remains baseline | Change Management |
 | **Private Operator Copilot** | AI DevOps/operator tooling, rollout planning, delegated operations, and implementation workflows delivered through private enterprise tooling on top of the public control-plane API | Change Management / Support |
 | **Compliance** | SOC 2 / FedRAMP evidence collection; data residency controls; encryption-at-rest key rotation | Product Assurance |
-| **Federated Queries** | _Superseded (2026-12-21): not implemented on `origin/trunk`_ | Integrations |
+| **Federated Queries** | Cross-instance queries (Honua-to-Honua); external source proxy (GeoServices REST, OGC WFS). _Not implemented on trunk as of 2026-12-21._ | Integrations |
 | **Multi-Tenancy** | _Superseded (2026-12-21): customer deployments are single-tenant only_ | Deployment Options |
 | **Usage Analytics** | Dashboard — queries/sec, popular layers, slow queries, storage growth, user activity | Reporting |
 | **Plugin SDK** | Custom endpoints, pre/post-edit hooks, validators, computed fields (.NET source-gen, AOT-safe) | Integrations |
@@ -227,7 +227,8 @@ License checks must be:
 - **EnterpriseReady alignment.** The framework is well-understood by enterprise
   buyers. Mapping features to pillars makes the value proposition legible to
   procurement teams.
-- **FCL-1.0-ALv2 protects the lane** (superseding the original ELv2 reference; see ADR-0080).
+- **FCL-1.0-ALv2 protects the lane** (ELv2 in the original text; see ADR-0080). Competitors cannot offer Honua as a managed
+  service, preserving the option for a future Honua Cloud offering.
 
 ### Negative
 
@@ -338,7 +339,7 @@ areas. Decisions, all "gate as declared" (no tier changes):
   `FileBackedLicenseService.GetSnapshot` performs the lazy expiry transition and
   republishes an expired Community snapshot in place. Entries already written to
   the output-cache store are simply no longer read once the branch stops running;
-  they age out on their own TTL. Unlike the retired external-cache gate — which ran
+  they age out on their own TTL. Unlike the `caching.redis` gate — which must run
   before DI exists and so consults the bootstrap snapshot helper — this gate needs
   no boot-time probe: it reads the same runtime `ILicenseEntitlementService` as
   every other entitlement check, so a `Licensing:DevGrantEdition` grant outside

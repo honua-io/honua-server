@@ -15,7 +15,7 @@ are live on `origin/trunk`.
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk` (`src/Honua.Ai/Features/Grounding/`, `src/Honua.Ai/Features/Protocols/Mcp/Mcp/Grounding/`). Clarifications vs the original text below:
 > - Honua Server makes **no model calls**; references to a "probabilistic planner" or "the model may..." apply only to external client agents calling the server's deterministic MCP/API surface.
-> - Former map/app envelope outputs and "builder workflows" were retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
+> - Former map/app envelope outputs (`MapPackage`, `AppPackage`) and "builder workflows" were retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - The previously linked `docs/developer/GROUNDING.md` no longer exists on `origin/trunk`; link removed.
 
 ## Context
@@ -102,8 +102,8 @@ package with:
 - assumptions
 - provenance
 - artifacts
-- `Map` envelope (retired by ADR-0081)
-- `App` envelope when produced (retired by ADR-0081)
+- `MapPackage`
+- `AppPackage` when produced
 
 ## Consequences
 
