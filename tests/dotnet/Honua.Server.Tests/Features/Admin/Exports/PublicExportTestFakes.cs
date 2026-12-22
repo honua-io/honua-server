@@ -12,6 +12,7 @@ namespace Honua.Server.Tests.Features.Admin.Exports;
 internal sealed class FakePublicStorage
 {
     private bool _failedOnce;
+    private int _etagCounter;
     private readonly string? _failOnKeyOnce;
 
     public FakePublicStorage(string? failOnKeyOnce = null)
@@ -23,7 +24,9 @@ internal sealed class FakePublicStorage
     public Mock<ICloudFileStorage> Storage { get; }
     public List<(string Key, StoredObjectCachePolicy CachePolicy)> Writes { get; } = [];
     public Dictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> ETags { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, ImmutableDictionary<string, string>> Metadata { get; } = new(StringComparer.Ordinal);
+    public Func<FileUploadRequest, string?, UploadResult?>? OnUploadIfMatch { get; set; }
 
     private Mock<ICloudFileStorage> BuildMock()
     {
@@ -33,11 +36,17 @@ internal sealed class FakePublicStorage
         mock.Setup(s => s.ListFilesAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string? prefix, int _, bool _, CancellationToken _) => ListByPrefix(prefix));
         mock.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string key, CancellationToken _) => Objects.Remove(key));
+            .ReturnsAsync((string key, CancellationToken _) =>
+            {
+                ETags.Remove(key);
+                return Objects.Remove(key);
+            });
         mock.Setup(s => s.ExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string key, CancellationToken _) => Objects.ContainsKey(key));
         mock.Setup(s => s.UploadAsync(It.IsAny<FileUploadRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((FileUploadRequest request, CancellationToken _) => HandleUpload(request));
+        mock.Setup(s => s.UploadIfMatchAsync(It.IsAny<FileUploadRequest>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((FileUploadRequest request, string? expectedETag, CancellationToken _) => HandleUploadIfMatch(request, expectedETag));
         return mock;
     }
 
@@ -52,6 +61,7 @@ internal sealed class FakePublicStorage
                 SizeBytes = bytes.Length,
                 UploadedAt = DateTimeOffset.UtcNow,
                 Provider = CloudStorageProvider.AwsS3,
+                ETag = ETags.GetValueOrDefault(key),
                 Metadata = Metadata.TryGetValue(key, out var meta) ? meta : ImmutableDictionary<string, string>.Empty
             }
             : null;
@@ -73,9 +83,27 @@ internal sealed class FakePublicStorage
         using var copy = new MemoryStream();
         request.Content.CopyTo(copy);
         Objects[key] = copy.ToArray();
+        ETags[key] = $"etag-{++_etagCounter}";
         Metadata[key] = request.Metadata;
         Writes.Add((key, request.CachePolicy));
         return UploadResult.CreateSuccess(CreateCloudFileOrNull(key)!, TimeSpan.Zero);
+    }
+
+    private UploadResult HandleUploadIfMatch(FileUploadRequest request, string? expectedETag)
+    {
+        if (OnUploadIfMatch?.Invoke(request, expectedETag) is { } intercepted)
+        {
+            return intercepted;
+        }
+
+        var key = request.ObjectKeyOverride!;
+        var currentETag = ETags.GetValueOrDefault(key);
+        if (expectedETag is null ? currentETag is not null : !string.Equals(currentETag, expectedETag, StringComparison.Ordinal))
+        {
+            return UploadResult.CreateFailure("ETag precondition failed.");
+        }
+
+        return HandleUpload(request);
     }
 }
 

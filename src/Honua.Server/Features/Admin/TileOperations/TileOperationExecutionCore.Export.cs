@@ -101,6 +101,31 @@ internal sealed partial class TileOperationExecutionCore
             return await RecoverActivatedAsync(context, previous, progress, cancellationToken).ConfigureAwait(false);
         }
 
+        try
+        {
+            var inputs = new ExportRunInputs(progress, request, tileSources, graphProvider, services);
+            return await CaptureAndActivateExportAsync(context, inputs, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not ExportActivationUnknownException)
+        {
+            await ReleaseUnusedAttemptAsync(context, services, progress.JobId).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private sealed record ExportRunInputs(
+        TileOperationProgress Progress,
+        TileOperationStartRequest Request,
+        IReadOnlyDictionary<int, TileSource> TileSources,
+        IMetadataV2GraphProvider GraphProvider,
+        IServiceProvider Services);
+
+    private async Task<TileOperationProgress> CaptureAndActivateExportAsync(
+        ExportPublishContext context,
+        ExportRunInputs runInputs,
+        CancellationToken cancellationToken)
+    {
+        var (progress, request, tileSources, graphProvider, services) = runInputs;
         var reader = await context.Source.ResolveReaderAsync(graphProvider, services, cancellationToken).ConfigureAwait(false);
         var extensions = ExportMetadata(context.Run);
         await using var capture = await ExportFeatureCapture.ReadAsync(new ExportCaptureSource
@@ -119,35 +144,37 @@ internal sealed partial class TileOperationExecutionCore
         };
         var build = await BuildPMTilesArchiveAsync(
             TileCacheExecutionSpecBuilder.ExportOperation, progress, CapturedTileRequest(request, capture.Bounds),
-            request.LayerId.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
+            request.LayerId!.Value, tileSources, graphProvider, inputs, cancellationToken).ConfigureAwait(false);
         if (!build.HasArchive)
         {
+            await ReleaseUnusedAttemptAsync(context, services, progress.JobId).ConfigureAwait(false);
             return build.Progress;
         }
 
         await using var archive = build.ArchiveStream;
         RequireCompleteArchive(build);
-        var current = build.Progress with { CurrentPhase = "Uploading Export files" };
+        return await StoreValidateAndActivateAsync(context, (build, capture, services), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TileOperationProgress> StoreValidateAndActivateAsync(
+        ExportPublishContext context,
+        (PMTilesBuildResult Build, ExportFeatureCapture Capture, IServiceProvider Services) run,
+        CancellationToken cancellationToken)
+    {
+        var current = run.Build.Progress with { CurrentPhase = "Uploading Export files" };
         await WriteProgressAsync(current, cancellationToken).ConfigureAwait(false);
         var artifacts = new ExportArtifactFiles(
-            archive, await Sha256Async(archive, cancellationToken).ConfigureAwait(false),
-            capture.GeoParquet, capture.GeoParquetSha256);
-        try
-        {
-            // Describe before storing: S3 storage closes the archive stream once it has uploaded it.
-            var described = Describe(context, artifacts, build);
-            var checks = await StoreAndCheckAsync(context, artifacts, current.JobId, graphProvider, cancellationToken).ConfigureAwait(false);
-            var descriptor = Validated(context, capture, described, checks);
-            var layer = await LayerFactsAsync(context, services, cancellationToken).ConfigureAwait(false);
-            var companions = new ExportCompanionInput(descriptor, layer);
-            companions = companions with { Thumbnail = TryRenderThumbnail(context, capture, companions) };
-            return await ActivateAsync(current, context, companions, build, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not ExportActivationUnknownException)
-        {
-            await DeleteUnusedVersionAsync(context, services, current.JobId).ConfigureAwait(false);
-            throw;
-        }
+            run.Build.ArchiveStream!, await Sha256Async(run.Build.ArchiveStream!, cancellationToken).ConfigureAwait(false),
+            run.Capture.GeoParquet, run.Capture.GeoParquetSha256);
+        var graphProvider = run.Services.GetRequiredService<IMetadataV2GraphProvider>();
+        // Describe before storing: S3 storage closes the archive stream once it has uploaded it.
+        var described = Describe(context, artifacts, run.Build);
+        var checks = await StoreAndCheckAsync(context, artifacts, current.JobId, graphProvider, cancellationToken).ConfigureAwait(false);
+        var descriptor = Validated(context, run.Capture, described, checks);
+        var layer = await LayerFactsAsync(context, run.Services, cancellationToken).ConfigureAwait(false);
+        var companions = new ExportCompanionInput(descriptor, layer);
+        companions = companions with { Thumbnail = TryRenderThumbnail(context, run.Capture, companions) };
+        return await ActivateAsync(current, context, companions, run.Build, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<ExportPublishContext> OpenExportAsync(
@@ -583,6 +610,19 @@ internal sealed partial class TileOperationExecutionCore
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         stream.Position = 0;
         return Convert.ToHexStringLower(hash);
+    }
+
+    private async Task ReleaseUnusedAttemptAsync(ExportPublishContext context, IServiceProvider services, string jobId)
+    {
+        await DeleteUnusedVersionAsync(context, services, jobId).ConfigureAwait(false);
+        try
+        {
+            await context.Store.ReleaseOperationIfUnactivatedAsync(jobId, context.Run, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            TileOperationLog.PublishOrphanCleanupFailed(_logger, jobId, $"export-operation:{context.Run.ExportId}", ex);
+        }
     }
 
     private async Task DeleteUnusedVersionAsync(ExportPublishContext context, IServiceProvider services, string jobId)
