@@ -125,8 +125,9 @@ internal sealed class PublicExportPromoter(
 
         var record = BuildPromotedRecord(input, collectionUrl);
         await deps.StateStore.SavePromotedAsync(record, cancellationToken).ConfigureAwait(false);
-        await PublicExportCatalogWriter.RewriteAsync(deps.StateStore, destination!, excludePublicationId: null, cancellationToken)
-            .ConfigureAwait(false);
+        await PublicExportCatalogWriter.RewriteAsync(
+            new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = destination! },
+            cancellationToken).ConfigureAwait(false);
         return new PromotedCopy(record, collectionUrl);
     }
 

@@ -299,7 +299,8 @@ internal sealed partial class PublicExportRevocationService(
         CancellationToken cancellationToken)
     {
         await PublicExportCatalogWriter.RewriteAsync(
-            deps.StateStore, deps.Destination!, record.PublicationId, cancellationToken).ConfigureAwait(false);
+            new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = deps.Destination!, ExcludePublicationId = record.PublicationId },
+            cancellationToken).ConfigureAwait(false);
 
         var updated = record with
         {
