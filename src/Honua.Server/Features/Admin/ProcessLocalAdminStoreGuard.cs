@@ -32,8 +32,27 @@ internal static class ProcessLocalAdminStoreGuard
             return await next(invocation).ConfigureAwait(false);
         });
 
+    internal static RouteHandlerBuilder RefuseWhenAlwaysProcessLocalOnSeveralTasks(
+        this RouteHandlerBuilder builder,
+        string resourceName)
+        => builder.AddEndpointFilter(async (invocation, next) =>
+        {
+            var tasks = DeploymentTaskCount.Resolve(invocation.HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+            if (tasks > 1)
+            {
+                return StandardErrorHelpers.CreateConflict(invocation.HttpContext, ProcessLocalResourceRefusalDetail(resourceName, tasks));
+            }
+
+            return await next(invocation).ConfigureAwait(false);
+        });
+
     internal static string RefusalDetail(string settingsName, int tasks)
         => string.Create(
             CultureInfo.InvariantCulture,
             $"{settingsName} are held in the memory of the server task that receives the change, and this deployment is configured to run more than one task ({tasks} expected; {DeploymentTaskCount.MaxTasksKey}, {DeploymentTaskCount.ReplicaCountKey}, {DeploymentTaskCount.ServerReplicasKey} or {DeploymentTaskCount.ModeKey}). The change would reach one task only and be lost when it restarts, so it was not made. Set them in the server configuration, or make the change on a deployment configured for a single task.");
+
+    internal static string ProcessLocalResourceRefusalDetail(string resourceName, int tasks)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{resourceName} is held only in the memory of the server task that accepted each connection, and this deployment is configured to run more than one task ({tasks} expected; {DeploymentTaskCount.MaxTasksKey}, {DeploymentTaskCount.ReplicaCountKey}, {DeploymentTaskCount.ServerReplicasKey} or {DeploymentTaskCount.ModeKey}). Querying or disconnecting subscribers on one task would miss connections held by other tasks, so the operation is available only on a single-task deployment.");
 }

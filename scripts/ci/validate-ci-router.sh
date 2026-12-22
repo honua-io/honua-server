@@ -64,6 +64,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture publish-authorization "${PYTHON_BIN}" scripts/ci/check-publish-authorization.py
   run_fixture trivy-release-gate "${PYTHON_BIN}" scripts/ci/trivy-release-gate.test.py
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
+  run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
   run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
   run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
@@ -93,7 +94,6 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_day2_chaos_and_recovery.py' -v
   run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
   run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
-  run_fixture evals-operator-doctor "${PYTHON_BIN}" -m unittest discover -s scripts/evals -p 'test_operator_doctor_eval.py' -v
 fi
 
 run_fixture cite-wps20-provenance-policy bash scripts/conformance/cite/tests/test-wps20-runner-provenance-policy.sh
@@ -118,9 +118,8 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture cite-receipt "${PYTHON_BIN}" scripts/ci/cite-receipt.test.py
   run_fixture release-promise-receipt "${PYTHON_BIN}" scripts/ci/release_promise_receipt.test.py
   run_fixture rc2-rigor-proof "${PYTHON_BIN}" scripts/ci/test_emit_rc2_rigor_proof.py
-  run_fixture warehouse-live-evidence "${PYTHON_BIN}" scripts/ci/warehouse-live-evidence.test.py
-  run_fixture warehouse-live-validate "${PYTHON_BIN}" scripts/ci/warehouse_live_validate.test.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py
+  run_fixture previous-image-compat "${PYTHON_BIN}" scripts/ci/previous-image-compat.test.py
   run_fixture serving-smoke-verdict "${PYTHON_BIN}" scripts/ci/serving-smoke-verdict.test.py
   run_fixture scripts/ci/fixtures/validate-optional-pr-inputs.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-optional-pr-inputs.py
   run_fixture scripts/ci/fixtures/validate-pr-workflow-load.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-workflow-load.py

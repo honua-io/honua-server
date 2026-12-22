@@ -94,6 +94,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var (service, publication, resource) = layer!.Value;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
