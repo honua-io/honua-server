@@ -673,7 +673,10 @@ internal sealed partial class ODataSearchService
     private sealed record ResolvedRelatedResource(
         MetadataV2Object Resource,
         int PublicLayerId,
-        int StorageLayerId);
+        int StorageLayerId)
+    {
+        public required MetadataV2Layer Publication { get; init; }
+    }
 
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
@@ -773,7 +776,8 @@ internal sealed partial class ODataSearchService
                 relationship.OriginField,
                 relationship.DestinationField) with
             {
-                Limit = checked(remainingRows + 1)
+                Limit = checked(remainingRows + 1),
+                RelatedPublication = related.Publication
             };
             var relatedResult = await _relationshipStore.QueryRelatedAsync(
                 sourceStorageLayerId,

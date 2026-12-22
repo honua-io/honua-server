@@ -161,6 +161,19 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
             .Should().Equal([(fixture.PublishedId, PublishedLayerReadFixture.PublishedChild)]);
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.ODataV4)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    [InterfaceOperation(TestProtocols.ODataV4, "Expand")]
+    public async Task ODataExpand_LayersPublishedTwice_FiltersRelatedRows()
+    {
+        var body = await fixture.App.Client.GetStringAsync(
+            $"/odata/Features(0)?$filter=ObjectId eq {fixture.PublishedId}&$expand=Test_Relationship");
+
+        body.Should().Contain(PublishedLayerReadFixture.PublishedChild).And.NotContain(PublishedLayerReadFixture.OtherChild);
+    }
+
     [IntegrationTheory]
     [Protocol(ProtocolNames.DataEnrichment, TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
     [Operation(Operations.SpatialJoin)]

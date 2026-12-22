@@ -92,6 +92,11 @@ internal static partial class RasterMapRenderingPipeline
         var batches = canStream
             ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
             : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
+        return await DrawBatchesAsync(draw, batches).ConfigureAwait(false);
+    }
+
+    private static async Task<int> DrawBatchesAsync(RasterLayerDraw draw, IAsyncEnumerable<ImmutableArray<Feature>> batches)
+    {
         var featureCount = 0;
         await foreach (var features in batches.ConfigureAwait(false))
         {

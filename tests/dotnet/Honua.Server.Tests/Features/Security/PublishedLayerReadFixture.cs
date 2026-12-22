@@ -6,8 +6,10 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Http;
@@ -104,6 +106,7 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
     internal async Task<JsonElement> InvokeToolAsync(IMcpTool tool, object arguments)
     {
         using var scope = App.Services.CreateScope();
+        ((SchemaContext)scope.ServiceProvider.GetRequiredService<ISchemaContext>()).CurrentSchema = App.CurrentSchema;
         var context = new DefaultHttpContext
         {
             RequestServices = scope.ServiceProvider,
@@ -145,32 +148,28 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
 
     private static MetadataV2Graph PublishTwice(MetadataV2Graph graph)
     {
-        var service = graph.Services.Single(static candidate => candidate.Metadata.Id == "svc-test");
+        // The test graph serves each protocol family from a service of its own, all under one public name.
         var published = graph.Publications
-            .Where(layer => layer.ServiceId == service.Metadata.Id && layer.LayerIndex is WebAppFixture.TestLayerId or RelatedLayerId)
+            .Where(static layer => layer.LayerIndex is WebAppFixture.TestLayerId or RelatedLayerId && layer.ResourceId.StartsWith("res-layer-", StringComparison.Ordinal))
             .ToArray();
-        var others = published.Select(layer => layer with
+        var service = graph.Services.Single(static candidate => candidate.Metadata.Id == "svc-test");
+        var others = published.Where(layer => layer.ServiceId == service.Metadata.Id).Select(layer => layer with
         {
             Metadata = layer.Metadata with { Id = $"{layer.Metadata.Id}-other" },
             ServiceId = OtherServiceId,
             IsPrimary = false,
             PermanentFilter = NameFilter(layer, OtherRow, OtherChild),
-        }).ToArray();
+        });
         return graph with
         {
             Services =
             [
-                .. graph.Services.Where(candidate => candidate.Metadata.Id != service.Metadata.Id),
-                service with { LayerIds = [.. published.Select(static layer => layer.Metadata.Id)] },
-                service with
-                {
-                    Metadata = service.Metadata with { Id = OtherServiceId, Name = "other-publication" },
-                    LayerIds = [.. others.Select(static layer => layer.Metadata.Id)],
-                },
+                .. graph.Services,
+                service with { Metadata = service.Metadata with { Id = OtherServiceId, Name = "other-publication" } },
             ],
             Publications =
             [
-                .. published.Select(layer => layer with { PermanentFilter = NameFilter(layer, PublishedRow, PublishedChild) }),
+                .. published.Select(static layer => layer with { PermanentFilter = NameFilter(layer, PublishedRow, PublishedChild) }),
                 .. others,
             ],
         };

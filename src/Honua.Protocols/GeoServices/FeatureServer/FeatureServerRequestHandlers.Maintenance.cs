@@ -362,6 +362,7 @@ internal static partial class FeatureServerEndpoints
             {
                 var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
                 var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
                 var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
                     featureReader,
                     filterService,
