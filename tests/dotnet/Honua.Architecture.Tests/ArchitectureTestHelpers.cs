@@ -43,7 +43,7 @@ internal static partial class ArchitectureTestHelpers
     internal static IReadOnlyList<Assembly> IntegrationTestAssemblies()
     {
         var baseDir = AppContext.BaseDirectory;
-        var inventory = Path.Combine(baseDir, "api-surface-assemblies.txt");
+        var inventory = Path.Join(baseDir, "api-surface-assemblies.txt");
         if (!File.Exists(inventory))
         {
             throw new InvalidOperationException("Required test assembly catalog is missing from architecture output.");
