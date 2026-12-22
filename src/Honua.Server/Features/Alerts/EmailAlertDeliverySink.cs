@@ -92,25 +92,21 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
         {
             throw;
         }
-        catch (SmtpFailedRecipientException)
+        catch (SmtpFailedRecipientException ex)
         {
             return new AlertDeliveryResult
             {
                 Succeeded = false,
-                Retryable = false,
+                Retryable = IsTemporary(ex.StatusCode),
                 Error = "Email delivery failed for recipient."
             };
         }
         catch (SmtpException ex)
         {
-            var retryable = ex.StatusCode is SmtpStatusCode.ServiceNotAvailable
-                or SmtpStatusCode.MailboxBusy
-                or SmtpStatusCode.ServiceClosingTransmissionChannel;
-
             return new AlertDeliveryResult
             {
                 Succeeded = false,
-                Retryable = retryable,
+                Retryable = IsTemporary(ex.StatusCode),
                 Error = $"SMTP error ({ex.StatusCode})."
             };
         }
@@ -133,6 +129,12 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
             };
         }
     }
+
+    // SMTP 4xx replies ask the sender to try again later. SmtpClient reports a failed connection, a dropped
+    // socket or a timeout as GeneralFailure, because no reply arrived.
+    internal static bool IsTemporary(SmtpStatusCode status)
+        => status is SmtpStatusCode.GeneralFailure or SmtpStatusCode.ServiceClosingTransmissionChannel
+            || (int)status is >= 400 and < 500;
 
     internal static EmailAlertContent BuildContent(AlertEventEnvelope alertEvent)
     {
