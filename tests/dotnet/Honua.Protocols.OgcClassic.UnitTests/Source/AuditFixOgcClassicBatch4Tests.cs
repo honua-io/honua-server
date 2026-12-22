@@ -92,7 +92,7 @@ public sealed class AuditFixOgcClassicBatch4Tests
             new Wfs20Handler.WfsPreparedEditRequest
             {
                 LayerId = 1,
-                Publication = new MetadataV2Layer { Metadata = resource.Metadata, ServiceId = "wfs-svc", ResourceId = resource.Metadata.Id, LayerIndex = 1 },
+                PublicLayerId = 1,
                 ServiceName = "wfs-svc",
                 Resource = resource,
                 Operations = [new Wfs20EditOperation(FeatureEditOperation.Delete(42))],
