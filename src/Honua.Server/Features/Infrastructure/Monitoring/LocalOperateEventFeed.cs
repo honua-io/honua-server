@@ -20,6 +20,8 @@ namespace Honua.Infrastructure.Monitoring;
 internal sealed class LocalOperateEventFeed : IOperateEventFeed
 {
     internal const int MaxPageSize = 200;
+    internal const string ReleaseCoverage =
+        "release events cover only this server process since it started; read the deploy operations for release history";
     private const int MaxSourceScanPages = 4;
     private const int DurableJobScanPageSize = 50;
     private static readonly ExecutionJobStatus[] NoticeExecutionJobStatuses =
@@ -144,6 +146,16 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             sourceErrors ??= new();
             sourceErrors[OperateEventKind.Release] = "release source unavailable";
             ObservabilityFeedLog.ReleaseSourceFailed(_logger, ex);
+        }
+
+        // Release events are held in this server process only, so an empty list is not proof that none happened.
+        if (_releaseTimeline is null
+            ? requestedKinds?.Contains(OperateEventKind.Release) == true
+            : Wanted(OperateEventKind.Release) && ReleaseSourceCanMatch(filter))
+        {
+            partial = true;
+            sourceErrors ??= new();
+            sourceErrors.TryAdd(OperateEventKind.Release, ReleaseCoverage);
         }
 
         if (requestedKinds?.Contains(OperateEventKind.Incident) == true)

@@ -53,6 +53,10 @@ Durable proposal evidence stores bounded `evidence:<sourceId>:<observedAt>:<comp
 
 `evidencePosture` is additive and nullable. Existing clients that do not read it are unaffected, and every legacy top-level field (`generatedAt`, `detectedAt`, `partialResult`, `sourceErrors`, `available`, `hasMore`, `nextCursor`, `clusterReplicaCount`) keeps its previous meaning and remains truthful during the transition.
 
+## Release events in the timeline
+
+Release events in `honua_operate_events` are kept in the memory of the server process that answers, so they start empty after a restart and never cover other replicas. A timeline read that could include them is therefore `partial`, with a `release` entry in `sourceErrors`. Request only the other event kinds for a read that release coverage does not limit, and read the deploy operations for release history.
+
 ## Alert backlog evidence
 
 Alert evidence uses `backlogObservedAt`, the successful collection time of the represented backlog. The legacy `lastPollAt` field is the dispatcher attempt heartbeat and may advance during a storage outage; neither `observedAt` nor `lastSuccessfulAt` uses it. Failed reads retain the last successfully collected observation, and both findings and ops-health mark the source unavailable. Recovery requires a successful backlog collection.
