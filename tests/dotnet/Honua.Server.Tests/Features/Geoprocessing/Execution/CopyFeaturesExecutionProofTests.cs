@@ -18,6 +18,8 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing.Execution;
 using Honua.Geoprocessing;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using NetTopologySuite.IO;
@@ -167,7 +169,8 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         await AssertRows(_sourceId, [11, 13, 15], advertisedSrid);
     }
 
-    [Fact]
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task CopyFeatures_RepeatedOperationId_ReusesExistingCopiedLayer()
     {
         var executor = _fixture.GetService<CopyFeaturesExecutor>();
