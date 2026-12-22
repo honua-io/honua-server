@@ -3,7 +3,7 @@
 
 using System.Collections.Concurrent;
 
-namespace Honua.Core.Features.Infrastructure.Coordination;
+namespace Honua.Infrastructure.Caching;
 
 // Entries leave the dictionary only when their last holder or waiter leaves, so every
 // caller for one key waits on the same semaphore and the dictionary holds only keys in use.

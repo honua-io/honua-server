@@ -7,6 +7,6 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 internal sealed class ExpectedAbsenceException(string message, Exception? innerException = null)
     : Exception(message, innerException)
 {
-    // The caller can search again at once and find the row.
-    public bool RowAppeared { get; init; }
+    // The stored rows have changed since the caller searched, and a new search shows how.
+    public bool LookAgain { get; init; }
 }

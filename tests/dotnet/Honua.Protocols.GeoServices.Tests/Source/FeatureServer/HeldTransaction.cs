@@ -8,26 +8,41 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
-// Lets every request read the table but holds back its inserts, so two requests can both finish looking a row up
-// before either of them adds it. The second one either reaches its insert too, or queues behind the first.
-internal sealed class HeldInserts : IAsyncDisposable
+// A transaction of somebody else that requests have to wait for until the test commits it.
+internal sealed class HeldTransaction : IAsyncDisposable
 {
     private readonly NpgsqlConnection _connection;
     private readonly NpgsqlTransaction _transaction;
 
-    private HeldInserts(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    private HeldTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction)
     {
         _connection = connection;
         _transaction = transaction;
     }
 
-    public static async Task<HeldInserts> OnAsync(WebAppFixture fixture, string table)
+    // Lets every request read the table but holds back its inserts, so two requests can both finish looking a row up
+    // before either of them adds it. The second one either reaches its insert too, or queues behind the first.
+    public static Task<HeldTransaction> HoldInsertsAsync(WebAppFixture fixture, string table)
+        => BeginAsync(fixture, $"LOCK TABLE {table} IN SHARE MODE");
+
+    public static async Task<HeldTransaction> BeginAsync(WebAppFixture fixture, string sql, params object[] values)
     {
         var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         var transaction = await connection.BeginTransactionAsync();
-        await using var command = new NpgsqlCommand($"LOCK TABLE {table} IN SHARE MODE", connection, transaction);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        foreach (var value in values)
+        {
+            command.Parameters.AddWithValue(value);
+        }
+
         await command.ExecuteNonQueryAsync();
-        return new HeldInserts(connection, transaction);
+        return new HeldTransaction(connection, transaction);
+    }
+
+    public async Task CommitOnceARequestWaitsAsync()
+    {
+        (await WaitForAsync(waiters: 1, TimeSpan.FromSeconds(20))).Should().BeTrue("the request should wait for this transaction");
+        await _transaction.CommitAsync();
     }
 
     public async Task ReleaseOnceBothWaitAsync()

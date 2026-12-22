@@ -4,7 +4,6 @@
 using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Caching;
-using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.TestKit.Attributes;
@@ -68,7 +67,7 @@ public sealed partial class InMemoryCacheServiceTests
     {
         var keyLocksField = typeof(InMemoryCacheService).GetField("_keyLocks", BindingFlags.NonPublic | BindingFlags.Instance);
         keyLocksField.Should().NotBeNull();
-        return ((KeyedAsyncLock)keyLocksField!.GetValue(cacheService)!).Count;
+        return ((Honua.Infrastructure.Caching.KeyedAsyncLock)keyLocksField!.GetValue(cacheService)!).Count;
     }
 
     [UnitTest]

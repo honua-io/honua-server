@@ -1,67 +1,54 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Data;
 using System.Data.Common;
-using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Infrastructure.Coordination;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureDataAccess
 {
-    // Requests on this server queue here for a layer before they hold a connection, so a busy layer
-    // cannot use up the pool.
-    private static readonly KeyedAsyncLock AbsenceWriters = new();
-
-    private string AbsenceLockKey(int layerId)
-        => string.Create(CultureInfo.InvariantCulture, $"honua:expected-absence|{_tableName}|{layerId}");
-
     private async Task<EditSession> OpenEditSessionAsync(
         (int LayerId, FeatureEditBatch Batch) edit, IsolationLevel? isolationLevel, CancellationToken cancellationToken)
     {
-        var turn = edit.Batch.ExpectsAbsence
-            ? await AbsenceWriters.AcquireAsync(AbsenceLockKey(edit.LayerId), cancellationToken).ConfigureAwait(false)
-            : null;
+        if (isolationLevel is not { } level)
+        {
+            return new EditSession(await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false));
+        }
+
+        var (connection, transaction) = await _connectionProvider.OpenTransactionAsync(level, cancellationToken).ConfigureAwait(false);
+        var session = new EditSession(connection) { Transaction = (NpgsqlTransaction)transaction };
         try
         {
-            if (isolationLevel is not { } level)
-            {
-                return new EditSession(await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false), turn);
-            }
-
-            var (connection, transaction) = await _connectionProvider.OpenTransactionAsync(level, cancellationToken).ConfigureAwait(false);
-            return new EditSession(connection, turn) { Transaction = (NpgsqlTransaction)transaction };
+            await RecordUpdatedRowsAsync(session, edit, cancellationToken).ConfigureAwait(false);
+            return session;
         }
         catch
         {
-            turn?.Dispose();
+            await session.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
-    private sealed class EditSession(DbConnection owner, IDisposable? turn) : IAsyncDisposable
+    private sealed class EditSession(DbConnection owner) : IAsyncDisposable
     {
         public NpgsqlConnection Connection { get; } = owner.RequireNpgsqlConnection();
 
         public NpgsqlTransaction? Transaction { get; init; }
 
+        public IReadOnlySet<StoredRowVersion> UpdatedRows { get; set; } = ImmutableHashSet<StoredRowVersion>.Empty;
+
         public async ValueTask DisposeAsync()
         {
-            try
+            if (Transaction is not null)
             {
-                if (Transaction is not null)
-                {
-                    await Transaction.DisposeAsync().ConfigureAwait(false);
-                }
+                await Transaction.DisposeAsync().ConfigureAwait(false);
             }
-            finally
-            {
-                await owner.DisposeAsync().ConfigureAwait(false);
-                turn?.Dispose();
-            }
+
+            await owner.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

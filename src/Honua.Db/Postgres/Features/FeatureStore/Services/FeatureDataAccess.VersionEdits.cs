@@ -62,7 +62,7 @@ internal sealed partial class FeatureDataAccess
 
         try
         {
-            await AcquireVersionEditGuardAsync((connection, transaction, versionId), editBatch.CallerOwner, cancellationToken)
+            await AcquireVersionEditGuardAsync((connection, transaction, versionId), editBatch, cancellationToken)
                 .ConfigureAwait(false);
             await SetVersionGucAsync(connection, transaction, versionId, cancellationToken).ConfigureAwait(false);
             var session = new VersionedBatchSession
@@ -143,13 +143,18 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
+    // An edit's first change to a feature adds a row that nobody else can see or lock until it commits. A batch
+    // that compares the rows it updates therefore waits for every other edit in the version.
+    private static string VersionGuardLock(FeatureEditBatch editBatch)
+        => editBatch.ExpectsAbsence && !editBatch.Updates.IsDefaultOrEmpty ? "FOR UPDATE" : "FOR SHARE";
+
     private static async Task AcquireVersionEditGuardAsync(
         (NpgsqlConnection Connection, NpgsqlTransaction Transaction, Guid VersionId) target,
-        string? callerOwner,
+        FeatureEditBatch editBatch,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT 1 FROM honua.gdb_versions WHERE version_id = $1 AND state <> 3 FOR SHARE",
+            $"SELECT 1 FROM honua.gdb_versions WHERE version_id = $1 AND state <> 3 {VersionGuardLock(editBatch)}",
             target.Connection,
             target.Transaction);
         command.Parameters.AddWithValue(target.VersionId);
@@ -162,13 +167,17 @@ internal sealed partial class FeatureDataAccess
             // A post rewrites the version row when it replays, so a snapshot taken before that commit fails here.
             throw new VersionPostedDuringEditException(ex);
         }
+        catch (NpgsqlException ex) when (editBatch.ExpectsAbsence && IsLockConflict(ex))
+        {
+            throw LayerStillChanging(ex);
+        }
 
         await PostgresVersionManager.EnsureNoBlockingEditSessionAsync(new PostgresVersionManager.SessionGuard
         {
             Connection = target.Connection,
             Transaction = target.Transaction,
             VersionId = target.VersionId,
-            CallerOwner = callerOwner,
+            CallerOwner = editBatch.CallerOwner,
         }, cancellationToken).ConfigureAwait(false);
     }
 

@@ -162,10 +162,10 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
     [UnitTheory]
     [InlineData(true, 3)]
     [InlineData(false, 1)]
-    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(bool rowAppeared, int attempts)
+    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(bool lookAgain, int attempts)
     {
         using var harness = new AppendIdempotencyHarness();
-        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { RowAppeared = rowAppeared };
+        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { LookAgain = lookAgain };
         Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
             """[{"attributes":{"code":"A","valid":true}}]""",
             upsert: true,
@@ -179,6 +179,29 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         harness.Writer.ApplyCallCount.Should().Be(attempts);
 
         harness.Writer.Refusal = null;
+        var retried = await AppendAsync();
+        JsonSerializer.Deserialize(retried.Body, FeatureServerJsonContext.Default.AppendResponse)!
+            .NumFeaturesAppended.Should().Be(1, retried.Body);
+    }
+
+    [UnitTest]
+    public async Task HandleLayerAppend_UpsertOfANewKeyIsCancelled_FreesTheIdempotencyKey()
+    {
+        using var harness = new AppendIdempotencyHarness();
+        using var request = new CancellationTokenSource();
+        harness.RequestAborted = request.Token;
+        harness.Writer.Cancelling = request;
+        Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
+            """[{"attributes":{"code":"A","valid":true}}]""",
+            upsert: true,
+            upsertMatchingField: "code",
+            rollbackOnFailure: false,
+            idempotencyKey: "append-cancelled");
+
+        await ((Func<Task>)AppendAsync).Should().ThrowAsync<OperationCanceledException>();
+
+        harness.RequestAborted = CancellationToken.None;
+        harness.Writer.Cancelling = null;
         var retried = await AppendAsync();
         JsonSerializer.Deserialize(retried.Body, FeatureServerJsonContext.Default.AppendResponse)!
             .NumFeaturesAppended.Should().Be(1, retried.Body);
@@ -381,6 +404,8 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             return IdempotencyCaller.Resolve(context)!;
         }
 
+        public CancellationToken RequestAborted { get; set; }
+
         public async Task<(int Status, string Body)> PostLayerAppendAsync(
             string editsJson,
             bool upsert,
@@ -388,7 +413,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             bool rollbackOnFailure,
             string idempotencyKey)
         {
-            var context = new DefaultHttpContext { RequestServices = _services };
+            var context = new DefaultHttpContext { RequestServices = _services, RequestAborted = RequestAborted };
             context.Request.Method = HttpMethods.Post;
             context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/0/append";
             context.Request.ContentType = "application/x-www-form-urlencoded";
@@ -425,6 +450,8 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
 
         public ExpectedAbsenceException? Refusal { get; set; }
 
+        public CancellationTokenSource? Cancelling { get; set; }
+
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
@@ -440,6 +467,8 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             CancellationToken cancellationToken = default)
         {
             ApplyCallCount++;
+            Cancelling?.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
             if (Refusal is not null)
             {
                 throw Refusal;

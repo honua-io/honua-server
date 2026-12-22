@@ -124,7 +124,7 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
     {
         var key = "upsert-race-" + rollbackOnFailure;
 
-        await using (var heldInserts = await HeldInserts.OnAsync(_fixture, "features"))
+        await using (var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features"))
         {
             var appends = Enumerable.Range(0, 2)
                 .Select(_ => PostUpsertAsync(new UpsertOptions("name", rollbackOnFailure), WithPoint(key)))
@@ -165,9 +165,31 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         (await CountStoredAsync(key)).Should().Be(1);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertOfARowRenamedMeanwhile_KeepsTheNewName()
+    {
+        var objectId = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "upsert-old-name");
+
+        await using (var rename = await HeldTransaction.BeginAsync(
+            _fixture,
+            "UPDATE features SET attributes = attributes || jsonb_build_object('name', 'upsert-new-name') WHERE objectid = $1",
+            objectId))
+        {
+            var append = PostUpsertAsync(WithPoint("upsert-old-name"), WithPoint("upsert-beside-rename"));
+            await rename.CommitOnceARequestWaitsAsync();
+            AssertApplied(await append);
+        }
+
+        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId)).Should().Be("upsert-new-name");
+        (await CountStoredAsync("upsert-old-name")).Should().Be(1, "no row had this key any more, so it was added");
+        (await CountStoredAsync("upsert-beside-rename")).Should().Be(1);
+    }
+
     private async Task<long> ReadUpsertLockAsync()
     {
-        await using var heldInserts = await HeldInserts.OnAsync(_fixture, "features");
+        await using var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features");
         var append = PostUpsertAsync(WithPoint("upsert-lock-probe"));
         var upsertLock = await heldInserts.ReadAdvisoryLockOfTheWaiterAsync();
         await heldInserts.ReleaseOnceBothWaitAsync();

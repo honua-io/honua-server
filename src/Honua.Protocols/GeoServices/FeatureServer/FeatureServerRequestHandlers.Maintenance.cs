@@ -354,7 +354,7 @@ internal static partial class FeatureServerEndpoints
             heldReservationToken = reservationToken;
         }
 
-        var writer = new AppendWriter(context, new AppendWriteRequest(serviceId, layerId, features)
+        using var writer = new AppendWriter(context, new AppendWriteRequest(serviceId, layerId, features)
         {
             RollbackOnFailure = appendOptions.RollbackOnFailure,
             GdbVersion = gdbVersion,

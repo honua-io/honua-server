@@ -5,7 +5,6 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Infrastructure.Caching;
-using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Microsoft.Extensions.Caching.Memory;
 

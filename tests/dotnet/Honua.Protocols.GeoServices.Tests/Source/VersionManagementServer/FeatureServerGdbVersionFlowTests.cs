@@ -205,7 +205,7 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
         var versionGuid = await CreateVersionAsync("admin." + marker);
         var edits = JsonSerializer.Serialize(new[] { new { attributes = new Dictionary<string, object?> { ["name"] = marker } } });
 
-        await using (var heldInserts = await HeldInserts.OnAsync(_fixture, "honua.version_edits"))
+        await using (var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "honua.version_edits"))
         {
             var appends = Enumerable.Range(0, 2)
                 .Select(_ => PostFormAsync($"{LayerBase}/append",
@@ -224,6 +224,65 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
 
         (await QueryCountAsync(marker, versionGuid)).Should().Be(1);
     }
+
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertWhileAnotherEditorChangesTheRowInAVersion_KeepsBothChanges(int earlierEdits)
+    {
+        var marker = "vboth_" + Guid.NewGuid().ToString("N")[..8];
+        var seed = await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(marker)), ("f", "json"));
+        var objectId = await FirstAddObjectIdAsync(seed);
+        var versionGuid = await CreateVersionAsync("admin." + marker);
+        if (earlierEdits > 0)
+        {
+            await PostFormAsync($"{LayerBase}/applyEdits",
+                ("updates", BuildUpdateJson(objectId, marker)), ("gdbVersion", versionGuid), ("f", "json"));
+        }
+
+        await using (var otherEdit = await BeginDescribingInVersionAsync(objectId, versionGuid))
+        {
+            var append = PostFormAsync($"{LayerBase}/append",
+                ("edits", BuildUpsertJson(marker, marker + "_new")), ("upsert", "true"), ("upsertMatchingField", "name"),
+                ("gdbVersion", versionGuid), ("f", "json"));
+            await otherEdit.CommitOnceARequestWaitsAsync();
+            var body = await (await append).Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+        }
+
+        (await QueryCountAsync(marker + "_new", versionGuid)).Should().Be(1);
+        var stored = await _fixture.Client.GetStringAsync(
+            $"{LayerBase}/query?where=name%3D%27{marker}%27&outFields=*&outSR=4326&gdbVersion={Uri.EscapeDataString(versionGuid)}&f=json");
+        using var storedDocument = JsonDocument.Parse(stored);
+        var feature = storedDocument.RootElement.GetProperty("features").EnumerateArray().Single();
+        feature.GetProperty("attributes").GetProperty("description").GetString().Should().Be("theirs");
+        feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.8, 1e-6);
+    }
+
+    private Task<HeldTransaction> BeginDescribingInVersionAsync(long objectId, string versionGuid)
+        => HeldTransaction.BeginAsync(
+            _fixture,
+            """
+            WITH version AS (SELECT version_id FROM honua.gdb_versions WHERE version_id = $2 FOR SHARE)
+            INSERT INTO honua.version_edits
+                (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
+            SELECT version_id, layer_id, objectid, 2, geometry, attributes || '{"description":"theirs"}', geometry, attributes
+            FROM features, version
+            WHERE objectid = $1
+            ON CONFLICT (version_id, layer_id, objectid) DO UPDATE SET attributes = EXCLUDED.attributes
+            """,
+            objectId,
+            Guid.Parse(versionGuid));
+
+    private static string BuildUpsertJson(params string[] names)
+        => JsonSerializer.Serialize(names.Select(static name => new
+        {
+            attributes = new Dictionary<string, object?> { ["name"] = name },
+            geometry = new { x = -157.8, y = 21.3, spatialReference = new { wkid = 4326 } },
+        }));
 
     [IntegrationTest]
     [Operation(Operations.Query)]

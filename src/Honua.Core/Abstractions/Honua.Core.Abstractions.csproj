@@ -37,7 +37,6 @@
     <InternalsVisibleTo Include="Honua.Core" />
     <InternalsVisibleTo Include="Honua.Core.Tests" />
     <InternalsVisibleTo Include="Honua.Hosting" />
-    <InternalsVisibleTo Include="Honua.Hosting.UnitTests" />
     <InternalsVisibleTo Include="Honua.Aws" />
     <InternalsVisibleTo Include="Honua.Azure" />
     <InternalsVisibleTo Include="Honua.Io" />
