@@ -132,7 +132,7 @@ internal sealed partial class ApprovedProposalReconciliation(
 
     // The approval claim records the id a restore would use; any other deploy derives its id from its key. Both are
     // known before the deploy starts, so only the stored workflow says whether it did. A key can name another
-    // proposal's deploy, so the workflow must also name this proposal as its approval.
+    // proposal's deploy, so a workflow found by key must also name this proposal.
     private async Task<string?> FindDeployJobAsync(OperationProposal proposal, CancellationToken cancellationToken)
     {
         if (Services.GetService<IWorkflowOperationStore>() is not { } workflows)
