@@ -38,10 +38,12 @@ internal sealed partial class TileOperationExecutionCore
         public required ICloudFileStorage Storage { get; init; }
         public CloudStorageOptions? StorageOptions { get; init; }
         public required string MatrixSetId { get; init; }
-        public required string MetadataEtag { get; init; }
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
         public required long Generation { get; init; }
         public required string ScopeKey { get; init; }
         public TileOptions? TileOptions { get; init; }
+
+        public bool CanStoreTilesOf(TileSource source) => CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
     }
 
     private sealed record TileSeedUnit
@@ -103,7 +105,7 @@ internal sealed partial class TileOperationExecutionCore
             Storage = storage,
             StorageOptions = storageOptions,
             MatrixSetId = MvtTileCache.DefaultMatrixSetId,
-            MetadataEtag = snapshot.Etag,
+            Snapshot = snapshot,
             Generation = generation,
             ScopeKey = scopeKey,
             TileOptions = input.TileOptions
@@ -193,7 +195,7 @@ internal sealed partial class TileOperationExecutionCore
         => BuildSeededMvtObjectKey(cache.StorageOptions, new SeededMvtTileKeyParts
         {
             MatrixSetId = cache.MatrixSetId,
-            MetadataEtag = cache.MetadataEtag,
+            MetadataEtag = cache.Snapshot.Etag,
             Generation = cache.Generation,
             ScopeKey = cache.ScopeKey,
             StorageLayerId = unit.Source.StorageLayerId,
@@ -237,5 +239,5 @@ internal sealed partial class TileOperationExecutionCore
             .Add("z", unit.Z.ToString(CultureInfo.InvariantCulture))
             .Add("x", unit.X.ToString(CultureInfo.InvariantCulture))
             .Add("y", unit.Y.ToString(CultureInfo.InvariantCulture))
-            .Add("metadataEtag", cache.MetadataEtag);
+            .Add("metadataEtag", cache.Snapshot.Etag);
 }
