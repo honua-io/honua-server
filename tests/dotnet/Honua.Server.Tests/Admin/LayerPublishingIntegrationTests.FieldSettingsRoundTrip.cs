@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Admin;
 public sealed partial class LayerPublishingIntegrationTests
 {
     private const string NumericCodes = """
-        {"name":"size","type":"codedValue","codedValues":[{"code":100,"name":"Standard"},{"code":200,"name":"Large"}],"mergePolicy":"esriMPTDefaultValue","splitPolicy":"esriSPTDuplicate"}
+        {"name":"size","type":"codedValue","codedValues":[{"code":100,"name":"Standard"},{"code":200,"name":"Large"}],"mergePolicy":"defaultValue","splitPolicy":"duplicate"}
         """;
 
     private const string TextCodes = """
