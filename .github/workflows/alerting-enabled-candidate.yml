@@ -75,13 +75,33 @@ jobs:
           CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
+      - name: Verify evidence run identity
+        id: evidence_run
+        env:
+          EVIDENCE_RUN_ID: ${{ inputs.evidence_run_id }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EVIDENCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::evidence_run_id must be a positive integer.' >&2
+            exit 1
+          fi
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${EVIDENCE_RUN_ID}")"
+          jq -e \
+            --arg repo "${GITHUB_REPOSITORY}" \
+            --arg sha "${CANDIDATE_SHA}" \
+            '.repository.full_name == $repo and .head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/alerting-enabled-candidate.yml"' \
+            <<<"${run_json}" >/dev/null
+          echo "run_id=${EVIDENCE_RUN_ID}" >> "$GITHUB_OUTPUT"
+
       - name: Download exact-candidate hosted evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: alerting-hosted-evidence-${{ steps.candidate.outputs.sha }}
           path: artifacts/alerting-enabled-candidate
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.evidence_run_id }}
+          run-id: ${{ steps.evidence_run.outputs.run_id }}
 
       - name: Count selected tests
         id: tests

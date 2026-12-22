@@ -478,6 +478,27 @@ jobs:
             --staging-tag "candidate-${{ matrix.image_key }}-${{ matrix.arch }}-${{ github.sha }}" \
             --authfile "$HOME/.docker/config.json"
 
+      - name: Determine build cache export policy
+        id: cache_policy
+        if: ${{ env.PUBLISH_IMAGES != 'true' }}
+        env:
+          CACHE_SCOPE: ${{ matrix.cache_scope }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          cache_to=""
+          case "${GITHUB_REF}" in
+            refs/heads/trunk)
+              cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:${CACHE_SCOPE}-${ARCH},mode=max"
+              ;;
+            refs/tags/v*.*.*)
+              if [[ "${GITHUB_REF#refs/tags/}" != */* ]]; then
+                cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:${CACHE_SCOPE}-${ARCH},mode=max"
+              fi
+              ;;
+          esac
+          echo "cache_to=${cache_to}" >> "$GITHUB_OUTPUT"
+
       - name: Build local image for security scan
         if: ${{ env.PUBLISH_IMAGES != 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -496,7 +517,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:${{ matrix.cache_scope }}-${{ matrix.arch }}
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:${{ matrix.cache_scope }}-${{ matrix.arch }},mode=max
+          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
           provenance: false
           sbom: false
 

@@ -793,6 +793,28 @@ jobs:
             org.opencontainers.image.version=${{ needs.select-candidate.outputs.version }}
             org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2
 
+      - name: Determine build cache export policy
+        id: cache_policy
+        env:
+          PUBLISH_MODE: ${{ needs.select-candidate.outputs.publish }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          cache_to=""
+          if [[ "${PUBLISH_MODE}" == "true" ]]; then
+            case "${GITHUB_REF}" in
+              refs/heads/trunk)
+                cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
+                ;;
+              refs/tags/nightly-candidate-*)
+                if [[ "${GITHUB_REF#refs/tags/}" != */* ]]; then
+                  cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
+                fi
+                ;;
+            esac
+          fi
+          echo "cache_to=${cache_to}" >> "$GITHUB_OUTPUT"
+
       - name: Build nightly Lambda AOT candidate by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -818,8 +840,8 @@ jobs:
           # ignore-error: a failed/interrupted registry cache export (common on the
           # hosted arm64 runner fleet, which can be preempted mid-export) must
           # not fail an otherwise-successful build. The cache is an accelerator,
-          # not a release artifact.
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${{ matrix.arch }},mode=max,ignore-error=true
+          # not a release artifact. Only publishing trunk/candidate-tag runs export.
+          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
           provenance: mode=max
           sbom: true
 
