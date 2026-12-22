@@ -124,14 +124,20 @@ internal static class PublishResultMaterializer
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
+        var names = snapshot.Graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == layerId)
+            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId)?.Metadata.Name)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var name in names)
         {
-            return true;
+            if (await ImmutableArchiveReadPolicy.AnyPolicyTargetsLayerAsync(services, name, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
         }
 
-        return await ImmutableArchiveReadPolicy
-            .AnyPolicyTargetsLayerAsync(services, resource.Metadata.Name, cancellationToken)
-            .ConfigureAwait(false);
+        return names.Count == 0;
     }
 
     public static async Task<MaterializedResultTable> MaterializeAsync(
