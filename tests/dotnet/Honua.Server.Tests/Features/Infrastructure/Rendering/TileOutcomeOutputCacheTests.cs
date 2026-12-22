@@ -199,7 +199,7 @@ public sealed class TileOutcomeOutputCacheTests
             Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
             Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<byte[]?>(new byte[bytes]));
-        var query = await VectorTileQuery.ForLayerAsync(context, TileTestLayer.Resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(TileTestLayer.Resource, null), new FeatureQuery());
         return await VectorTileExecution.ExecuteAsync(context, provider, 1, 0, 0, 0, query,
             new TileOptions(), new TileLimits { MaxTileSize = budget }, CancellationToken.None);
     }

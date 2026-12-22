@@ -2,6 +2,7 @@
 """Regression checks for bounded-roster runner script hygiene."""
 
 import ast
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -63,6 +64,16 @@ class RunRosterScriptTests(unittest.TestCase):
         for path in sorted(ROSTER.rglob("*.sql")):
             with self.subTest(path=path.name):
                 self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)INSERT\s+INTO\s+honua\.raster_data\b")
+
+    def test_every_governed_gdal_version_maps_to_its_lane_image(self) -> None:
+        requirements = json.loads((ROSTER.parent / "client-protocol-requirements.v1.json").read_text(encoding="utf-8"))
+        governed = {row["client_version"] for row in requirements["requirements"]
+                    if row.get("client_lane") == "gdal"
+                    and any(test_id.startswith("client-cert/") for test_id in row.get("test_ids") or ())}
+        _, body = extract_python_heredoc(RUNNER.read_text(encoding="utf-8"))
+        mapped = dict(re.findall(r'"([\d.]+)": lanes\["lanes"\]\["gdal-([\d.]+)"\]', body))
+        self.assertTrue(governed)
+        self.assertEqual({version: version for version in governed}, mapped)
 
     def test_runner_shell_syntax_is_valid(self) -> None:
         result = subprocess.run(["bash", "-n", str(RUNNER)], capture_output=True, text=True)

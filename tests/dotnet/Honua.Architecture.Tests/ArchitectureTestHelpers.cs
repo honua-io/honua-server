@@ -21,6 +21,22 @@ internal static partial class ArchitectureTestHelpers
     private const BindingFlags TestMemberFlags =
         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
+    internal static string FindProjectRoot(string startDirectory)
+    {
+        var current = new DirectoryInfo(startDirectory);
+        while (current != null)
+        {
+            if (File.Exists(CombinePath(current.FullName, "Honua.sln")))
+            {
+                return current.FullName;
+            }
+
+            current = current.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate Honua.sln from the current test directory.");
+    }
+
     private static readonly Type[] ApiCoverageAttributeTypes =
     [
         typeof(IntegrationTestAttribute),
