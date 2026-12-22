@@ -58,10 +58,10 @@ internal static partial class ImageServerSoapEndpoints
     // statistics reader cannot read leaves them empty rather than failing the service description,
     // as raster_data services without cached statistics do.
     private static async Task<(RasterStatistics[] Statistics, BandHistogram[] Histograms)> ReadCogStatisticsAsync(
-        SoapRasterRequestContext request, ImageServerCogLayer layer, int[]? bands, CancellationToken cancellationToken)
+        SoapRasterRequestContext request, ImageServerCogStatisticsRequest statistics, CancellationToken cancellationToken)
     {
         var cogs = await ImageServerCogStatistics.TryComputeAsync(
-            request.HttpContext, new ImageServerCogStatisticsRequest(layer, bands, CogServiceHistogramBins), cancellationToken).ConfigureAwait(false);
+            request.HttpContext, statistics, cancellationToken).ConfigureAwait(false);
         return cogs is { Refusal: null }
             ? (cogs.Statistics, [.. cogs.Histograms.Select(ImageServerHistogramProjection.Project)])
             : ([], []);
@@ -70,7 +70,8 @@ internal static partial class ImageServerSoapEndpoints
     private static async Task<(RasterStatistics[] Statistics, ServiceInfoExtras Extras)> ReadCogServiceInfoAsync(
         SoapRasterRequestContext request, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
-        var computed = await ReadCogStatisticsAsync(request, layer, bands: null, cancellationToken).ConfigureAwait(false);
+        var computed = await ReadCogStatisticsAsync(
+            request, new ImageServerCogStatisticsRequest(layer, null, CogServiceHistogramBins), cancellationToken).ConfigureAwait(false);
         XNamespace xsi = XmlSchemaInstanceNamespace;
         var histograms = new XElement(
             "Histograms",
