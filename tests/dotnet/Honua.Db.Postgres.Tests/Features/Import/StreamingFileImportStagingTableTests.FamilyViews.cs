@@ -91,7 +91,7 @@ public sealed partial class StreamingFileImportStagingTableTests
     }
 
     [IntegrationTest]
-    public async Task Migration288_UpgradesLegacyPerTypeView_ToRetainRowsWithoutGeometry()
+    public async Task Migration289_UpgradesLegacyPerTypeView_ToRetainRowsWithoutGeometry()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("family_view_migrate");
         try
@@ -102,7 +102,7 @@ public sealed partial class StreamingFileImportStagingTableTests
 
             (await ReadViewIdsAsync(connection, schema, viewName)).Should().Equal(1);
             var migrationSql = await File.ReadAllTextAsync(
-                RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "288_RefreshGeometryFamilyViews.sql"));
+                RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "289_RefreshGeometryFamilyViews.sql"));
             await using (var migrate = new NpgsqlCommand(migrationSql, connection))
             {
                 await migrate.ExecuteNonQueryAsync();
