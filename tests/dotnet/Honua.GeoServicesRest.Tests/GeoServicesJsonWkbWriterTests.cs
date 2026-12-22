@@ -225,7 +225,7 @@ public class GeoServicesJsonWkbWriterTests
         // Shell 0: CW square at [0..10, 0..10].
         // Shell 1: CW square at [20..30, 0..10].
         // Hole: CCW ring inside Shell 1 touching its right edge x=30 at Coords[0] = (30, 5).
-        // On a half-open +X ray cast, (30, 5) returns false (outside) on the unfixed code.
+        // The first vertex lies on the boundary, so a ray cast alone cannot place the hole.
         var element = Parse(
             """
             {
