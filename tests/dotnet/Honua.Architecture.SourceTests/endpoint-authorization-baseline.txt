@@ -101,10 +101,10 @@ src/Honua.Protocols/GeoServices/MapServer/MapServerEndpoints.cs MapGet "/rest/se
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata"
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/$metadata"
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features"
-src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int}
-src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int}
-src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int}
-src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features({layerId:int}
+src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})"
+src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})/$ref"
+src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})/$value"
+src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features({layerId:int},{objectId:long})"
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features({layerId:int})"
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features({layerId:int})/$apply"
 src/Honua.Protocols/OData/Features/ODataEndpoints.cs MapGet "/odata/Features({layerId:int})/$count"

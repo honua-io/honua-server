@@ -1,12 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Server;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Honua.Architecture.Tests;
@@ -16,13 +16,14 @@ public sealed class EndpointRegistryDriftTests
 {
     private const string FeaturesRelativePath = "src/Honua.Server/Features";
 
-    private static readonly Regex MapVerbRegex = new(
-        @"\.(?<verb>MapGet|MapPost|MapPut|MapDelete|MapPatch)\s*\(\s*(?:""(?<route>[^""]*)""|@""(?<route2>[^""]*)"")",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly Regex MapGroupAssignRegex = new(
-        @"(?:var\s+)?(?<var>\w+)\s*=\s*(?<parent>\w+)\s*\.\s*MapGroup\s*\(\s*(?:""(?<prefix>[^""]*)""|@""(?<prefix2>[^""]*)"")",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> ScannedVerbs = new(StringComparer.Ordinal)
+    {
+        "MapGet",
+        "MapPost",
+        "MapPut",
+        "MapDelete",
+        "MapPatch",
+    };
 
     private static readonly Regex VersionPlaceholderRegex = new(
         @"v\{version(?::[^{}]+)?\}",
@@ -88,7 +89,7 @@ public sealed class EndpointRegistryDriftTests
         var missing = enforceable
             .Where(d => !registered.Contains((d.Method, d.Path)))
             .Select(d => $"{d.Method} {d.Path}  (declared in {d.SourceFile}:{d.Line})")
-            .OrderBy(s => s, System.StringComparer.Ordinal)
+            .OrderBy(s => s, StringComparer.Ordinal)
             .ToList();
 
         missing.Should().BeEmpty(
@@ -106,23 +107,9 @@ public sealed class EndpointRegistryDriftTests
         // The reverse-direction check is only as strict as our scanner can
         // afford: a path is considered anchored if any of its segments,
         // combined with a recognised MapGroup prefix elsewhere in the
-        // features tree, appears as a literal route in source. The check is
-        // deliberately permissive — many endpoints are mapped via MapMethods,
-        // MapGroup helper methods that take a route group as a parameter, or
-        // interpolated path constants the verb-scan cannot trace
-        // cross-method. The strict forward direction
-        // (<see cref="EveryDiscoveredEndpoint_IsRegisteredInEndpointRegistry"/>)
-        // is what catches accidental additions; this test catches the
-        // simpler case where someone deletes the mapping but forgets the
-        // catalog entry.
+        // features tree, appears as a literal route in source.
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var featuresRoot = ArchitectureTestHelpers.CombinePath(repoRoot, FeaturesRelativePath);
-        // Anchor against the Server features tree plus every extracted module
-        // assembly (Honua.Ai, Honua.Geoprocessing, Honua.Geocoding,
-        // Honua.Protocols.*, …). As features were carved out of Honua.Server
-        // their Map* calls moved with them — e.g. the AnalysisContent
-        // endpoints now live in Honua.Ai — but their registry entries must
-        // still anchor to a real Map source somewhere in src/.
         var anchorRoots = new[] { featuresRoot }
             .Concat(ExtractedModuleRoots(repoRoot))
             .Where(Directory.Exists)
@@ -133,7 +120,7 @@ public sealed class EndpointRegistryDriftTests
             .Where(entry => !KnownNonFeatureRegistryEntries.Contains(entry))
             .Where(entry => !IsAnchoredInFeatures(entry.Path, literalRoutes))
             .Select(entry => $"{entry.Method} {entry.Path}")
-            .OrderBy(s => s, System.StringComparer.Ordinal)
+            .OrderBy(s => s, StringComparer.Ordinal)
             .ToList();
 
         orphans.Should().BeEmpty(
@@ -146,7 +133,7 @@ public sealed class EndpointRegistryDriftTests
     [ArchitectureTest]
     public void FeatureScan_FindsASubstantialNumberOfEndpoints()
     {
-        // Guards against a regression where the regex or directory layout
+        // Guards against a regression where the scanner or directory layout
         // changes and the scan silently passes because it discovered nothing.
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
 
@@ -163,82 +150,62 @@ public sealed class EndpointRegistryDriftTests
             .ToHashSet();
 
     private static bool StartsWithEnforcedPrefix(string path)
-        => EnforcedPrefixes.Any(prefix => path.StartsWith(prefix, System.StringComparison.Ordinal));
+        => EnforcedPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal));
 
     private static IEnumerable<string> ExtractedModuleRoots(string repoRoot)
     {
         var srcRoot = ArchitectureTestHelpers.CombinePath(repoRoot, "src");
         return Directory.Exists(srcRoot)
             ? Directory.EnumerateDirectories(srcRoot, "Honua.*", SearchOption.TopDirectoryOnly)
-                .Where(dir => !string.Equals(Path.GetFileName(dir), "Honua.Server", System.StringComparison.Ordinal))
+                .Where(dir => !string.Equals(Path.GetFileName(dir), "Honua.Server", StringComparison.Ordinal))
             : Enumerable.Empty<string>();
     }
 
     private static LiteralRouteIndex CollectLiteralRouteFragments(IReadOnlyCollection<string> roots)
     {
-        // Build several views of every route fragment we can find in the
-        // features tree:
-        //   * fullRoutes      — literal route strings passed to Map / MapGet /
-        //                       MapPost / MapPut / MapDelete / MapPatch /
-        //                       MapMethods / MapGroup. Also includes the
-        //                       static portion of interpolated strings.
-        //   * groupPrefixes   — literal route strings passed specifically to
-        //                       MapGroup.
-        //   * combinedText    — raw concatenated source (comments stripped)
-        //                       so we can do a final substring fallback for
-        //                       routes mapped via attribute-style helpers or
-        //                       const path bases.
-        var fullRoutes = new HashSet<string>(System.StringComparer.Ordinal);
-        var groupPrefixes = new HashSet<string>(System.StringComparer.Ordinal);
+        var fullRoutes = new HashSet<string>(StringComparer.Ordinal);
+        var groupPrefixes = new HashSet<string>(StringComparer.Ordinal);
         var combinedText = new System.Text.StringBuilder();
 
-        var anyMapCall = new Regex(
-            @"\.(?<kind>Map[A-Za-z]*)\s*\(\s*(?:""(?<route>[^""]*)""|@""(?<route2>[^""]*)""|\$""(?<route3>[^""]*)"")",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-        // Direction-2 anchoring uses the broader features tree (route paths
-        // can live in companion files such as *Utilities.cs constants), plus
-        // any extracted protocol-module source roots.
         foreach (var root in roots)
         {
             foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
             {
-                if (IsBuildArtifactPath(file))
+                if (ArchitectureTestHelpers.IsBuildOutputPath(file))
                 {
                     continue;
                 }
 
-                combinedText.Append(StripComments(File.ReadAllText(file)));
+                combinedText.Append(ArchitectureTestHelpers.StripComments(File.ReadAllText(file)));
                 combinedText.Append('\n');
             }
         }
 
-        foreach (var content in roots.SelectMany(EnumerateEndpointFiles)
-            .Select(file => StripComments(File.ReadAllText(file))))
+        foreach (var file in roots.SelectMany(EnumerateEndpointFiles))
         {
-            foreach (Match match in anyMapCall.Matches(content))
+            var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
+            foreach (var invocation in syntaxRoot.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                var kind = match.Groups["kind"].Value;
-                string raw;
-                if (match.Groups["route"].Success)
+                var kind = ArchitectureTestHelpers.GetInvokedMethodName(invocation);
+                if (kind is null || !kind.StartsWith("Map", StringComparison.Ordinal))
                 {
-                    raw = match.Groups["route"].Value;
+                    continue;
                 }
-                else if (match.Groups["route2"].Success)
-                {
-                    raw = match.Groups["route2"].Value;
-                }
-                else
-                {
-                    raw = match.Groups["route3"].Value;
-                    // Interpolated strings escape literal braces as `{{` / `}}`.
-                    raw = raw.Replace("{{", "{", System.StringComparison.Ordinal)
-                             .Replace("}}", "}", System.StringComparison.Ordinal);
-                }
-                var normalised = NormalizeRoute(raw);
 
+                if (invocation.ArgumentList.Arguments.Count == 0)
+                {
+                    continue;
+                }
+
+                var routeText = ExtractRouteFragment(invocation.ArgumentList.Arguments[0].Expression);
+                if (routeText is null)
+                {
+                    continue;
+                }
+
+                var normalised = NormalizeRoute(routeText);
                 fullRoutes.Add(normalised);
-                if (string.Equals(kind, "MapGroup", System.StringComparison.Ordinal))
+                if (string.Equals(kind, "MapGroup", StringComparison.Ordinal))
                 {
                     groupPrefixes.Add(normalised);
                 }
@@ -246,6 +213,34 @@ public sealed class EndpointRegistryDriftTests
         }
 
         return new LiteralRouteIndex(fullRoutes, groupPrefixes, combinedText.ToString());
+    }
+
+    private static string? TryExtractStringLiteral(ExpressionSyntax expression)
+        => expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression)
+            ? literal.Token.ValueText
+            : null;
+
+    private static string? ExtractRouteFragment(ExpressionSyntax expression)
+    {
+        if (TryExtractStringLiteral(expression) is { } literal)
+        {
+            return literal;
+        }
+
+        if (expression is InterpolatedStringExpressionSyntax interpolated)
+        {
+            var start = interpolated.StringStartToken.Text.Length;
+            var end = interpolated.StringEndToken.Text.Length;
+            var full = interpolated.ToString();
+            if (full.Length >= start + end)
+            {
+                return full[start..^end]
+                    .Replace("{{", "{", StringComparison.Ordinal)
+                    .Replace("}}", "}", StringComparison.Ordinal);
+            }
+        }
+
+        return null;
     }
 
     private static bool IsAnchoredInFeatures(string normalisedRegistryPath, LiteralRouteIndex index)
@@ -258,7 +253,7 @@ public sealed class EndpointRegistryDriftTests
         // (prefix, suffix) split across MapGroup + Map*.
         foreach (var prefix in index.GroupPrefixes)
         {
-            if (!normalisedRegistryPath.StartsWith(prefix, System.StringComparison.Ordinal))
+            if (!normalisedRegistryPath.StartsWith(prefix, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -275,24 +270,11 @@ public sealed class EndpointRegistryDriftTests
             }
         }
 
-        // Fallback for routes whose template lives in a const + interpolated
-        // string ($"{BasePath}/jobs/{{jobId}}"): scan the raw combined source
-        // for the suffix following the deepest matching group prefix or for
-        // the registry path's own trailing segment.
-        if (HasInterpolatedTemplateMatch(normalisedRegistryPath, index))
-        {
-            return true;
-        }
-
-        return false;
+        return HasInterpolatedTemplateMatch(normalisedRegistryPath, index);
     }
 
     private static bool HasInterpolatedTemplateMatch(string registryPath, LiteralRouteIndex index)
     {
-        // Find the longest base prefix that appears anywhere in the source.
-        // Then verify the remainder of the registry path (templated as an
-        // interpolated string, where literal braces become `{{...}}`) appears
-        // in the combined source.
         for (var slashIndex = registryPath.Length; slashIndex > 0; slashIndex--)
         {
             if (slashIndex < registryPath.Length && registryPath[slashIndex] != '/')
@@ -303,7 +285,7 @@ public sealed class EndpointRegistryDriftTests
             var head = registryPath[..slashIndex];
             var tail = registryPath[slashIndex..];
 
-            if (!index.CombinedSource.Contains(head, System.StringComparison.Ordinal))
+            if (!index.CombinedSource.Contains(head, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -313,12 +295,11 @@ public sealed class EndpointRegistryDriftTests
                 return true;
             }
 
-            // Interpolated form: `{` becomes `{{` and `}` becomes `}}`.
-            var interpolated = tail.Replace("{", "{{", System.StringComparison.Ordinal)
-                                   .Replace("}", "}}", System.StringComparison.Ordinal);
+            var interpolated = tail.Replace("{", "{{", StringComparison.Ordinal)
+                                   .Replace("}", "}}", StringComparison.Ordinal);
 
-            if (index.CombinedSource.Contains(tail, System.StringComparison.Ordinal)
-                || index.CombinedSource.Contains(interpolated, System.StringComparison.Ordinal))
+            if (index.CombinedSource.Contains(tail, StringComparison.Ordinal)
+                || index.CombinedSource.Contains(interpolated, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -339,7 +320,7 @@ public sealed class EndpointRegistryDriftTests
         roots.AddRange(ExtractedModuleRoots(repoRoot));
 
         var discovered = new List<DiscoveredEndpoint>();
-        foreach (var root in roots.Where(Directory.Exists).Distinct(System.StringComparer.Ordinal))
+        foreach (var root in roots.Where(Directory.Exists).Distinct(StringComparer.Ordinal))
         {
             discovered.AddRange(ScanFeatureEndpoints(root, repoRoot));
         }
@@ -354,33 +335,41 @@ public sealed class EndpointRegistryDriftTests
 
         foreach (var file in EnumerateEndpointFiles(featuresRoot))
         {
-            var raw = File.ReadAllText(file);
-            var content = StripComments(raw);
-            if (!IsFileWiredFromHost(content, hostWiringSource))
+            var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
+            if (!IsFileWiredFromHost(syntaxRoot, hostWiringSource))
             {
-                // The endpoints declared here are not reachable through any
-                // host startup path (Program.cs / Startup helpers). They are
-                // either provisional or behind a feature flag; either way
-                // they have no registry obligation.
                 continue;
             }
 
-            var groupPrefixes = ResolveGroupPrefixes(content);
+            var groupPrefixes = ResolveGroupPrefixes(syntaxRoot);
 
-            foreach (Match match in MapVerbRegex.Matches(content))
+            foreach (var invocation in syntaxRoot.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                var route = match.Groups["route"].Success
-                    ? match.Groups["route"].Value
-                    : match.Groups["route2"].Value;
-                var verb = match.Groups["verb"].Value.Substring("Map".Length).ToUpperInvariant();
+                var methodName = ArchitectureTestHelpers.GetInvokedMethodName(invocation);
+                if (methodName is null || !ScannedVerbs.Contains(methodName))
+                {
+                    continue;
+                }
 
-                var receiver = ExtractReceiverBefore(content, match.Index);
+                if (invocation.ArgumentList.Arguments.Count == 0)
+                {
+                    continue;
+                }
+
+                var route = TryExtractStringLiteral(invocation.ArgumentList.Arguments[0].Expression);
+                if (route is null)
+                {
+                    continue;
+                }
+
+                var verb = methodName.Substring("Map".Length).ToUpperInvariant();
+                var receiver = ArchitectureTestHelpers.GetReceiverIdentifier(invocation);
                 var prefix = receiver is not null && groupPrefixes.TryGetValue(receiver, out var p)
                     ? p
                     : string.Empty;
 
                 var combined = NormalizeRoute(prefix + route);
-                var lineNumber = raw[..match.Index].Count(c => c == '\n') + 1;
+                var lineNumber = ArchitectureTestHelpers.GetLineNumber(invocation);
 
                 discovered.Add(new DiscoveredEndpoint(
                     verb,
@@ -395,45 +384,42 @@ public sealed class EndpointRegistryDriftTests
 
     private static string LoadHostWiringSource(string repoRoot)
     {
-        // Slurp every Honua.Server source file *except* the file being
-        // examined, so the drift scan can answer "is this Map*Endpoints()
-        // helper actually called from anywhere else?". Endpoint helpers can
-        // be invoked from Program.cs, Startup helpers, or sibling feature
-        // dispatcher files (e.g. CollaborationEndpoints chaining
-        // MapCollaborationSessionEndpoints), so all server sources are in
-        // scope.
         var sb = new System.Text.StringBuilder();
         var serverRoot = ArchitectureTestHelpers.CombinePath(repoRoot, "src", "Honua.Server");
         foreach (var file in Directory.EnumerateFiles(serverRoot, "*.cs", SearchOption.AllDirectories))
         {
+            if (ArchitectureTestHelpers.IsBuildOutputPath(file))
+            {
+                continue;
+            }
+
             sb.Append("// FILE:").Append(file).Append('\n');
-            sb.Append(StripComments(File.ReadAllText(file)));
+            sb.Append(ArchitectureTestHelpers.StripComments(File.ReadAllText(file)));
             sb.Append('\n');
         }
+
         return sb.ToString();
     }
 
-    private static bool IsFileWiredFromHost(string fileContent, string hostWiring)
+    private static bool IsFileWiredFromHost(CompilationUnitSyntax syntaxRoot, string hostWiring)
     {
-        // Every endpoint file exposes one or more `public static …
-        // Map<Whatever>(this IEndpointRouteBuilder|WebApplication …)`
-        // extension methods. The file is considered wired iff at least one
-        // helper is referenced from elsewhere in the host tree.
-        var publicMapMethods = Regex.Matches(
-            fileContent,
-            @"public\s+static\s+\S+\s+(?<name>Map\w+)\s*\(\s*this\b",
-            RegexOptions.CultureInvariant);
+        var publicMapMethods = syntaxRoot.DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .Where(method =>
+                method.Modifiers.Any(m => m.ValueText == "public")
+                && method.Modifiers.Any(m => m.ValueText == "static")
+                && method.Identifier.ValueText.StartsWith("Map", StringComparison.Ordinal)
+                && method.ParameterList.Parameters.Count > 0
+                && method.ParameterList.Parameters[0].Modifiers.Any(m => m.ValueText == "this"))
+            .Select(method => method.Identifier.ValueText)
+            .ToList();
 
         if (publicMapMethods.Count == 0)
         {
-            // No public Map*( ) helper. Treat as wired to avoid silently
-            // dropping endpoints declared via attribute routing or some
-            // other indirect mechanism.
             return true;
         }
 
         return publicMapMethods
-            .Select(match => match.Groups["name"].Value)
             .Select(name => new Regex(
                 @"(?:^|[^\w])" + Regex.Escape(name) + @"\s*\(",
                 RegexOptions.CultureInvariant))
@@ -442,38 +428,16 @@ public sealed class EndpointRegistryDriftTests
 
     private static IEnumerable<string> EnumerateEndpointFiles(string featuresRoot)
     {
-        // *Endpoints.cs covers the canonical pattern; *Endpoints.*.cs picks up
-        // partial-class continuations such as FeatureServerEndpoints.Query.cs.
         return Directory.EnumerateFiles(featuresRoot, "*Endpoints.cs", SearchOption.AllDirectories)
             .Concat(Directory.EnumerateFiles(featuresRoot, "*Endpoints.*.cs", SearchOption.AllDirectories))
-            .Where(file => !IsBuildArtifactPath(file))
-            .Distinct(System.StringComparer.Ordinal);
+            .Where(file => !ArchitectureTestHelpers.IsBuildOutputPath(file))
+            .Distinct(StringComparer.Ordinal);
     }
 
-    private static bool IsBuildArtifactPath(string path)
+    private static Dictionary<string, string> ResolveGroupPrefixes(CompilationUnitSyntax syntaxRoot)
     {
-        var sep = Path.DirectorySeparatorChar;
-        return path.Contains($"{sep}bin{sep}", System.StringComparison.Ordinal)
-            || path.Contains($"{sep}obj{sep}", System.StringComparison.Ordinal);
-    }
-
-    private static Dictionary<string, string> ResolveGroupPrefixes(string content)
-    {
-        // Build receiver-variable → resolved prefix. The walk is iterative so
-        // chained groups (`var inner = outer.MapGroup("/x")`) resolve once
-        // their parent is known.
-        var raw = new List<(string Var, string Parent, string Prefix)>();
-        foreach (Match match in MapGroupAssignRegex.Matches(content))
-        {
-            var variable = match.Groups["var"].Value;
-            var parent = match.Groups["parent"].Value;
-            var prefix = match.Groups["prefix"].Success
-                ? match.Groups["prefix"].Value
-                : match.Groups["prefix2"].Value;
-            raw.Add((variable, parent, prefix));
-        }
-
-        var resolved = new Dictionary<string, string>(System.StringComparer.Ordinal);
+        var raw = CollectRawGroupAssignments(syntaxRoot);
+        var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var iteration = 0; iteration < raw.Count + 1; iteration++)
         {
             var madeProgress = false;
@@ -484,19 +448,10 @@ public sealed class EndpointRegistryDriftTests
                     continue;
                 }
 
-                if (resolved.TryGetValue(parent, out var parentPrefix))
-                {
-                    resolved[variable] = parentPrefix + prefix;
-                    madeProgress = true;
-                }
-                else
-                {
-                    // Parent isn't itself a MapGroup receiver in this file — it
-                    // is likely the root endpoints builder (app/endpoints), so
-                    // treat the prefix as absolute.
-                    resolved[variable] = prefix;
-                    madeProgress = true;
-                }
+                resolved[variable] = parent is not null && resolved.TryGetValue(parent, out var parentPrefix)
+                    ? parentPrefix + prefix
+                    : prefix;
+                madeProgress = true;
             }
 
             if (!madeProgress)
@@ -508,11 +463,25 @@ public sealed class EndpointRegistryDriftTests
         return resolved;
     }
 
-    private static string? ExtractReceiverBefore(string content, int matchIndex)
+    private static List<(string Var, string? Parent, string Prefix)> CollectRawGroupAssignments(CompilationUnitSyntax syntaxRoot)
     {
-        var slice = content[..matchIndex];
-        var trailing = Regex.Match(slice, @"(?<name>\w+)\s*$", RegexOptions.CultureInvariant);
-        return trailing.Success ? trailing.Groups["name"].Value : null;
+        var raw = new List<(string Var, string? Parent, string Prefix)>();
+        foreach (var invocation in syntaxRoot.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            if (!string.Equals(ArchitectureTestHelpers.GetInvokedMethodName(invocation), "MapGroup", StringComparison.Ordinal)
+                || invocation.ArgumentList.Arguments.Count == 0)
+            {
+                continue;
+            }
+
+            if (TryExtractStringLiteral(invocation.ArgumentList.Arguments[0].Expression) is { } prefix
+                && ArchitectureTestHelpers.GetAssignedVariableName(invocation) is { } variable)
+            {
+                raw.Add((variable, ArchitectureTestHelpers.GetReceiverIdentifier(invocation), prefix));
+            }
+        }
+
+        return raw;
     }
 
     private static string NormalizeRoute(string route)
@@ -532,12 +501,6 @@ public sealed class EndpointRegistryDriftTests
         }
 
         return normalised;
-    }
-
-    private static string StripComments(string source)
-    {
-        var noBlockComments = Regex.Replace(source, "/\\*.*?\\*/", string.Empty, RegexOptions.Singleline);
-        return Regex.Replace(noBlockComments, "//[^\n]*", string.Empty);
     }
 
     private sealed record DiscoveredEndpoint(string Method, string Path, string SourceFile, int Line);
