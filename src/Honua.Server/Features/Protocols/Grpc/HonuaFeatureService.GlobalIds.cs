@@ -90,7 +90,10 @@ internal sealed partial class HonuaFeatureService
         return AssignInsertGlobalIds(new GlobalIdEdit(call.Request, call.Layer, services) { Field = field }, batch);
     }
 
-    private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context);
+    private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context)
+    {
+        public bool HidesStoredValues { get; init; }
+    }
 
     // The layer's global-ID field when the caller may see it: not schema-hidden and not masked.
     private static async Task<string?> VisibleGlobalIdFieldAsync(
@@ -267,12 +270,7 @@ internal sealed partial class HonuaFeatureService
         var deleteIds = edit.Request.DeleteGlobalIds.Select(GrpcGlobalIds.Normalize).ToArray();
         // A row rejected by validation is never resolved, so its result cannot reveal whether its target exists.
         var invalidUpdates = prepared.InvalidUpdates;
-        var targets = updateIds.Where((_, index) => !invalidUpdates.Contains(index)).Concat(deleteIds).ToImmutableArray();
-        if (GrpcGlobalIds.FirstRepeat(targets) is { } repeated)
-        {
-            throw new RpcException(new Status(StatusCode.InvalidArgument, $"update and delete global IDs repeats global ID {repeated}."));
-        }
-
+        var targets = updateIds.Where((_, index) => !invalidUpdates.Contains(index)).Concat(deleteIds).Distinct().ToImmutableArray();
         var objectIds = await ResolveObjectIdsAsync(edit, targets, cancellationToken).ConfigureAwait(false);
         var missing = targets.FirstOrDefault(id => !objectIds.ContainsKey(id));
         if (missing is not null)
@@ -285,6 +283,23 @@ internal sealed partial class HonuaFeatureService
             Updates = [.. batch.Updates.Select((update, index) => invalidUpdates.Contains(index) ? update : update with { Id = objectIds[updateIds[index]] })],
             Deletes = [.. deleteIds.Select(id => objectIds[id])],
         };
+    }
+
+    private static void ValidateUniqueGlobalIds(Proto.ApplyEditsRequest request, HashSet<int> refusedUpdates)
+    {
+        if (!request.UseGlobalIds)
+        {
+            return;
+        }
+
+        var targets = request.Updates.Where((_, index) => !refusedUpdates.Contains(index)).Select(static update => update.GlobalId)
+            .Concat(request.DeleteGlobalIds)
+            .Select(GrpcGlobalIds.Normalize)
+            .ToImmutableArray();
+        if (GrpcGlobalIds.FirstRepeat(targets) is { } repeated)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, $"update and delete global IDs repeats global ID {repeated}."));
+        }
     }
 
     private async Task EnsureClientAddIdsAreNewAsync(GlobalIdEdit edit, CancellationToken cancellationToken)

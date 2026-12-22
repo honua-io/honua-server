@@ -124,10 +124,10 @@ internal static partial class FeatureServerEndpoints
             return (null, $"Field '{matchingField}' does not exist on the layer.");
         }
 
-        var (keys, repeated) = CollectAppendMatchKeys(features, field);
-        if (repeated is not null)
+        var (keys, refusal) = CollectAppendMatchKeys(features, field);
+        if (refusal is not null)
         {
-            return (null, $"upsertMatchingField '{field.Name}' repeats the value '{repeated}' more than once in this batch. Send each key once.");
+            return (null, $"upsertMatchingField '{field.Name}' {refusal}");
         }
 
         var matches = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -232,7 +232,8 @@ internal static partial class FeatureServerEndpoints
     }
 
     // A key sent twice would be inserted twice when it is new, or applied twice when it exists.
-    private static (List<string> Keys, string? Repeated) CollectAppendMatchKeys(
+    // A rounded key would miss its row here and then be stored as that row's key.
+    private static (List<string> Keys, string? Refusal) CollectAppendMatchKeys(
         IReadOnlyList<GeoServicesFeature> features, MetadataV2Field field)
     {
         var keys = new List<string>();
@@ -244,7 +245,12 @@ internal static partial class FeatureServerEndpoints
             {
                 if (!seen.Add(key))
                 {
-                    return (keys, key);
+                    return (keys, $"repeats the value '{key}' more than once in this batch. Send each key once.");
+                }
+
+                if (IsRoundedIntegerKey(key, field.Type))
+                {
+                    return (keys, $"has the value '{key}', which is not a whole number. Send whole numbers.");
                 }
 
                 keys.Add(key);
@@ -265,9 +271,15 @@ internal static partial class FeatureServerEndpoints
         for (var position = 0; position < features.Count; position++)
         {
             var feature = features[position];
-            if (TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
-                && NormalizeAppendMatchKey(raw, matchingField.Type) is { } key
-                && existingObjectIdByKey.TryGetValue(key, out var objectId))
+            var key = TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
+                ? NormalizeAppendMatchKey(raw, matchingField.Type)
+                : null;
+            if (key is not null)
+            {
+                KeepExactIntegerKey(feature.Attributes, matchingField, key);
+            }
+
+            if (key is not null && existingObjectIdByKey.TryGetValue(key, out var objectId))
             {
                 updatePositions.Add(position);
                 updates.Add(StampAppendObjectId(feature, matchingField.ObjectIdFieldName, objectId));
@@ -414,6 +426,16 @@ internal static partial class FeatureServerEndpoints
             return NormalizeDecimalMatchKey(value);
         }
 
+        if (fieldType is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            return NormalizeIntegerMatchKey(value);
+        }
+
+        if (fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double)
+        {
+            return NormalizeFloatingMatchKey(value);
+        }
+
         if (fieldType == MetadataV2FieldType.Boolean)
         {
             return NormalizeBooleanMatchKey(value);
@@ -427,6 +449,11 @@ internal static partial class FeatureServerEndpoints
                 : null;
         }
 
+        return NormalizeUntypedAppendMatchKey(value);
+    }
+
+    private static string? NormalizeUntypedAppendMatchKey(object value)
+    {
         if (value is JsonElement element)
         {
             return element.ValueKind switch
