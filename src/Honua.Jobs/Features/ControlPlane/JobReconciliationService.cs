@@ -427,11 +427,19 @@ internal sealed partial class JobReconciliationService(
 
         if (IsProviderOwned(current))
         {
+            // The timeout is on record before the provider call, so whoever sees the job end keeps it as the cause.
+            var stamped = await StampTimeoutCancelAsync(current, freshNow, cancellationToken).ConfigureAwait(false);
+            if (IsStaleSnapshot(snapshot, stamped))
+            {
+                return false;
+            }
+
+            current = stamped!;
+
             using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             if (!await TryCancelRemoteProviderAsync(current, cancelTimeout.Token).ConfigureAwait(false)
                 && ExecutionJobCancellationHelper.MayRetryProviderCancel(current, freshNow))
             {
-                await RequestPendingTimeoutCancelAsync(current, freshNow, cancellationToken).ConfigureAwait(false);
                 return false;
             }
         }
@@ -482,19 +490,26 @@ internal sealed partial class JobReconciliationService(
         return true;
     }
 
-    private async Task RequestPendingTimeoutCancelAsync(
+    private async Task<ExecutionJobRecord?> StampTimeoutCancelAsync(
         ExecutionJobRecord current,
         DateTimeOffset freshNow,
         CancellationToken cancellationToken)
     {
+        if (current.CancellationRequestedAt.HasValue && ExecutionJobCancellationHelper.WasCancelledByPolicy(current))
+        {
+            return current;
+        }
+
         var pending = current with
         {
             CancellationRequestedAt = current.CancellationRequestedAt ?? freshNow,
             UpdatedAt = freshNow,
             ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
-            CurrentPhase = "Cancelling (timeout; remote provider cancel pending retry)"
+            CurrentPhase = "Cancelling (timeout; waiting for the remote provider)"
         };
-        await jobStore.TrySetAsync(pending, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await jobStore.TrySetAsync(pending, cancellationToken: cancellationToken).ConfigureAwait(false)
+            ? await jobStore.GetAsync(current.OperationId, cancellationToken).ConfigureAwait(false)
+            : null;
     }
 
     private async Task<bool> TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)

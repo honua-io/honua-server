@@ -347,7 +347,7 @@ internal sealed partial class ExecutionJobReconciler(
         }
 
         var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
-        return ApplyObservation(job, ExecutionJobCancellationHelper.SettlePolicyCancellation(job, observation));
+        return ApplyObservation(job, ExecutionJobCancellationHelper.SettlePolicyCancellation(job, observation, DateTimeOffset.UtcNow));
     }
 
     private async Task<ExecutionJobRecord> ObserveJobAsync(

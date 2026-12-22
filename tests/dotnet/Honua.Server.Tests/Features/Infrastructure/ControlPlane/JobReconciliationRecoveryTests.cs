@@ -177,30 +177,54 @@ public sealed class JobReconciliationRecoveryTests
         getPersisted()!.CancellationRequestedAt.Should().NotBeNull();
     }
 
+    [UnitTest]
+    public async Task TimedOutJob_AnotherWriterSettlesDuringTheProviderCancel_KeepsTheTimeoutFailure()
+    {
+        var job = CreateTimedOutJob("job-timeout-race");
+        var (store, getPersisted) = CreateJobStore(job);
+        var backend = CreateCancellingBackend(ExecutionJobStatus.Running);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            var concurrent = (await store.GetAsync(job.OperationId))!;
+            var cancelled = new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled };
+            await ExecutionJobCancellationHelper.TryApplyBackendCancelAsync(store, (concurrent, cancelled));
+            return cancelled;
+        });
+        using var sweep = CreateSweep(store, backend);
+
+        await sweep.SweepActiveJobsAsync(CancellationToken.None);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+        getPersisted()!.ErrorMessage.Should().StartWith(ExecutionJobCancellationHelper.TimeoutErrorPrefix);
+    }
+
+    [UnitTest]
+    public async Task TimedOutJob_ProviderStillQueuedPastTheCancelLimit_EndsFailed()
+    {
+        var job = CreateTimedOutJob("job-timeout-queued") with
+        {
+            Status = ExecutionJobStatus.Queued,
+            CancellationRequestedAt = DateTimeOffset.UtcNow - ExecutionJobCancellationHelper.ProviderCancelRetryLimit - TimeSpan.FromMinutes(1),
+            ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}00:01:00."
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+
+        await new ExecutionJobReconciler(
+                store, [CreateCancellingBackend(ExecutionJobStatus.Queued)], Substitute.For<IUniversalProgressStore>(),
+                NullLogger<ExecutionJobReconciler>.Instance)
+            .ReconcileExecutionJobAsync(job.OperationId);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
     [UnitTheory]
     [InlineData(ExecutionJobStatus.Cancelled)]
     [InlineData(ExecutionJobStatus.Succeeded)]
     public async Task TimedOutJob_ProviderFinishesTheCancelLater_EndsFailed(ExecutionJobStatus providerOutcome)
     {
-        var now = DateTimeOffset.UtcNow;
-        var job = CreateJob("job-timeout-propagating", "aws-batch", BatchComputeTargetKind.AwsBatch) with
-        {
-            ProviderOperationId = "remote-job-4",
-            ClaimedBy = "worker-1",
-            ClaimedAt = now.AddMinutes(-10),
-            LastHeartbeatAt = now,
-            TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromMinutes(1) }
-        };
+        var job = CreateTimedOutJob("job-timeout-propagating");
         var (store, getPersisted) = CreateJobStore(job);
-        using var sweep = new JobReconciliationService(
-            store,
-            Substitute.For<IJobQueue>(),
-            Substitute.For<IQueueClaimReconciler>(),
-            new ExecutionJobCancellationTokens(),
-            [],
-            null,
-            NullLogger<JobReconciliationService>.Instance,
-            new JobReconciliationContext { Backends = [CreateCancellingBackend(ExecutionJobStatus.Running)] });
+        using var sweep = CreateSweep(store, CreateCancellingBackend(ExecutionJobStatus.Running));
 
         await sweep.SweepActiveJobsAsync(CancellationToken.None);
         getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
@@ -229,6 +253,30 @@ public sealed class JobReconciliationRecoveryTests
         merged.Status.Should().Be(ExecutionJobStatus.Failed);
         merged.ErrorMessage.Should().Be(error);
     }
+
+    private static ExecutionJobRecord CreateTimedOutJob(string operationId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return CreateJob(operationId, "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            ProviderOperationId = $"remote-{operationId}",
+            ClaimedBy = "worker-1",
+            ClaimedAt = now.AddMinutes(-10),
+            LastHeartbeatAt = now,
+            TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromMinutes(1) }
+        };
+    }
+
+    private static JobReconciliationService CreateSweep(IExecutionJobStore store, IBatchComputeBackend backend)
+        => new(
+            store,
+            Substitute.For<IJobQueue>(),
+            Substitute.For<IQueueClaimReconciler>(),
+            new ExecutionJobCancellationTokens(),
+            [],
+            null,
+            NullLogger<JobReconciliationService>.Instance,
+            new JobReconciliationContext { Backends = [backend] });
 
     private static IBatchComputeBackend CreateCancellingBackend(ExecutionJobStatus observedAfterCancel)
     {
