@@ -15,7 +15,7 @@ namespace Honua.Server.Tests.Features.Admin.TileOperations;
 // Storage layer ids are allocated per connection, so one id can name a server-managed and a source table.
 [Protocol(TestProtocols.OgcApiTiles)]
 [Operation(Operations.GetTile)]
-public sealed class SharedStorageLayerTileStorageTests
+public sealed class SharedStorageIdTileStorageTests
 {
     [UnitTest]
     public void CanStoreTilesOf_EveryBindingIsServerManaged_IsAllowed()

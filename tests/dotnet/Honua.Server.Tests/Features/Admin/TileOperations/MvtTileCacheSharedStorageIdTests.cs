@@ -27,7 +27,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Admin.TileOperations;
 
 [Protocol(TestProtocols.OgcApiTiles)]
-public sealed class MvtTileCacheSharedStorageLayerTests
+public sealed class MvtTileCacheSharedStorageIdTests
 {
     private const int SharedStorageLayerId = 41;
     private const string OpenResourceId = "open";
