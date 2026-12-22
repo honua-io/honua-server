@@ -10,17 +10,13 @@ src/Honua.Core/Core/Features/Migration/Services/MigrationAcceptanceParityStageRu
 src/Honua.Core/Core/Features/Migration/Services/MigrationAcceptanceReadinessStageRunner.cs
 src/Honua.Core/Core/Features/Migration/Services/MigrationAcceptanceScanStageRunner.cs
 src/Honua.Core/Core/Features/Migration/Services/MigrationCostPerformanceEvidenceBuilder.cs
-src/Honua.Core/Core/Features/Migration/Services/MigrationEvidencePackBuilder.cs
-src/Honua.Core/Core/Features/Migration/Services/MigrationPerformanceEvidenceBuilder.cs
 src/Honua.Core/Core/Features/Migration/Services/MigrationReconciliationScorecardBuilder.cs
-src/Honua.Core/Core/Features/Migration/Services/MigrationRunMetricsBaselineEvaluator.cs
 src/Honua.Core/Core/Features/Migration/Services/OgcApiFeaturesMigrationEvidencePackBuilder.cs
 src/Honua.Core/Core/Features/Migration/Services/OgcCoverageMigrationEvidencePackBuilder.cs
 src/Honua.Core/Core/Features/Migration/Services/OgcMigrationEvidencePackBuilder.cs
 src/Honua.Core/Core/Features/Migration/Watermark/WatermarkExtractPlanner.cs
 src/Honua.Core/Core/Features/Observability/Services/InMemoryOpsAutonomyPolicyStore.cs
 src/Honua.Core/Core/Features/Raster/Services/RasterCatalogQueryEvaluator.cs
-src/Honua.Geoprocessing/Core/Features/Geoprocessing/ProcessMigrationEvidenceClassifier.cs
 src/Honua.Hosting/Features/Caching/MemoryResponseCache.cs
 src/Honua.Hosting/Features/Events/ChangeLogOnlyFeatureChangeEventPublisher.cs
 src/Honua.Hosting/Features/Rendering/MapLibreExpressionParser.cs

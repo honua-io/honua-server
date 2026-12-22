@@ -8,6 +8,7 @@ const baseURL = process.env.HONUA_BASE_URL ?? 'http://localhost:5556';
 export default defineConfig({
   testDir: './leaflet-client',
   fullyParallel: false,
+  forbidOnly: !!process.env.CI,
   workers: 1,
   retries: 1,
   reporter: [

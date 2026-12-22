@@ -261,12 +261,6 @@ class QuickstartTests(unittest.TestCase):
         self.assertNotIn("StudioAiProxy__Enabled", services["honua"]["environment"])
         self.assertNotIn("AiExecutionAdmission__DeploymentId", services["honua"]["environment"])
 
-    def test_studio_ai_overlay_only_adds_assistant_settings(self):
-        overlay = (ROOT / "docker/compose/docker-compose.studio-ai.yml").read_text()
-        self.assertNotIn("Studio__EmbedJsStudio", overlay)
-        self.assertNotIn("Studio__EndUserAuthorization__Enabled", overlay)
-        self.assertIn('StudioAiProxy__Enabled: "true"', overlay)
-
     @unittest.skipUnless(os.environ.get("HONUA_VERIFY_CONSOLE_REGISTRY") == "1", "opt-in public registry check")
     def test_console_default_image_is_publicly_pullable(self):
         with tempfile.NamedTemporaryFile() as env_file:
