@@ -75,7 +75,7 @@ public sealed class ScheduledTickTriggerModeTests
     }
 
     [Fact]
-    public void Event_HostsNoTimer_ButRegistersHandlerAndDispatcherDrivesIt()
+    public async Task Event_HostsNoTimer_ButRegistersHandlerAndDispatcherDrivesIt()
     {
         var services = new ServiceCollection();
         RegisterLikeProductionSite(services, Configuration("Event"));
@@ -93,7 +93,8 @@ public sealed class ScheduledTickTriggerModeTests
         var handler = (CountingTickHandler)provider.GetServices<IScheduledTickHandler>().Single();
 
         var act = async () => await dispatcher.RunTickAsync(handler.Kind);
-        act.Should().NotThrowAsync();
+        await act.Should().NotThrowAsync();
+        handler.RunCount.Should().Be(1, "the dispatcher must invoke the registered scheduled-tick handler");
     }
 
     private static void RegisterLikeProductionSite(IServiceCollection services, IConfiguration configuration)
@@ -108,9 +109,15 @@ public sealed class ScheduledTickTriggerModeTests
 
     private sealed class CountingTickHandler : IScheduledTickHandler
     {
+        public int RunCount { get; private set; }
+
         public ScheduledTickKind Kind => ScheduledTickKind.DigestFlush;
 
-        public Task RunTickAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RunTickAsync(CancellationToken cancellationToken = default)
+        {
+            RunCount++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeTimerHostedService : IHostedService

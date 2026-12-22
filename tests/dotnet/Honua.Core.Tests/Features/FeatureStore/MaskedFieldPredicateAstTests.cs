@@ -95,6 +95,12 @@ public sealed class MaskedFieldPredicateAstTests
         act.Should().Throw<ArgumentException>().WithMessage(UnknownFilterFieldException.ForProperty("secret").Message);
     }
 
+    private static readonly HashSet<string> ProviderSpecificAccessorFamilies = new(StringComparer.Ordinal)
+    {
+        "json accessor",
+        "json accessor spaced",
+    };
+
     [Trait("Tier", "Fast")]
     [Theory]
     [MemberData(nameof(MaskedWhereClauses))]
@@ -106,7 +112,7 @@ public sealed class MaskedFieldPredicateAstTests
         {
             expression = new GeoServicesSqlParser().Parse(where);
         }
-        catch (ArgumentException)
+        catch (ArgumentException) when (ProviderSpecificAccessorFamilies.Contains(operatorFamily))
         {
             // Accessor syntax is provider-specific and outside the shared grammar; the
             // FeatureQuery.Where cases above cover it.
