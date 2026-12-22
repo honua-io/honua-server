@@ -457,10 +457,19 @@ internal static class GeodesicGeometryOperations
             return 0.0;
         }
 
-        // Polar rings (e.g. a cap at 80N) need wrapped longitude deltas plus the hemisphere
-        // offset; non-polar full-globe (-180..180) and wide bands keep unwrapped deltas.
-        if (ComputePolarWinding(ring) != 0)
+        // Polar rings (e.g. a cap at 80N) wrap a pole once under shortest-path longitude deltas
+        // and need the hemisphere offset; non-polar full-globe (-180..180) and wide bands (-179..179)
+        // keep unwrapped deltas. Callers with antimeridian-crossing polygons must call SplitAtAntimeridian first.
+        var polarWinding = ComputePolarWinding(ring);
+        if (polarWinding != 0)
         {
+            if (Math.Abs(polarWinding) != 1)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "geometry",
+                    "Geodesic area does not support rings that wrap a pole more than once.");
+            }
+
             return ResolvePolarAreaSquareMeters(IntegrateRingSignedArea(ring, NormalizeLongitudeRadians));
         }
 

@@ -70,7 +70,10 @@ internal sealed class StatisticsFrequencyExecutor(
             .Select(field => new StatisticsSupport.StatSpec(StatisticsSupport.StatKind.Sum, field, "SUM_" + field))
             .ToList();
         StatisticsSupport.EnsureNoDuplicateOutputNames(summarySpecs, "summaryFields", "summary field");
-        StatisticsSupport.EnsureNoOutputCollisions(summarySpecs, [.. frequencyFields, "FREQUENCY"]);
+        StatisticsSupport.EnsureNoOutputCollisions(
+            summarySpecs,
+            [.. frequencyFields, "FREQUENCY"],
+            ("summaryFields", "summary field"));
         return summaryFields;
     }
 

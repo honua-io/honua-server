@@ -160,5 +160,26 @@ public sealed class GeodesicBufferAntimeridianTests
         ]);
         GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(southCap)
             .Should().BeApproximately(3.91e12, 3.91e12 * 0.02);
+
+        // Multiple polar windings are rejected rather than folded into a single hemisphere offset.
+        var doubleWoundNorthCap = Wgs84.CreatePolygon(
+        [
+            new Coordinate(0, 80), new Coordinate(120, 80), new Coordinate(-120, 80),
+            new Coordinate(0, 80), new Coordinate(120, 80), new Coordinate(-120, 80),
+            new Coordinate(0, 80)
+        ]);
+        var act = () => GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(doubleWoundNorthCap);
+        act.Should().Throw<ArgumentOutOfRangeException>();
+
+        // Subtracting an interior hole preserves the outer band area minus the hole area.
+        var hole = Wgs84.CreateLinearRing(
+        [
+            new Coordinate(0, 2), new Coordinate(0, 8), new Coordinate(10, 8),
+            new Coordinate(10, 2), new Coordinate(0, 2)
+        ]);
+        var fullBandWithHole = Wgs84.CreatePolygon(fullBand.Shell, [hole]);
+        var holeArea = GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(Wgs84.CreatePolygon(hole));
+        GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(fullBandWithHole)
+            .Should().BeApproximately(4.4089e13 - holeArea, 4.4089e13 * 0.01);
     }
 }
