@@ -252,7 +252,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await _client.PostAsync($"/rest/services/{ServiceId}/GPServer", content);
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -278,7 +278,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await _client.GetAsync($"/rest/services/{ServiceId}/GPServer?f=html");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -302,7 +302,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         {
             using var response = await fixture.Client.GetAsync("/rest/services/MissingService/GPServer");
             // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await response.AssertGeoServicesErrorAsync(404);
         }
         finally
         {
@@ -437,7 +437,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await _client.PostAsync($"/rest/services/{ServiceId}/GPServer/geometry.buffer", content);
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -449,7 +449,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await _client.GetAsync($"/rest/services/{ServiceId}/GPServer/BufferAnalysis");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -473,7 +473,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         {
             using var response = await fixture.Client.GetAsync($"/rest/services/{ServiceId}/GPServer/geometry.buffer");
             // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await response.AssertGeoServicesErrorAsync(404);
         }
         finally
         {
@@ -911,7 +911,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             $"/rest/services/{ServiceId}/GPServer/BufferAnalysis/submitJob", content);
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -1043,7 +1043,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             $"/rest/services/{ServiceId}/GPServer/BufferAnalysis/submitJob?f=json&input=test");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -1079,7 +1079,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
                 content);
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await response.AssertGeoServicesErrorAsync(404);
         }
         finally
         {
@@ -1674,7 +1674,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await _client.GetAsync(
             $"/rest/services/{ServiceId}/GPServer/AnyTask/jobs?num=0&f=json");
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     private static ExecutionJobRecord BoundJob(
@@ -1745,7 +1745,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
             $"/rest/services/AnyService/GPServer/AnyTask/jobs/{jobId}?f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     // -----------------------------------------------------------------------
