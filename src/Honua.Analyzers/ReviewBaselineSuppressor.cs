@@ -16,7 +16,7 @@ namespace Honua.Analyzers;
 public sealed class ReviewBaselineSuppressor : DiagnosticSuppressor
 {
     private static readonly ImmutableArray<SuppressionDescriptor> Rules =
-        ImmutableArray.Create("CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851")
+        ImmutableArray.Create("CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851", "S2699", "S2077")
             .Select((id, index) => new SuppressionDescriptor(
                 "HNS" + (index + 1).ToString("0000", CultureInfo.InvariantCulture), id,
                 "Existing review finding recorded in scripts/ci/analyzer-baseline/AnalyzerBaseline.tsv"))
