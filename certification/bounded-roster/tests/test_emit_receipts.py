@@ -81,6 +81,8 @@ class EmitterTests(unittest.TestCase):
             for index, value in enumerate(observations):
                 (run / "observations" / f"{index}.json").write_text(json.dumps(value), encoding="utf-8")
             (run / "wire" / "wire.jsonl").write_text("".join(json.dumps(line) + "\n" for line in wire), encoding="utf-8")
+            for name, identity in opts.get("lane_identities", {}).items():
+                (run / "observations" / "lanes" / f"{name}.json").write_text(json.dumps(identity), encoding="utf-8")
             candidate = {
                 "run_id": "roster-test",
                 "release": "2026.1",
@@ -97,7 +99,7 @@ class EmitterTests(unittest.TestCase):
                         candidate[key] = val
             (run / "candidate.json").write_text(json.dumps(candidate), encoding="utf-8")
             (run / "fixture.json").write_text("{}", encoding="utf-8")
-            (run / "lanes.json").write_text(json.dumps({"by_client_lane": {}}), encoding="utf-8")
+            (run / "lanes.json").write_text(json.dumps({"by_client_lane": opts.get("client_lanes", {})}), encoding="utf-8")
             requirements = (
                 requirements_override
                 if requirements_override is not None
@@ -181,6 +183,31 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual(["GDAL", "GDAL/OGR"], clients)
         for envelope in receipts.values():
             self.assertEqual({envelope["client_id"]}, {result["performed_by"] for result in envelope["results"]})
+
+    def test_every_lane_receipt_carries_the_identity_of_the_image_that_ran_it(self):
+        gdal = dict(canonical_client="GDAL", client_lane="gdal", surface="ogc", protocol_version="1",
+                    protocol_profile="p", exercised_capabilities=["positive"])
+        request = {**wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/ogc/wcs/roads"), "user_agent": "GDAL/3"}
+        cases = {
+            "gdal-3.8.4": observation(test_case_id="client-cert/gdal/ogc/OGC-OP-WCS-2-0-COVERAGE", client_version="3.8.4",
+                                      client_version_detail="GDAL 3.8.4", primary_request_url=request["url"], **gdal),
+            "gdal-3.13.3": observation(test_case_id="client-cert/gdal/raster-multidim-coverage/raster.multidim-coverage",
+                                       client_version="3.13.3", client_version_detail="GDAL 3.13.3",
+                                       primary_request_url=request["url"], **gdal),
+            "python": observation(),
+        }
+        identities = {name: {"lane": name, "cells": [name]} for name in cases}
+        lanes = {name: {"lane": name, "image": f"honua-roster/{name}"} for name in cases}
+        options = {"lane_identities": identities, "client_lanes": {
+            "py-pystac": lanes["python"],
+            "gdal": {"by_client_version": {"3.8.4": lanes["gdal-3.8.4"], "3.13.3": lanes["gdal-3.13.3"]}}}}
+        for lane, cell in cases.items():
+            with self.subTest(lane=lane):
+                receipts, _ = self.build([cell], [request], options)
+                envelope, _ = self.only_result(receipts)
+                client = envelope["honua_evidence"]["client"]
+                self.assertEqual(lanes[lane], client["lane"])
+                self.assertEqual(identities[lane], client["lane_identity"])
 
     def test_an_ungoverned_test_id_is_refused(self):
         with self.assertRaises(SystemExit):

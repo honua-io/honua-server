@@ -85,6 +85,19 @@ internal static class ZarrEndpoints
         tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}", HandleDatacubeTile)
             .WithDisplayName("Datacube Tile")
             .WithSummary("Render a registered Zarr coverage slice as a PNG map tile");
+
+        tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}/plan", HandleDatacubeTilePlan)
+            .WithDisplayName("Datacube Tile Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr tile request");
+
+        var datacubes = endpoints.MapGroup("/api/v{version:apiVersion}/datacubes/{layerId:int}")
+            .WithApiVersionSet()
+            .HasApiVersion(1, 0)
+            .WithTags("Datacubes", "Tiles");
+
+        datacubes.MapGet("/plan", HandleDatacubeWindowPlan)
+            .WithDisplayName("Datacube Window Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr window request");
     }
 
     private static Task<IResult> HandleDatacubeTile(
@@ -97,6 +110,32 @@ internal static class ZarrEndpoints
         [FromServices] IZarrTileService tileService,
         CancellationToken cancellationToken)
         => tileService.HandleAsync(context, layerId, tileMatrixSetId, z, x, y, cancellationToken);
+
+    private static Task<IResult> HandleDatacubeTilePlan(
+        HttpContext context,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+    {
+        var routeValues = context.Request.RouteValues;
+        var target = new ZarrTileRouteTarget
+        {
+            LayerId = Convert.ToInt32(routeValues["layerId"], System.Globalization.CultureInfo.InvariantCulture),
+            TileMatrixSetId = routeValues["tileMatrixSetId"]?.ToString() ?? string.Empty,
+            Z = Convert.ToInt32(routeValues["z"], System.Globalization.CultureInfo.InvariantCulture),
+            X = Convert.ToInt32(routeValues["x"], System.Globalization.CultureInfo.InvariantCulture),
+            Y = Convert.ToInt32(routeValues["y"], System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return tileService.HandleTilePlanAsync(context, target, cancellationToken);
+    }
+
+    private static Task<IResult> HandleDatacubeWindowPlan(
+        HttpContext context,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+    {
+        var layerId = Convert.ToInt32(context.Request.RouteValues["layerId"], System.Globalization.CultureInfo.InvariantCulture);
+        return tileService.HandleWindowPlanAsync(context, layerId, cancellationToken);
+    }
 
     private static async Task<IResult> HandleRegister(
         RegisterZarrRequest request,

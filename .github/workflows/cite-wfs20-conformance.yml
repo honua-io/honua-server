@@ -21,6 +21,14 @@ on:
         required: false
         type: string
         default: basic
+      server_image:
+        required: false
+        type: string
+        default: ''
+      source_sha:
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -49,6 +57,12 @@ jobs:
           - ${{ inputs.profile || 'basic' }}
 
     steps:
+    - name: Validate CITE profile
+      run: |
+        [[ "$CITE_PROFILE" =~ ^(basic|transactional|full)$ ]] || {
+          echo "::error::profile must be basic, transactional or full"; exit 1;
+        }
+
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -96,9 +110,29 @@ jobs:
         echo "Docker version:"
         docker --version
         docker-compose --version || docker compose version
-        echo "CITE Profile: ${{ matrix.profile }}"
+        echo "CITE Profile: ${CITE_PROFILE}"
+
+    - name: Pull and verify exact candidate image
+      if: inputs.server_image != ''
+      env:
+        SERVER_IMAGE: ${{ inputs.server_image }}
+        SOURCE_SHA: ${{ inputs.source_sha }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: scripts/conformance/cite/pull-candidate-image.sh
+
+    - name: Checkout candidate migration manifest
+      if: inputs.server_image != ''
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.source_sha }}
+        path: .cite-source
+
+    - name: Select candidate migration manifest
+      if: inputs.server_image != ''
+      run: echo "HONUA_CITE_MIGRATIONS_DIR=$GITHUB_WORKSPACE/.cite-source/src/Honua.Server/Migrations" >> "$GITHUB_ENV"
 
     - name: Build Honua Server image
+      if: inputs.server_image == ''
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: .
@@ -171,76 +205,35 @@ jobs:
     - name: Execute WFS 2.0 CITE conformance tests
       env:
         HONUA_CITE_SKIP_BUILD: 'true'
+        HONUA_CITE_TESTED_GIT_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
       run: |
         echo "Executing OGC WFS 2.0 CITE conformance tests..."
-        echo "Profile: ${{ matrix.profile }}"
+        echo "Profile: ${CITE_PROFILE}"
         echo "Expected duration: 15-45 minutes"
-
-        # Set environment variable for docker-compose
-        export CITE_PROFILE="${{ matrix.profile }}"
 
         # Run CITE tests with verbose output
         ./scripts/conformance/cite/run-cite-wfs20-tests.sh \
-          --profile "${{ matrix.profile }}" \
+          --profile "${CITE_PROFILE}" \
           --verbose \
           --no-cleanup
 
     - name: Analyze CITE results
       if: always()
       run: |
-        echo "Analyzing WFS 2.0 CITE conformance results..."
-
-        # Ensure results directory exists
-        mkdir -p cite-wfs20-results
-
-        # Check if we have test results
-        if [ -d "cite-wfs20-results" ] && [ "$(ls -A cite-wfs20-results)" ]; then
-          echo "=== CITE Test Results Found ==="
-          find cite-wfs20-results -type f -name "*.xml" -o -name "*.log" -o -name "*.md" | head -10
-        else
-          echo "⚠️ No CITE test results found"
+        source scripts/conformance/cite/lib/cite-result-gate.sh
+        CITE_RUNNER_EXIT_CODE=0 TOTAL_TESTS=0 PASSED_TESTS=0 FAILED_TESTS=0 SKIPPED_TESTS=0 CANTTELL_TESTS=0
+        cite_parse_legacy_results cite-wfs20-results wfs20
+        cite_print_parsed_summary cite-wfs20-results
+        CITE_GATE_PASSED=false
+        if cite_gate_passed && [[ "$COMPLIANCE_STATUS" == "COMPLIANT" ]]; then
+          CITE_GATE_PASSED=true
         fi
-
-        # Parse compliance status from results
-        COMPLIANCE_STATUS="UNKNOWN"
-        PASSED_TESTS=0
-        TOTAL_TESTS=0
-
-        if [ -f "cite-wfs20-results/cite-compliance-report.xml" ]; then
-          echo "Found XML compliance report"
-          PASSED_TESTS=$(xmlstarlet sel -t -v "//testsPassed" cite-wfs20-results/cite-compliance-report.xml 2>/dev/null || echo "0")
-          TOTAL_TESTS=$(xmlstarlet sel -t -v "//testsRun" cite-wfs20-results/cite-compliance-report.xml 2>/dev/null || echo "0")
-          COMPLIANCE_STATUS=$(xmlstarlet sel -t -v "//status" cite-wfs20-results/cite-compliance-report.xml 2>/dev/null || echo "UNKNOWN")
-        elif [ -f "cite-wfs20-results/cite-runner.log" ]; then
-          echo "Parsing results from cite-runner logs"
-          if grep -q "FULL WFS 2.0 CITE COMPLIANCE ACHIEVED" cite-wfs20-results/cite-runner.log; then
-            COMPLIANCE_STATUS="COMPLIANT"
-          elif grep -q "Partial WFS 2.0" cite-wfs20-results/cite-runner.log; then
-            COMPLIANCE_STATUS="PARTIAL"
-          fi
-        fi
-
-        # Validate XML-extracted values before writing to GITHUB_ENV.
-        if [[ ! "${COMPLIANCE_STATUS}" =~ ^(COMPLIANT|PARTIAL|NON_COMPLIANT|UNKNOWN)$ ]]; then
-          echo "::warning::Unexpected compliance status value; treating as UNKNOWN."
-          COMPLIANCE_STATUS="UNKNOWN"
-        fi
-        if [[ ! "${PASSED_TESTS}" =~ ^[0-9]+$ ]]; then
-          echo "::warning::Unexpected testsPassed value; treating as 0."
-          PASSED_TESTS="0"
-        fi
-        if [[ ! "${TOTAL_TESTS}" =~ ^[0-9]+$ ]]; then
-          echo "::warning::Unexpected testsRun value; treating as 0."
-          TOTAL_TESTS="0"
-        fi
-
-        # Store results for the summary step
-        echo "COMPLIANCE_STATUS=${COMPLIANCE_STATUS}" >> "$GITHUB_ENV"
-        echo "PASSED_TESTS=${PASSED_TESTS}" >> "$GITHUB_ENV"
-        echo "TOTAL_TESTS=${TOTAL_TESTS}" >> "$GITHUB_ENV"
-
-        echo "Compliance Status: ${COMPLIANCE_STATUS}"
-        echo "Tests Passed: ${PASSED_TESTS}/${TOTAL_TESTS}"
+        {
+          echo "CITE_GATE_PASSED=${CITE_GATE_PASSED}"
+          echo "COMPLIANCE_STATUS=${COMPLIANCE_STATUS}"
+          echo "PASSED_TESTS=${PASSED_TESTS}"
+          echo "TOTAL_TESTS=${TOTAL_TESTS}"
+        } >> "$GITHUB_ENV"
 
     - name: Upload CITE test artifacts
       if: always()
@@ -296,41 +289,14 @@ jobs:
       if: always()
       env:
         PROFILE: ${{ matrix.profile }}
-        COMPLIANCE_STATUS: ${{ env.COMPLIANCE_STATUS }}
-        PASSED_TESTS: ${{ env.PASSED_TESTS }}
-        TOTAL_TESTS: ${{ env.TOTAL_TESTS }}
       run: |
-        echo "=== WFS 2.0 CITE Conformance Final Status ==="
         echo "Profile: ${PROFILE}"
-        echo "Compliance: ${COMPLIANCE_STATUS}"
-        echo "Tests: ${PASSED_TESTS}/${TOTAL_TESTS}"
-
-        # Success criteria for CI
-        case "${COMPLIANCE_STATUS}" in
-          "COMPLIANT")
-            echo "🎉 WFS 2.0 CITE compliance achieved!"
-            exit 0
-            ;;
-          "PARTIAL")
-            if [ "${PASSED_TESTS:-0}" -gt 0 ]; then
-              echo "❌ Partial WFS 2.0 compliance is not sufficient for this conformance gate"
-              exit 1
-            else
-              echo "❌ No tests passed - implementation needs work"
-              exit 1
-            fi
-            ;;
-          "NON_COMPLIANT")
-            echo "❌ WFS 2.0 CITE compliance failed"
-            echo "See artifacts for detailed analysis"
-            exit 1
-            ;;
-          *)
-            echo "❌ CITE test execution status unknown"
-            echo "Unknown or missing results are a workflow failure"
-            exit 1
-            ;;
-        esac
+        echo "Compliance: ${COMPLIANCE_STATUS:-UNKNOWN}"
+        echo "Tests: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed"
+        if [[ "${CITE_GATE_PASSED:-false}" != "true" ]]; then
+          echo "::error::WFS 2.0 CITE requires a compliant report in which every test ran and passed"
+          exit 1
+        fi
 
   conformance-summary:
     name: CITE Conformance Summary
@@ -351,7 +317,7 @@ jobs:
       run: |
         echo "=== WFS 2.0 CITE Conformance Test Summary ==="
         echo "GitHub Run: ${{ github.run_number }}"
-        echo "Profile: ${{ env.CITE_PROFILE }}"
+        echo "Profile: ${CITE_PROFILE}"
         echo "Workflow Result: ${{ needs.wfs20-cite-conformance.result }}"
 
         # List all available result artifacts

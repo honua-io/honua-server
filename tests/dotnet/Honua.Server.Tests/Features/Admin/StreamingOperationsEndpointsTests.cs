@@ -132,4 +132,31 @@ public sealed class StreamingOperationsEndpointsTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/operations/streaming/subscribers")]
+    [Endpoint("DELETE /api/v1/admin/operations/streaming/subscribers/{subscriberId}")]
+    public async Task SubscriberEndpoints_MultipleTasksConfigured_ReturnConflict()
+    {
+        var multiTaskFixture = new WebAppFixture()
+            .OverrideConfiguration(new Dictionary<string, string?> { ["Deployment:MaxTasks"] = "2" });
+        await multiTaskFixture.InitializeAsync();
+        try
+        {
+            using var client = multiTaskFixture.CreateAdminClient();
+
+            using var listResponse = await client.GetAsync("/api/v1/admin/operations/streaming/subscribers");
+            using var deleteResponse = await client.DeleteAsync(
+                $"/api/v1/admin/operations/streaming/subscribers/{Guid.NewGuid()}");
+
+            listResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await listResponse.Content.ReadAsStringAsync()).Should().Contain("more than one task");
+            deleteResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await deleteResponse.Content.ReadAsStringAsync()).Should().Contain("more than one task");
+        }
+        finally
+        {
+            await multiTaskFixture.DisposeAsync();
+        }
+    }
 }

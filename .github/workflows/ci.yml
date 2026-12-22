@@ -812,7 +812,7 @@ jobs:
       - name: Format Check
         # The analyzer builds enforce these rules with the per-finding baseline;
         # dotnet format does not load DiagnosticSuppressor (dotnet/sdk#51364).
-        run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851
+        run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851 S2699 S2077
 
   # Foundation test FAMILIES (#3567). This lane used to be a single serial job
   # whose per-family steps ran back to back. The families are
