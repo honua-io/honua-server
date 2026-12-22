@@ -34,17 +34,20 @@ internal readonly record struct ServiceReplicas(IResourceValidator Services, Met
         Func<TReplica, string> recordedServiceOf,
         CancellationToken cancellationToken)
     {
-        var replicas = new List<TReplica>();
+        var listed = new List<TReplica>();
         foreach (var address in new[] { Service.Metadata.Id, Service.Metadata.Name }
             .Where(static address => !string.IsNullOrWhiteSpace(address))
             .Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var recorded in (await listByAddress(address).ConfigureAwait(false)).GroupBy(recordedServiceOf))
+            listed.AddRange(await listByAddress(address).ConfigureAwait(false));
+        }
+
+        var replicas = new List<TReplica>();
+        foreach (var recorded in listed.GroupBy(recordedServiceOf))
+        {
+            if (await IncludeAsync(recorded.Key, cancellationToken).ConfigureAwait(false))
             {
-                if (await IncludeAsync(recorded.Key, cancellationToken).ConfigureAwait(false))
-                {
-                    replicas.AddRange(recorded);
-                }
+                replicas.AddRange(recorded);
             }
         }
 
