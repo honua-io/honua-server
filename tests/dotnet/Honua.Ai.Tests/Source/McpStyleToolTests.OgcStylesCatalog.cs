@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 public sealed partial class McpStyleToolTests
 {
     private const string OgcListedStyleId = "fp1_pts";
-    private const string LayerStyleId = "Parcels Dataset";
+    private const string LayerStyleId = ResourceId;
     private const string OgcListedStyleJson = """{"version":8,"sources":{},"layers":[{"id":"pts","type":"circle"}]}""";
 
     private static IOgcStyleProjection OgcStylesSource()
