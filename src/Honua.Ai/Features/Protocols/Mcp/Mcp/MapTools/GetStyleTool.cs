@@ -160,8 +160,9 @@ internal sealed class GetStyleTool : IMcpTool
             return (bound[0].StyleId, layer.Resource);
         }
 
-        return !string.IsNullOrWhiteSpace(layer.Resource.Metadata.Name)
-            ? (layer.Resource.Metadata.Name, layer.Resource)
+        var layerStyleId = LayerStyleIds.Of(layer.Resource);
+        return !string.IsNullOrWhiteSpace(layerStyleId)
+            ? (layerStyleId, layer.Resource)
             : throw new GeoprocessingNotFoundException(
                 $"Layer {argument.ServiceLayerIndex} on service '{argument.ServiceId}' has no style bound. "
                 + "Apply one with honua_apply_style_preset.");

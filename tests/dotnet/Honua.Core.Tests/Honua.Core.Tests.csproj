@@ -31,6 +31,9 @@
     <None Include="../Honua.Server.Tests/TestData/FileGdb/sparse.gdb.zip" Link="Features/Import/Fixtures/sparse.gdb.zip">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="Features\Tiles\Fixtures\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <!-- GDAL-produced COG fixtures and GDAL's own decode of them. -->
     <None Update="Raster\CogParser\Fixtures\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

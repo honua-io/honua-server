@@ -81,13 +81,17 @@ internal static class StatisticsSupport
         }
     }
 
-    public static void EnsureNoOutputCollisions(IReadOnlyList<StatSpec> stats, IReadOnlyCollection<string> reservedNames)
+    public static void EnsureNoOutputCollisions(
+        IReadOnlyList<StatSpec> stats,
+        IReadOnlyCollection<string> reservedNames,
+        (string ParameterName, string DistinctLabel)? context = null)
     {
+        var (parameterName, distinctLabel) = context ?? ("outStatistics", "outStatisticFieldName");
         var reserved = new HashSet<string>(reservedNames, StringComparer.OrdinalIgnoreCase);
         foreach (var spec in stats.Where(spec => reserved.Contains(spec.OutputName)))
         {
             throw new TransformInputException(
-                $"'outStatistics' output name '{spec.OutputName}' collides with a column this operation already emits; choose a different outStatisticFieldName.");
+                $"'{parameterName}' output name '{spec.OutputName}' collides with a column this operation already emits; choose a different {distinctLabel}.");
         }
     }
 

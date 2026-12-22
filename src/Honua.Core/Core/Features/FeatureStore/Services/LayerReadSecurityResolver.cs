@@ -148,9 +148,17 @@ public sealed class LayerReadSecurityResolver
         CancellationToken cancellationToken)
     {
         var resource = await FindResourceAsync(layerId, cancellationToken).ConfigureAwait(false);
-        return resource is null
-            ? null
-            : await ResolveEnforcedSqlFilterAsync(resource, cancellationToken).ConfigureAwait(false);
+        if (resource is not null)
+        {
+            return await ResolveEnforcedSqlFilterAsync(resource, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (_v2Provider is not null && _rlsFilterSource?.IsCallerRead == true)
+        {
+            throw new ResourceAccessDeniedException();
+        }
+
+        return null;
     }
 
     public async Task<SqlFragment?> ResolveRowLevelSecurityFilterAsync(

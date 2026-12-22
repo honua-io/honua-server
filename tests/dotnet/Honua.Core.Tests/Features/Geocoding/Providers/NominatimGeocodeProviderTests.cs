@@ -524,6 +524,49 @@ public sealed class NominatimGeocodeProviderTests
         Assert.Equal("Marienplatz, München", candidate.Address);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, GeocodeErrorCodes.RateLimitExceeded)]
+    [InlineData(HttpStatusCode.BadGateway, GeocodeErrorCodes.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, GeocodeErrorCodes.ServiceUnavailable)]
+    public async Task ForwardGeocodeAsync_WhenUpstreamReturnsErrorStatus_MapsErrorCodeWithoutBodyLeak(
+        HttpStatusCode statusCode,
+        string expectedErrorCode)
+    {
+        const string secretBody = "upstream-secret-token=do-not-leak";
+        using var httpClient = new HttpClient(new ErrorStatusHttpMessageHandler(statusCode, secretBody))
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new NominatimGeocodeProvider(
+            new NominatimProviderConfiguration { BaseUrl = "https://example.com", UserAgent = "Honua.Tests/1.0" },
+            httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("10 Downing St", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(expectedErrorCode, exception.ErrorCode);
+        Assert.DoesNotContain(secretBody, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenRequestTimesOut_ThrowsNetworkTimeout()
+    {
+        using var httpClient = new HttpClient(new TimeoutHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new NominatimGeocodeProvider(
+            new NominatimProviderConfiguration { BaseUrl = "https://example.com", UserAgent = "Honua.Tests/1.0" },
+            httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("10 Downing St", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(GeocodeErrorCodes.NetworkTimeout, exception.ErrorCode);
+    }
+
     private sealed class RawBytesHandler(byte[] bytes, string charSet) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

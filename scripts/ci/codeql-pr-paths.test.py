@@ -54,7 +54,6 @@ class CodeQlPrPathsTests(unittest.TestCase):
             "Server/Features/Operations/**",
             "Features/ControlPlane",
             "Protocols/Mcp",
-            "Infrastructure/Http",
             "PMTilesProxy",
             "Sharing",
             "Infrastructure/Session",

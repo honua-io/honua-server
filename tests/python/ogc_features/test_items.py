@@ -173,10 +173,12 @@ class TestItemsPagination:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 0},
         )
-        # Could return 400 (invalid) or 200 with empty - both are acceptable
+        assert response.status_code in (200, 400), response.text
+        data = response.json()
         if response.status_code == 200:
-            data = response.json()
             assert len(data.get("features", [])) == 0
+        else:
+            assert isinstance(data, dict) and data, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -189,7 +191,11 @@ class TestItemsPagination:
             params={"limit": 1000000},
         )
         assert response.status_code == 200, response.text
-        assert response.json()["features"], response.text
+        data = response.json()
+        features = data["features"]
+        assert features, response.text
+        assert data.get("numberReturned") == len(features), data
+        assert len(features) < 1_000_000, f"limit was not capped: {len(features)}"
 
     @pytest.mark.integration
     @pytest.mark.ogc
