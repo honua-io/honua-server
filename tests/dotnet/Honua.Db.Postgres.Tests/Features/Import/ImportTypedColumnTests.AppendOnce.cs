@@ -2,8 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text;
+using Honua.Core.Features.Import.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -60,6 +63,45 @@ public sealed partial class ImportTypedColumnTests
         await target.AppendAsync("next.geojson", OnePlace, "job-1");
 
         (await ScalarAsync(target, "SELECT count(*)::text FROM {0}")).Should().Be("3");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_FirstAppendSetsAKey_CommitsTheKeyWithTheRowsSoARetryFinishes()
+    {
+        var target = await CreateAppendTargetAsync("append_keyed", "places.geojson", WholeNumberPopulation);
+        object? keyAtCommit = null;
+        var request = new ImportRequest
+        {
+            FileName = "keyed.geojson",
+            TableName = "append_keyed_new",
+            TargetSchema = target.Schema,
+            SourceSrid = 4326,
+            TargetSrid = 4326,
+            LoadMode = ImportLoadMode.Append,
+            AppendOnceId = "job-1",
+            KeyColumns = ["name"],
+            CommitParticipant = async (scope, cancellationToken) =>
+            {
+                var transaction = (NpgsqlTransaction)scope.Transaction;
+                await using var command = new NpgsqlCommand(
+                    "SELECT key_field FROM honua.imported_dataset_spatial_metadata WHERE schema_name = @schema AND table_name = @table",
+                    transaction.Connection, transaction);
+                command.Parameters.AddWithValue("schema", scope.Schema);
+                command.Parameters.AddWithValue("table", scope.PhysicalTable);
+                keyAtCommit = await command.ExecuteScalarAsync(cancellationToken);
+            }
+        };
+
+        await using var firstFile = new MemoryStream(Encoding.UTF8.GetBytes(OnePlace));
+        var first = await target.Service.ImportFileAsync(request with { FileStream = firstFile });
+        await using var sameFile = new MemoryStream(Encoding.UTF8.GetBytes(OnePlace));
+        var retry = await target.Service.ImportFileAsync(request with { FileStream = sameFile });
+
+        first.Success.Should().BeTrue(first.ErrorMessage);
+        keyAtCommit.Should().Be("name", "a server that stops right after the commit leaves the key recorded");
+        retry.Success.Should().BeTrue(retry.ErrorMessage);
+        retry.Warnings.Should().Contain(warning => warning.Contains("already added these rows", StringComparison.Ordinal));
     }
 
     private async Task<int> RegistryRowsAsync(AppendTarget target, string sqlFormat)

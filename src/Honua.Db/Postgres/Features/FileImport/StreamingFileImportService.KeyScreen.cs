@@ -23,7 +23,7 @@ internal sealed partial class StreamingFileImportService
         public required ImportTypedColumnInference Inference { get; init; }
     }
 
-    // Upsert and append write the live table batch by batch, so a key they set is recorded once their rows are in.
+    // Upsert and direct append write the live table batch by batch, so a key they set is recorded once their rows are in.
     // Returns the warning to report when the Dataset has no record to keep it on.
     private async Task<IReadOnlyList<string>> StoreKeyFieldAsync(
         NpgsqlConnection connection, (string Schema, string Table) target, ImportKeyField? key)
@@ -34,14 +34,22 @@ internal sealed partial class StreamingFileImportService
         }
 
         await using var transaction = await connection.BeginTransactionAsync(CancellationToken.None);
-        var stored = await ImportKeyFields.WriteAsync(
-            new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, CancellationToken.None);
-        if (stored)
-        {
-            await EnsureUpsertKeyAsync(connection, target.Schema, target.Table, [.. key.Names], CancellationToken.None, transaction);
-        }
+        var stored = await WriteKeyFieldAsync(transaction, target, key, CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
         return stored ? [] : [$"The key field '{key.Name}' could not be recorded on the Dataset; name it again on the next import."];
+    }
+
+    private async Task<bool> WriteKeyFieldAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, ImportKeyField key, CancellationToken cancellationToken)
+    {
+        if (!await ImportKeyFields.WriteAsync(
+            new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, cancellationToken))
+        {
+            return false;
+        }
+
+        await EnsureUpsertKeyAsync(transaction.Connection!, target.Schema, target.Table, [.. key.Names], cancellationToken, transaction);
+        return true;
     }
 
     // Key values compare exactly per part. An integer part matches a whole number; '1.0' counts as 1 only in a

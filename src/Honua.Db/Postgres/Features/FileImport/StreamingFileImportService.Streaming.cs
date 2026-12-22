@@ -477,7 +477,8 @@ internal sealed partial class StreamingFileImportService
                             connection,
                             new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
-                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen?.Key));
+                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(
+                            connection, (targetSchema, allowedTableName), appendUsesStaging ? null : keyScreen?.Key));
                     }
 
                     try
