@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0048: OGC API \u2013 Styles and Cross-Repo Style Coherence"
+description: "Establishes first-class reusable style resources, styleId identity, and the OGC API - Styles HTTP contract."
+---
 # ADR-0048: OGC API – Styles and Cross-Repo Style Coherence
 
 ## Status

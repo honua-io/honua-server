@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0045: Defer Renumbering of Colliding Migration Sequence Numbers"
+description: "Keeps 17 grandfathered colliding DbUp migration filenames locked in place under the immutable hash ledger."
+---
 # ADR-0045: Defer Renumbering of Colliding Migration Sequence Numbers
 
 ## Status

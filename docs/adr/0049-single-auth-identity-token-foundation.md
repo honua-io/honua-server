@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and ArcGIS OAuth2"
+description: "Consolidates OIDC SSO, portal tokens, OAuth2 named-user flow, and RBAC authorization onto one identity and token foundation."
+---
 # ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and ArcGIS OAuth2
 
 ## Status

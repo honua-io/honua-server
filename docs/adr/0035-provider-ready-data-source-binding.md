@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0035: Provider-Ready Data Source Binding"
+description: "Defines provider-neutral connection, LayerStorageMapping, and capability reporting seams for multi-database feature stores."
+---
 # ADR-0035: Provider-Ready Data Source Binding
 
 ## Status

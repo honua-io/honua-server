@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0039: Cloud-Optimized HDF5 / NetCDF4 Reader Strategy"
+description: "Selects GDAL sidecar NetCDF/HDF5 to Zarr conversion (Path B) served by the pure-managed Zarr reader to preserve AOT serving."
+---
 # ADR-0039: Cloud-Optimized HDF5 / NetCDF4 Reader Strategy
 
 ## Status

@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0043: Modularization CI Rework (Modularization Phase 3)"
+description: "Outlines binary caching, affected-project builds, per-project matrix shards, and shared Postgres CI plumbing."
+---
 # ADR-0043: Modularization CI Rework (Modularization Phase 3)
 
 ## Status

@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0038: GeoETL pipeline architecture and runtime boundary"
+description: "Establishes the lean serving image vs native GDAL worker runtime boundary and profile-aware job claiming for GeoETL pipelines."
+---
 # ADR-0038: GeoETL pipeline architecture and runtime boundary
 
 ## Status

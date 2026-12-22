@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0046: Audit C3 \u2014 Progressive IDatabaseSession Migration With Coexistence"
+description: "Introduces additive IDatabaseSession and IDatabaseSessionFactory abstractions alongside IDatabaseConnectionProvider."
+---
 # ADR-0046: Audit C3 — Progressive `IDatabaseSession` Migration With Coexistence
 
 ## Status

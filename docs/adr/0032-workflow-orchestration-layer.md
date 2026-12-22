@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0032: Workflow Orchestration Layer"
+description: "Defines the declarative DAG workflow orchestration layer over canonical process and job substrate contracts."
+---
 # ADR-0032: Workflow Orchestration Layer
 
 ## Status

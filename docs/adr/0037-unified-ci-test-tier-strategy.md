@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0037: Unified CI Test Tier Strategy"
+description: "Defines the Fast, Integration, and Slow test tiers, dynamic ci-shards.json routing, and flaky-test quarantine conventions."
+---
 # ADR-0037: Unified CI Test Tier Strategy
 
 ## Status

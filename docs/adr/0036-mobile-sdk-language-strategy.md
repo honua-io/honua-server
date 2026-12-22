@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0036: Mobile SDK Language Strategy"
+description: "Selects C# and .NET MAUI as the single-codebase strategy for the Honua.Mobile SDK family consuming Geospatial.Grpc."
+---
 # ADR-0036: Mobile SDK Language Strategy
 
 ## Status

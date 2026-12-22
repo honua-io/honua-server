@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0040: Metadata v2 Canonical Graph Design"
+description: "Defines the three-axis Metadata v2 canonical graph, layered semantic vocabulary, validation invariants, and hard cutover from v1."
+---
 # ADR-0040: Metadata v2 Canonical Graph Design
 
 ## Status
@@ -72,7 +77,7 @@ OGC API Features + STAC) without duplication.
 
 ### Service organization and product vocabulary
 
-The [Honua vocabulary](../concepts/domain/README.md) defines one vocabulary for users and the system: Dataset owns data identity and semantics; Layer exposes it in a Service; Connection registers a database or file. The types, fields, and table names in this ADR describe the current implementation. Resource is being renamed Dataset, publication is being renamed Layer, and Studio identities retain explicit discriminators and their actual kind names, such as Map, App, or Dashboard. Content names the library of all Studio kinds. Only storage binding and principal remain internal-only concepts. A forward migration will convert existing databases after a verified backup and draining pending Proposals; steady-state readers will use only canonical shapes. This documentation changes no runtime contract.
+The [Honua vocabulary](../concepts/domain/README.md) defines one vocabulary for users and the system: Dataset owns data identity and semantics; Layer exposes it in a Service; Connection registers a database or file. The types, fields, and table names in this ADR describe the current implementation. Resource is being renamed Dataset, publication is being renamed Layer, and Studio identities retain explicit discriminators and their actual kind names, such as Map, App, or Dashboard. Content names the library of all Studio kinds. Only storage binding and principal remain internal-only concepts. *(Historical note: at authoring time a forward migration was planned to convert existing databases after a verified backup and draining pending Proposals; future schema changes follow the 2026-12-21 expand/contract and revertible-deployment ruling.)* This documentation changes no runtime contract.
 
 A Folder is a first-class organization object (`MetadataV2Folder`), separate from catalog discovery. Services reference its stable ID through `folderId`; a null ID selects the root. Folders do not nest. Protocol facets of the same logical Service must agree on Folder, public name, and internal tenant scope. Folder membership does not grant permissions or change storage ownership.
 

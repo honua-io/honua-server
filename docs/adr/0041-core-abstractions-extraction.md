@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0041: Honua.Core.Abstractions Extraction"
+description: "Extracts the contract-only Honua.Core.Abstractions assembly and introduces the IHonuaProtocolModule plug-in host seam."
+---
 # ADR-0041: Honua.Core.Abstractions Extraction
 
 ## Status

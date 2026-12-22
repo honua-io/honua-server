@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0044: Server.Features.Infrastructure Decomposition (Audit-A1 Follow-Up)"
+description: "Decomposes Honua.Server.Features.Infrastructure into shared hosting seams to break protocol extraction cycles."
+---
 # ADR-0044: Server.Features.Infrastructure Decomposition (Audit-A1 Follow-Up)
 
 ## Status

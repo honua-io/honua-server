@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0034: GDAL/OGR honua Driver Delivery Strategy"
+description: "Establishes the out-of-tree GDAL/OGR plugin delivery strategy and server-side E2E CI check for the HONUA driver."
+---
 # ADR-0034: GDAL/OGR honua Driver Delivery Strategy
 
 ## Status

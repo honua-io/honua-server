@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0042: Per-Protocol Test Project Split (Modularization Phase 2)"
+description: "Plans splitting Honua.Server.Tests into per-protocol test projects with WebAppFixture mixins and dedicated CI shards."
+---
 # ADR-0042: Per-Protocol Test Project Split (Modularization Phase 2)
 
 ## Status

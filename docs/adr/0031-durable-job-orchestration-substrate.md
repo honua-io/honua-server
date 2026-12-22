@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0031: Durable Job Orchestration Substrate"
+description: "Defines the durable job orchestration substrate for queue claims, heartbeats, retries, cancellation, timeouts, and fenced output publication."
+---
 # ADR-0031: Durable Job Orchestration Substrate
 
 ## Status
@@ -11,7 +16,7 @@ below are historical; the execution contract remains in force.
 > **Amendment (2026-12-21):** Verified against `origin/trunk`. Live types reside under
 > `src/Honua.Jobs/Features/ControlPlane/` (`PostgresJobQueue`, `PostgresExecutionJobStore`,
 > `PostgresExecutionLogStore`, `JobExecutionService`, `JobReconciliationService`,
-> `ExecutionWorkerHostExtensions`). Redis has been completely removed from the stack; references
+> `ExecutionWorker/ExecutionWorkerHostExtensions`). Redis has been completely removed from the stack; references
 > to deleted ADR-0021 and ADR-0026 below are historical (ADR-0026 is superseded by live
 > [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)). References to deleted
 > `0081-postgres-job-substrate.md` are updated to ADR-0093. `IJobQueue.TryClaimAsync` also

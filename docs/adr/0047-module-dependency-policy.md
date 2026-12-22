@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0047: Module Dependency Policy"
+description: "Defines the canonical module layers, allowed ProjectReference dependency matrix, and ModuleDependencyPolicyTests enforcement."
+---
 # ADR-0047: Module Dependency Policy
 
 ## Status
