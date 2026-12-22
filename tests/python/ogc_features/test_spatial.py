@@ -311,12 +311,10 @@ class TestErrorResponses:
         """404 responses should have JSON error body."""
         response = http_client.get("/ogc/features/collections/nonexistent_xyz/items")
         assert response.status_code == 404
-        # Should be able to parse as JSON
-        try:
-            response.json()
-            # May have error details
-        except Exception:
-            pass  # JSON parsing not required for 404
+        assert "json" in response.headers.get("content-type", "").lower(), response.text
+        data = response.json()
+        assert isinstance(data, dict) and data, response.text
+        assert any(key in data for key in ("detail", "description", "title", "code")), data
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -329,8 +327,7 @@ class TestErrorResponses:
             params={"filter": "!!!invalid!!!"},
         )
         assert response.status_code == 400
-        try:
-            response.json()
-            # Error response may include code, description, etc.
-        except Exception:
-            pass  # JSON parsing not required for error responses
+        assert "json" in response.headers.get("content-type", "").lower(), response.text
+        data = response.json()
+        assert isinstance(data, dict) and data, response.text
+        assert any(key in data for key in ("detail", "description", "title", "code")), data
