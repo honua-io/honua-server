@@ -46,11 +46,15 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
             StatementRepeat.SafeToRepeat,
             cancellationToken);
 
-    public Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(CancellationToken cancellationToken)
-        => database.ExecuteAsync(ReadUnservedQueuedJobIdsAsync, StatementRepeat.SafeToRepeat, cancellationToken);
+    public Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(
+        IReadOnlyCollection<string> configuredProfiles, CancellationToken cancellationToken)
+        => database.ExecuteAsync(
+            (connection, _, token) => ReadUnservedQueuedJobIdsAsync(connection, configuredProfiles, token),
+            StatementRepeat.SafeToRepeat,
+            cancellationToken);
 
     private async Task<IReadOnlyList<string>> ReadUnservedQueuedJobIdsAsync(
-        NpgsqlConnection connection, StatementAttempt attempt, CancellationToken cancellationToken)
+        NpgsqlConnection connection, IReadOnlyCollection<string> configuredProfiles, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             $"""
@@ -58,12 +62,14 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
             WHERE job.status = '{nameof(ExecutionJobStatus.Queued)}'
               AND job.backend = '{ExecutionJobRow.LocalBackend}'
               AND job.runtime_profile <> '{RuntimeProfiles.Managed}'
+              AND job.runtime_profile <> ALL (@configured_profiles)
               AND job.updated_at <= now() - @window
               AND NOT ({IsServed("job.runtime_profile")})
             ORDER BY job.updated_at
             LIMIT {UnservedBatchSize}
             """,
             connection);
+        command.Parameters.Add("configured_profiles", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = configuredProfiles.ToArray();
         AddWindows(command);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var operationIds = new List<string>();

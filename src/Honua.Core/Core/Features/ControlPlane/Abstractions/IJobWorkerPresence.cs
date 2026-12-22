@@ -12,5 +12,7 @@ public interface IJobWorkerPresence
     Task<bool> HasRecentWorkerAsync(string runtimeProfile, CancellationToken cancellationToken);
 
     // Local jobs queued for longer than the presence window whose runtime profile no worker has announced in it.
-    Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(CancellationToken cancellationToken);
+    // Profiles served by configuration are left out, so their jobs do not fill the bounded result.
+    Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(
+        IReadOnlyCollection<string> configuredProfiles, CancellationToken cancellationToken);
 }

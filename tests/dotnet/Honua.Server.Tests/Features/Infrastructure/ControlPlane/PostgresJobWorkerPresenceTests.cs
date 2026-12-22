@@ -51,7 +51,7 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
         var waiting = await CreateAgedJobAsync(harness, "behind-worked", NativeJob);
 
         (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeTrue();
-        (await presence.ListUnservedQueuedJobIdsAsync(default)).Should().NotContain(waiting);
+        (await presence.ListUnservedQueuedJobIdsAsync([], default)).Should().NotContain(waiting);
 
         await SetHeartbeatAgeAsync(harness, worked.OperationId, JobWorkerPresenceTiming.UnannouncedWorkerWindow + TimeSpan.FromMinutes(1));
         (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeFalse();
@@ -63,7 +63,7 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
 
         await SetHeartbeatAgeAsync(harness, worked.OperationId, TimeSpan.FromMinutes(5));
         (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeTrue();
-        (await presence.ListUnservedQueuedJobIdsAsync(default)).Should().NotContain(waiting);
+        (await presence.ListUnservedQueuedJobIdsAsync([], default)).Should().NotContain(waiting);
     }
 
     [IntegrationTest]
@@ -155,6 +155,8 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
             },
         ]);
 
+        (await new PostgresJobWorkerPresence(harness.Database).ListUnservedQueuedJobIdsAsync([RuntimeProfiles.Native], default))
+            .Should().BeEmpty();
         await SweepAsync(harness, new RuntimeProfileAvailability(registry), Substitute.For<IJobTerminalCallback>());
 
         (await harness.JobStore.GetAsync(waiting))!.Status.Should().Be(ExecutionJobStatus.Queued);

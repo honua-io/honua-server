@@ -55,7 +55,9 @@ internal sealed partial class UnservedJobSweepService(
 
         var previous = _sightings;
         _sightings = new(StringComparer.Ordinal);
-        foreach (var operationId in await presence.ListUnservedQueuedJobIdsAsync(cancellationToken).ConfigureAwait(false))
+        var configuredProfiles = await availability.ListConfiguredLocalProfilesAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var operationId in await presence
+            .ListUnservedQueuedJobIdsAsync(configuredProfiles, cancellationToken).ConfigureAwait(false))
         {
             _sightings[operationId] = previous.GetValueOrDefault(operationId) + 1;
         }

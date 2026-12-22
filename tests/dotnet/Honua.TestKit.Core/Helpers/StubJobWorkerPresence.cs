@@ -17,5 +17,6 @@ public sealed class StubJobWorkerPresence(params string[] liveProfiles) : IJobWo
     public Task<bool> HasRecentWorkerAsync(string runtimeProfile, CancellationToken cancellationToken)
         => Task.FromResult(_liveProfiles.Contains(runtimeProfile));
 
-    public Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+    public Task<IReadOnlyList<string>> ListUnservedQueuedJobIdsAsync(
+        IReadOnlyCollection<string> configuredProfiles, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 }

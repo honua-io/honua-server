@@ -13,21 +13,22 @@ internal sealed class RuntimeProfileAvailability(
     IExecutionJobDefinitionRegistry? workloads = null,
     IJobWorkerPresence? presence = null)
 {
+    public async Task<IReadOnlySet<string>> ListConfiguredLocalProfilesAsync(CancellationToken cancellationToken)
+        => await ListProfilesAsync(
+            static workload => string.Equals(workload.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal),
+            cancellationToken).ConfigureAwait(false);
+
     public async Task<bool> ServesGeoprocessingAsync(string? runtimeProfile, CancellationToken cancellationToken)
         => await LocalQueueServesAsync(runtimeProfile, cancellationToken).ConfigureAwait(false)
-            || await HasWorkloadAsync(
-                runtimeProfile,
+            || (await ListProfilesAsync(
                 static workload => workload.Kind == ExecutionJobKind.Geoprocessing,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false)).Contains(RuntimeProfiles.Normalize(runtimeProfile));
 
     public async Task<bool> LocalQueueServesAsync(string? runtimeProfile, CancellationToken cancellationToken)
     {
         var profile = RuntimeProfiles.Normalize(runtimeProfile);
         return string.Equals(profile, RuntimeProfiles.Managed, StringComparison.Ordinal)
-            || await HasWorkloadAsync(
-                profile,
-                static workload => string.Equals(workload.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal),
-                cancellationToken).ConfigureAwait(false)
+            || (await ListConfiguredLocalProfilesAsync(cancellationToken).ConfigureAwait(false)).Contains(profile)
             || (presence is not null && await presence.HasRecentWorkerAsync(profile, cancellationToken).ConfigureAwait(false));
     }
 
@@ -42,18 +43,13 @@ internal sealed class RuntimeProfileAvailability(
             + "under ControlPlane:ExecutionWorkloads.";
     }
 
-    private async Task<bool> HasWorkloadAsync(
-        string? runtimeProfile, Func<ExecutionJobDefinition, bool> matches, CancellationToken cancellationToken)
+    private async Task<HashSet<string>> ListProfilesAsync(
+        Func<ExecutionJobDefinition, bool> matches, CancellationToken cancellationToken)
     {
-        if (workloads is null)
-        {
-            return false;
-        }
-
-        var profile = RuntimeProfiles.Normalize(runtimeProfile);
-        var definitions = await workloads.ListAsync(cancellationToken).ConfigureAwait(false);
-        return definitions.Any(definition =>
-            matches(definition)
-            && string.Equals(RuntimeProfiles.Normalize(definition.RuntimeProfile), profile, StringComparison.Ordinal));
+        var definitions = workloads is null ? [] : await workloads.ListAsync(cancellationToken).ConfigureAwait(false);
+        return definitions
+            .Where(matches)
+            .Select(static definition => RuntimeProfiles.Normalize(definition.RuntimeProfile))
+            .ToHashSet(StringComparer.Ordinal);
     }
 }
