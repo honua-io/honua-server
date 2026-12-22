@@ -71,13 +71,9 @@ internal sealed partial class CoordinatedReleaseReconciler(
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
             if (ReleaseReconciliationTransientErrors.ShouldDefer(ex, callerCancellation, reconciliationCancellation))
-            {
                 Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
-            }
             else
-            {
                 await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
-            }
             throw;
         }
     }

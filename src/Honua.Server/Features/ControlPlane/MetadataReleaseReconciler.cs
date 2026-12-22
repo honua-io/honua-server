@@ -78,13 +78,9 @@ internal sealed partial class MetadataReleaseReconciler(
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
             if (ReleaseReconciliationTransientErrors.ShouldDefer(ex, callerCancellation, reconciliationCancellation))
-            {
                 Log.MetadataReleaseDeferred(logger, operationId, ex.GetType().Name);
-            }
             else
-            {
                 await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
-            }
             throw;
         }
     }
