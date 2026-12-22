@@ -164,6 +164,7 @@ public sealed class ConsoleJobRetryGuardTests
         using var services = new ServiceCollection()
             .AddSingleton(CreateJobStore(job, record => saved = record))
             .AddSingleton(queue)
+            .AddSingleton<ILeaseStore>(new InMemoryLeaseStore())
             .AddSingleton(new RuntimeProfileAvailability(presence: new StubJobWorkerPresence(RuntimeProfiles.Native)))
             .BuildServiceProvider();
 
