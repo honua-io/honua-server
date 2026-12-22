@@ -62,7 +62,7 @@ class RetiredCacheTests(unittest.TestCase):
 
     def test_adr_historical_records_pass_and_other_docs_fail(self):
         exempt_path = "docs/adr/0082-postgres-control-plane-state.md"
-        rejected_paths = ["docs/concepts/other.md", "docs/adr-extra/note.md"]
+        rejected_paths = ["docs/concepts/other.md", "docs/adr-extra/note.md", "docs/ADR-notes/note.md", "Docs/ADR/note.md"]
         self.write(exempt_path, "Redis\n")
         for path in rejected_paths:
             self.write(path, "Redis\n")
