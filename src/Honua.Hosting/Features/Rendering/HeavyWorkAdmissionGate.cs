@@ -277,7 +277,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ShedConcurrency(operation, options);
         }
 
-        var memory = _memoryProbe.Sample();
+        var memory = SampleAfterWait(slot);
         if (IsMemoryPressured(memory, options))
         {
             slot.Dispose();
@@ -287,12 +287,34 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         return AdmitAcquiredSlot(operation, memory, slot);
     }
 
+    private MemoryPressureSnapshot SampleAfterWait(FairShareLease slot)
+    {
+        try
+        {
+            return _memoryProbe.Sample();
+        }
+        catch
+        {
+            slot.Dispose();
+            throw;
+        }
+    }
+
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Lease ownership is transferred to the returned decision and disposed by the caller.")]
     private HeavyWorkAdmissionDecision AdmitAcquiredSlot(string operation, MemoryPressureSnapshot memory, FairShareLease slot)
     {
         var active = Interlocked.Increment(ref _activeOperations);
-        _telemetry.RecordAdmitted(operation, memory, active);
-        return HeavyWorkAdmissionDecision.Admitted(new Lease(this, operation, slot));
+        try
+        {
+            _telemetry.RecordAdmitted(operation, memory, active);
+            return HeavyWorkAdmissionDecision.Admitted(new Lease(this, operation, slot));
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _activeOperations);
+            slot.Dispose();
+            throw;
+        }
     }
 
     private HeavyWorkAdmissionDecision ShedMemoryPressure(
@@ -322,9 +344,11 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
 
     private void Release(string operation, FairShareLease slot)
     {
-        Interlocked.Decrement(ref _activeOperations);
-        _telemetry.RecordCompleted(operation);
-        slot.Dispose();
+        using (slot)
+        {
+            Interlocked.Decrement(ref _activeOperations);
+            _telemetry.RecordCompleted(operation);
+        }
     }
 
     private sealed class WaitLease(HeavyWorkAdmissionGate owner, FairShareLease reservation) : IDisposable
