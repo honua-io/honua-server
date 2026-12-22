@@ -54,6 +54,7 @@ cite_print_parsed_summary() {
         echo "Tests passed: $PASSED_TESTS"
         echo "Tests failed: $FAILED_TESTS"
         echo "Tests skipped: $SKIPPED_TESTS"
+        echo "Tests ignored: ${IGNORED_TESTS:-0}"
         echo "Tests canttell: $CANTTELL_TESTS"
     else
         echo -e "${RED}No authoritative test results found${NC}"
@@ -116,6 +117,7 @@ cite_parse_legacy_results() {
     PARSE_EXIT_CODE=0
     RESULTS_FOUND=false
     PARSE_ERROR=false
+    IGNORED_TESTS=0
     COMPLIANCE_STATUS="UNKNOWN"
 
     python3 "${script_dir}/parse_legacy_cite_results.py" \
@@ -132,6 +134,7 @@ cite_parse_legacy_results() {
             PASSED_TESTS) PASSED_TESTS="$value" ;;
             FAILED_TESTS) FAILED_TESTS="$value" ;;
             SKIPPED_TESTS) SKIPPED_TESTS="$value" ;;
+            IGNORED_TESTS) IGNORED_TESTS="$value" ;;
             CANTTELL_TESTS) CANTTELL_TESTS="$value" ;;
             COMPLIANCE_STATUS) COMPLIANCE_STATUS="$value" ;;
             PARSE_ERROR) PARSE_ERROR="$value" ;;
@@ -148,6 +151,7 @@ cite_gate_passed() {
         && $TOTAL_TESTS -gt 0 \
         && $FAILED_TESTS -eq 0 \
         && $SKIPPED_TESTS -eq 0 \
+        && ${IGNORED_TESTS:-0} -eq 0 \
         && $CANTTELL_TESTS -eq 0 \
         && $PASSED_TESTS -eq $TOTAL_TESTS ]]
 }
