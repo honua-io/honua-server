@@ -229,8 +229,7 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         try
         {
             var snapshotResponse = await _client.Value.DescribeDBSnapshotsAsync(
-                    new DescribeDBSnapshotsRequest { DBSnapshotIdentifier = snapshotId },
-                    cancellationToken)
+                    new DescribeDBSnapshotsRequest { DBSnapshotIdentifier = snapshotId }, cancellationToken)
                 .ConfigureAwait(false);
             var sourceInstanceId = snapshotResponse?.DBSnapshots?.FirstOrDefault()?.DBInstanceIdentifier;
             if (string.IsNullOrWhiteSpace(sourceInstanceId))
@@ -239,30 +238,26 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
             }
 
             var instanceResponse = await _client.Value.DescribeDBInstancesAsync(
-                    new DescribeDBInstancesRequest { DBInstanceIdentifier = sourceInstanceId },
-                    cancellationToken)
+                    new DescribeDBInstancesRequest { DBInstanceIdentifier = sourceInstanceId }, cancellationToken)
                 .ConfigureAwait(false);
-            var source = instanceResponse?.DBInstances?.FirstOrDefault();
-            if (source is null)
-            {
-                return null;
-            }
-
-            var parameterGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName;
-            var logExports = source.EnabledCloudwatchLogsExports ?? [];
-            return new AwsRdsSourceInstanceSettings
-            {
-                DeletionProtection = source.DeletionProtection,
-                MultiAZ = source.MultiAZ,
-                DBParameterGroupName = parameterGroupName,
-                LogExports = logExports,
-            };
+            return MapSourceInstanceSettings(instanceResponse?.DBInstances?.FirstOrDefault());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
         }
     }
+
+    private static AwsRdsSourceInstanceSettings? MapSourceInstanceSettings(DBInstance? source)
+        => source is null
+            ? null
+            : new AwsRdsSourceInstanceSettings
+            {
+                DeletionProtection = source.DeletionProtection,
+                MultiAZ = source.MultiAZ,
+                DBParameterGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName,
+                LogExports = source.EnabledCloudwatchLogsExports ?? [],
+            };
 
     // RDS validates a restore request before creating anything, so a caller-side rejection proves no
     // instance exists. An existing instance with the same name may be an earlier attempt and stays unconfirmed.
