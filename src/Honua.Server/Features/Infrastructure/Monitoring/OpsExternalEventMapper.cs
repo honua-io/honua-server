@@ -303,6 +303,12 @@ internal static class OpsExternalEventMapper
             return new("rds-storage-extended", "The database storage was extended", "RDS reports the allocated storage change finished.") { Severity = OpsFindingSeverity.Info };
         }
 
+        // AWS files this under "availability", but the instance stays down until its storage is extended.
+        if (Text(detail, "EventID") == "RDS-EVENT-0221")
+        {
+            return new("rds-storage", "The database ran out of storage and shut down", "RDS stopped the instance because its storage is full. Requests that need the database fail until the storage is extended. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
+        }
+
         if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))
         {
             return new("rds-recovered", "The database recovered", "RDS reports the instance recovered.") { Severity = OpsFindingSeverity.Info };
