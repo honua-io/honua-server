@@ -259,7 +259,7 @@ internal static class MapToolSchemas
     private const string ApplyStylePresetArgumentSchemaJson = """
         {
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": false,
           "required": ["serviceId", "serviceLayerIndex", "styleId"],
           "properties": {
             "dryRun": {

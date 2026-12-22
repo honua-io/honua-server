@@ -435,6 +435,7 @@ internal sealed class McpStyleSummary
 // honua_apply_style_preset
 // -----------------------------------------------------------------------
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed class McpApplyStylePresetArgument
 {
     [JsonPropertyName("dryRun")]

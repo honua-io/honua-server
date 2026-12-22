@@ -26,7 +26,7 @@ public sealed partial class McpStyleToolTests
     private const int CurrentLayerStyleVersion = 7;
 
     private static TestMetadataV2GraphProvider GraphWithRestrictedLayer() => new TestMetadataV2GraphBuilder()
-        .AddResource(ResourceId, LayerStyleId)
+        .AddResource(ResourceId, "Parcels Dataset")
         .AddStorageBinding("bind-parcels", ResourceId, "public.parcels", storageLayerId: StorageLayerId)
         .AddResource(RestrictedStyleId, "Restricted Parcels",
             accessPolicy: new AccessPolicy { AllowedRoles = ["parcel-auditor"] })
