@@ -960,7 +960,7 @@ public sealed partial class McpPlatformOpsReaderTests
         ProposalId = "deployment-proposal",
     });
 
-    internal static OpsFindingsEvaluation DeploymentFindingFixture(string scenario)
+    internal static OpsFindingsEvaluation DeploymentFindingFixture(string scenario, string actionReason = "Apply the declared revision")
     {
         // Fixed, independently specified source observations, not a snapshot of runtime output.
         var now = new DateTimeOffset(2026, 9, 6, 12, 0, 0, TimeSpan.Zero);
@@ -1001,7 +1001,7 @@ public sealed partial class McpPlatformOpsReaderTests
                     ActionDiscriminator = "deploy.converge",
                     AutoSafe = false,
                     BlastRadius = 2,
-                    Reason = "Apply the declared revision",
+                    Reason = actionReason,
                     ExecutionPayload = new DeployExecutionPayload
                     { TargetId = "serving-us-west", CurrentRevision = "rev-1", DesiredRevision = "rev-2" }.Serialize(),
                 },
@@ -1071,6 +1071,26 @@ public sealed partial class McpPlatformOpsReaderTests
         {
             services.AddSingleton(apiKeys);
         }
+        services.AddSingleton(AcceptingEnvelopeFactory());
+        if (findings is not null)
+        {
+            services.AddSingleton(findings);
+        }
+        if (gateway is not null)
+        {
+            services.AddSingleton(gateway);
+        }
+
+        if (catalog is not null)
+        {
+            services.AddSingleton(catalog);
+        }
+
+        return services.BuildServiceProvider();
+    }
+
+    private static IOperationEnvelopeFactory AcceptingEnvelopeFactory()
+    {
         var envelopeFactory = Substitute.For<IOperationEnvelopeFactory>();
         var now = DateTimeOffset.UtcNow;
         envelopeFactory.CreateAcceptedAsync(
@@ -1087,22 +1107,7 @@ public sealed partial class McpPlatformOpsReaderTests
                 CreatedAt = now,
                 UpdatedAt = now,
             });
-        services.AddSingleton(envelopeFactory);
-        if (findings is not null)
-        {
-            services.AddSingleton(findings);
-        }
-        if (gateway is not null)
-        {
-            services.AddSingleton(gateway);
-        }
-
-        if (catalog is not null)
-        {
-            services.AddSingleton(catalog);
-        }
-
-        return services.BuildServiceProvider();
+        return envelopeFactory;
     }
 
     internal static ClaimsPrincipal CreatePrincipal()

@@ -182,12 +182,16 @@ internal static partial class FeatureServerEndpoints
         }
 
         var callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-        if (outStatistics is { IsDefaultOrEmpty: false } stats &&
-            !TryValidateStatisticsFields(callerResource, stats, out var statsFieldError))
+        if (outStatistics is { IsDefaultOrEmpty: false } stats)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid outStatistics parameter",
-                [statsFieldError ?? "outStatistics references an unknown field."]);
+            if (!TryValidateStatisticsFields(callerResource, stats, out var statsFieldError))
+            {
+                return StandardErrorHelpers.CreateBadRequest(context,
+                    "Invalid outStatistics parameter",
+                    [statsFieldError ?? "outStatistics references an unknown field."]);
+            }
+
+            outStatistics = BindToSchemaFields(callerResource, stats);
         }
 
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();

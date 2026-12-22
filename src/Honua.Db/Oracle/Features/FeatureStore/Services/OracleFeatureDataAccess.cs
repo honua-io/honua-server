@@ -16,6 +16,7 @@ namespace Honua.Db.Oracle.Features.FeatureStore.Services;
 
 internal sealed class OracleFeatureDataAccess
 {
+    internal const int MaxWkbBlobBytes = 64 * 1024 * 1024;
     private static readonly ActivitySource _activitySource = new("Honua.Oracle.FeatureStore");
 
     private readonly IOracleConnectionFactory _connectionFactory;
@@ -58,7 +59,7 @@ internal sealed class OracleFeatureDataAccess
             await using var command = CreateCommand(connection, query);
 
             var features = ImmutableArray.CreateBuilder<Feature>();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 // Do not fabricate a 0 object id for a NULL primary key: that silently collapses
@@ -90,7 +91,7 @@ internal sealed class OracleFeatureDataAccess
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "select", mapping.LayerId, ex);
             throw new InvalidOperationException(
                 $"Oracle select query failed for layer {mapping.LayerId}.", ex);
@@ -134,7 +135,7 @@ internal sealed class OracleFeatureDataAccess
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex);
             throw new InvalidOperationException(
                 $"Oracle count query failed for layer {mapping.LayerId}.", ex);
@@ -164,7 +165,7 @@ internal sealed class OracleFeatureDataAccess
             await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 return null;
@@ -188,7 +189,7 @@ internal sealed class OracleFeatureDataAccess
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex);
             throw new InvalidOperationException(
                 $"Oracle extent query failed for layer {mapping.LayerId}.", ex);
@@ -219,7 +220,7 @@ internal sealed class OracleFeatureDataAccess
             await using var command = CreateCommand(connection, query);
 
             var ids = ImmutableArray.CreateBuilder<long>();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await ExecuteReaderAsync(command, cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (!reader.IsDBNull(0))
@@ -236,11 +237,21 @@ internal sealed class OracleFeatureDataAccess
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex);
             throw new InvalidOperationException(
                 $"Oracle objectids query failed for layer {mapping.LayerId}.", ex);
         }
+    }
+
+    // An unconstrained NUMBER can hold up to 40 significant digits, more than System.Decimal.
+    // Without suppression the driver throws on such a value and fails the whole page; with it
+    // the value is rounded to the nearest decimal.
+    private static async Task<OracleDataReader> ExecuteReaderAsync(OracleCommand command, CancellationToken cancellationToken)
+    {
+        var reader = (OracleDataReader)await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        reader.SuppressGetDecimalInvalidCastException = true;
+        return reader;
     }
 
     private OracleCommand CreateCommand(OracleConnection connection, ParameterizedQuery query)
@@ -288,34 +299,43 @@ internal sealed class OracleFeatureDataAccess
     {
         using (blob)
         {
-            var length = blob.Length;
-            if (length == 0)
-            {
-                return [];
-            }
-
-            var buffer = new byte[length];
-            var offset = 0;
-            while (offset < buffer.Length)
-            {
-                var read = blob.Read(buffer, offset, buffer.Length - offset);
-                if (read <= 0)
-                {
-                    // ODP.NET stops returning bytes when the LOB is exhausted; treat as end-of-stream.
-                    break;
-                }
-
-                offset += read;
-            }
-
-            if (offset == buffer.Length)
-            {
-                return buffer;
-            }
-
-            var trimmed = new byte[offset];
-            Array.Copy(buffer, trimmed, offset);
-            return trimmed;
+            return ReadBoundedBytes(blob.Read, blob.Length, MaxWkbBlobBytes);
         }
+    }
+
+    internal static byte[] ReadBoundedBytes(Func<byte[], int, int, int> read, long length, int maxBytes)
+    {
+        if (length < 0 || length > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Oracle WKB BLOB size {length} exceeds the {maxBytes}-byte limit.");
+        }
+
+        if (length == 0)
+        {
+            return [];
+        }
+
+        var buffer = new byte[length];
+        var offset = 0;
+        while (offset < buffer.Length)
+        {
+            var count = read(buffer, offset, buffer.Length - offset);
+            if (count <= 0)
+            {
+                break;
+            }
+
+            offset += count;
+        }
+
+        if (offset == buffer.Length)
+        {
+            return buffer;
+        }
+
+        var trimmed = new byte[offset];
+        Array.Copy(buffer, trimmed, offset);
+        return trimmed;
     }
 }

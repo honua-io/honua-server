@@ -17,6 +17,8 @@ internal abstract class ScriptedRoutingSqlSession : IDatabaseSession
 
     public bool IsTransactional => false;
 
+    public TimeSpan? CommandTimeout { get; set; }
+
     public virtual Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
     {
         Sql.Add(sql);

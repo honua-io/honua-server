@@ -86,11 +86,16 @@ class AdmissionTests(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
         # Shards count against the job limit; the light share and its split run only on full runs.
         shard_jobs = {"server-tests", "server-tests-light"}
-        excluded = shard_jobs | {"merge-queue-gate", "store-image-proofs", "geoparquet-interop", "geoarrow-interop",
+        excluded = shard_jobs | {"store-image-proofs", "geoparquet-interop", "geoarrow-interop",
                                  "shard-runner-split"}
+        # The release promise receipt runs only on a full candidate dispatch, never on an affected run.
+        candidate_only = {"release-promise-receipt"}
+        for name in candidate_only:
+            self.assertIn("inputs.candidate_id", jobs[name]["if"])
+            self.assertIn("(inputs.full_ci || !inputs.selective_base)", jobs[name]["if"])
         bound = 0
         for name, job in jobs.items():
-            if name in excluded:
+            if name in excluded | candidate_only:
                 continue
             if job.get("uses") == "./.github/workflows/advisory-runner-select.yml":
                 callee = yaml.safe_load((ROOT / ".github/workflows/advisory-runner-select.yml").read_text())
@@ -114,7 +119,7 @@ class AdmissionTests(unittest.TestCase):
                     width *= len(values)
                 bound += width
         self.assertLessEqual(bound, admission.SIDE_JOB_BUDGET)
-        for name in excluded - shard_jobs - {"merge-queue-gate"}:
+        for name in excluded - shard_jobs:
             self.assertIn("github.event_name == 'schedule'", jobs[name]["if"])
             self.assertTrue("inputs.full_ci" in jobs[name]["if"] or "!inputs.selective_base)" in jobs[name]["if"])
 

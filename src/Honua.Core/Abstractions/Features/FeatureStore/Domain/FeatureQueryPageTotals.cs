@@ -7,4 +7,7 @@ public static class FeatureQueryPageTotals
 {
     public static long ResolveReportedTotalCount(int returnedCount, bool hasMore, int offset, long exactMatchCount)
         => !hasMore && offset == 0 ? returnedCount : exactMatchCount;
+
+    public static bool HasMoreAfterPage(long totalCount, int? requestedOffset, int pageCount)
+        => totalCount > (long)Math.Max(0, requestedOffset ?? 0) + pageCount;
 }

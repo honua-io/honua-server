@@ -109,26 +109,13 @@ Leave `DOTNET_GCDynamicAdaptationMode` and `DOTNET_GCHeapHardLimitPercent` unset
 
 ## Outbound HTTP resilience
 
-Calls to external services (GeoServices REST/GeoServer imports, geocoders, key vaults, webhooks) get automatic retries with exponential backoff and per-service circuit breakers. Three profiles exist — `FastApi`, `Standard`, `SlowService` — plus per-service overrides, all tunable under `HttpResilience__`:
+Calls to external services (GeoServices REST/GeoServer imports, geocoders, key vaults, webhooks) use Polly retry and circuit-breaker policies defined in `HttpResiliencePolicies` (`src/Honua.Core/Core/Features/Infrastructure/Resilience/HttpResiliencePolicies.cs`), parameterized by `ResiliencePolicyOptions`:
 
-Merge this fragment into the service's appsettings configuration. Keep the service name `geoserver-rest`; the hyphen makes its environment-variable key invalid as a Bash assignment name. Deployment environment variables take precedence over appsettings values.
+- **`HttpDefaults`**: `MaxRetryAttempts = 3`, `BaseDelay = 500 ms`, `BackoffExponent = 2.0`, `JitterPercentage = 0.2`, `CircuitBreakerFailures = 5`, `CircuitBreakDuration = 30 s`.
+- **`FastApiDefaults`**: `MaxRetryAttempts = 2`, `BaseDelay = 200 ms`, `BackoffExponent = 1.5`, `JitterPercentage = 0.15`, `CircuitBreakerFailures = 3`, `CircuitBreakDuration = 15 s`.
+- **`SlowServiceDefaults`**: `MaxRetryAttempts = 5`, `BaseDelay = 1 s`, `BackoffExponent = 2.0`, `JitterPercentage = 0.25`, `CircuitBreakerFailures = 8`, `CircuitBreakDuration = 2 min`.
 
-```json
-{
-  "HttpResilience": {
-    "SlowService": {
-      "TimeoutSeconds": 300
-    },
-    "ServiceOverrides": {
-      "geoserver-rest": {
-        "TimeoutSeconds": 240
-      }
-    }
-  }
-}
-```
-
-Key knobs per profile/override: `MaxRetryAttempts`, `BaseDelayMs`, `BackoffExponent`, `JitterPercentage`, `CircuitBreakerFailures`, `CircuitBreakDurationSeconds`, `TimeoutSeconds`. Defaults live in `src/Honua.Server/appsettings.HttpResilience.json`. Raise timeouts and retry counts for slow import sources; lower the breaker threshold for flaky webhooks so failures fail fast.
+Policies are cached per `serviceType` for circuit-breaker isolation and retry transient failures (`HttpRequestException`, timeout-caused `TaskCanceledException`, `SocketException`, and HTTP `408`, `429`, `500`, `502`, `503`, `504`). See `ResiliencePolicyOptions` (`src/Honua.Core/Core/Features/Infrastructure/Resilience/ResiliencePolicyOptions.cs`) for field defaults and delay calculation (`GetDelay`).
 
 ## Verify
 
@@ -141,7 +128,7 @@ Under normal load, check that the queue drains and timeouts stay near zero. Duri
 - **Timeouts and "connection pool exhausted" logs** — check gate waits and driver waits separately as in step 1. If PostgreSQL is saturated, investigate slow queries and lock waits before admitting more work.
 - **Slow spatial queries** — check for sequential scans (`EXPLAIN ANALYZE`), rebuild GiST indexes, and run `ANALYZE` after bulk imports.
 - **Latency spikes after deploys despite healthy app metrics** — cold caches; watch `GET /api/v1/metrics/cache` hit rates recover, and consider warming critical tiles via the CDN.
-- **Circuit-breaker-open errors on imports** — the external source is failing repeatedly; raise `CircuitBreakDurationSeconds` patience or fix the upstream, rather than disabling retries.
+- **Circuit-breaker-open errors on imports** — the external source is failing repeatedly; inspect upstream health and latency rather than disabling retries.
 
 ## Next steps
 

@@ -805,6 +805,8 @@ public sealed class ManagedGpuPackAuditRemediationTests
             });
         confirmedJob.Spec.RuntimeProfile.Should().Be(RuntimeProfiles.GpuPack);
         observedCostWeight.Should().BeGreaterThan(25.0);
+        confirmedJob.RetryPolicy.Should().NotBeNull();
+        confirmedJob.RetryPolicy!.MaxAttempts.Should().Be(v2.ManagedPack!.GpuResources.MaxRetryAttempts);
 
         // Non-GPU job with gp.resource.gpu_count is rejected
         var nonGpuPlan = new AnalysisPlan

@@ -162,6 +162,12 @@ internal static partial class CustomCodeSubmitValidator
             return false;
         }
 
+        if (repoUrl.Any(static c => c is '\\' or '@' || char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            rejection = "Custom-code repo_url must not contain backslashes, '@', whitespace or control characters.";
+            return false;
+        }
+
         repoUri = uri;
 
         switch (options.RepoPolicy)

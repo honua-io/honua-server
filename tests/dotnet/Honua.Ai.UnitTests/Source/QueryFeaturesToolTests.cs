@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Discovery;
-using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -215,21 +214,6 @@ public sealed class QueryFeaturesToolTests
         structured.GetProperty("fieldCount").GetInt32().Should().Be(names.Length);
     }
 
-    [UnitTest]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_describe_layer")]
-    public void GroundingCatalog_OmitsHiddenField()
-    {
-        var graph = BuildGraph();
-        var snapshot = new MetadataV2GraphSnapshot(graph, "etag", DateTimeOffset.UtcNow);
-        var layers = MetadataV2GroundingCatalog.BuildLayers(
-            snapshot,
-            [new ReadableMetadataPublication(graph.Services[0], graph.Publications[0], graph.Resources[0])]);
-
-        layers.Should().ContainSingle();
-        layers[0].Fields.Select(field => field.Name).Should().Contain("name").And.NotContain(HiddenField);
-    }
-
     private async Task<McpJsonRpcResponse> DispatchAsync(IFeatureReader reader, string toolName, string argumentsJson)
     {
         var surface = new McpDataAccessSurface(
@@ -356,8 +340,8 @@ public sealed class QueryFeaturesToolTests
         summary.Should().Contain("Returned 1 feature");
         summary.Should().NotContain("count only");
         summary.Should().Contain(ServiceId);
-        summary.Should().Contain("[UNTRUSTED EXTERNAL DATA]");
-        result.GetProperty("content").GetArrayLength().Should().Be(1);
+        summary.Should().Contain(McpUntrustedDataFrame.OpeningMarkerPrefix);
+        result.GetProperty("content").GetArrayLength().Should().Be(2);
     }
 
     [UnitTest]
@@ -388,14 +372,14 @@ public sealed class QueryFeaturesToolTests
 
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeFalse();
-        result.GetProperty("content").GetArrayLength().Should().Be(1);
+        result.GetProperty("content").GetArrayLength().Should().Be(2);
         var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
-        text.Should().Contain("[UNTRUSTED EXTERNAL DATA]");
+        text.Should().Contain(McpUntrustedDataFrame.OpeningMarkerPrefix);
         text.Should().NotContain(injectionPayload, "text content must not repeat raw feature JSON");
 
         var structured = result.GetProperty("structuredContent");
         structured.TryGetProperty("geojson", out _).Should().BeFalse("features must not be duplicated into geojson");
-        structured.GetProperty("dataTrust").GetString().Should().Be(QueryFeaturesTool.UntrustedDataTrust);
+        structured.GetProperty("dataTrust").GetString().Should().Be(McpUntrustedDataFrame.DataTrust);
         structured.GetProperty("truncated").GetBoolean().Should().BeFalse();
         structured.GetProperty("features")[0].GetProperty("attributes").GetProperty("name").GetString().Should().Be(injectionPayload);
     }

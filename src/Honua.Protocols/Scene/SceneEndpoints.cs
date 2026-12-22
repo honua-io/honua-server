@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Text;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
@@ -113,6 +114,7 @@ internal static partial class SceneEndpoints
                 ["GET", "HEAD"],
                 HandleGetSceneAsset)
             .WithName("GetSceneAsset")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDisplayName("Get Scene Asset")
             .WithSummary("Get a 3D Tiles tile, glTF, texture, or nested tileset asset")
             .WithDescription("Serves binary tile (b3dm/i3dm/pnts/cmpt), glTF/GLB, texture, JSON, or related payloads under a hosted scene's asset prefix.")

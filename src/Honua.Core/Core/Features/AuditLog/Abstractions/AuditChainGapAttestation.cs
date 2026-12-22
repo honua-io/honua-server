@@ -92,11 +92,11 @@ public sealed record AuditChainGapAttestation
     private static AuditChainGapAttestation? ParseElement(long attestationAuditId, JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object
-            || !TryGetString(root, "schema", out var schema)
+            || AuditChainJson.GetString(root, "schema") is not { } schema
             || !string.Equals(schema, Schema, StringComparison.Ordinal)
-            || !TryGetString(root, "anchorEntryHash", out var anchorEntryHash)
+            || AuditChainJson.GetString(root, "anchorEntryHash") is not { } anchorEntryHash
             || !root.TryGetProperty("resumePreviousHash", out var resumePrevious)
-            || !TryGetString(root, "reason", out var reason)
+            || AuditChainJson.GetString(root, "reason") is not { } reason
             || ParseGapBounds(root) is not { } bounds)
         {
             return null;
@@ -126,11 +126,11 @@ public sealed record AuditChainGapAttestation
     }
 
     private static GapBounds? ParseGapBounds(JsonElement root)
-        => TryGetInt64(root, "anchorAuditId", out var anchorAuditId)
-           && TryGetInt64(root, "gapFirstAuditId", out var gapFirst)
-           && TryGetInt64(root, "gapLastAuditId", out var gapLast)
-           && TryGetInt64(root, "gapRowCount", out var gapRowCount)
-           && TryGetInt64(root, "resumeAuditId", out var resumeAuditId)
+        => AuditChainJson.GetInt64(root, "anchorAuditId") is { } anchorAuditId
+           && AuditChainJson.GetInt64(root, "gapFirstAuditId") is { } gapFirst
+           && AuditChainJson.GetInt64(root, "gapLastAuditId") is { } gapLast
+           && AuditChainJson.GetInt64(root, "gapRowCount") is { } gapRowCount
+           && AuditChainJson.GetInt64(root, "resumeAuditId") is { } resumeAuditId
             ? new GapBounds
             {
                 AnchorAuditId = anchorAuditId,
@@ -189,26 +189,6 @@ public sealed record AuditChainGapAttestation
            || string.Equals(ResumePreviousHash, AnchorEntryHash, StringComparison.Ordinal)
            || (GapLastEntryHash is { Length: > 0 }
                && string.Equals(ResumePreviousHash, GapLastEntryHash, StringComparison.Ordinal));
-
-    private static bool TryGetString(JsonElement root, string name, out string value)
-    {
-        value = string.Empty;
-        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        value = element.GetString() ?? string.Empty;
-        return value.Length > 0;
-    }
-
-    private static bool TryGetInt64(JsonElement root, string name, out long value)
-    {
-        value = 0;
-        return root.TryGetProperty(name, out var element)
-               && element.ValueKind == JsonValueKind.Number
-               && element.TryGetInt64(out value);
-    }
 
     public string ResourceId
         => string.Create(CultureInfo.InvariantCulture, $"gap:{GapFirstAuditId}-{GapLastAuditId}");

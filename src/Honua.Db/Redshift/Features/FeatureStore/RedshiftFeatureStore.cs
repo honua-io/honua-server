@@ -96,7 +96,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         var (trimmed, hasMore) = TrimProbeResult(requestedLimit, features);
         features = trimmed;
 
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
         if (hasMore || offset > 0)
         {

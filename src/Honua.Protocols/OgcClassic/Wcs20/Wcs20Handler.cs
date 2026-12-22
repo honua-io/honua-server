@@ -402,14 +402,23 @@ internal sealed partial class Wcs20Handler
                 supportedCrs.Srids,
                 out var query,
                 out var sliceBounds,
-                out var sliceWidth,
-                out var sliceHeight,
+                out var trim,
                 out var sliceSelections,
                 out var queryError))
         {
             Wcs20Log.ValidationFailed(_logger, Wcs20Utilities.Operations.GetCoverage, queryError.Detail);
             return CreateGetCoverageParameterError(queryError);
         }
+
+        var (grid, gridError) = await ResolveCoverageGridAsync(
+            context, new CoverageGridSource(coverage.Coverage.Value.Raster, trim), cancellationToken).ConfigureAwait(false);
+        if (gridError is { } invalidGrid)
+        {
+            Wcs20Log.ValidationFailed(_logger, Wcs20Utilities.Operations.GetCoverage, invalidGrid.Detail);
+            return CreateGetCoverageParameterError(invalidGrid);
+        }
+
+        query = grid.ApplyScaling(query);
 
         if (!TryApplyTemporalSubset(context.Request.Query, coverage.Coverage.Value.Raster, out var temporalError))
         {
@@ -422,8 +431,8 @@ internal sealed partial class Wcs20Handler
             .WithTag("honua.coverage.id", coverageId.Raw)
             .WithTag("honua.output.format", formatContentType);
 
-        var renderWidth = Math.Max(1, sliceWidth);
-        var renderHeight = Math.Max(1, sliceHeight);
+        var renderWidth = Math.Max(1, grid.Width);
+        var renderHeight = Math.Max(1, grid.Height);
         var renderBands = Math.Max(1, query.Bands?.Length ?? coverage.Coverage.Value.Raster.BandCount);
         var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(coverage.Coverage.Value.Raster.PixelType);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
@@ -442,8 +451,8 @@ internal sealed partial class Wcs20Handler
                         coverage.Coverage.Value,
                         query,
                         sliceBounds,
-                        sliceWidth,
-                        sliceHeight,
+                        grid.Width,
+                        grid.Height,
                         sliceSelections,
                         telemetry,
                         cancellationToken)
@@ -612,6 +621,7 @@ internal sealed partial class Wcs20Handler
         {
             var resource = snapshot.ResolveResource(publication);
             if (!snapshot.IsRoutable(publication) ||
+                !ServiceProtocols.IsProtocolEnabled(service.Service, publication, WcsProtocolName) ||
                 !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service.Service))
             {
                 continue;
@@ -697,6 +707,11 @@ internal sealed partial class Wcs20Handler
         }
 
         var publication = snapshot.FindPublicationByLayerIndex(service.Service.Metadata.Id, layerId);
+        if (publication is not null &&
+            !ServiceProtocols.IsProtocolEnabled(service.Service, publication, WcsProtocolName))
+        {
+            return new CoverageResolutionResult(null, null);
+        }
         if (publication is null)
         {
             foreach (var candidate in snapshot.Index.PublicationsByService[service.Service.Metadata.Id])
@@ -704,6 +719,7 @@ internal sealed partial class Wcs20Handler
                 var candidateResource = snapshot.ResolveResource(candidate);
                 if (candidateResource is null ||
                     !snapshot.IsRoutable(candidate) ||
+                    !ServiceProtocols.IsProtocolEnabled(service.Service, candidate, WcsProtocolName) ||
                     !TenantScopeHelpers.IsPublicationVisible(context, candidate, candidateResource, service.Service) ||
                     !await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, candidateResource, service.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
@@ -818,9 +834,9 @@ internal sealed partial class Wcs20Handler
             ?? routable.FirstOrDefault();
         if (preferred is not null)
         {
-            var (ownerFound, ownerService) = await TryFindOwningServiceAsync(
+            var ownerService = await FindOwningCoverageServiceAsync(
                 context, snapshot, preferred, cancellationToken).ConfigureAwait(false);
-            return ownerFound ? (true, preferred, ownerService) : (false, null, null);
+            return ownerService is null ? (false, null, null) : (true, preferred, ownerService);
         }
         if (matchingBindings.Length > 0)
         {
@@ -828,7 +844,7 @@ internal sealed partial class Wcs20Handler
         }
 
         // No storage binding. A publication LayerIndex can belong to any protocol, so
-        // this fallback must use the same coverage-protocol filter as TryFindOwningServiceAsync.
+        // this fallback must use the same coverage-protocol filter as FindOwningCoverageServiceAsync.
         // Otherwise a FeatureServer publication at the same integer authorizes the WCS
         // route for a key such as read:features/roads.
         var fallbackOwners = snapshot.Graph.Publications
@@ -861,14 +877,13 @@ internal sealed partial class Wcs20Handler
         return (false, null, null);
     }
 
-    // The owning coverage service is recovered from the publication graph, and a service that cannot serve coverages is not allowed to decide the request.
-    private static async Task<(bool Found, MetadataV2Service? OwningService)> TryFindOwningServiceAsync(
+    // Only a service that serves coverages can own the request; a resource without one has no coverage to offer.
+    private static async Task<MetadataV2Service?> FindOwningCoverageServiceAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource,
         CancellationToken cancellationToken)
     {
-        var hasCoveragePublication = false;
         var visible = new List<(MetadataV2Object Resource, MetadataV2Service Service)>();
         foreach (var publication in snapshot.Graph.Publications)
         {
@@ -878,25 +893,21 @@ internal sealed partial class Wcs20Handler
             }
 
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
-                IsCoverageProtocol(service))
+                IsCoverageProtocol(service) &&
+                snapshot.IsRoutable(publication) &&
+                TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
-                hasCoveragePublication = true;
-                if (!snapshot.IsRoutable(publication) || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
-                {
-                    continue;
-                }
-
                 visible.Add((resource, service));
             }
         }
 
         if (visible.Count == 0)
         {
-            return (!hasCoveragePublication, null);
+            return null;
         }
 
         var (_, owningService) = await SelectCoverageOwnerAsync(context, visible, cancellationToken).ConfigureAwait(false);
-        return (true, owningService);
+        return owningService;
     }
 
     private static async Task<(MetadataV2Object Resource, MetadataV2Service Service)> SelectCoverageOwnerAsync(
@@ -929,8 +940,8 @@ internal sealed partial class Wcs20Handler
     }
 
     private static bool IsCoverageProtocol(MetadataV2Service service)
-        => IsProtocolEnabled(service, WcsProtocolName) ||
-           IsProtocolEnabled(service, ServiceProtocols.ImageServer);
+        => ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
+           ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.ImageServer);
 
     private static MetadataV2Service? FindServiceForProtocol(
         MetadataV2GraphSnapshot snapshot,
@@ -939,10 +950,7 @@ internal sealed partial class Wcs20Handler
         => snapshot.Graph.Services.FirstOrDefault(candidate =>
             string.Equals(candidate.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
             && candidate.IsRoutable()
-            && IsProtocolEnabled(candidate, protocol));
-
-    private static bool IsProtocolEnabled(MetadataV2Service service, string protocol)
-        => service.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase));
+            && ServiceProtocols.IsProtocolEnabled(candidate, protocol));
 
     private async Task<RasterInfo?> GetPrimaryRasterWithExtentAsync(int layerId, WcsRasterMetadata metadata, CancellationToken cancellationToken)
     {
@@ -1333,8 +1341,7 @@ internal sealed partial class Wcs20Handler
         IReadOnlySet<int> supportedSrids,
         out RasterQuery rasterQuery,
         out RasterExtent? sliceBounds,
-        out int sliceWidth,
-        out int sliceHeight,
+        out CoverageTrim? trim,
         out IReadOnlyList<ZarrPointSliceSelection> sliceSelections,
         out WcsParameterError error)
     {
@@ -1343,8 +1350,7 @@ internal sealed partial class Wcs20Handler
             OutputFormat = outputFormat
         };
         sliceBounds = null;
-        sliceWidth = 0;
-        sliceHeight = 0;
+        trim = null;
         sliceSelections = [];
         error = default;
 
@@ -1384,12 +1390,6 @@ internal sealed partial class Wcs20Handler
             return false;
         }
 
-        // The base grid for the Scaling extension is the source grid after any
-        // SUBSET/BBOX trim. Default to the full native grid and refine it when a
-        // spatial trim in the native CRS is supplied.
-        var baseWidth = Math.Max(raster.Width, 1);
-        var baseHeight = Math.Max(raster.Height, 1);
-
         if (spatialSubsetValues.Count > 0 || !string.IsNullOrWhiteSpace(bbox))
         {
             var bySubset = spatialSubsetValues.Count > 0;
@@ -1413,7 +1413,7 @@ internal sealed partial class Wcs20Handler
 
             rasterQuery = rasterQuery with { ClipRegion = CreateClipRegion(envelope, subsettingCrs.Srid) };
             sliceBounds = CreateRasterExtent(envelope, subsettingCrs.Srid);
-            TryRefineBaseGrid(raster, subsettingCrs, envelope, ref baseWidth, ref baseHeight);
+            trim = new CoverageTrim(envelope, subsettingCrs);
         }
 
         if (!TryResolveRangeSubset(query, raster, out var bands, out error))
@@ -1424,44 +1424,6 @@ internal sealed partial class Wcs20Handler
         if (bands is { Length: > 0 })
         {
             rasterQuery = rasterQuery with { Bands = bands };
-        }
-
-        if (!TryResolveScaling(query, baseWidth, baseHeight, out var width, out var height, out error))
-        {
-            return false;
-        }
-
-        if (width.HasValue)
-        {
-            rasterQuery = rasterQuery with { OutputWidth = width.Value };
-        }
-
-        if (height.HasValue)
-        {
-            rasterQuery = rasterQuery with { OutputHeight = height.Value };
-        }
-
-        sliceWidth = width ?? baseWidth;
-        sliceHeight = height ?? baseHeight;
-
-        // Validate the effective grid for every scaling operator and native export
-        // before either the raster provider or a multidimensional reader allocates it.
-        if (sliceWidth > MaxWcsOutputDimension || sliceHeight > MaxWcsOutputDimension ||
-            (long)sliceWidth * sliceHeight > 16L * 1024L * 1024L)
-        {
-            var locator = new[]
-            {
-                Wcs20Utilities.Parameters.ScaleSize,
-                Wcs20Utilities.Parameters.ScaleFactor,
-                Wcs20Utilities.Parameters.ScaleAxes,
-                Wcs20Utilities.Parameters.ScaleExtent
-            }.FirstOrDefault(parameter => !string.IsNullOrWhiteSpace(GetQueryValue(query, parameter)))
-                ?? Wcs20Utilities.Parameters.CoverageId;
-            error = new WcsParameterError(
-                Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
-                $"Coverage output exceeds the {MaxWcsOutputDimension}-pixel per-axis limit. Select a smaller subset or down-scale the output.",
-                locator);
-            return false;
         }
 
         if (!TryResolveInterpolation(query, out var resampling, out error))
@@ -1965,22 +1927,16 @@ internal sealed partial class Wcs20Handler
         return trim.MaxX < extent.XMin || trim.MinX > extent.XMax || trim.MaxY < extent.YMin || trim.MinY > extent.YMax;
     }
 
-    // Refines the Scaling-extension base grid to the trimmed pixel dimensions when
-    // the spatial subset is expressed in the coverage native CRS. For non-native
-    // subsetting CRSs the trimmed pixel count is not directly derivable here, so
-    // the full native grid remains the base (scaling still applies uniformly).
-    private static void TryRefineBaseGrid(
-        RasterInfo raster,
-        CrsDefinition subsettingCrs,
-        Envelope clip,
-        ref int baseWidth,
-        ref int baseHeight)
+    // The trimmed pixel dimensions of the native grid, or the full grid when the trim
+    // cannot be measured against it.
+    private static (int Width, int Height) ResolveBaseGrid(RasterInfo raster, Envelope? nativeTrim)
     {
-        if (!IsNativeSubsettingCrs(raster, subsettingCrs) || !TryResolveExtent(raster, out var extent) ||
+        var fullGrid = (Math.Max(raster.Width, 1), Math.Max(raster.Height, 1));
+        if (nativeTrim is not { } clip || !TryResolveExtent(raster, out var extent) ||
             // codeql[cs/equality-on-floats]: only an exactly axis-aligned grid can be bounded by envelope proportions
             (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
         {
-            return;
+            return fullGrid;
         }
 
         var fullWidth = extent.XMax - extent.XMin;
@@ -1988,14 +1944,14 @@ internal sealed partial class Wcs20Handler
         if (!double.IsFinite(fullWidth) || !double.IsFinite(fullHeight) ||
             fullWidth <= 0 || fullHeight <= 0 || raster.Width <= 0 || raster.Height <= 0)
         {
-            return;
+            return fullGrid;
         }
 
         var clipWidth = Math.Min(clip.MaxX, extent.XMax) - Math.Max(clip.MinX, extent.XMin);
         var clipHeight = Math.Min(clip.MaxY, extent.YMax) - Math.Max(clip.MinY, extent.YMin);
         if (clipWidth <= 0 || clipHeight <= 0)
         {
-            return;
+            return fullGrid;
         }
 
         // Round each edge outward: a window narrower than N pixels can still
@@ -2007,11 +1963,10 @@ internal sealed partial class Wcs20Handler
         if (!double.IsFinite(width) || !double.IsFinite(height) ||
             width < 1 || height < 1 || width > int.MaxValue || height > int.MaxValue)
         {
-            return;
+            return fullGrid;
         }
 
-        baseWidth = (int)width;
-        baseHeight = (int)height;
+        return ((int)width, (int)height);
     }
 
     // WCS 2.0 Scaling extension coordinator. At most one scaling operator may be

@@ -26,15 +26,20 @@ public sealed class FeatureStreamProHost : IAsyncLifetime
         // class, so the default 30s tick can land in the next frame a case reads as status.
         // Cases that assert a heartbeat call BroadcastHeartbeat themselves. Cases that need
         // the short scheduled interval build their own host.
-        Fixture = WithLongHeartbeat(new WebAppFixture()
+        Fixture = LongLived(new WebAppFixture()
             .ReplaceService<ILicenseEntitlementService>(_license));
     }
 
     // Keeps the scheduled heartbeat out of the frames that sequential cases read in order.
-    private static WebAppFixture WithLongHeartbeat(WebAppFixture fixture)
-        => fixture.ConfigureWebHost(builder => builder.UseSetting(
-            "FeatureStreaming:HeartbeatInterval",
-            "01:00:00"));
+    // Every host started on the shared database reseeds it and empties honua.feature_changes,
+    // so a host that outlives one case keeps its change log in a database of its own: otherwise
+    // its realtime relay finds the events it has yet to dispatch gone and drops every session.
+    private static WebAppFixture LongLived(WebAppFixture fixture)
+        => fixture
+            .UsePrivateDatabase()
+            .ConfigureWebHost(builder => builder.UseSetting(
+                "FeatureStreaming:HeartbeatInterval",
+                "01:00:00"));
 
     public Task InitializeAsync() => Fixture.InitializeAsync();
 
@@ -56,7 +61,7 @@ public sealed class FeatureStreamProHost : IAsyncLifetime
     // Cases that need the same non-default host share one host per variant key. A variant
     // starts on first use, so a shard whose filter skips those cases never boots it. Each
     // acquisition drops sessions an earlier case left on the variant. A variant outlives
-    // many cases, so it gets the class host's long heartbeat interval too.
+    // many cases, so it is long-lived the way the class host is.
     public async Task<WebAppFixture> GetVariantAsync(string key, Func<WebAppFixture> create)
     {
         Task<WebAppFixture> started;
@@ -64,7 +69,7 @@ public sealed class FeatureStreamProHost : IAsyncLifetime
         {
             if (!_variants.TryGetValue(key, out started!))
             {
-                var fixture = WithLongHeartbeat(create());
+                var fixture = LongLived(create());
                 _variantFixtures.Add(fixture);
                 started = StartAsync(fixture);
                 _variants[key] = started;

@@ -14,6 +14,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using NSubstitute;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.StaticMap;
 
@@ -66,12 +67,24 @@ public sealed class StaticMapPublicationTenantTests : IAsyncLifetime
 
         using var response = await _fixture.Client.GetAsync($"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/64x64.png");
 
-        if (includeVisibleAlias)
+        using var bitmap = await DecodeStaticMapPngAsync(response);
+        if (!includeVisibleAlias)
         {
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            bitmap.Pixels.Should().OnlyContain(pixel => pixel.Alpha == 0);
         }
         await _reader.Received(includeVisibleAlias ? 1 : 0)
             .QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    private static async Task<SKBitmap> DecodeStaticMapPngAsync(HttpResponseMessage response)
+    {
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var bitmap = SKBitmap.Decode(bytes);
+        bitmap.Should().NotBeNull();
+        bitmap!.Width.Should().Be(64);
+        bitmap.Height.Should().Be(64);
+        return bitmap;
     }
 }

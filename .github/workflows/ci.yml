@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
+run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}${{ inputs.candidate_id && format(' candidate {0}', inputs.candidate_id) || '' }}"
 
 on:
   schedule:
@@ -53,6 +53,16 @@ on:
         description: 'Optional honua-console image tag for the quickstart Console compose smoke. Defaults to repository variable HONUA_CONSOLE_IMAGE when set.'
         required: false
         default: ''
+      candidate_id:
+        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
+        required: false
+        type: string
+        default: ''
+      candidate_server_digest:
+        description: 'Candidate honua-server image index digest (sha256:...) the receipt observes once the registry shows it was built from this run''s commit.'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   # Trunk runs serialize without cancellation so at least one trailing matrix
@@ -99,218 +109,6 @@ permissions:
   packages: read
 
 jobs:
-  pr-template-check:
-    name: Validate PR Template Compliance
-    # Gate every heavy CI job on PR-body template compliance. For non-PR events
-    # (schedule, workflow_dispatch) this job short-circuits to success so
-    # nightly/manual runs are never blocked. Dependabot PRs skip the check to
-    # match the previous standalone workflow's behavior. Skips on merge_group —
-    # the batched commit has no PR body and the lean gate does not template-check.
-    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      pull-requests: write
-      issues: read
-    steps:
-      - name: Skip template validation for non-PR events
-        if: github.event_name != 'pull_request'
-        run: echo "Non-PR event; PR template validation skipped."
-
-      - name: Check PR Template Compliance
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const { data: pr } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number
-            });
-
-            const body = pr.body || '';
-            const title = pr.title || '';
-
-            console.log('Validating PR:', title);
-
-            const issues = [];
-            const warnings = [];
-
-            // --- Required sections ---
-
-            // 1. Issue link
-            const hasIssueLink = /(?:Fixes|Closes|Resolves|Related to)\s+#\d+/i.test(body);
-            if (!hasIssueLink) {
-              issues.push('**Missing issue link** — add `Fixes #123` (or Closes/Resolves/Related to)');
-            }
-
-            // 2. Summary (non-empty content after the heading)
-            const hasSummary = /## Summary\s*\n(?:<!--[\s\S]*?-->\s*\n)?\s*\S+/m.test(body);
-            if (!hasSummary) {
-              issues.push('**Empty Summary** — describe what this PR does and why');
-            }
-
-            // 3. Changes Made (at least one bullet, bounded to section)
-            const changesSection = body.match(/## Changes Made([\s\S]*?)(?=\n##|\n---|\s*$)/);
-            const hasChanges = changesSection && /\n- \S/.test(changesSection[1]);
-            if (!hasChanges) {
-              issues.push('**Changes Made incomplete** — list key changes as bullet points');
-            }
-
-            // 4. Breaking Changes (must have content, not just the heading)
-            const breakingSection = body.match(/## Breaking Changes\s*\n([\s\S]*?)(?=\n---|$)/m);
-            if (!breakingSection || !breakingSection[1].trim()) {
-              issues.push('**Breaking Changes empty** — list breaking changes or write "None"');
-            }
-
-            // 5. Pre-PR check confirmed
-            const prePrChecked = /- \[x\].*scripts\/ci\/pre-pr-check\.sh/i.test(body);
-            if (!prePrChecked) {
-              issues.push('**Pre-PR validation not confirmed** — run `scripts/ci/pre-pr-check.sh` and check the box');
-            }
-
-            // 6. PR title format (conventional commits)
-            const titleFormat = /^(feat|fix|docs|style|refactor|test|chore|ci|perf)(\([^)]+\))?: .+/i;
-            if (!titleFormat.test(title)) {
-              issues.push('**PR title format** — use conventional format: `type(scope): description` (e.g., `feat: add query endpoint`)');
-            }
-
-            // --- Warnings (recommended but not blocking) ---
-
-            // Gate impact section
-            const hasGateImpact = /## Gate Impact/m.test(body);
-            if (!hasGateImpact) {
-              warnings.push('**Missing Gate Impact section** — template may be outdated');
-            } else {
-              const gateSection = body.match(/## Gate Impact([\s\S]*?)(?=\n##|\n---|\s*$)/);
-              if (!gateSection || !/- \[x\]/.test(gateSection[1])) {
-                warnings.push('**No Gate Impact boxes checked** — indicate which CI tiers are affected');
-              }
-            }
-
-            // Testing section (bounded to section)
-            const testingSection = body.match(/## Testing([\s\S]*?)(?=\n##|\n---|\s*$)/);
-            if (!testingSection || !/- \[x\]/.test(testingSection[1])) {
-              warnings.push('**No Testing boxes checked** — indicate what testing was performed');
-            }
-
-            // --- Generate comment ---
-            let comment = '## PR Template Validation\n\n';
-
-            if (issues.length === 0 && warnings.length === 0) {
-              comment += 'All checks passed. Your PR follows the template correctly.\n';
-            } else {
-              if (issues.length > 0) {
-                comment += '### Issues (must fix)\n\n';
-                issues.forEach(issue => comment += `- ${issue}\n`);
-                comment += '\n';
-              }
-
-              if (warnings.length > 0) {
-                comment += '### Warnings (recommended)\n\n';
-                warnings.forEach(warning => comment += `- ${warning}\n`);
-                comment += '\n';
-              }
-
-              comment += 'Edit your PR description to address these issues — this check re-runs automatically.\n';
-            }
-
-            comment += '\n---\n*PR validation — see [template guide](../blob/trunk/.github/pull_request_template.md) and [gate model](../blob/trunk/docs/internal/ci/gate-model.md)*';
-
-            // Upsert validation comment
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number
-            });
-
-            const existing = comments.find(c =>
-              c.body.includes('## PR Template Validation') || c.body.includes('\u{1F916} PR Template Validation')
-            );
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body: comment
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body: comment
-              });
-            }
-
-            if (issues.length > 0) {
-              // Advisory only: surface template gaps as a warning + the PR comment above, but
-              // never block the merge. Agent PRs carry rich descriptions that rarely match the
-              // exact template shape; gating real CI signal behind a formatting lint was pure
-              // friction (the #1 reason a sound PR looked broken). The comment still nudges.
-              core.warning(`PR template suggestions: ${issues.length} item(s) — see the PR comment (non-blocking).`);
-            }
-
-  pr-readiness:
-    name: PR Mergeability & Freshness
-    # Decoupled from pr-template-check (was: `needs: pr-template-check`).
-    # Chaining the build/test graph behind the PR-body template check meant a
-    # single template miss SKIPPED every downstream job and published a RED
-    # "CI Gate" with no actual validation run — the most common reason an
-    # otherwise-correct PR looked broken (see "Gate model" in docs/internal/contributor/merge-coordination-runbook.md;
-    # #1736/#1737 needed a manual re-trigger). pr-template-check is still a
-    # first-class job and still feeds CI Gate (so a template failure still
-    # fails the gate), but it no longer gates whether the code is validated.
-    # Skips on merge_group (no PR to check mergeability/freshness for; the queue
-    # enforces up-to-date-ness itself).
-    if: ${{ github.event_name != 'merge_group' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Skip mergeability preflight for non-PR events
-        if: github.event_name != 'pull_request'
-        run: echo "Non-PR event; mergeability preflight skipped."
-
-      - name: Fail fast on conflicted or stale PR branches
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const pull_number = context.payload.pull_request.number;
-            let pull = null;
-            for (let attempt = 0; attempt < 6; attempt += 1) {
-              const response = await github.rest.pulls.get({ owner, repo, pull_number });
-              pull = response.data;
-              if (pull.mergeable !== null) {
-                break;
-              }
-              await new Promise((resolve) => setTimeout(resolve, 5000));
-            }
-
-            if (!pull) {
-              core.setFailed('Unable to load pull request metadata.');
-              return;
-            }
-
-            const mergeable = pull.mergeable;
-            const mergeableState = String(pull.mergeable_state || 'unknown');
-            core.info(`mergeable=${mergeable} mergeable_state=${mergeableState}`);
-
-            if (mergeable === false || mergeableState === 'dirty') {
-              core.setFailed('PR branch has merge conflicts. Resolve conflicts before running CI.');
-              return;
-            }
-
-            if (mergeableState === 'behind') {
-              core.setFailed('PR branch is behind trunk. Refresh the branch before running CI.');
-            }
-
   supersede-trailing-runs:
     name: Supersede Covered Trunk Runs
     # A full trunk run covers every merge up to its head: it cancels selective
@@ -366,7 +164,6 @@ jobs:
     # `needs: changes` (build, *-tests, postgres-compat, aot-build, docker-build,
     # browser/MCP lanes), so the full matrix never runs on a batched commit.
     if: ${{ github.event_name != 'merge_group' }}
-    needs: pr-readiness
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -443,10 +240,10 @@ jobs:
           DEFERRED_SHARDS: ${{ github.event_name == 'workflow_dispatch' && !inputs.full_ci && inputs.deferred_shards || '' }}
         run: |
           set -euo pipefail
-          # PRs and selective batches run the complete compatibility suite without
-          # coverage instrumentation; scheduled/manual full CI remains authoritative.
-          POSTGRES_BASELINE='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":false}]'
-          POSTGRES_FULL='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":true},{"pg_image":"postgis/postgis:17-3.5","pg_service_image":"mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba","pg_suffix":"17","collect_coverage":false},{"pg_image":"postgis/postgis:18-3.6","pg_service_image":"mirror.gcr.io/postgis/postgis:18-3.6@sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119","pg_suffix":"18","collect_coverage":false}]'
+          # PRs and selective batches run the complete compatibility suite;
+          # scheduled/manual full CI remains authoritative.
+          POSTGRES_BASELINE='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16"}]'
+          POSTGRES_FULL='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16"},{"pg_image":"postgis/postgis:17-3.5","pg_service_image":"mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba","pg_suffix":"17"},{"pg_image":"postgis/postgis:18-3.6","pg_service_image":"mirror.gcr.io/postgis/postgis:18-3.6@sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119","pg_suffix":"18"}]'
 
           # A deferral run builds and runs the server-test shards PR Gate left to trunk, and no
           # other lane: the merge's affected run and the scheduled full run own the rest.
@@ -1018,16 +815,12 @@ jobs:
         run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851
 
   # Foundation test FAMILIES (#3567). This lane used to be a single serial job
-  # whose per-family steps ran back to back: on the 2026-08-27 batch run
-  # 33097133234 it spanned 39m19s (Core 18m23s of which ~18m was Coverlet
-  # instrumentation of the 39-assembly closure for an 8-second test run, Core
-  # Security 2m52s, Server Fast 2m08s, Protocol Fast 2m29s, everything else
-  # under 1m30s each) and the critical path waited on all of it. The families are
+  # whose per-family steps ran back to back. The families are
   # now four concurrent runners; scripts/ci/run-foundation-family.sh owns the
   # family -> project/filter mapping so the "same tests run after the split"
   # invariant lives in one file. `dotnet-foundation-tests` below fans them back
-  # in, keeping the `.NET Foundation Tests` check name that `test-all` and the
-  # coverage artifacts already depend on. A matrix (rather than four hand-rolled
+  # in, keeping the `.NET Foundation Tests` check name that `test-all` depends
+  # on. A matrix (rather than four hand-rolled
   # jobs) is deliberate: adding a family cannot leave a job un-required, because
   # `test-all` needs the single matrix job id.
   dotnet-foundation-family-tests:
@@ -1086,7 +879,7 @@ jobs:
         with:
           port: ${{ job.services.postgres.ports['5432'] }}
 
-      # Reclaim runner disk before the build + coverage run; the modular
+      # Reclaim runner disk before the build + test run; the modular
       # topology pushed some runners over the free-disk limit. Best-effort.
       - name: Free disk space
         if: runner.environment == 'github-hosted'
@@ -1205,25 +998,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # Coverlet's XPlat collector drops `coverage.cobertura.xml` into a per-run
-      # GUID subdirectory under the configured results directory. Only the Core family collects
-      # coverage (as before the split), but the artifact is uploaded per family
-      # so the fan-in job below can merge whatever exists without special-casing.
-      - name: Upload foundation family coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        timeout-minutes: 3
-        with:
-          name: foundation-coverage-${{ matrix.family }}
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: ignore
-          retention-days: 7
-
   # Fan-in for the family matrix above. Deliberately keeps the job id
   # `dotnet-foundation-tests` and the check name `.NET Foundation Tests`:
   #   - `test-all` (and therefore `CI Gate`) already requires this id;
-  #   - the merged `foundation-test-results` / `foundation-coverage` artifact
-  #     names and the `foundation` Codecov flag are unchanged for consumers.
+  #   - the merged `foundation-test-results` artifact name is unchanged for
+  #     consumers.
   # `test-all` needs BOTH this job and the matrix job, so a bug in this
   # aggregation cannot silently un-gate a family.
   dotnet-foundation-tests:
@@ -1255,7 +1034,6 @@ jobs:
       - name: Verify merged foundation results
         run: |
           trx_count=$(find artifacts/test-results -name '*.trx' 2>/dev/null | wc -l)
-          cobertura_count=$(find artifacts/test-results -name 'coverage.cobertura.xml' 2>/dev/null | wc -l)
           expected_trx=$(( $(scripts/ci/run-foundation-family.sh expected-trx-count) + 1 ))
           family_result='${{ needs.dotnet-foundation-family-tests.result }}'
           if [[ "${family_result}" == success && ! -f artifacts/test-results/source-architecture-tests.trx ]]; then
@@ -1266,12 +1044,12 @@ jobs:
           {
             echo "### .NET Foundation Tests"
             echo
-            echo "| families | trx merged | trx expected | cobertura reports |"
-            echo "| --- | ---: | ---: | ---: |"
-            echo "| ${family_result} | ${trx_count} | ${expected_trx} | ${cobertura_count} |"
+            echo "| families | trx merged | trx expected |"
+            echo "| --- | ---: | ---: |"
+            echo "| ${family_result} | ${trx_count} | ${expected_trx} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Merged ${trx_count}/${expected_trx} trx file(s) and ${cobertura_count} cobertura report(s)."
+          echo "Merged ${trx_count}/${expected_trx} trx file(s)."
 
           # One trx per claimed test project. If every family passed, the merged
           # set must be complete: anything less means a family's results never
@@ -1293,10 +1071,8 @@ jobs:
           done < <(find artifacts/test-results -name '*.trx' -print0)
           python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' "${trx_args[@]}"
 
-      # Republish under the pre-split artifact names so anything pointing at
-      # `foundation-test-results` / `foundation-coverage` keeps working, and so
-      # coverage is aggregated across families in one place rather than being
-      # scattered by the split.
+      # Republish under the pre-split artifact name so anything pointing at
+      # `foundation-test-results` keeps working.
       - name: Upload foundation test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -1306,31 +1082,6 @@ jobs:
           path: artifacts/test-results/
           if-no-files-found: warn
           retention-days: 7
-
-      - name: Upload foundation coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        timeout-minutes: 5
-        with:
-          name: foundation-coverage
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-      # CodeCov upload — only runs when a token is configured in repo secrets.
-      # Unchanged from the pre-split job except that the files it uploads are
-      # now the merged set from every family.
-      - name: Upload coverage to Codecov
-        if: ${{ always() && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: artifacts/test-results/**/coverage.cobertura.xml
-          flags: foundation
-          name: foundation-tests
-          fail_ci_if_error: false
 
       - name: Check foundation family results
         run: |
@@ -1423,7 +1174,7 @@ jobs:
       # Reclaim runner disk while .NET setup and cache planning run. The
       # modular topology (8 protocol
       # assemblies + native packages such as SkiaSharp and DuckDB
-      # duplicated across their bin/obj, plus Coverlet coverage output) pushed
+      # duplicated across their bin/obj) pushed
       # some shards over the ~14GB free-disk limit ("No space left on device").
       # Remove preinstalled toolchains the .NET test shards never use. Best-effort.
       - name: Start freeing disk space
@@ -2989,7 +2740,6 @@ jobs:
       - name: Run Postgres compatibility tests
         env:
           HONUA_TEST_CONFIGURATION: Release
-          COLLECT_COVERAGE: ${{ matrix.collect_coverage }}
           PG_IMAGE: ${{ matrix.pg_image }}
           # Inner test budget, split from the 40-minute job-level timeout-minutes
           # the same way .github/ci-shards.json splits test_timeout_minutes from
@@ -2997,34 +2747,12 @@ jobs:
           # it; the inner bound turns hangs into a fast failure that names the
           # image and leaves a complete log while reserving the remaining job cap
           # for checkout, restore, build, image preparation and artifact upload.
-          # Both the coverage-instrumented 16-3.4 leg (#5884) and the uninstrumented
-          # 17-3.5 / 18-3.6 legs (following raster-mosaic test expansion, e.g. run
-          # 48000548345 at ~10m15s with 0 failures) now exceed 10 minutes, so every
-          # compatibility leg gets a 20-minute inner budget.
+          # All compatibility legs (16-3.4, 17-3.5, and 18-3.6, following
+          # raster-mosaic test expansion, e.g. run 48000548345 at ~10m15s with
+          # 0 failures) now exceed 10 minutes, so every compatibility leg gets
+          # a 20-minute inner budget.
           TEST_TIMEOUT_MINUTES: '20'
         run: scripts/ci/run-postgres-compat-tests.sh
-
-      - name: Upload Postgres coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && matrix.collect_coverage }}
-        timeout-minutes: 3
-        with:
-          name: postgres-coverage-${{ matrix.pg_suffix }}
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload Postgres coverage to Codecov
-        if: ${{ always() && matrix.collect_coverage && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: artifacts/test-results/**/coverage.cobertura.xml
-          flags: postgres-${{ matrix.pg_suffix }}
-          name: postgres-compat
-          fail_ci_if_error: false
 
   core-package-compatibility:
     name: Honua.Core Package Compatibility
@@ -3435,71 +3163,6 @@ jobs:
           HONUA_CONSOLE_IMAGE: ${{ github.event.inputs.console_image || vars.HONUA_CONSOLE_IMAGE || '' }}
         run: bash scripts/ci/smoke-quickstart-console.sh
 
-  # ===========================================================================
-  # LEAN MERGE-QUEUE GATE
-  # ===========================================================================
-  # Runs ONLY on merge_group (the batched/combined commit GitHub forms from the
-  # queued PRs). It is the queue's REQUIRED status check — set branch
-  # protection / ruleset 17808547's merge_group required check to "Merge Queue
-  # Gate", NOT "CI Gate". It is deliberately LEAN: build (warnings-as-errors) +
-  # format + the Fast/architecture unit smoke. It does NOT run AOT, docker, the
-  # Server Tests shard matrix, the browser/MCP/Postgres lanes, or any
-  # integration suite — those already gated each PR on its own run before the PR
-  # entered the queue (today that is `PR Gate` from pr-gate.yml). The queue only
-  # needs to catch SEMANTIC conflicts introduced by BATCHING (e.g. two PRs that
-  # each compile alone but not together, a format drift, an architecture-rule
-  # break). Keeping it lean is the fix for the 2026-06-18 runner-starvation
-  # spiral: a batch of 5 no longer fans out to ~225 concurrent jobs, so the
-  # group finishes inside check_response_timeout_minutes and the front PR is not
-  # ejected.
-  #
-  # DORMANT: the GitHub merge queue is disabled (2026-06-18) and re-enabling it
-  # is an explicit non-goal (#2865), so this job does not currently fire. Its
-  # steps are shared with the live per-PR `PR Gate` job via
-  # ./.github/actions/lean-gate — one definition, so the dormant copy cannot
-  # rot away from the live one.
-  merge-queue-gate:
-    name: Merge Queue Gate
-    if: ${{ github.event_name == 'merge_group' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # TierTraitEnforcementTests compares the baseline with HEAD's first parent.
-          fetch-depth: 2
-
-      # Mirror the build job's disk reclaim — the full-solution build can
-      # exhaust ubuntu-latest disk once every project writes Release outputs.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /usr/share/swift || true
-          sudo rm -rf /usr/local/.ghcup || true
-          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
-          df -h / || true
-
-      - name: Setup .NET
-        uses: ./.github/actions/setup-dotnet-ci
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Lean gate (build + format + fast unit/architecture smoke)
-        uses: ./.github/actions/lean-gate
-        with:
-          trx-prefix: merge-queue
-          # Stays FULL while `PR Gate` narrows to `affected`. A batched
-          # merge_group commit's diff base is the queue base rather than a single
-          # PR, so an affected-projects computation here is not trustworthy — and
-          # this full-solution compile is precisely the backstop that makes the
-          # per-PR narrowing safe. Do not "align" the two callers.
-          build-scope: full
-          # Same reasoning for the format check: this solution-wide run (and
-          # ci.yml's own Build & Format Check) is the backstop that catches
-          # any diagnostic the per-PR --include-scoped format missed in files
-          # outside a diff. Do not "align" this with PR Gate either.
-          format-scope: full
-
   store-image-proofs:
     name: Store image proofs
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_ci == true) || github.event_name == 'schedule' }}
@@ -3803,6 +3466,57 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run dev-image.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f sha="${GITHUB_SHA}"
 
+  # A candidate full run writes the full-ci row of the release promise: one check per certification
+  # lane, and the candidate image index once the registry shows it was built from this run's commit.
+  release-promise-receipt:
+    name: Release promise receipt
+    needs: [changes, build, dotnet-foundation-tests, python-integration-tests, test-all, ci-gate]
+    if: >-
+      always()
+      && github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/trunk'
+      && inputs.candidate_id
+      && (inputs.full_ci || !inputs.selective_base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/release_promise_receipt.py
+          sparse-checkout-cone-mode: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write the full-ci receipt
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          SERVER_DIGEST: ${{ inputs.candidate_server_digest }}
+          NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.full_ci == 'true' && !inputs.deferred_shards && !inputs.inherit_verdict_from && 'full' || 'partial' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_promise_receipt.py full-ci --candidate-id "${CANDIDATE_ID}" \
+            --lanes "${CERTIFICATION_LANE_JOBS}" --needs "${NEEDS}" --scope "${SCOPE}" \
+            --server-digest "${SERVER_DIGEST}" --source-sha "${GITHUB_SHA}" \
+            --out-dir "${RUNNER_TEMP}/release-promise-receipts" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-promise-receipts
+          path: ${{ runner.temp }}/release-promise-receipts/full-ci.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
   # Summary gate: a single job that branch-protection can require.
   # Add every job whose failure should block merge.
   ci-gate:
@@ -3816,7 +3530,7 @@ jobs:
     # NOT this one. Keeping CI Gate off merge_group avoids a misleading all-
     # skipped "pass" status appearing in the queue context.
     if: ${{ github.event_name != 'merge_group' && always() && !cancelled() }}
-    needs: [pr-template-check, pr-readiness, changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
+    needs: [changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # actions: write lets a routed run list its own skipped jobs for the receipt below and a full trunk

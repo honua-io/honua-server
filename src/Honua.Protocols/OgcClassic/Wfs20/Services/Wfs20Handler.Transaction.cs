@@ -235,9 +235,9 @@ internal sealed partial class Wfs20Handler
                 GeneralizedValidationErrorMessage,
                 "request");
         }
-        catch (RequestBodyTooLargeException)
+        catch (RequestBodyTooLargeException ex)
         {
-            return StandardErrorHelpers.CreatePayloadTooLarge(context, "Request payload is too large.");
+            return StandardErrorHelpers.CreatePayloadTooLarge(context, ex.Message);
         }
         catch (Fes20ParseException ex)
         {
@@ -2373,42 +2373,9 @@ internal sealed partial class Wfs20Handler
             return document;
         }
 
-        request.EnableBuffering();
-        request.Body.Position = 0;
-        var maxXmlBodyBytes = Math.Min(
-            Wfs20DispatcherEndpoint.MaxXmlRequestBodyBytes,
-            RequestBodySizeGuard.ResolveMaxBodyBytes(request.HttpContext));
-        var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
-            request.HttpContext,
-            maxXmlBodyBytes,
-            cancellationToken).ConfigureAwait(false);
-        if (request.Body.CanSeek)
-        {
-            request.Body.Position = 0;
-        }
-
-        if (bodyRead.TooLarge)
-        {
-            throw new RequestBodyTooLargeException();
-        }
-
-        var body = bodyRead.Body;
-
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            throw new InvalidDataException("Transaction requests require an XML request body.");
-        }
-
-        try
-        {
-            return SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace, maxXmlBodyBytes);
-        }
-        catch (XmlException ex)
-        {
-            throw new InvalidDataException("Invalid WFS Transaction XML request body.", ex);
-        }
+        return await WfsXmlRequestBody.ReadAsync(request.HttpContext, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Transaction requests require an XML request body.");
     }
-
 
     private static bool ResolveRollbackOnFailure(HttpRequest request, XElement root)
     {

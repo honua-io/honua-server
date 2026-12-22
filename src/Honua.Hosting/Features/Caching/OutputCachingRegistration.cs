@@ -42,6 +42,9 @@ internal static class OutputCachingRegistration
 
         services.AddOutputCache(options =>
         {
+            // Handlers match identifiers and build links from the path as the client typed it.
+            options.UseCaseSensitivePaths = true;
+
             // Add dynamic tags and restrict caching to anonymous requests only.
             //
             // excludeDefaultPolicy: the base policy applies to EVERY matched
@@ -81,6 +84,11 @@ internal static class OutputCachingRegistration
                 // download the entire object per read. Range requests skip lookup and storage.
                 policy.AddPolicy<BypassOutputCacheOnRangeRequestPolicy>();
                 policy.VaryByValue(static context => ResolveTenantOutputCacheKey(context));
+                // A named policy's SetVaryByQuery list can only add to this: handlers read and echo
+                // parameters no list names, so every entry answers one exact query string.
+                policy.VaryByValue(static context => ResolveQueryOutputCacheKey(context));
+                // Response headers differ for requests a shared cache must not answer.
+                policy.VaryByValue(static context => ResolveAnonymityOutputCacheKey(context));
                 policy.VaryByValue(static context => ResolveContentCodingOutputCacheKey(context));
                 // Metadata responses (service directory, capabilities, collections, STAC,
                 // tiles, styles) are filtered by the process-wide license edition and
@@ -107,19 +115,6 @@ internal static class OutputCachingRegistration
                 policy.SetVaryByRouteValue("serviceId");
                 policy.SetVaryByQuery("f"); // Support for format parameter if used
                 policy.Tag("service-metadata", "metadata");
-            });
-
-            // Content publication public route reads. The anonymous-only base
-            // policy applies; ContentPublishedRouteCachePolicy disables caching for
-            // link/embed reads and tags responses for invalidation on route pointer or
-            // policy changes.
-            options.AddPolicy("ContentPublishedRoute", policy =>
-            {
-                policy.Expire(ttl.LayerMetadata);
-                policy.SetVaryByRouteValue("routeSlug");
-                policy.SetVaryByQuery("version", "expand");
-                policy.SetVaryByHeader("Accept");
-                policy.AddPolicy<ContentPublishedRouteCachePolicy>();
             });
 
             // MapServer legend caching policy
@@ -515,7 +510,7 @@ internal static class OutputCachingRegistration
             options.AddPolicy("LayerStyle", policy =>
             {
                 policy.Expire(ttl.LayerStyle);
-                policy.SetVaryByRouteValue("publicationId");
+                policy.SetVaryByRouteValue("layerId");
                 policy.SetVaryByQuery("theme");
                 policy.Tag("layer-styles", "metadata");
             });
@@ -627,6 +622,12 @@ internal static class OutputCachingRegistration
 
     private static KeyValuePair<string, string> ResolveTenantOutputCacheKey(HttpContext context)
         => new("tenant", TenantScopeHelpers.ResolveRequestTenantId(context) ?? "<none>");
+
+    private static KeyValuePair<string, string> ResolveQueryOutputCacheKey(HttpContext context)
+        => new("query", context.Request.QueryString.Value ?? string.Empty);
+
+    private static KeyValuePair<string, string> ResolveAnonymityOutputCacheKey(HttpContext context)
+        => new("anonymity", RequestAnonymity.IsAnonymous(context) ? "anonymous" : "marked");
 
     internal const string ContentCodingKey = "content-coding";
     internal const string IdentityCoding = "identity";

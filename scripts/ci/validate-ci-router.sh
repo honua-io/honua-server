@@ -51,6 +51,8 @@ router_fixtures_init "$@"
 
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-router-fixtures.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-router-fixtures.py
+  run_fixture scripts-python-tests "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.py
+  run_fixture scripts-python-tests-self-test "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.test.py
   run_fixture generated-file-ownership "${PYTHON_BIN}" scripts/ci/check-generated-file-ownership.test.py
   run_fixture workflow-inventory "${PYTHON_BIN}" scripts/ci/generate-workflow-inventory.test.py
   run_fixture codeql-pr-paths "${PYTHON_BIN}" scripts/ci/codeql-pr-paths.test.py
@@ -82,6 +84,8 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture prune-dev-images "${PYTHON_BIN}" scripts/ci/prune-dev-images.test.py
   run_fixture cite-nightly-outcome "${PYTHON_BIN}" scripts/ci/cite-nightly-outcome.test.py
   run_fixture cite-receipt "${PYTHON_BIN}" scripts/ci/cite-receipt.test.py
+  run_fixture release-promise-receipt "${PYTHON_BIN}" scripts/ci/release_promise_receipt.test.py
+  run_fixture rc2-rigor-proof "${PYTHON_BIN}" scripts/ci/test_emit_rc2_rigor_proof.py
   run_fixture warehouse-live-evidence "${PYTHON_BIN}" scripts/ci/warehouse-live-evidence.test.py
   run_fixture warehouse-live-validate "${PYTHON_BIN}" scripts/ci/warehouse_live_validate.test.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py

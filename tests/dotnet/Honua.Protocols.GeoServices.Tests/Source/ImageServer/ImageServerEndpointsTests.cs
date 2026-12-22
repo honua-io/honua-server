@@ -1034,7 +1034,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=image&bbox=-180,-90,180,90&renderingRule={renderingRule}");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -1049,7 +1049,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=image&bbox=-180,-90,180,90&renderingRule={renderingRule}");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -1765,7 +1765,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             "/rest/services/99999/ImageServer/query?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -1820,7 +1820,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/query?f=json&outFields=Bogus");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -1935,7 +1935,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/find?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -2943,7 +2943,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
                 $"/rest/services/{TestLayerId}/ImageServer/getSamples?f=json");
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await response.AssertGeoServicesErrorAsync(400);
         }
         finally
         {
@@ -3166,7 +3166,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/project?f=json&inSR=4326&outSR=3857&transformation=1&geometries={encoded}");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -3424,6 +3424,29 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("zip")]
+    [InlineData("tpk")]
+    [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
+    [Operation(Operations.Export)]
+    public async Task ExportTiles_MoreTilesThanMaxTiles_IsRefused(string storageFormat)
+    {
+        var fixture = await UseRasterStoreAsync(CreateTileExportRasterStoreSubstitute());
+        try
+        {
+            var response = await fixture.Client.GetAsync(
+                $"/rest/services/{TestLayerId}/ImageServer/exportTiles"
+                + $"?f=json&levels=0-1&exportExtent=-180,-85,180,85&maxTiles=1&storageFormat={storageFormat}");
+            var body = await response.Content.ReadAsStringAsync();
+
+            body.Should().Contain("\"code\":400").And.Contain("exceeds the permitted maximum of 1");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
     [Operation(Operations.Export)]
@@ -3600,7 +3623,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             "/rest/services/99999/ImageServer/keyProperties?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -3699,7 +3722,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/legend?f=xml");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -3778,7 +3801,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/computeClassStatistics?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -3829,7 +3852,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             "/rest/services/99999/ImageServer/multidimensionalInfo?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     // For a hasMultidimensions:true service the /slices route must be mapped (GET and
@@ -3873,7 +3896,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             "/rest/services/99999/ImageServer/slices?f=json");
 
         // PA-070/PA-117: GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]

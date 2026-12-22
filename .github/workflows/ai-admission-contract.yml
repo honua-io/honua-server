@@ -117,7 +117,7 @@ jobs:
           from pathlib import Path
           required = {
               'server': ['AiAdmissionControlOperationTests', 'AiAdmissionControlHostTests',
-                         'OperationsToolsetTests', 'OpenAiNarrativeProviderTests', 'ReportingFinancialAdmissionTests',
+                         'OperationsToolsetTests',
                          'ReportingServiceCollectionExtensionsTests', 'AnalysisReportServiceTests',
                          'AnalysisReportEndpointsTests', 'AnalysisReportEndpointsHappyPathTests',
                          'AnalysisReportEvalPipelineTests', 'RenderGoldenTests'],

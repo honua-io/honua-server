@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Configuration;
+using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,28 +29,28 @@ internal static class RequestSecretReferenceValidation
         return decision.IsPermitted ? null : $"{fieldName}: {decision.Reason}";
     }
 
-    public static async Task<string> ResolveRequiredAsync(
+    public static async Task<DestinationBoundSecret> ResolveRequiredAsync(
         IServiceProvider serviceProvider,
-        string secretReference,
-        string secretDescription,
+        RequiredRequestSecret secret,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
-        var resolver = serviceProvider.GetService<IRequestSecretReferenceResolver>()
-            ?? throw new SecretNotFoundException(
-                secretReference,
-                $"{secretDescription} secret reference could not be resolved.");
+        var resolver = serviceProvider.GetService<IRequestSecretReferenceResolver>() ?? throw NotResolved(secret);
 
         try
         {
-            return await resolver.ResolveAsync(secretReference, cancellationToken).ConfigureAwait(false);
+            return await resolver.ResolveForDestinationsAsync(secret.Reference, secret.Destinations, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (RequestSecretReferenceException)
         {
-            throw new SecretNotFoundException(
-                secretReference,
-                $"{secretDescription} secret reference could not be resolved.");
+            throw NotResolved(secret);
         }
     }
+
+    private static SecretNotFoundException NotResolved(RequiredRequestSecret secret)
+        => new(secret.Reference, $"{secret.Description} secret reference could not be resolved.");
 }
+
+internal readonly record struct RequiredRequestSecret(string Reference, string Description, IReadOnlyList<Uri> Destinations);

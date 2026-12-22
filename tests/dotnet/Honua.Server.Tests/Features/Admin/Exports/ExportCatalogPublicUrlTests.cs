@@ -65,6 +65,40 @@ public sealed class ExportCatalogPublicUrlTests
         export!.PublicUrl.Should().Be(PublicCollectionUrl);
     }
 
+    [UnitTheory]
+    [InlineData(OperationStatus.Queued)]
+    [InlineData(OperationStatus.Processing)]
+    [InlineData(OperationStatus.Failed)]
+    [InlineData(OperationStatus.Cancelled)]
+    public async Task GetAsync_AfterUnpublishedRefreshOfPromotedVersion_StillAdvertisesPublicUrl(OperationStatus refreshStatus)
+    {
+        var refresh = new TileOperationProgress
+        {
+            JobId = "tile-job-2",
+            Operation = TileCacheExecutionSpecBuilder.ExportOperation,
+            Status = refreshStatus,
+            ExportId = ExportId,
+            StartedAt = PromotingJob().StartedAt.AddHours(1)
+        };
+        var catalog = CreateCatalog(CreateStateStore(CurrentVersion), refresh);
+
+        var export = await catalog.GetAsync(ExportId, "http://honua", CancellationToken.None);
+
+        export!.PublicUrl.Should().Be(PublicCollectionUrl);
+        export.NotPublicReason.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task GetAsync_AfterPublishingJobLeftHistory_ReadsDeliveryFromPromotedRecord()
+    {
+        var catalog = CreateCatalogWithJobs(CreateStateStore(CurrentVersion));
+
+        var export = await catalog.GetAsync(ExportId, "http://honua", CancellationToken.None);
+
+        export!.PublicUrl.Should().Be(PublicCollectionUrl);
+        export.NotPublicReason.Should().BeNull();
+    }
+
     private static InMemoryPublicExportStateStore CreateStateStore(string? promotedVersion)
     {
         var store = new InMemoryPublicExportStateStore();
@@ -84,11 +118,14 @@ public sealed class ExportCatalogPublicUrlTests
         return store;
     }
 
-    private static ExportCatalog CreateCatalog(IPublicExportStateStore? publicState)
+    private static ExportCatalog CreateCatalog(IPublicExportStateStore? publicState, params TileOperationProgress[] laterJobs)
+        => CreateCatalogWithJobs(publicState, [PromotingJob(), .. laterJobs]);
+
+    private static ExportCatalog CreateCatalogWithJobs(IPublicExportStateStore? publicState, params TileOperationProgress[] listedJobs)
     {
         var jobs = new Mock<ITileCacheJobService>();
         jobs.Setup(j => j.ListAsync(It.IsAny<TileOperationListScope>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([PromotingJob()]);
+            .ReturnsAsync(listedJobs);
         return new ExportCatalog(new ExportCatalogDependencies
         {
             Storage = CreateStorage(),
@@ -104,6 +141,7 @@ public sealed class ExportCatalogPublicUrlTests
         Operation = TileCacheExecutionSpecBuilder.ExportOperation,
         Status = OperationStatus.Completed,
         ExportId = ExportId,
+        StartedAt = new DateTimeOffset(2026, 11, 13, 6, 0, 0, TimeSpan.Zero),
         PublishedExportVersion = new PublishedExportVersion(ExportId, CurrentVersion, "capture", "collection", "pointer")
         {
             Public = new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted) { CollectionUrl = PublicCollectionUrl }

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Helpers;
@@ -381,6 +382,7 @@ internal static partial class WmsRequestHandlers
                 layer,
                 featureReader,
                 cancellationToken).ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var queryResult = await layerReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
             if (queryResult.Items.Length == 0)
             {

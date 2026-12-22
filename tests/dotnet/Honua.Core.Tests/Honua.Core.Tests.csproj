@@ -28,6 +28,9 @@
     <None Include="../Honua.Server.Tests/TestData/FileGdb/testopenfilegdb.gdb.zip" Link="Features/Import/Fixtures/testopenfilegdb.gdb.zip">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="../Honua.Server.Tests/TestData/FileGdb/sparse.gdb.zip" Link="Features/Import/Fixtures/sparse.gdb.zip">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <!-- GDAL-produced COG fixtures and GDAL's own decode of them. -->
     <None Update="Raster\CogParser\Fixtures\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -41,10 +44,6 @@
     <PackageReference Include="Newtonsoft.Json.Schema" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
-    <PackageReference Include="coverlet.collector">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

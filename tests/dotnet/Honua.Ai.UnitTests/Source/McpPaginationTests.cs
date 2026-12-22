@@ -250,7 +250,7 @@ public sealed class McpPaginationTests
             context);
 
         var firstResult = first!.Result!.Value;
-        var firstChunk = firstResult.GetProperty("contents")[0].GetProperty("text").GetString();
+        var firstChunk = firstResult.GetProperty("contents")[1].GetProperty("text").GetString();
         firstChunk!.Length.Should().Be(20);
         var nextCursor = firstResult.GetProperty("nextCursor").GetString();
         nextCursor.Should().NotBeNullOrWhiteSpace();
@@ -261,7 +261,43 @@ public sealed class McpPaginationTests
                 + nextCursor + "\"}}",
             context);
         var secondResult = second!.Result!.Value;
-        secondResult.GetProperty("contents")[0].GetProperty("text").GetString()!.Length.Should().Be(20);
+        secondResult.GetProperty("contents")[1].GetProperty("text").GetString()!.Length.Should().Be(20);
+    }
+
+    [UnitTest]
+    public async Task ResourcesRead_PagedDataItemsConcatenated_RebuildTheDocument()
+    {
+        var text = string.Concat(Enumerable.Range(0, 50).Select(static i => (char)('a' + (i % 26))));
+        var surface = new McpDataAccessSurface(
+            tools: [],
+            resources: [new StubResource("honua://big/doc", text)],
+            logger: NullLogger<McpDataAccessSurface>.Instance,
+            limits: new McpSurfaceLimits(ListPageSize: 50, MaxResourceReadChars: 20));
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        var rebuilt = new StringBuilder();
+        var parameters = """{"uri":"honua://big/doc","maxChars":20}""";
+        for (var page = 0; page < 10; page++)
+        {
+            var result = (await DispatchAsync(
+                surface,
+                $$"""{"jsonrpc":"2.0","id":"r{{page}}","method":"resources/read","params":{{parameters}}}""",
+                context))!.Result!.Value;
+            foreach (var item in result.GetProperty("contents").EnumerateArray()
+                .Where(static item => item.GetProperty("uri").GetString() == "honua://big/doc"
+                    && item.GetProperty("_meta").GetProperty("dataTrust").GetString() == "untrusted_external_data"))
+            {
+                rebuilt.Append(item.GetProperty("text").GetString());
+            }
+
+            if (!result.TryGetProperty("nextCursor", out var cursor) || cursor.ValueKind != JsonValueKind.String)
+            {
+                break;
+            }
+
+            parameters = $$"""{"uri":"honua://big/doc","cursor":"{{cursor.GetString()}}"}""";
+        }
+
+        rebuilt.ToString().Should().Be(text);
     }
 
     [UnitTest]
@@ -282,7 +318,7 @@ public sealed class McpPaginationTests
             McpTestFactory.AuthenticatedHttpContext());
 
         var result = response!.Result!.Value;
-        result.GetProperty("contents")[0].GetProperty("text").GetString().Should().Be(text);
+        result.GetProperty("contents")[1].GetProperty("text").GetString().Should().Be(text);
         result.TryGetProperty("nextCursor", out _).Should().BeFalse();
     }
 
@@ -301,7 +337,7 @@ public sealed class McpPaginationTests
             McpTestFactory.AuthenticatedHttpContext());
 
         var result = response!.Result!.Value;
-        result.GetProperty("contents")[0].GetProperty("text").GetString()!.Length
+        result.GetProperty("contents")[1].GetProperty("text").GetString()!.Length
             .Should().Be(McpPagination.MaxResourceReadChars);
         result.GetProperty("nextCursor").GetString().Should().NotBeNullOrWhiteSpace();
     }
@@ -321,7 +357,7 @@ public sealed class McpPaginationTests
             """{"jsonrpc":"2.0","id":"r1","method":"resources/read","params":{"uri":"honua://big/doc","maxChars":64000}}""",
             McpTestFactory.AuthenticatedHttpContext());
         var boundedResult = bounded!.Result!.Value;
-        boundedResult.GetProperty("contents")[0].GetProperty("text").GetString()!
+        boundedResult.GetProperty("contents")[1].GetProperty("text").GetString()!
             .Length.Should().Be(64_000);
         boundedResult.GetProperty("nextCursor").GetString().Should().NotBeNullOrWhiteSpace();
 
@@ -329,7 +365,7 @@ public sealed class McpPaginationTests
             surface,
             """{"jsonrpc":"2.0","id":"r2","method":"resources/read","params":{"uri":"honua://big/doc","maxChars":70000}}""",
             McpTestFactory.AuthenticatedHttpContext());
-        optedUp!.Result!.Value.GetProperty("contents")[0].GetProperty("text").GetString()!
+        optedUp!.Result!.Value.GetProperty("contents")[1].GetProperty("text").GetString()!
             .Length.Should().Be(70_000);
 
         var excessive = await DispatchAsync(

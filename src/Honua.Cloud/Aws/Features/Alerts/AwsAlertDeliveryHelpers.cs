@@ -20,20 +20,11 @@ internal static class AwsAlertDeliveryHelpers
             return true;
         }
 
-        // A zero StatusCode means no HTTP response reached the SDK (transient).
-        // 408/429 are explicitly retryable; any other 4xx is a permanent client
-        // error (message too large, invalid parameter, access denied) that will
-        // never succeed on retry. 5xx is a transient server-side failure.
-        if ((int)serviceEx.StatusCode == 0)
-        {
-            return true;
-        }
-
-        if (serviceEx.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
-        {
-            return true;
-        }
-
-        return (int)serviceEx.StatusCode >= 500;
+        return IsRetryableStatus(serviceEx.StatusCode);
     }
+
+    internal static bool IsRetryableStatus(HttpStatusCode statusCode)
+        => (int)statusCode == 0
+            || statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+            || (int)statusCode >= 500;
 }

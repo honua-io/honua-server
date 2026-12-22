@@ -42,6 +42,8 @@ Raster storage needs the `postgis_raster` extension in the server's database. On
 
 Every raster uploaded to the same layer must match the layer's first raster in SRID and band count; mismatches return `400` with a structured homogeneity message.
 
+PNG and JPEG pictures draw bands 1, 2 and 3 as red, green and blue. A fourth band is drawn as transparency only when the file declares it as alpha: PNG color type RGBA, or a four-sample TIFF whose `ExtraSamples` tag is associated or unassociated alpha. Otherwise it is treated as data, such as near infrared, and the picture is opaque. The declaration is recorded at import, so if a data band was exported as alpha by mistake, correct the file (for example, `gdal_translate -colorinterp_4 undefined`) and import it again. All bands stay available to TIFF export, identify and band selection.
+
 Imported rasters are stored with `EXTERNAL` TOAST storage (out-of-line and uncompressed) so tile, terrain, statistics, and export reads fetch only the pixels they need instead of detoasting and decompressing the entire raster on every request. Combined with the default `0-8` tile pre-generation, web tile requests resolve as indexed `raster_tiles` lookups rather than full-raster clips.
 
 ### 3. Register a cloud-hosted COG (alternative to import)

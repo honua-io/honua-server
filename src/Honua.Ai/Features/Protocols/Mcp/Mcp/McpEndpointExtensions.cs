@@ -10,6 +10,7 @@ using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Security;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
@@ -46,6 +47,7 @@ internal static class McpEndpointExtensions
             .AddEndpointFilter(McpBearerAuthenticationEndpointExtensions.RequireDiscoveryAuthenticationAsync)
             .WithDisplayName("MCP Operator Surface")
             .WithName("McpDataAccessSurface")
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithSummary("MCP JSON-RPC dispatcher for planning, execution, lifecycle, and results.")
             .WithDescription("Accepts JSON-RPC 2.0 requests over the Streamable-HTTP transport. Supports stateless 2026-07-28 requests with per-request metadata and mirrored headers, including server/discover. Legacy initialize negotiates 2025-06-18 or 2025-03-26 sessions. Responds with application/json or, when the client accepts text/event-stream, a single SSE message frame. Modern requests are single messages. Legacy batches support: notifications/initialized, tools/list, tools/call, resources/list, resources/templates/list, resources/read, prompts/list, and prompts/get.")
             .WithTags("Mcp")

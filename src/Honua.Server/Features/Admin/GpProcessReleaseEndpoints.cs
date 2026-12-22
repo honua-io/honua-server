@@ -13,6 +13,8 @@ namespace Honua.Server.Features.Admin;
 
 public static class GpProcessReleaseEndpoints
 {
+    private const int MaxReleaseLockBytes = 1_048_576;
+
     private const string ScheduleReconciliationNote =
         "pending-orchestration-integration: activation does not create, modify, or duplicate schedules.";
 
@@ -33,7 +35,8 @@ public static class GpProcessReleaseEndpoints
             .Accepts<string>("application/json")
             .Produces<GpProcessReleaseResponse>(StatusCodes.Status201Created)
             .Produces<GpProcessReleaseResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest);
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
         group.MapGet("", HandleListReleases)
             .WithDisplayName("List GP Process Releases")
@@ -65,14 +68,14 @@ public static class GpProcessReleaseEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 
-    private static async Task<IResult> HandlePublishRelease(
+    internal static async Task<IResult> HandlePublishRelease(
         [FromServices] IGpProcessReleaseStore store,
         HttpContext context)
     {
-        string body;
-        using (var reader = new StreamReader(context.Request.Body, Encoding.UTF8))
+        var body = await BoundedRequestBodyReader.ReadTextAsync(context.Request, MaxReleaseLockBytes, context.RequestAborted).ConfigureAwait(false);
+        if (body is null)
         {
-            body = await reader.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false);
+            return BoundedRequestBodyReader.PayloadTooLarge(context, "Release lock document", MaxReleaseLockBytes);
         }
 
         GpProcessReleaseLock lockDocument;

@@ -187,6 +187,18 @@ public class DatabricksFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelect_PagedWithoutOrderBy_OrdersByPrimaryKey()
+    {
+        var query = new FeatureQuery { Limit = 50, Offset = 100 };
+
+        var select = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+        var objectIds = DatabricksFeatureQueryBuilder.BuildObjectIds(Mapping(), query);
+
+        Assert.Contains("ORDER BY `id` LIMIT 50", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `id` LIMIT 50", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelect_AppliesLimitOffsetAndOrderBy()
     {
         var query = new FeatureQuery
@@ -340,6 +352,21 @@ public class DatabricksFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelect_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'id', '')::bigint IN (@p0, @p1)", new object?[] { 10L, 20L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var statement = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+
+        Assert.Contains("`id` IN (:oid0, :oid1)", statement.Sql, StringComparison.Ordinal);
+        Assert.Equal(new string?[] { "10", "20" }, statement.Parameters.Select(parameter => parameter.Value));
+    }
+
+    [Fact]
     public void BuildSelect_SupplementalSqlFilter_DoesNotEmitWhereThatIgnoresIt()
     {
         var query = new FeatureQuery
@@ -366,6 +393,38 @@ public class DatabricksFeatureQueryBuilderTests
 
         Assert.Contains("WHERE (`owner` = :f0)", statement.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("->>", statement.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelect_PrimaryProviderSqlFilterWithSourceExpression_RetranslatesForDatabricks()
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("owner"), BinaryOperator.Equal, new Literal("acme", LiteralType.Text));
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("(attributes->>'owner') = @p0", new object?[] { "acme" })
+            {
+                SourceExpression = expression,
+            },
+        };
+
+        var statement = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+
+        Assert.Contains("WHERE (`owner` = :f0)", statement.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("->>", statement.Sql, StringComparison.Ordinal);
+        Assert.Contains(statement.Parameters, parameter => parameter.Name == "f0" && parameter.Value == "acme");
+    }
+
+    [Fact]
+    public void BuildSelect_PrimaryProviderSqlFilterWithoutSourceExpression_Throws()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("(attributes->>'owner') = @p0", new object?[] { "acme" }),
+        };
+
+        var ex = Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query));
+        Assert.Contains("provider-neutral filter expression", ex.Message, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -6,7 +6,6 @@ resources:
   - "honua://capability/ai.mcp-discovery"
   - "honua://capability/ai.spec-artifacts"
   - "honua://capability/ai.agent-operations"
-  - "honua://capability/ai.grounding"
   - "honua://capability/ai.spec-apply"
   - "honua://capability/ai.approval-workflows"
 ---
@@ -14,14 +13,13 @@ resources:
 
 Connecting an agent and letting it read costs nothing. Letting it *change*
 anything is the edition boundary, and organisational approval policy is a second
-one above that. Six capability keys draw those two lines.
+one above that. Five capability keys draw those two lines.
 
 | Capability | Edition | What it allows |
 |---|---|---|
 | [`ai.mcp-discovery`](../../okf/capabilities/ai.mcp-discovery.md) | Community | Discover, search and query through MCP — the agent read surface. |
 | [`ai.spec-artifacts`](../../okf/capabilities/ai.spec-artifacts.md) | Community | Retrieve executable spec artifacts by content hash. Retrieval only. |
 | [`ai.agent-operations`](../../okf/capabilities/ai.agent-operations.md) | Pro | Agent-initiated changes, through a plan / dry-run / validate layer. |
-| [`ai.grounding`](../../okf/capabilities/ai.grounding.md) | Pro | Turn a natural-language request into a validated spec mutation plan. |
 | [`ai.spec-apply`](../../okf/capabilities/ai.spec-apply.md) | Pro | Apply an executable spec and submit plan-execution jobs. |
 | [`ai.approval-workflows`](../../okf/capabilities/ai.approval-workflows.md) | Enterprise | Organisational approval workflows and policy-scoped agent permissions. |
 
@@ -32,9 +30,9 @@ tools, search the catalog, query features, retrieve artifacts. Everything a
 read-only assistant needs is here, and none of it needs a licence file. If your
 use is "ask questions about my data", you are finished at Community.
 
-**Pro is the write boundary.** The three Pro keys are one capability seen from
-three angles: `ai.grounding` turns a sentence into a plan, `ai.agent-operations`
-validates and dry-runs it, `ai.spec-apply` executes it. An agent that composes a
+**Pro is the write boundary.** The two Pro keys are one capability seen from
+two angles: `ai.agent-operations` validates and dry-runs a plan, `ai.spec-apply`
+executes it. An agent that composes a
 Studio draft, changes a service, or runs a plan is using them. Without Pro, those
 tool calls are refused — the tools still appear in `tools/list`, because tool
 visibility is not an authorization boundary.

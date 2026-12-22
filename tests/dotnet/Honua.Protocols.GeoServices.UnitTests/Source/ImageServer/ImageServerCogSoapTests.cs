@@ -143,6 +143,41 @@ public sealed class ImageServerCogSoapTests
         withoutCogs.ErrorResult.Should().NotBeNull();
     }
 
+    [UnitTheory]
+    [Operation(Operations.GetMetadata)]
+    [InlineData("")]
+    [InlineData("<Geometry><XMin>0</XMin><YMin>0</YMin><XMax>1</XMax><YMax>1</YMax></Geometry>")]
+    public async Task ComputeHistograms_CallerWithOnlyMetadataAccess_IsForbidden(string arguments)
+    {
+        _layerResolver.ResolveFirstAccessibleLayerAsync(
+                Arg.Any<string>(), Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>(), Arg.Any<bool>())
+            .Returns(new ImageServerLayerResolution(0, null, null, Results.StatusCode(StatusCodes.Status403Forbidden)));
+
+        (await PostComputeHistogramsAsync(arguments)).Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.GetMetadata)]
+    [InlineData("")]
+    [InlineData("<Geometry><XMin>0</XMin><YMin>0</YMin><XMax>1</XMax><YMax>1</YMax></Geometry>")]
+    public async Task ComputeHistograms_QueryAccessWithdrawnBeforeTheRead_IsForbidden(string arguments)
+    {
+        _layerResolver.ValidatePublicationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int?>(), Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>())
+            .Returns(new ImageServerLayerResolution(0, null, null, Results.StatusCode(StatusCodes.Status403Forbidden)));
+
+        (await PostComputeHistogramsAsync(arguments)).Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    private async Task<int> PostComputeHistogramsAsync(string arguments)
+    {
+        var context = CreateSoapContext($"""
+            <ComputeHistograms xmlns="{GeoServicesNamespace}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tns="{GeoServicesNamespace}">{arguments.Replace("<Geometry>", "<Geometry xsi:type=\"tns:EnvelopeN\">", StringComparison.Ordinal)}</ComputeHistograms>
+            """);
+        await (await InvokeAsync(context)).ExecuteAsync(context);
+        return context.Response.StatusCode;
+    }
+
     private async Task<XElement> PostSoapAsync(string operation)
     {
         var context = CreateSoapContext($"""<{operation} xmlns="{GeoServicesNamespace}" />""");

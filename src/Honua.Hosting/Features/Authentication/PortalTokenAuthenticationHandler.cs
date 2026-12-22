@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Stac;
@@ -28,16 +29,10 @@ internal sealed class PortalTokenAuthenticationHandler(
     private const string InvalidTokenMessage = "The supplied portal token is invalid, expired, or bound to a different client.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source.";
     private const int PortalTokenLength = 64;
-    private const long MaxFormTokenBodyBytes = 1_048_576;
     private const int FormTokenBufferThresholdBytes = 32 * 1024;
 
-    private static readonly FormOptions FormTokenOptions = new()
-    {
-        ValueLengthLimit = (int)MaxFormTokenBodyBytes,
-        BufferBodyLengthLimit = MaxFormTokenBodyBytes,
-    };
-
     private readonly IPortalTokenIssuer _tokenIssuer = tokenIssuer ?? throw new ArgumentNullException(nameof(tokenIssuer));
+    private bool _formTokenSearchStoppedBeforeEnd;
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -58,9 +53,7 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         if (hasConflictingValues)
         {
-            // Two different values leave no single credential to judge; one of them may be a refused key.
-            MarkHeaderParsingFailure(transport);
-            return AuthenticateResult.Fail("Conflicting portal token values were supplied.");
+            return RefuseConflictingTokens(transport);
         }
 
         if (string.IsNullOrEmpty(token))
@@ -75,6 +68,11 @@ internal sealed class PortalTokenAuthenticationHandler(
         var validation = await _tokenIssuer.ValidateAsync(token, binding, Context.RequestAborted).ConfigureAwait(false);
         if (validation is not null)
         {
+            if (await RestOfFormCarriesAnotherTokenAsync().ConfigureAwait(false))
+            {
+                return RefuseConflictingTokens(transport);
+            }
+
             if (!besideAnotherCredential)
             {
                 if (transport == PortalTokenTransport.Authorization)
@@ -105,6 +103,11 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         if (apiKey.Success?.Principal is { } apiKeyPrincipal)
         {
+            if (await RestOfFormCarriesAnotherTokenAsync().ConfigureAwait(false))
+            {
+                return RefuseConflictingTokens(transport);
+            }
+
             if (fromQuery && HasAdministrativeAuthority(apiKeyPrincipal))
             {
                 // Admin keys must never travel in a URL; require a header transport.
@@ -125,6 +128,13 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         MarkRejectedCredential(token, transport);
         return AuthenticateResult.Fail(InvalidTokenMessage);
+    }
+
+    // Two different values leave no single credential to judge; one of them may be a refused key.
+    private AuthenticateResult RefuseConflictingTokens(PortalTokenTransport transport)
+    {
+        MarkHeaderParsingFailure(transport);
+        return AuthenticateResult.Fail("Conflicting portal token values were supplied.");
     }
 
     private void MarkHeaderParsingFailure(PortalTokenTransport transport)
@@ -159,7 +169,7 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private void AdmitIssuedTokenToLiveStreams(string token, PortalTokenValidation validation)
     {
-        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
+        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", validation.TokenReference ?? token, validation.ExpiresAt) with
         {
             BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
         });
@@ -325,19 +335,8 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         try
         {
-            var form = await ReadBoundedFormAsync().ConfigureAwait(false);
-            if (form is null
-                || !form.TryGetValue(TokenQueryParameter, out var formToken)
-                || StringValues.IsNullOrEmpty(formToken))
-            {
-                return default;
-            }
-
-            return ReadRepeatedToken(formToken);
-        }
-        catch (InvalidDataException)
-        {
-            return default;
+            var formToken = await ReadFormTokenValuesAsync().ConfigureAwait(false);
+            return StringValues.IsNullOrEmpty(formToken) ? default : ReadRepeatedToken(formToken);
         }
         catch (IOException) when (!Context.RequestAborted.IsCancellationRequested)
         {
@@ -356,7 +355,7 @@ internal sealed class PortalTokenAuthenticationHandler(
     {
         if (!LimitsEnforcementMiddleware.HasRequestBody(Context)
             || !HasFormUrlEncodedContentType(Request)
-            || Request.ContentLength is > MaxFormTokenBodyBytes
+            || Request.ContentLength > ResolveMaxBodyBytes()
             || !IsFormTokenPath(Request.Path))
         {
             return false;
@@ -380,27 +379,66 @@ internal sealed class PortalTokenAuthenticationHandler(
            || path.StartsWithSegments("/sharing", StringComparison.OrdinalIgnoreCase)
            || path.StartsWithSegments("/portal", StringComparison.OrdinalIgnoreCase);
 
-    private async Task<IFormCollection?> ReadBoundedFormAsync()
+    private LimitsOptions Limits => Context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+
+    private long ResolveMaxBodyBytes()
+        => LimitsEnforcementMiddleware.ResolveMaxPayloadSize(Context, Limits);
+
+    private async Task<StringValues> ReadFormTokenValuesAsync()
     {
         if (Context.Features.Get<IFormFeature>()?.Form is { } existing)
         {
-            return existing;
+            return existing[TokenQueryParameter];
         }
 
+        var maxBodyBytes = ResolveMaxBodyBytes();
         if (Request.Body.CanSeek)
         {
-            if (Request.Body.Length - Request.Body.Position > MaxFormTokenBodyBytes)
+            if (Request.Body.Length - Request.Body.Position > maxBodyBytes)
             {
-                return null;
+                return default;
             }
         }
         else
         {
-            Request.EnableBuffering(FormTokenBufferThresholdBytes, MaxFormTokenBodyBytes);
+            Request.EnableBuffering(FormTokenBufferThresholdBytes, maxBodyBytes);
         }
 
-        var boundedFormFeature = new FormFeature(Request, FormTokenOptions);
-        return await boundedFormFeature.ReadFormAsync(Context.RequestAborted).ConfigureAwait(false);
+        var scanner = new UrlEncodedFormFieldScanner(TokenQueryParameter, ResolvePreAuthenticationScanBytes(maxBodyBytes));
+        var values = await scanner.ReadDistinctValuesAsync(Request.Body, Context.RequestAborted).ConfigureAwait(false);
+        _formTokenSearchStoppedBeforeEnd = scanner.StoppedBeforeEnd;
+        return values;
+    }
+
+    // The caller is unknown while the token is looked for, so the search stops at the ceiling an anonymous
+    // caller gets. The route's own ceiling still bounds the buffered body the handler reads after sign-in.
+    private long ResolvePreAuthenticationScanBytes(long maxBodyBytes)
+        => Math.Min(maxBodyBytes, LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(Limits));
+
+    // The search before sign-in covers only the start of a large form. Once its token has signed the caller
+    // in, the rest is read under the route's own ceiling so a different token later in the form is refused.
+    private async Task<bool> RestOfFormCarriesAnotherTokenAsync()
+    {
+        if (!_formTokenSearchStoppedBeforeEnd)
+        {
+            return false;
+        }
+
+        try
+        {
+            var wholeForm = new UrlEncodedFormFieldScanner(TokenQueryParameter, ResolveMaxBodyBytes());
+            Request.Body.Position = 0;
+            var values = await wholeForm.ReadDistinctValuesAsync(Request.Body, Context.RequestAborted).ConfigureAwait(false);
+            return values.Count > 1;
+        }
+        catch (IOException) when (!Context.RequestAborted.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            Request.Body.Position = 0;
+        }
     }
 
     private static (string? Token, bool HasConflictingValues) ReadRepeatedToken(StringValues values)

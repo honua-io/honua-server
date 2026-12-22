@@ -13,7 +13,7 @@ release-channel expectations, see [Server + SDK compatibility](../concepts/ecosy
 Per [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md), the Studio control-plane surface (`/api/v1/studio/*`, `/api/v1/studio/ai/*`, and Studio collaboration endpoints), `docs/developer/api-specs/studio-api.json`, and the Studio-backed `POST /api/v1/admin/maps` (`publishMap`) endpoint are removed without aliases.
 
 - Build custom map and application experiences directly against the Honua SDKs and SDK Skills instead of server-hosted Studio drafts.
-- Publish hosted map documents via `POST /api/v1/console/publications` or the `honua_publish_map` MCP tool (backed by the canonical content publication registry and served at `GET /api/v1/published/{*routeSlug}`).
+- Publish hosted map documents via `POST /api/v1/console/publications` or the `honua_publish_map` MCP tool (backed by the canonical content publication registry and served at `GET /api/v1/published/{*routeSlug}`, whose `contentPayload` is the document exactly as published).
 - Native Forms (`/api/v1/admin/forms`, `/api/v1/forms`), Analysis content (`/api/v1/analysis/**`), Layers, Services, Styles, and Console publications remain intact.
 - Forward-only migration `263_RetireStudioTables.sql` drops retired `studio_*`, `saved_map_*`, and `package_drafts` tables and removes retired `studio_published_version` / `studio_published_route` rows from `promotion_deployments`.
 
@@ -195,6 +195,14 @@ Fetch a fresh token after password or OIDC sign-in because the token is bound to
 the current identity. Coordinate this server update with the Console client.
 See [browser sign-in](../guides/secure/authentication.md) for the session and
 separate-origin bearer flows.
+
+## Audit verification anchor status
+
+`GET /api/v1/admin/observability/audit/verify` now always returns `anchorStatus` in
+`ObservabilityAuditIntegrity`: `Checked`, `NotPublished`, `NotConfigured`, `Unavailable`
+or `Rejected`. Clients generated from an earlier contract must be regenerated, because
+the property is required. A strict client that rejects unknown properties must accept it.
+See [Verify the audit trail](../guides/secure/compliance.md#verify-the-audit-trail) for what each value means.
 
 ## Migration Baseline
 

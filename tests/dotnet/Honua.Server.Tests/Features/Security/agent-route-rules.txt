@@ -61,8 +61,6 @@ POST /api/v{version:apiVersion}/temporal/services/{serviceId}/layers/{layerId:in
 POST /geospatial.v1.SpecService/PlanSpec | Changes nothing.
 POST /mcp | Enforces central MCP tool side-effect and human-approval gating at dispatch.
 POST /sharing/rest/oauth2/introspect | Changes nothing.
-POST /v1/grounding/spec/mutate | Returns a changed spec and saves nothing.
-POST /v1/grounding/spec/summarize | Changes nothing.
 POST /v1/spec/plan | Changes nothing.
 POST /v1/spec/validate | Changes nothing.
 PUT /api/v{version:apiVersion}/admin/connections/{id}/layers/enabled | Its own agent rule decides (AgentApprovalFilter.LayerState).

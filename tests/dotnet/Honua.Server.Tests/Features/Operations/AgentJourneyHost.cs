@@ -222,7 +222,7 @@ internal sealed class McpJsonRpcClient(HttpClient client)
     public async Task<JsonElement> ReadResourceAsync(string uri)
     {
         var root = await SendAsync("resources/read", new { uri });
-        var text = root.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString()!;
+        var text = root.GetProperty("result").GetProperty("contents")[1].GetProperty("text").GetString()!;
         using var document = JsonDocument.Parse(text);
         return document.RootElement.Clone();
     }

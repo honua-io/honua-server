@@ -14,6 +14,9 @@ public sealed class SamlAuthenticationOptions
 
     public string? IdpEntityId { get; set; }
 
+    // The issuer recorded on every session this IdP starts; managed users are matched on it together with the NameID.
+    internal string SessionIssuer => $"saml:{(string.IsNullOrWhiteSpace(IdpEntityId) ? "idp" : IdpEntityId.Trim())}";
+
     public string? AssertionConsumerServiceUrl { get; set; }
 
     public string? SingleLogoutServiceUrl { get; set; }

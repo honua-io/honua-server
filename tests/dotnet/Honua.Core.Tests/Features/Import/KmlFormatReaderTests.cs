@@ -229,6 +229,17 @@ public sealed class KmlFormatReaderTests
             .WithMessage("*depth*");
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("""<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE kml [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>&xxe;</name><Point><coordinates>0,0</coordinates></Point></Placemark></Document></kml>""")]
+    [InlineData("""<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE kml [<!ENTITY a "lol"><!ENTITY b "&a;&a;&a;&a;">]><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>&b;</name><Point><coordinates>0,0</coordinates></Point></Placemark></Document></kml>""")]
+    public async Task ReadStreamingAsync_DtdOrExternalEntity_ThrowsInvalidDataException(string kml)
+    {
+        var act = () => ReadAllAsync(kml);
+
+        await act.Should().ThrowAsync<InvalidDataException>();
+    }
+
     private static async Task<List<NetTopologySuite.Features.IFeature>> ReadAllAsync(string kml)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(kml));

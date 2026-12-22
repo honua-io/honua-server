@@ -2289,6 +2289,12 @@
       "path": "/proposals/{id}/reject"
     },
     {
+      "operationId": "releaseRestoreCell",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/deploy/operations/{operationId}/release-cell"
+    },
+    {
       "operationId": "removeClientCertificateRevocation",
       "catalogOperationId": null,
       "method": "DELETE",

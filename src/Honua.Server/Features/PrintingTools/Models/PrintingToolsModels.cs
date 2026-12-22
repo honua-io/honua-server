@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Infrastructure.Admission;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -53,6 +54,9 @@ internal sealed class WebMapOperationalLayer
     public string? Url { get; set; }
     public double? Opacity { get; set; }
     public bool? Visibility { get; set; }
+    public WebMapLayerDefinition? LayerDefinition { get; set; }
+    public int[]? VisibleLayers { get; set; }
+    public WebMapSublayer[]? Layers { get; set; }
 
     [JsonIgnore]
     public int? ResolvedLayerId { get; set; }
@@ -65,6 +69,18 @@ internal sealed class WebMapOperationalLayer
 
     [JsonIgnore]
     public string? ResolvedServiceType { get; set; }
+}
+
+internal sealed class WebMapLayerDefinition
+{
+    public string? DefinitionExpression { get; set; }
+    public JsonElement? DrawingInfo { get; set; }
+}
+
+internal sealed class WebMapSublayer
+{
+    public int Id { get; set; }
+    public WebMapLayerDefinition? LayerDefinition { get; set; }
 }
 
 internal sealed class WebMapExportOptions
@@ -149,7 +165,12 @@ internal sealed record PrintJob(
     string TemplateName,
     int Dpi,
     int TotalElements,
-    JobSecurityContext? SubmitterSecurityContext = null);
+    JobSecurityContext? SubmitterSecurityContext = null)
+{
+    public WorkCaller? Submitter { get; init; }
+
+    public FairShareLease? QueueSlot { get; init; }
+}
 
 internal static class PrintOutputFormat
 {

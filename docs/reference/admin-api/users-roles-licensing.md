@@ -25,7 +25,7 @@ In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/
 
 ### Grant grammar
 
-Grants are case-insensitive and trimmed. A key may combine grants; its authority is the union. Creating a key requires at least one grant from this table; an unknown grant, or a `read:`, `write:` or `execute:` grant naming a service that does not exist, answers `400` naming the grant.
+Grants are case-insensitive and trimmed. A key may combine grants; its authority is the union. Creating a key requires at least one grant from this table; an unknown grant, or a `read:`, `write:` or `execute:` grant naming a service that does not exist, answers `400` naming the grant. OAuth scopes (`PUT /api/v1/admin/oauth-scopes`) take the same grants except `execute:`, and a client token carries the grants of the scopes it was issued with.
 
 | Grant | Authority |
 |---|---|

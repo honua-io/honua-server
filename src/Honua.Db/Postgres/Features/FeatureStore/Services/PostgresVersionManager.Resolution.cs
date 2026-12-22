@@ -20,7 +20,6 @@ internal sealed partial class PostgresVersionManager
     {
         public required Guid VersionId { get; init; }
         public required VersionState ExpectedState { get; init; }
-        public DateTimeOffset? OwnedAt { get; init; }
         public CancellationToken LockLostToken { get; init; }
     }
 
@@ -238,7 +237,7 @@ internal sealed partial class PostgresVersionManager
         return await command.ExecuteNonQueryAsync(db.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<DateTimeOffset?> SetVersionStateAsync(
+    private async Task SetVersionStateAsync(
         Guid versionId,
         VersionState state,
         CancellationToken cancellationToken)
@@ -246,17 +245,11 @@ internal sealed partial class PostgresVersionManager
         await using var connection = await _connectionProvider
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
-            "UPDATE honua.gdb_versions SET state = @state, modified_at = now() WHERE version_id = @id RETURNING modified_at",
+            "UPDATE honua.gdb_versions SET state = @state, modified_at = now() WHERE version_id = @id",
             connection);
         command.Parameters.AddWithValue("state", (short)state);
         command.Parameters.AddWithValue("id", versionId);
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result switch
-        {
-            DateTimeOffset dto => dto,
-            DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
-            _ => null,
-        };
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ResetVersionStateIfOwnedAsync(VersionStateResetTarget target)
@@ -267,8 +260,8 @@ internal sealed partial class PostgresVersionManager
             return;
         }
 
-        // On lease loss, only clear the transient state when no successor currently holds the lock
-        // and the row still carries the exact state/timestamp written by this holder.
+        // On lease loss, a successor that holds the lock owns the state. With the lock reacquired, no
+        // reconcile or post is running, so a transient state is left over from this one.
         await using var reacquired = await _versionLock
             .TryAcquireAsync(_lockScope, target.VersionId, MaintenanceLockLease, CancellationToken.None)
             .ConfigureAwait(false);
@@ -290,15 +283,10 @@ internal sealed partial class PostgresVersionManager
             SET state = @active, modified_at = now()
             WHERE version_id = @id
               AND state = @expected
-              AND (@owned_at IS NULL OR modified_at = @owned_at)
             """, connection);
         command.Parameters.AddWithValue("active", (short)VersionState.Active);
         command.Parameters.AddWithValue("id", target.VersionId);
         command.Parameters.AddWithValue("expected", (short)target.ExpectedState);
-        command.Parameters.Add(new NpgsqlParameter("owned_at", NpgsqlDbType.TimestampTz)
-        {
-            Value = target.OwnedAt is { } ownedAt ? ownedAt.UtcDateTime : DBNull.Value
-        });
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 }

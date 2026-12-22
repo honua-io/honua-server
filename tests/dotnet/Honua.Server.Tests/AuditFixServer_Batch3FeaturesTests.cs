@@ -85,9 +85,13 @@ public sealed class AuditFixServer_Batch3FeaturesTests
             Substitute.For<IFormPackageStore>(),
             new FormPackageValidator(targetMetadataResolver, Options.Create(limits)),
             targetMetadataResolver,
-            Substitute.For<IEditProcessor>(),
-            Substitute.For<IFeatureReader>(),
-            Substitute.For<IFeatureWriter>(),
+            new FormSubmissionEdits(
+                new FormTargetStore(
+                    Substitute.For<IEditProcessor>(),
+                    Substitute.For<IFeatureReader>(),
+                    Substitute.For<IFeatureWriter>()),
+                new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
+                NullLogger<FormSubmissionEdits>.Instance),
             Substitute.For<IAttachmentStore>(),
             Options.Create(limits),
             Options.Create(new FileUploadSecurityOptions()),

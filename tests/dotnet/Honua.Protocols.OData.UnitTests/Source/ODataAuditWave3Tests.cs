@@ -80,6 +80,36 @@ public sealed class ODataAuditWave3Tests
     }
 
     [UnitTest]
+    public async Task ODataQueryHandler_GeoParquetExportWithMoreRows_AdvertisesTheNextPage()
+    {
+        var graphProvider = CreateMaskedLayerGraphProvider();
+        var reader = Substitute.For<IFeatureReader>();
+        var moreRowsThanAnyPage = Enumerable.Range(1, new ODataOptions().MaxPageSize + 1)
+            .Select(id => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("public_name", $"row {id}")))
+            .ToImmutableArray();
+        reader.QueryAsync(5, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(moreRowsThanAnyPage.Length, moreRowsThanAnyPage));
+
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray<string>.Empty);
+        var (queryHandler, _, sp) = CreateQueryHandlers(graphProvider, reader, masks);
+        using var disposableSp = sp;
+
+        var ctx = CreateHttpContext(sp, "/odata/Layers(5)/Features", "?$format=parquet");
+        var result = await queryHandler.HandleGetFeaturesNonStreamingAsync(
+            ctx,
+            layerId: 5,
+            format: "parquet");
+        await result.ExecuteAsync(ctx);
+
+        ctx.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var link = ctx.Response.Headers.Link.ToString();
+        link.Should().StartWith("<https://localhost/odata/Layers(5)/Features?").And.EndWith(">; rel=\"next\"");
+        link.Should().Contain("$format=parquet");
+    }
+
+    [UnitTest]
     public async Task ODataQueryAndStreamingHandlers_SelectMaskedField_Return400UnknownField()
     {
         var graphProvider = CreateMaskedLayerGraphProvider();
@@ -601,6 +631,7 @@ public sealed class ODataAuditWave3Tests
         services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
         services.AddSingleton(masks);
         services.AddSingleton(Options.Create(new LimitsOptions()));
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(queryHandler);
         var sp = services.BuildServiceProvider();
 

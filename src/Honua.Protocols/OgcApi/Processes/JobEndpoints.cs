@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -13,7 +14,6 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Geoprocessing;
-using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -51,6 +51,7 @@ internal static class JobEndpoints
         endpoints.MapGet($"{BasePath}/jobs/{{jobId}}/results", GetJobResults)
             .WithTags(Tag)
             .WithName("OgcProcessesJobResults")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Get job results")
             .Produces<OgcResultsDocument>()
             .Produces<OgcProcessError>(StatusCodes.Status404NotFound)
@@ -394,7 +395,7 @@ internal static class JobEndpoints
         }
 
         if (OgcProcessesExecutionMetadata.UsesValueTransmission(job.Spec.Parameters)
-            && !CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile))
+            && !RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile))
         {
             return await BuildValueResultsResponseAsync(job, context, resultPackage).ConfigureAwait(false);
         }
@@ -768,7 +769,7 @@ internal static class JobEndpoints
     {
         var outputs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var selectedOutputNames = GetSelectedOutputNames(job);
-        var isBrokeredJob = CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile);
+        var isBrokeredJob = RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile);
         for (var index = 0; index < resultPackage.Artifacts.Count; index++)
         {
             var artifact = resultPackage.Artifacts[index];

@@ -30,8 +30,6 @@ internal sealed class CustomCodeOptions
 
     public string? ApiBaseUrl { get; set; }
 
-    public string OutputPrefixRoot { get; set; } = string.Empty;
-
     public TimeSpan JobTimeout { get; set; } = TimeSpan.FromHours(1);
 
     // Token expiry adds a short grace past the job timeout so in-flight callbacks can finish and then stops.

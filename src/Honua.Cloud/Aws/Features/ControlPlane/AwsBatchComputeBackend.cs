@@ -229,6 +229,9 @@ internal sealed partial class AwsBatchComputeBackend(
 
     private const int MinimumAttemptDurationSeconds = 60;
 
+    private const int HarnessToolFailedExitCode = 1;
+    private const int HarnessSetupFailedExitCode = 2;
+
     internal static TimeSpan PendingDiscoveryGracePeriod => TimeSpan.FromMinutes(2);
 
     internal AwsBatchComputeBackend(
@@ -357,17 +360,16 @@ internal sealed partial class AwsBatchComputeBackend(
         {
             throw new InvalidOperationException("Custom-code artifact capability issuer is unavailable.");
         }
-        var queueWait = options.Value.CustomCodeMaxQueueWaitSeconds;
-        if (queueWait is < 1 or > 86400)
-        {
-            throw new InvalidOperationException("Custom-code queue wait must be between 1 and 86400 seconds.");
-        }
+        var queueWait = CustomCodeRunWindow.RequireSeconds(options.Value.CustomCodeMaxQueueWaitSeconds, "queue wait");
+        var runSeconds = CustomCodeRunWindow.RequireSeconds(
+            TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? CustomCodeRunWindow.DefaultRunSeconds,
+            AwsBatchParameterKeys.TimeoutSeconds);
         var startDeadline = DateTimeOffset.UtcNow.AddSeconds(queueWait);
         var attempt = checked(job.AttemptCount + 1);
         var issuance = await scopedTokenIssuer.IssueAsync(new ScopedJobTokenRequest(
             owner.PrincipalId, owner.TenantId, owner.Roles, owner.Grants,
             job.OperationId, owner.DeclaredScope,
-            startDeadline.AddSeconds(TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? 3600).AddMinutes(5))
+            startDeadline.AddSeconds(runSeconds).AddMinutes(5))
         { Attempt = attempt }, cancellationToken).ConfigureAwait(false);
         var prepared = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -667,6 +669,7 @@ internal sealed partial class AwsBatchComputeBackend(
             return new BatchComputeObservation
             {
                 Status = mapped,
+                IsRetryable = !IsHarnessReportedFailure(job, state),
                 ProviderOperationId = providerId,
                 Message = message
             };
@@ -795,6 +798,7 @@ internal sealed partial class AwsBatchComputeBackend(
             return new BatchComputeObservation
             {
                 Status = mapped,
+                IsRetryable = !IsHarnessReportedFailure(job, summary),
                 ProviderOperationId = summary.JobId,
                 RecoveredAttemptCount = string.IsNullOrWhiteSpace(job.ProviderOperationId)
                     && job.Audit.CustomCodeOwnerScope is not null
@@ -1108,6 +1112,13 @@ internal sealed partial class AwsBatchComputeBackend(
 
         return overrides;
     }
+
+    // A lost or reclaimed host leaves no exit code or a signal code. Exit codes 1 and 2 are the
+    // worker harness's own verdicts, so they are final only on the brokered harness lane.
+    private static bool IsHarnessReportedFailure(ExecutionJobRecord job, AwsBatchJobState state)
+        => job.Audit.CustomCodeOwnerScope is not null
+            && RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile)
+            && state.ExitCode is HarnessToolFailedExitCode or HarnessSetupFailedExitCode;
 
     private static string BuildObservationMessage(AwsBatchJobState state)
     {

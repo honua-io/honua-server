@@ -53,6 +53,10 @@ internal static class PublishResultMaterializer
 
     private const string AudienceProbeActor = "publish-result-audience";
 
+    // The materialized table is shared by every approver of the result, so the import ledger
+    // that guards it is scoped to the server rather than to whoever approved this publish.
+    internal const string ImportLedgerActor = "publish-result-materializer";
+
     public static bool IsInlineArtifact(ArtifactRef artifact)
         => ServerJobArtifactImporter.SupportsImportEnvelope(artifact.Uri)
             || (artifact.Kind == ArtifactKind.FeatureLayer
@@ -143,9 +147,9 @@ internal static class PublishResultMaterializer
         {
             Services = services,
         };
-        var probe = Command(httpContext, source, targetSrid: null);
+        var probe = ImportCommand(httpContext, source, targetSrid: null);
         var producer = await ServerJobArtifactImporter.PreviewAsync(probe, context, cancellationToken).ConfigureAwait(false);
-        var command = Command(httpContext, source, producer.SourceSrid);
+        var command = ImportCommand(httpContext, source, producer.SourceSrid);
         var preview = await ServerJobArtifactImporter.PreviewAsync(command, context, cancellationToken).ConfigureAwait(false);
         var receipt = await ServerJobArtifactImporter.ImportAsync(
             command with { StagePreview = preview },
@@ -164,7 +168,7 @@ internal static class PublishResultMaterializer
         };
     }
 
-    private static ServerJobArtifactImportCommand Command(HttpContext httpContext, PublishResultSource source, int? targetSrid)
+    internal static ServerJobArtifactImportCommand ImportCommand(HttpContext httpContext, PublishResultSource source, int? targetSrid)
     {
         var tenant = httpContext.RequestServices.GetService<ITenantContext>();
         if (tenant is null || !tenant.RequireTenantId(out var tenantId, out _))
@@ -172,13 +176,12 @@ internal static class PublishResultMaterializer
             throw new GeoprocessingValidationException("A tenant is required to publish a job result.");
         }
 
-        var actorId = McpAuthorizationHelper.ResolveActorId(httpContext.User);
         var intentId = "publish-result-" + Digest($"{source.JobId}\n{source.Artifact.ArtifactId}")[..24];
         var schema = ImportTargetSchemaPolicy.GetOperationalSchemas(httpContext.RequestServices.GetService<IConfiguration>())[0];
         return new ServerJobArtifactImportCommand(
             intentId,
             tenantId,
-            actorId,
+            ImportLedgerActor,
             schema,
             StagedImportOperation.DestinationTable(tenantId, TargetId, intentId),
             new DatasetImportServerJobArtifactReference(

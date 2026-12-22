@@ -6,12 +6,10 @@ using Honua.Core.Features.Publishing.Content;
 using Honua.Core.Features.Publishing.Content.Abstractions;
 using Honua.Core.Features.Publishing.Content.Domain;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Features.Console.Publications;
 
@@ -265,7 +263,6 @@ internal static class ContentPublicationEndpoints
 
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, publicationId);
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, detail.Route.ActiveRevision);
-            await InvalidateAsync(context, detail.Route.PublicationId, detail.Route.RouteSlug).ConfigureAwait(false);
             await ContentPublicationAudit.RecordAsync(auditLog, context, "content-publication.republish", AuditOutcome.Success, publicationId).ConfigureAwait(false);
             ContentPublicationEndpointsLog.Republished(logger, publicationId, detail.Route.RouteSlug, detail.Route.ActiveRevision);
             return Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail);
@@ -308,7 +305,6 @@ internal static class ContentPublicationEndpoints
 
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, publicationId);
             activity?.SetTag(ContentPublicationTelemetry.TagRevision, detail.Route.ActiveRevision);
-            await InvalidateAsync(context, detail.Route.PublicationId, detail.Route.RouteSlug).ConfigureAwait(false);
             await ContentPublicationAudit.RecordAsync(auditLog, context, "content-publication.rollback", AuditOutcome.Success, publicationId).ConfigureAwait(false);
             ContentPublicationEndpointsLog.RolledBack(logger, publicationId, detail.Route.RouteSlug, detail.Route.ActiveRevision);
             return Results.Json(detail, ContentPublicationJsonContext.Default.ContentPublicationDetail);
@@ -350,7 +346,6 @@ internal static class ContentPublicationEndpoints
             var result = await service.UpdatePolicyAsync(publicationId, request, actor, context.TraceIdentifier, context.RequestAborted).ConfigureAwait(false);
 
             activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, publicationId);
-            await InvalidateAsync(context, result.Detail.Route.PublicationId, result.Detail.Route.RouteSlug).ConfigureAwait(false);
             await ContentPublicationAudit.RecordAsync(
                 auditLog,
                 context,
@@ -390,13 +385,4 @@ internal static class ContentPublicationEndpoints
         => exception is ContentPublicationValidationException validation
             ? ProblemDetailsHelpers.CreateValidationProblem(context, validation.StatusCode, validation.Errors, validation.Message)
             : ProblemDetailsHelpers.CreateAdminProblem(context, exception.StatusCode, exception.Message);
-
-    private static async Task InvalidateAsync(HttpContext context, string publicationId, string routeSlug)
-    {
-        var invalidation = context.RequestServices.GetService<OutputCacheInvalidationService>();
-        if (invalidation is not null)
-        {
-            await invalidation.InvalidatePublicationAsync(publicationId, routeSlug, context.RequestAborted).ConfigureAwait(false);
-        }
-    }
 }

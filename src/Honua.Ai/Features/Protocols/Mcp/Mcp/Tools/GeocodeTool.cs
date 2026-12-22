@@ -60,7 +60,7 @@ internal sealed class GeocodeTool : IMcpTool
 
         // No entitlement gate: forward geocoding is a Community capability.
         var argument = McpToolHelpers.ParseArguments(arguments, LocationJsonContext.Default.McpGeocodeArgument);
-        var request = ToDomainRequest(argument);
+        var (request, outSrid) = ToDomainRequest(argument);
         var providerName = string.IsNullOrWhiteSpace(argument.Provider) ? null : argument.Provider.Trim();
 
         // IGeocodeCoordinatorService is scoped (it composes scoped provider
@@ -87,25 +87,43 @@ internal sealed class GeocodeTool : IMcpTool
                 $"Geocoding failed: {result.ErrorMessage ?? "no provider produced a result."}");
         }
 
+        var projection = new GeocodeOutputProjection(httpContext.RequestServices, outSrid);
         var output = new McpGeocodeOutput
         {
             Provider = result.ProviderName,
-            Candidates = result.Data.Select(static candidate => new McpGeocodeCandidate
-            {
-                Address = candidate.Address,
-                X = candidate.X,
-                Y = candidate.Y,
-                Score = candidate.Score,
-                Srid = candidate.SpatialReferenceWkid,
-                MatchLevel = candidate.MatchLevel,
-                AddressType = candidate.AddressType
-            }).ToList()
+            Candidates = await ProjectCandidatesAsync(projection, result.Data, cancellationToken).ConfigureAwait(false)
         };
 
-        return McpToolHelpers.SuccessUntrustedResult(output, LocationJsonContext.Default.McpGeocodeOutput);
+        return McpToolHelpers.SuccessResult(output, LocationJsonContext.Default.McpGeocodeOutput);
     }
 
-    private static ForwardGeocodeRequest ToDomainRequest(McpGeocodeArgument argument)
+    private static async Task<List<McpGeocodeCandidate>> ProjectCandidatesAsync(
+        GeocodeOutputProjection projection,
+        IReadOnlyList<GeocodeCandidate> found,
+        CancellationToken cancellationToken)
+    {
+        var candidates = new List<McpGeocodeCandidate>(found.Count);
+        foreach (var candidate in found)
+        {
+            var (x, y) = await projection
+                .ToOutputSridAsync((candidate.X, candidate.Y), cancellationToken)
+                .ConfigureAwait(false);
+            candidates.Add(new McpGeocodeCandidate
+            {
+                Address = candidate.Address,
+                X = x,
+                Y = y,
+                Score = candidate.Score,
+                Srid = projection.OutSrid,
+                MatchLevel = candidate.MatchLevel,
+                AddressType = candidate.AddressType
+            });
+        }
+
+        return candidates;
+    }
+
+    private static (ForwardGeocodeRequest Request, int OutSrid) ToDomainRequest(McpGeocodeArgument argument)
     {
         if (string.IsNullOrWhiteSpace(argument.Address))
         {
@@ -130,10 +148,11 @@ internal sealed class GeocodeTool : IMcpTool
             throw new GeoprocessingValidationException(GeocodeCountryCodes.InvalidMessage);
         }
 
-        return new ForwardGeocodeRequest(
+        var request = new ForwardGeocodeRequest(
             Query: argument.Address.Trim(),
             MaxResults: maxResults,
-            SpatialReferenceWkid: outSrid,
+            SpatialReferenceWkid: GeocodeOutputProjection.ProviderSrid,
             CountryCodes: string.IsNullOrWhiteSpace(argument.CountryCodes) ? null : argument.CountryCodes.Trim());
+        return (request, outSrid);
     }
 }

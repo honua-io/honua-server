@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
 using Honua.TestKit;
@@ -23,13 +24,7 @@ public sealed class PgRoutingProviderIntegrationTests : IClassFixture<PgRoutingF
     {
         ArgumentNullException.ThrowIfNull(fixture);
         _fixture = fixture;
-        var connectionProvider = new FixtureDatabaseConnectionProvider(fixture.DataSource, fixture.ConnectionString);
-        _provider = new PgRoutingProvider(
-            new FixtureDatabaseSessionFactory(connectionProvider),
-            NullLogger<PgRoutingProvider>.Instance,
-            new ProfiledNetworkDatasetResolver(),
-            Options.Create(new RoutingConfiguration()),
-            new RoutingSolveCapacityLimiter());
+        _provider = CreateProvider(fixture, new ProfiledNetworkDatasetResolver());
     }
 
     [RoutingTest(RoutingTestEnv)]
@@ -238,6 +233,62 @@ public sealed class PgRoutingProviderIntegrationTests : IClassFixture<PgRoutingF
         Assert.Single(fromResult.Polygons);
         Assert.Single(toResult.Polygons);
         Assert.Contains("Polygon", toResult.Polygons[0].GeometryGeoJson, StringComparison.Ordinal);
+    }
+
+    [RoutingTest(RoutingTestEnv)]
+    public async Task SolveServiceArea_NullCost_ClosesTheDirectionLikeANegativeCost()
+    {
+        var withNullCosts = await SolveEastwardNetworkAreasAsync("null_cost_ways", closedCost: "NULL");
+        var withNegativeCosts = await SolveEastwardNetworkAreasAsync("negative_cost_ways", closedCost: "-1");
+        var withOpenCosts = await SolveEastwardNetworkAreasAsync("open_cost_ways", closedCost: "1");
+
+        Assert.Equal(withNegativeCosts, withNullCosts);
+        Assert.NotEqual(withOpenCosts, withNullCosts);
+    }
+
+    // Westward travel costs closedCost. The facility sits in the middle of the lattice, so closing it shrinks every area.
+    private async Task<string[]> SolveEastwardNetworkAreasAsync(string edgeTable, string closedCost)
+    {
+        await using (var command = _fixture.DataSource.CreateCommand(
+            $"""
+            DROP TABLE IF EXISTS public.{edgeTable};
+            CREATE TABLE public.{edgeTable} AS TABLE public.ways;
+            UPDATE public.{edgeTable} SET reverse_cost = {closedCost} WHERE name LIKE 'h%';
+            """))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var dataset = NetworkDataset.Default with { EdgeTable = $"public.{edgeTable}" };
+        var provider = CreateProvider(_fixture, new FixedNetworkDatasetResolver(dataset));
+        var facilities = new[] { new RoutePoint(0.01, 0.01) };
+        var byTime = await provider.SolveServiceAreaAsync(
+            new ServiceAreaSolveRequest(facilities, [1.0], ServiceAreaTravelDirection.FromFacility), CancellationToken.None);
+        var byDistance = await provider.SolveServiceAreaAsync(
+            new ServiceAreaSolveRequest(facilities, [1500.0], ServiceAreaTravelDirection.FromFacility)
+            {
+                Impedance = ServiceAreaImpedance.Distance,
+            },
+            CancellationToken.None);
+        return
+        [
+            Assert.Single(byTime.Polygons).GeometryGeoJson,
+            Assert.Single(byDistance.Polygons).GeometryGeoJson,
+        ];
+    }
+
+    private static PgRoutingProvider CreateProvider(PgRoutingFixture fixture, INetworkDatasetResolver datasetResolver)
+        => new(
+            new FixtureDatabaseSessionFactory(new FixtureDatabaseConnectionProvider(fixture.DataSource, fixture.ConnectionString)),
+            NullLogger<PgRoutingProvider>.Instance,
+            datasetResolver,
+            Options.Create(new RoutingConfiguration()),
+            new RoutingSolveCapacityLimiter());
+
+    private sealed class FixedNetworkDatasetResolver(NetworkDataset dataset) : INetworkDatasetResolver
+    {
+        public Task<NetworkDataset?> ResolveAsync(string datasetId, CancellationToken cancellationToken = default)
+            => Task.FromResult<NetworkDataset?>(dataset);
     }
 
     private static (double X, double Y) Wgs84ToWebMercator(double lon, double lat)

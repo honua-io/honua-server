@@ -87,6 +87,8 @@ public sealed class McpMrtrClarificationTests
         input.GetProperty("params").GetProperty("mode").GetString().Should().Be("form");
         input.GetProperty("params").GetProperty("requestedSchema").GetProperty("properties")
             .GetProperty("workflow_family").GetProperty("enum").GetArrayLength().Should().Be(2);
+        input.GetProperty("params").GetProperty("_meta").GetProperty("dataTrust").GetString()
+            .Should().Be("untrusted_external_data");
     }
 
     [UnitTest]

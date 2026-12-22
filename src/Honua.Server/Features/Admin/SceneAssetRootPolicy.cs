@@ -30,6 +30,12 @@ internal static class SceneAssetRootPolicy
         return IsInside(contentRoot, assetRoot, [DefaultSceneDirectory, generationRoot, .. configured]);
     }
 
+    public static bool IsSameDirectory(IServiceProvider services, string first, string second)
+    {
+        var contentRoot = services.GetRequiredService<IHostEnvironment>().ContentRootPath;
+        return string.Equals(Resolve(contentRoot, first), Resolve(contentRoot, second), StringComparison.Ordinal);
+    }
+
     internal static bool IsInside(string contentRoot, string assetRoot, IEnumerable<string> directories)
     {
         var root = Resolve(contentRoot, assetRoot);

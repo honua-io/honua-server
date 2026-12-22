@@ -74,12 +74,14 @@ Streamed framing:
 - **`complete: false`** means the baseline hit `FeatureStreaming__MaxSnapshotFeatures` (default 5000), `FeatureStreaming__MaxSnapshotScanRows` (default 20000), or `FeatureStreaming__MaxSnapshotBytes` (default 4 MiB). Do not treat a truncated baseline as authoritative state — narrow the subscription scope or raise the bounds. All three are advertised on `/api/v1/streaming/features/capabilities`, and the stream sends a terminating `status: error` frame naming which bound it hit. The byte budget is the one a large-geometry layer reaches first, and it is what keeps a baseline deliverable through a response path that buffers before returning (API gateways and serverless invoke responses are commonly capped at 6 MB).
 
 - **An unservable snapshot is a typed problem, not a dead stream.** If a layer in the subscription scope has left the catalog, or its backing store will not accept the baseline read, the request is refused with an RFC 7807 `503` problem document naming the condition — before the stream is opened, since a committed stream can no longer carry a status code.
+- **A layer published from your own source has no baseline.** The change log records edits to features Honua stores, not changes made to a table, view, query or file you published, or to data reached through a data connection. A snapshot subscription to such a layer is refused with a `400` problem document (an `invalid-subscription` error on a WebSocket `subscribe` frame). Query the layer instead.
 - **On SSE, only `snapshot-end` carries an `id:`.** On WebSocket, completed `snapshot-end` and batched `snapshot` frames carry `resumeCursor`; incomplete baselines omit it. A baseline becomes a resumable cursor only once it is whole, so a connection that drops mid-baseline reconnects (via `Last-Event-ID`) into another snapshot rather than a delta tail with a half-applied baseline.
 - **A replay-window gap ends the stream before the first post-gap delta is emitted.** Reconnect with the last complete cursor; snapshot mode then returns a replacement snapshot instead of letting a retention race leave stale state marked current.
 
 Each advertised layer also carries `canCompleteBaseline`, separately from `canSubscribe`.
-`false` means a bounded probe found more of the caller's visible feature IDs than the
-feature cap allows when capabilities were read. `null` means unknown: fewer IDs were
+`false` means the layer is published from your own source, or a bounded probe found more
+of the caller's visible feature IDs than the feature cap allows when capabilities were
+read. `null` means unknown: fewer IDs were
 found, the store returned an error, its shared one-second lookup budget expired, or
 streaming is disabled. The probe reads at most 5001 IDs per layer and does not count
 the whole dataset. It cannot establish that the byte budget fits, so the server

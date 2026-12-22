@@ -129,7 +129,7 @@ internal sealed partial class TileOperationExecutionCore
         }
         else
         {
-            await _cacheInvalidationService.InvalidateOgcMetadataAsync(cancellationToken).ConfigureAwait(false);
+            await _cacheInvalidationService.InvalidateEverythingAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return progress with
@@ -168,7 +168,7 @@ internal sealed partial class TileOperationExecutionCore
         var total = (long)layerIds.Count * tileCoordinates.Count;
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
-        var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider }, cancellationToken).ConfigureAwait(false);
+        var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -798,8 +798,8 @@ internal sealed partial class TileOperationExecutionCore
         var tileQuery = inputs is null
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
             : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
-        var tileLimits = inputs?.Limits ?? _tileLimits;
         var deepestZoom = tileCoordinates.Max(coordinate => coordinate.Z);
+        var deepestLimits = inputs?.CompleteAtDeepestZoom == true ? UnbudgetedTileLimits(deepestZoom) : _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
         foreach (var coordinate in tileCoordinates)
@@ -814,7 +814,7 @@ internal sealed partial class TileOperationExecutionCore
                     coordinate.Z,
                     tileQuery,
                     _tileOptions,
-                    coordinate.Z < deepestZoom && inputs?.OverviewLimits is { } overviewLimits ? overviewLimits : tileLimits,
+                    coordinate.Z < deepestZoom ? _tileLimits : deepestLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 if (tileData is { Length: > 0 } && inputs?.TextProperty is { } textProperty)
@@ -885,7 +885,7 @@ internal sealed partial class TileOperationExecutionCore
 
         var coverage = BuildTileCoverage(writtenCoordinates);
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
-        var vectorFields = BuildVectorFields(resource);
+        var vectorFields = BuildVectorFields(resource, inputs?.MaskedFields ?? []);
         if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType is "integer" or "number")
         {
             vectorFields[textField] = "string";
@@ -976,7 +976,7 @@ internal sealed partial class TileOperationExecutionCore
         }
     }
 
-    private static string BuildPublishObjectKey(
+    internal static string BuildPublishObjectKey(
         string? providerKeyPrefix,
         string publishKeyPrefix,
         string? serviceId,
@@ -1024,7 +1024,7 @@ internal sealed partial class TileOperationExecutionCore
             }
         }
 
-        return builder.Length == 0 ? "_" : builder.ToString();
+        return builder.ToString().Trim('.').Length == 0 ? "_" : builder.ToString();
     }
 
     private static string ResolvePublishBucket(CloudStorageOptions options)
@@ -1153,7 +1153,7 @@ internal sealed partial class TileOperationExecutionCore
     // Every tile read uses the captured layer state, so a filter relaxed mid-build cannot widen the archive.
     private PMTilesBuildInputs? PinnedTo(ArchiveBuildScope scope)
         => scope.Query is { } query
-            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [], _tileLimits)
+            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [])
             {
                 Filter = query.EnforcedSqlFilter
             }
@@ -1166,7 +1166,7 @@ internal sealed partial class TileOperationExecutionCore
         return hidden is { Count: > 0 } ? new FeatureQuery { EnforcedMaskedFields = [.. hidden] } : null;
     }
 
-    private static Dictionary<string, string> BuildVectorFields(MetadataV2Object? resource)
+    internal static Dictionary<string, string> BuildVectorFields(MetadataV2Object? resource, ImmutableArray<string> maskedFields)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (resource is null)
@@ -1177,7 +1177,7 @@ internal sealed partial class TileOperationExecutionCore
         var geometryField = resource.FindPrimaryGeometryField();
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Hidden || (geometryField is not null &&
+            if (field.Hidden || maskedFields.Contains(field.Name, StringComparer.OrdinalIgnoreCase) || (geometryField is not null &&
                 string.Equals(field.Name, geometryField.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
@@ -1289,14 +1289,13 @@ internal sealed partial class TileOperationExecutionCore
     // Overrides for a build whose archive must match a captured feature set exactly.
     private sealed record PMTilesBuildInputs(
         IReadOnlyDictionary<string, string> Extensions,
-        ImmutableArray<string> MaskedFields,
-        TileLimits Limits)
+        ImmutableArray<string> MaskedFields)
     {
         public SqlFragment? Filter { get; init; }
 
         public string? TextProperty { get; init; }
 
-        public TileLimits? OverviewLimits { get; init; }
+        public bool CompleteAtDeepestZoom { get; init; }
     }
 
     private sealed record PMTilesBuildResult

@@ -655,6 +655,30 @@ public class DuckDBFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildBinsQuery_DateBinWithStatistics_ComputesTheStatistics()
+    {
+        var bin = new BinDefinition
+        {
+            Type = BinType.Date,
+            Field = "name",
+            DateBin = new DateBinDefinition { BinField = "name", CalendarUnit = "year" },
+            OutStatistics =
+            [
+                new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Max,
+                    OnStatisticField = "area",
+                    OutStatisticFieldName = "max_area"
+                }
+            ]
+        };
+
+        var result = _builder.BuildBinsQuery(TestLayerId, new FeatureQuery(), bin);
+
+        Assert.Contains("max_area", result.Sql);
+    }
+
+    [Fact]
     public void BuildSelectQuery_UnknownLayerId_Throws()
     {
         Assert.Throws<KeyNotFoundException>(() =>

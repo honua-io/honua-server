@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql;
+using Honua.Db.MySql.Features.FeatureStore.Services;
 
 namespace Honua.Db.MySql.Features.FeatureStore;
 
@@ -23,7 +24,7 @@ internal sealed class MySqlFeatureStore :
 {
     private const int DefaultStreamingPageSize = 1000;
 
-    private readonly IFeatureQueryBuilder _queryBuilder;
+    private readonly MySqlFeatureQueryBuilder _queryBuilder;
     private readonly IFeatureDataAccess _dataAccess;
     private readonly IMetadataV2GraphProvider? _v2Provider;
     private readonly IFilterExpressionService? _filterExpressionService;
@@ -31,7 +32,7 @@ internal sealed class MySqlFeatureStore :
     private readonly FeatureProviderBinding? _binding;
 
     public MySqlFeatureStore(
-        IFeatureQueryBuilder queryBuilder,
+        MySqlFeatureQueryBuilder queryBuilder,
         IFeatureDataAccess dataAccess,
         LayerReadSecurityResolver readSecurity,
         IMetadataV2GraphProvider? v2Provider = null,
@@ -41,7 +42,7 @@ internal sealed class MySqlFeatureStore :
     }
 
     private MySqlFeatureStore(
-        IFeatureQueryBuilder queryBuilder,
+        MySqlFeatureQueryBuilder queryBuilder,
         IFeatureDataAccess dataAccess,
         IMetadataV2GraphProvider? v2Provider,
         IFilterExpressionService? filterExpressionService,
@@ -126,11 +127,16 @@ internal sealed class MySqlFeatureStore :
         var hasMore = false;
         if (query.Limit.HasValue && query.Limit.Value > 0)
         {
-            var offset = query.Offset ?? 0;
-            hasMore = totalCount > offset + features.Length;
+            hasMore = FeatureQueryPageTotals.HasMoreAfterPage(totalCount, query.Offset, features.Length);
         }
 
         return QueryResult<Feature>.Create(totalCount, features, hasMore);
+    }
+
+    internal static int? TryComputeNextOffset(int startOffset, int emitted)
+    {
+        var clamped = Math.Max(0, startOffset);
+        return emitted > int.MaxValue - clamped ? null : clamped + emitted;
     }
 
     public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
@@ -211,6 +217,11 @@ internal sealed class MySqlFeatureStore :
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        if (query.Limit is < 0)
+        {
+            return PagedQueryResult<Feature>.Empty();
+        }
+
         if (!query.Limit.HasValue || query.Limit.Value == int.MaxValue)
         {
             var result = await QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
@@ -255,17 +266,17 @@ internal sealed class MySqlFeatureStore :
     {
         // The slice has no native cursor/streaming over MySQL connections, so iterate the
         // existing select path in fixed-size pages. Pagination preserves the user-supplied
-        // LIMIT/OFFSET when present. The query builder injects an ascending primary-key
-        // ORDER BY when LIMIT or OFFSET is set without a caller-supplied OrderBy — every
-        // page query below has Limit set, so each emitted SELECT is deterministically
-        // ordered without the store doing any extra bookkeeping.
+        // LIMIT/OFFSET when present. Every page query has Limit set, so the query builder
+        // orders an unsorted stream by primary key, and a caller's sort gets the primary key
+        // as its final tiebreaker.
         // Stamp the layer's permanent filter once so every page query carries it, and refuse
         // the stream when a policy applies that this provider cannot enforce.
         query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        query = _queryBuilder.WithPrimaryKeyTiebreaker(layerId, query);
 
         var effectiveBatchSize = batchSize > 0 ? batchSize : DefaultStreamingPageSize;
         var requestedLimit = query.Limit;
-        var startOffset = query.Offset ?? 0;
+        var startOffset = Math.Max(0, query.Offset ?? 0);
         var emitted = 0;
 
         while (true)
@@ -285,6 +296,12 @@ internal sealed class MySqlFeatureStore :
                 yield break;
             }
 
+            var pageOffset = TryComputeNextOffset(startOffset, emitted);
+            if (!pageOffset.HasValue)
+            {
+                yield break;
+            }
+
             var pageSize = remainingBudget.HasValue
                 ? Math.Min(effectiveBatchSize, remainingBudget.Value)
                 : effectiveBatchSize;
@@ -292,7 +309,7 @@ internal sealed class MySqlFeatureStore :
             var pageQuery = query with
             {
                 Limit = pageSize,
-                Offset = startOffset + emitted
+                Offset = pageOffset.Value
             };
 
             var selectQuery = _queryBuilder.BuildSelectQuery(layerId, pageQuery);

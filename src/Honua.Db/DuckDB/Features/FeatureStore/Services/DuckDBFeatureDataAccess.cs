@@ -6,12 +6,14 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.IO;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.DuckDB;
@@ -22,6 +24,7 @@ namespace Honua.Db.DuckDB.Features.FeatureStore.Services;
 
 internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
 {
+    internal const int MaxWkbBytes = 64 * 1024 * 1024;
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly DuckDBLayerRegistry _layerRegistry;
     private readonly IPerformanceMonitor? _performanceMonitor;
@@ -102,6 +105,11 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
                 var points = ImmutableArray.CreateBuilder<ProjectedPoint>();
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
+                    if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                    {
+                        continue;
+                    }
+
                     var x = reader.GetDouble(0);
                     var y = reader.GetDouble(1);
                     points.Add(new ProjectedPoint { X = x, Y = y });
@@ -286,7 +294,7 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
 
                 if (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
-                    if (reader.IsDBNull(0))
+                    if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
                     {
                         return null;
                     }
@@ -352,7 +360,7 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
                     var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                     for (var i = 0; i < reader.FieldCount; i++)
                     {
-                        row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                        row[reader.GetName(i)] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i));
                     }
 
                     results.Add(row);
@@ -458,9 +466,7 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
         {
             using (stream)
             {
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                return ms.ToArray();
+                return BoundedStreamReader.ReadToArray(stream, MaxWkbBytes);
             }
         }
 
@@ -497,6 +503,10 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
             int i => (long)i,
             short s => (long)s,
             float f => (double)f,
+            ulong u when u <= long.MaxValue => (long)u,
+            ulong u => (decimal)u,
+            BigInteger big when big >= long.MinValue && big <= long.MaxValue => (long)big,
+            BigInteger big => (double)big,
             _ => value
         };
     }

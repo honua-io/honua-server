@@ -53,6 +53,7 @@ internal static class CogArtifactEndpoints
                 ["GET", "HEAD"],
                 HandleProxy)
             .WithName("CogArtifactProxy")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDisplayName("COG Range Proxy")
             .WithSummary("Range-proxied access to a published Cloud Optimized GeoTIFF")
             .WithDescription("Serves a published COG artifact to callers authorized for its current source, with HTTP range support for GDAL /vsicurl, desktop GIS clients and browsers")

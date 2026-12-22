@@ -143,6 +143,7 @@ POST /api/v{version:apiVersion}/admin/connections/{id}/tables
 POST /api/v{version:apiVersion}/admin/connections/{id}/tables/validate
 POST /api/v{version:apiVersion}/admin/deploy/operations
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/promote
+POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/release-cell
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/rollback
 POST /api/v{version:apiVersion}/admin/deploy/operations/{operationId}/submit
 POST /api/v{version:apiVersion}/admin/deploy/plan
@@ -326,8 +327,6 @@ POST /sta/v1.1/ObservedProperties
 POST /sta/v1.1/Sensors
 POST /sta/v1.1/Things
 POST /sta/v1.1/{**resourcePath}
-POST /v1/grounding/spec/mutate
-POST /v1/grounding/spec/summarize
 POST /v1/spec/apply
 POST /v1/spec/cancel
 POST /v1/spec/plan

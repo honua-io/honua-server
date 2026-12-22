@@ -143,7 +143,8 @@ public sealed class GeoservicesImportServiceScanTests
             {
                 Mode = GeoservicesAuthenticationModes.Token,
                 AccessToken = accessToken,
-                AccessTokenSecretReference = "env:ARCGIS_TOKEN"
+                AccessTokenSecretReference = "env:ARCGIS_TOKEN",
+                ResolvedSecretOrigins = [new Uri("https://example.com")]
             }
         });
 
@@ -171,7 +172,8 @@ public sealed class GeoservicesImportServiceScanTests
             {
                 Mode = GeoservicesAuthenticationModes.Token,
                 AccessToken = accessToken,
-                AccessTokenSecretReference = "env:ARCGIS_TOKEN"
+                AccessTokenSecretReference = "env:ARCGIS_TOKEN",
+                ResolvedSecretOrigins = [new Uri("https://example.com")]
             }
         });
 
@@ -199,7 +201,8 @@ public sealed class GeoservicesImportServiceScanTests
                 Mode = GeoservicesAuthenticationModes.Basic,
                 Username = "scanner",
                 Password = "resolved-basic-secret",
-                PasswordSecretReference = "env:ARCGIS_PASSWORD"
+                PasswordSecretReference = "env:ARCGIS_PASSWORD",
+                ResolvedSecretOrigins = [new Uri("https://example.com")]
             }
         });
 

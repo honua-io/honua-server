@@ -669,20 +669,3 @@ Console and Server before using Studio as an end user. Stop it with
 The default quickstart keeps model calls disabled. The built-in Studio browser
 assistant was superseded in [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md);
 connect an external AI agent over MCP instead (see [Connect AI agents over MCP](../guides/connect/ai-agents-mcp.md)).
-
-<!-- docs-validation:studio.assistant mode=skip reason="Optional Bedrock assistant requires operator disclosure approval and invocation admission" -->
-```bash
-grep -q '^HONUA_AI_DEPLOYMENT_ID=' honua-server-dev/.env || \
-  echo "HONUA_AI_DEPLOYMENT_ID=honua-quickstart-$(openssl rand -hex 8)" >> honua-server-dev/.env
-(cd honua-server-dev && HONUA_SERVER_IMAGE="$(grep '^HONUA_IMAGE=' ../.env | cut -d= -f2)" \
-  python3 scripts/docker/quickstart.py --profile console -f docker-compose.yml -f docker/compose/docker-compose.studio-ai.yml)
-```
-
-The opt-in `docker/compose/docker-compose.studio-ai.yml` overlay adds the tool-capable provider,
-exact disclosure approval and stable PostgreSQL admission identity to Studio.
-Starting it makes no model call; prompts need the server's AWS role with access
-to the configured Bedrock model. Keep `HONUA_AI_DEPLOYMENT_ID` stable across
-restarts and upgrades. Initialize and resume the invocation ledger before
-submitting a prompt. Use an updated Console image; older images calling
-`/api/v1/agent/workspaces/` require a Console rebuild, since that separate API is
-absent from Server trunk.

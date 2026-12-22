@@ -19,7 +19,7 @@ Read and submit online Forms. Disconnected/offline sync is Pro-gated separately 
 | Status | ga |
 | Surface maturity | 39 implemented |
 | Registry entries | 39 |
-| Proving tests | 187 |
+| Proving tests | 192 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

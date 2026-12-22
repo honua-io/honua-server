@@ -85,7 +85,7 @@ public static class ZarrCoverageSubsetPlanner
         int elementSize;
         try
         {
-            elementSize = ZarrSubsetReader.ResolveElementSize(array.DataType);
+            elementSize = ZarrSubsetReader.ResolveElementSize(array.ServedDataType);
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {

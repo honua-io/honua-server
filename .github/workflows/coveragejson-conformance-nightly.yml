@@ -1,4 +1,5 @@
 name: CoverageJSON 1.0 Conformance (Nightly)
+run-name: ${{ inputs.nightly_dispatch_id && format('CoverageJSON 1.0 Conformance (Nightly) [{0}]', inputs.nightly_dispatch_id) || 'CoverageJSON 1.0 Conformance (Nightly)' }}
 
 # Tier: nightly diagnostic observation lane (not PR CI; promote to required
 # release gate after stabilization). Validates live EDR position and
@@ -52,6 +53,11 @@ on:
         required: false
         type: string
         default: ''
+      nightly_dispatch_id:
+        description: Nightly orchestrator correlation ID (nightly-certification-<run>-<attempt>), recorded in the evidence receipt
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       base_url:
@@ -83,6 +89,10 @@ on:
         type: string
         default: ''
       auth_policy_revision:
+        required: false
+        type: string
+        default: ''
+      nightly_dispatch_id:
         required: false
         type: string
         default: ''
@@ -174,6 +184,7 @@ jobs:
           CANDIDATE_CUT_AT: ${{ inputs.candidate_cut_at }}
           FIXTURE_REVISION: ${{ inputs.fixture_revision }}
           AUTH_POLICY_REVISION: ${{ inputs.auth_policy_revision }}
+          NIGHTLY_DISPATCH_ID: ${{ inputs.nightly_dispatch_id }}
         run: |
           set -euo pipefail
           IMAGE_DIGEST="${SERVER_IMAGE##*@}"
@@ -197,6 +208,9 @@ jobs:
           if [[ -n "$AUTH_POLICY_REVISION" ]]; then
             ARGS+=(--auth-policy-revision "$AUTH_POLICY_REVISION")
           fi
+          if [[ -n "$NIGHTLY_DISPATCH_ID" ]]; then
+            ARGS+=(--nightly-dispatch-id "$NIGHTLY_DISPATCH_ID")
+          fi
           python3 scripts/conformance/covjson/validate_coveragejson.py "${ARGS[@]}"
 
       - name: Verify emitted digest-bound evidence
@@ -217,7 +231,7 @@ jobs:
       - name: Explain scheduled observation awaiting candidate target wiring
         if: inputs.base_url == ''
         run: |
-          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite until the shared candidate orchestrator supplies base_url/server_image via workflow_call.'
+          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite; the nightly certification dispatch supplies the live candidate inputs.'
 
       - name: Upload CoverageJSON 1.0 raw and normalized evidence
         if: always() && hashFiles('coveragejson-conformance-results/**') != ''

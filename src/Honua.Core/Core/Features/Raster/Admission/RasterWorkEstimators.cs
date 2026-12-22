@@ -68,7 +68,7 @@ public static class RasterWorkEstimators
             ? SaturatingAdd(chunkDecodedBytes, CompressedChunkOverheadBytes)
             : chunkDecodedBytes;
         var objectRangeBytes = SaturatingMultiply(chunkCount, perChunkReadBytes);
-        var decodedBytes = SaturatingMultiply(cells, elementBytes);
+        var decodedBytes = SaturatingMultiply(cells, ResolveZarrElementBytes(plan.Array.ServedDataType));
 
         return new RasterWorkEstimate
         {

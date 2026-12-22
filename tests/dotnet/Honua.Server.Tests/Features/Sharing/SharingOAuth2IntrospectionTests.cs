@@ -237,6 +237,88 @@ public sealed class SharingOAuth2IntrospectionTests(SharingOAuth2IntrospectionTe
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /api/v1/auth/session")]
+    [Endpoint("GET /sharing/rest/oauth2/userinfo")]
+    public async Task Request_WithJwtAccessToken_AuthenticatesTheTokenPrincipal()
+    {
+        var fixture = await hosts.JwtAsync();
+        var issuance = await fixture.Services.GetRequiredService<PortalJwtAccessTokenService>().IssueAsync(
+            new PortalTokenIssueRequest(
+                PrincipalId: "field-user",
+                DisplayName: "Field User",
+                TenantId: null,
+                Roles: ["reader"],
+                ClientType: PortalTokenClientType.Bearer,
+                BindingValue: string.Empty,
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        using var client = fixture.CreateClient(c =>
+            c.DefaultRequestHeaders.Authorization = new("Bearer", issuance.Token));
+
+        using var session = await client.GetAsync("/api/v1/auth/session");
+        session.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var userInfo = await client.GetAsync("/sharing/rest/oauth2/userinfo?f=json");
+        userInfo.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await userInfo.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("sub").GetString().Should().Be("field-user");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/introspect")]
+    public async Task Introspect_WithReadOnlyApiKey_Returns403()
+    {
+        var fixture = await hosts.OpaqueAsync();
+        var store = fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var readKey = await store.CreateAsync(
+            "introspect-readonly",
+            ["admin:read"],
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            "test",
+            CancellationToken.None);
+
+        using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", readKey.Key));
+        using var response = await PostIntrospectAsync(client, "00000000000000000000000000000000");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/oauth2/introspect")]
+    public async Task Introspect_WithNonAdminBearerToken_Returns401Or403()
+    {
+        var fixture = await hosts.JwtAsync();
+        var issuance = await fixture.Services.GetRequiredService<PortalJwtAccessTokenService>().IssueAsync(
+            new PortalTokenIssueRequest(
+                PrincipalId: "reader-user",
+                DisplayName: "Reader User",
+                TenantId: null,
+                Roles: ["reader"],
+                ClientType: PortalTokenClientType.Bearer,
+                BindingValue: string.Empty,
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        using var client = fixture.CreateClient(c =>
+            c.DefaultRequestHeaders.Authorization = new("Bearer", issuance.Token));
+        using var response = await PostIntrospectAsync(client, issuance.Token);
+
+        var body = await response.Content.ReadAsStringAsync();
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.TryGetProperty("active", out _).Should().BeFalse("unauthorized caller must not get an introspection payload: {0}", body);
+            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().BeOneOf(401, 403, 499);
+        }
+        else
+        {
+            response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        }
+    }
+
     private static async Task<HttpResponseMessage> PostIntrospectAsync(HttpClient client, string token)
     {
         using var content = new FormUrlEncodedContent(new[]

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -483,20 +484,10 @@ internal static partial class ImageServerSoapEndpoints
         }
     }
 
-    private static bool TryCoerceEpochMilliseconds(object value, out long epoch)
+    internal static bool TryCoerceEpochMilliseconds(object value, out long epoch)
     {
-        switch (value)
-        {
-            case long parsed:
-                epoch = parsed;
-                return true;
-            case int parsed:
-                epoch = parsed;
-                return true;
-            default:
-                epoch = 0;
-                return false;
-        }
+        epoch = value switch { long parsed => parsed, int parsed => parsed, _ => long.MinValue };
+        return epoch is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds;
     }
 
     // SpatialFilter is either the QueryFilter itself (xsi:type SpatialFilter) or a nested

@@ -70,7 +70,7 @@ public sealed class RasterAdmissionSurfaceTests
             MaxConcurrentGlobal = 1,
             MaxConcurrentPerTenant = 1
         });
-        using var limiter = new RasterRenderCapacityLimiter(maxConcurrentRenders: 1, maxReservedBytes: 1024 * 1024, acquireTimeout: TimeSpan.FromSeconds(5));
+        var limiter = new RasterRenderCapacityLimiter(maxConcurrentRenders: 1, maxReservedBytes: 1024 * 1024, acquireTimeout: TimeSpan.FromSeconds(5));
         await using var held = await limiter.TryAcquireAsync(4, 4, CancellationToken.None);
         held.Should().NotBeNull();
 

@@ -68,7 +68,7 @@ public sealed class SecureConnectionGovernance
         => _secretReferences.Evaluate(secretReference);
 
     public Task<string> ResolveSecretReferenceAsync(string secretReference, CancellationToken cancellationToken)
-        => _secretReferences.ResolveAsync(secretReference, cancellationToken);
+        => _secretReferences.ResolveDataConnectionSecretAsync(secretReference, cancellationToken);
 
     public bool IsEnforced => _hostAllowlist.IsEnforced;
 

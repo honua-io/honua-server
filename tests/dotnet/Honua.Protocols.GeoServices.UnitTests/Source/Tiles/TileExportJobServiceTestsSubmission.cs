@@ -70,6 +70,21 @@ public sealed partial class TileExportJobServiceTests
 
     [UnitTest]
     [Operation(Operations.Export)]
+    public async Task Submit_MoreTilesThanMaxTiles_IsRefusedWithoutAJob()
+    {
+        var queue = new InMemoryJobQueue();
+        var service = CreateService(new InMemoryExecutionJobStore(), queue);
+        var wholeWorld = CreatePlan() with { ZoomLevels = [0, 1], West = -180, South = -85, East = 180, North = 85, MaxTiles = 4 };
+
+        var submit = () => service.SubmitAsync(wholeWorld, idempotencyKey: null, correlationId: null, Principal(Owner), default);
+
+        (await submit.Should().ThrowAsync<TileExportValidationException>())
+            .WithMessage("*requested 5 tiles*maximum of 4*");
+        (await queue.GetQueueDepthAsync()).Should().Be(0);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
     public async Task Submit_RuntimeRegistration_CapturesEffectiveTenantAndConfiguredRoles()
     {
         var tenant = Substitute.For<ITenantContext>();

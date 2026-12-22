@@ -91,6 +91,8 @@ internal interface IPublicExportStateStore
 
     Task SaveRevocationAsync(PublicExportRevocationRecord record, CancellationToken cancellationToken);
 
+    Task<PublicExportRevocationRecord?> GetRevocationAsync(string revocationId, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<PublicExportRevocationRecord>> ListPendingRevocationsAsync(CancellationToken cancellationToken);
 }
 
@@ -184,6 +186,12 @@ internal sealed class CloudStoragePublicExportStateStore(
 
         await PutJsonBytesAsync(RevocationKey(record.RevocationId), payload, cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task<PublicExportRevocationRecord?> GetRevocationAsync(string revocationId, CancellationToken cancellationToken)
+        => await ReadJsonAsync(RevocationKey(revocationId),
+                PublicExportStateJsonContext.Default.PublicExportRevocationRecord, cancellationToken).ConfigureAwait(false)
+            ?? await ReadJsonAsync(CompletedRevocationKey(revocationId),
+                PublicExportStateJsonContext.Default.PublicExportRevocationRecord, cancellationToken).ConfigureAwait(false);
 
     public async Task<IReadOnlyList<PublicExportRevocationRecord>> ListPendingRevocationsAsync(CancellationToken cancellationToken)
     {
