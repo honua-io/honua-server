@@ -9,7 +9,7 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class JobExecutionService
 {
-    private const string OutcomeRecoveryPhase = "Recovering committed import outcome";
+    internal const string OutcomeRecoveryPhase = "Recovering committed import outcome";
 
     private async Task<bool> TryRecoverPendingOutcomeAsync(
         ExecutionJobRecord job, string workerId, CancellationToken cancellationToken)

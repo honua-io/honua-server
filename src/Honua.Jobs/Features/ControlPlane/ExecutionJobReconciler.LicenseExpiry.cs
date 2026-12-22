@@ -7,6 +7,8 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class ExecutionJobReconciler
 {
+    internal static readonly TimeSpan ExpiredCancelRetryLimit = TimeSpan.FromMinutes(30);
+
     private enum LateSuccessHandling
     {
         Preserve,
@@ -22,14 +24,21 @@ internal sealed partial class ExecutionJobReconciler
         }
 
         var cancelConfirmed = await TryCancelExpiredProviderJobAsync(job!).ConfigureAwait(false);
-        if (!cancelConfirmed)
+        if (!cancelConfirmed && MayRetryExpiredCancel(job!))
         {
-            await RecordLicenseExpiryPendingCancelAsync(operationId, lateSuccess).ConfigureAwait(false);
+            await RecordLicenseExpiryPendingCancelAsync(operationId).ConfigureAwait(false);
             return;
         }
 
         await RecordLicenseExpiredFailedAsync(operationId, lateSuccess).ConfigureAwait(false);
     }
+
+    // A finished job has no provider work left to stop, and a provider that keeps refusing the cancel
+    // must not hold the job open indefinitely.
+    private static bool MayRetryExpiredCancel(ExecutionJobRecord job)
+        => !job.Status.IsTerminal()
+            && (job.CancellationRequestedAt is not { } requestedAt
+                || DateTimeOffset.UtcNow - requestedAt < ExpiredCancelRetryLimit);
 
     private static bool ShouldSkipExpiredWrite(ExecutionJobRecord? job, LateSuccessHandling lateSuccess)
         => job is null
@@ -60,12 +69,12 @@ internal sealed partial class ExecutionJobReconciler
         }
     }
 
-    private async Task RecordLicenseExpiryPendingCancelAsync(string operationId, LateSuccessHandling lateSuccess)
+    private async Task RecordLicenseExpiryPendingCancelAsync(string operationId)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
             var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
-            if (ShouldSkipExpiredWrite(current, lateSuccess))
+            if (ShouldSkipExpiredWrite(current, LateSuccessHandling.Preserve))
             {
                 break;
             }
@@ -73,7 +82,6 @@ internal sealed partial class ExecutionJobReconciler
             var now = DateTimeOffset.UtcNow;
             var pending = current! with
             {
-                Status = current.Status.IsTerminal() ? ExecutionJobStatus.Running : current.Status,
                 ErrorMessage = "license expired",
                 CurrentPhase = "Cancelling: license expired (provider cancel pending retry)",
                 UpdatedAt = now,

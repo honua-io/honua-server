@@ -64,7 +64,7 @@ internal sealed partial class JobReconciliationService
             UpdatedAt = now,
             CompletedAt = null,
             NextRetryAt = now.Add(ImportRecoveryDelay),
-            CurrentPhase = "Recovering committed import outcome"
+            CurrentPhase = JobExecutionService.OutcomeRecoveryPhase
         };
         if (!await jobStore.TrySetAsync(queued, cancellationToken: cancellationToken).ConfigureAwait(false))
         {

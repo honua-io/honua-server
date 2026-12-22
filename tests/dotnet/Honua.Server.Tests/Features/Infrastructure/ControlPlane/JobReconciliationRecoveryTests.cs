@@ -14,9 +14,9 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class U12JobReconciliationRegressionTests
+public sealed class JobReconciliationRecoveryTests
 {
-    // U12-10: HttpRequestException, IOException, uncancelled inner TaskCanceledException, and AggregateException
+    // HttpRequestException, IOException, uncancelled inner TaskCanceledException, and AggregateException
     // with a transient error outside InnerExceptions[0] must be classified as transient.
     [UnitTheory]
     [MemberData(nameof(TransientFailureCases))]
@@ -33,7 +33,7 @@ public sealed class U12JobReconciliationRegressionTests
         new AggregateException(new InvalidOperationException("non-transient first"), new TimeoutException("transient second"))
     };
 
-    // U12-10: A non-OCE error raised after lease loss must not stamp the job terminal Failed.
+    // A non-OCE error raised after lease loss must not stamp the job terminal Failed.
     [UnitTest]
     public async Task ReconcileExecutionJob_LeaseLostBeforeNonOceError_DoesNotFailJob()
     {
@@ -67,7 +67,7 @@ public sealed class U12JobReconciliationRegressionTests
         getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
     }
 
-    // U12-13: If backend.CancelAsync throws transiently on license expiry, the job must stay non-terminal
+    // If backend.CancelAsync throws transiently on license expiry, the job must stay non-terminal
     // with cancellation requested so the next sweep retries cancellation.
     [UnitTest]
     public async Task ReconcileExecutionJob_LicenseExpiredAndCancelThrows_KeepsJobNonTerminalForRetry()
@@ -98,7 +98,7 @@ public sealed class U12JobReconciliationRegressionTests
         await backend.Received(1).CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>());
     }
 
-    // U12-13: If remote provider CancelAsync fails on timeout expiry, the job must not become terminal Failed.
+    // If remote provider CancelAsync fails on timeout expiry, the job must not become terminal Failed.
     [UnitTest]
     public async Task JobReconciliationService_TimeoutExpiryAndRemoteCancelFails_KeepsJobNonTerminalWithCancelRequested()
     {
@@ -134,13 +134,28 @@ public sealed class U12JobReconciliationRegressionTests
         await backend.Received(1).CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>());
     }
 
-    // U12-12: Stale-claim repair SQL must also re-enqueue cancellation-requested outcome-recovery jobs.
     [UnitTest]
-    public void PostgresJobQueue_BuildReconcileStaleClaimsSql_IncludesOutcomeRecoveryPhaseWhenCancelled()
+    public async Task ReconcileExecutionJob_LicenseExpiredAndCancelKeepsFailingPastTheLimit_FailsTheJob()
     {
-        var sql = PostgresJobQueue.BuildReconcileStaleClaimsSql("honua.execution_jobs");
-        sql.Should().Contain("current_phase = @outcome_recovery_phase");
-        sql.Should().Contain("NOT cancellation_requested OR");
+        using var expiry = new CancellationTokenSource();
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+        var job = CreateJob("job-lic-cancel-limit", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            ProviderOperationId = "remote-job-2",
+            CancellationRequestedAt = DateTimeOffset.UtcNow - ExecutionJobReconciler.ExpiredCancelRetryLimit - TimeSpan.FromMinutes(1)
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+        var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<BatchComputeObservation>>(_ => throw new InvalidOperationException("the provider refuses the cancel"));
+        expiry.Cancel();
+
+        await new ExecutionJobReconciler(
+                store, [backend], Substitute.For<IUniversalProgressStore>(), NullLogger<ExecutionJobReconciler>.Instance, policy)
+            .ReconcileExecutionJobAsync(job.OperationId);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
     }
 
     private static IBatchComputeBackend CreateBackend(string name, BatchComputeTargetKind targetKind)

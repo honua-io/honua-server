@@ -249,7 +249,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             {
                 await using var command = new NpgsqlCommand(BuildReconcileStaleClaimsSql(_jobs), connection);
                 command.Parameters.Add(new NpgsqlParameter("stale_threshold", NpgsqlDbType.Interval) { Value = staleThreshold });
-                command.Parameters.Add(new NpgsqlParameter("outcome_recovery_phase", NpgsqlDbType.Text) { Value = OutcomeRecoveryPhase });
+                command.Parameters.Add(new NpgsqlParameter("outcome_recovery_phase", NpgsqlDbType.Text) { Value = JobExecutionService.OutcomeRecoveryPhase });
                 var enqueued = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 if (enqueued > 0)
                 {
@@ -259,9 +259,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             StatementRepeat.SafeToRepeat,
             cancellationToken);
 
-    private const string OutcomeRecoveryPhase = "Recovering committed import outcome";
-
-    internal static string BuildReconcileStaleClaimsSql(string jobsTable)
+    private static string BuildReconcileStaleClaimsSql(string jobsTable)
         => $"""
             UPDATE {jobsTable} SET queue_visible_at = now(), queue_priority = priority
             WHERE status = '{nameof(ExecutionJobStatus.Queued)}' AND queue_visible_at IS NULL
