@@ -1166,26 +1166,37 @@ internal sealed partial class DeployWorkflowService
                 or WorkflowOperationStatus.RolledBack
                 or WorkflowOperationStatus.Failed
                 or WorkflowOperationStatus.ManualInterventionRequired);
-        if (rollbackNotConfirmed)
-        {
-            return rollbackClaim with
-            {
-                Status = WorkflowOperationStatus.RollbackRequested,
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CompletedAt = null,
-                ProviderOperationId = observation.ProviderOperationId ?? priorProviderOperationId,
-                CurrentPhase = RollbackSubmissionRetryablePhase,
-                ErrorMessage = observation.Message
-                    ?? (observation.IsTransientFailure
-                        ? "Rollback provider submission encountered a transient error and will be retried."
-                        : $"Rollback backend returned unexpected status '{observation.Status}'; retry is allowed."),
-                Deploy = DeployWorkflowReconciler.WithProtectionPhase(
-                    rollbackClaim.Deploy!,
-                    DeployProtectionPhase.Recovering,
-                    "rollback-retry-pending")
-            };
-        }
+        return rollbackNotConfirmed
+            ? BuildUnconfirmedRollbackRecord(rollbackClaim, observation, priorProviderOperationId)
+            : BuildConfirmedRollbackRecord(rollbackClaim, observation, priorProviderOperationId);
+    }
 
+    private static WorkflowOperationRecord BuildUnconfirmedRollbackRecord(
+        WorkflowOperationRecord rollbackClaim,
+        DeployObservation observation,
+        string? priorProviderOperationId)
+        => rollbackClaim with
+        {
+            Status = WorkflowOperationStatus.RollbackRequested,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = null,
+            ProviderOperationId = observation.ProviderOperationId ?? priorProviderOperationId,
+            CurrentPhase = RollbackSubmissionRetryablePhase,
+            ErrorMessage = observation.Message
+                ?? (observation.IsTransientFailure
+                    ? "Rollback provider submission encountered a transient error and will be retried."
+                    : $"Rollback backend returned unexpected status '{observation.Status}'; retry is allowed."),
+            Deploy = DeployWorkflowReconciler.WithProtectionPhase(
+                rollbackClaim.Deploy!,
+                DeployProtectionPhase.Recovering,
+                "rollback-retry-pending")
+        };
+
+    private static WorkflowOperationRecord BuildConfirmedRollbackRecord(
+        WorkflowOperationRecord rollbackClaim,
+        DeployObservation observation,
+        string? priorProviderOperationId)
+    {
         // An out-of-band rollback bypasses the reconciler's own rollback signaling, so it keeps
         // Deploy.Protection consistent with the settled or pending rollback outcome.
         var rollbackDeploySpec = observation.Status == WorkflowOperationStatus.RolledBack

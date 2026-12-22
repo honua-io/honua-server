@@ -77,25 +77,33 @@ internal sealed partial class MetadataReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            await HandleReconciliationFailureAsync(operationId, reconciledVersion, ex, (callerCancellation, reconciliationCancellation)).ConfigureAwait(false);
+            await HandleReconciliationFailureAsync(
+                new ReconciliationFailureContext(operationId, reconciledVersion, ex,
+                    callerCancellation.IsCancellationRequested || reconciliationCancellation.IsCancellationRequested,
+                    reconciliationCancellation)).ConfigureAwait(false);
             throw;
         }
     }
 
-    private async Task HandleReconciliationFailureAsync(
-        string operationId,
-        WorkflowOperationRecord? reconciledVersion,
-        Exception ex,
-        (CancellationToken Caller, CancellationTokenSource Reconciliation) cancellation)
+    private sealed record ReconciliationFailureContext(
+        string OperationId,
+        WorkflowOperationRecord? ReconciledVersion,
+        Exception Exception,
+        bool OuterCancelled,
+        CancellationTokenSource ReconciliationCancellation);
+
+    private async Task HandleReconciliationFailureAsync(ReconciliationFailureContext failure)
     {
-        var outerCancelled = cancellation.Caller.IsCancellationRequested || cancellation.Reconciliation.IsCancellationRequested;
-        if (outerCancelled ? ReleaseReconciliationTransientErrors.IsTransientInfrastructure(ex) : ReleaseReconciliationTransientErrors.IsTransient(ex))
+        var isTransient = failure.OuterCancelled
+            ? ReleaseReconciliationTransientErrors.IsTransientInfrastructure(failure.Exception)
+            : ReleaseReconciliationTransientErrors.IsTransient(failure.Exception);
+        if (isTransient)
         {
-            Log.MetadataReleaseDeferred(logger, operationId, ex.GetType().Name);
+            Log.MetadataReleaseDeferred(logger, failure.OperationId, failure.Exception.GetType().Name);
             return;
         }
 
-        await MarkFailedAsync(reconciledVersion, ex, cancellation.Reconciliation).ConfigureAwait(false);
+        await MarkFailedAsync(failure.ReconciledVersion, failure.Exception, failure.ReconciliationCancellation).ConfigureAwait(false);
     }
 
     private async Task PersistReconciledReleaseAsync(
@@ -179,128 +187,6 @@ internal sealed partial class MetadataReleaseReconciler(
             default:
                 return operation;
         }
-    }
-
-    private async Task<WorkflowOperationRecord> RunServicePublicationAsync(
-        WorkflowOperationRecord operation,
-        MetadataReleaseExecutionPlan plan,
-        CancellationToken cancellationToken)
-    {
-        var release = operation.MetadataRelease!;
-        // Include RebaseCount so a rebase after an activation conflict starts a fresh ETL job.
-        var dispatchKey = release.RebaseCount > 0
-            ? $"{operation.OperationId}-r{release.RebaseCount}"
-            : operation.OperationId;
-        bool dispatched;
-        try
-        {
-            dispatched = await dataJobDispatcher.DispatchAndAwaitAsync(plan, dispatchKey, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            if (ex is not TimeoutException && ReleaseReconciliationTransientErrors.IsTransient(ex))
-            {
-                throw;
-            }
-
-            return await AbandonCandidateAsync(
-                operation,
-                $"Data-populate job failed before activation ({ex.GetType().Name}).",
-                "metadata-release-etl-failed",
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return Advance(
-            operation,
-            MetadataReleaseStage.Smoke,
-            dispatched
-                ? $"Data-populate job '{plan.DataPopulateWorkloadId}' completed before activation."
-                : "No data-populate workload declared; skipping ETL populate.");
-    }
-
-    private async Task<WorkflowOperationRecord> RunCandidateSmokeAsync(
-        WorkflowOperationRecord operation,
-        MetadataReleaseExecutionPlan plan,
-        CancellationToken cancellationToken)
-    {
-        var release = operation.MetadataRelease!;
-        MetadataReleaseSmokeResult smoke;
-        try
-        {
-            smoke = await smokeChecker.RunAsync(
-                    plan,
-                    new MetadataReleaseSmokeRequest
-                    {
-                        Phase = MetadataReleaseSmokePhase.Candidate,
-                        Revision = release.CandidateRevision!.Value,
-                        BaselineRevision = release.PriorRevision,
-                        ExpectNewField = true
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && !ReleaseReconciliationTransientErrors.IsTransient(ex))
-        {
-            return await AbandonCandidateAsync(
-                WithEvidence(operation, "smoke-candidate"),
-                $"Candidate smoke check threw {ex.GetType().Name}.",
-                "metadata-release-candidate-smoke-failed",
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        var withEvidence = WithEvidence(operation, "smoke-candidate");
-        if (!smoke.Passed)
-        {
-            return await AbandonCandidateAsync(
-                withEvidence,
-                $"Candidate smoke check failed: {smoke.Message}",
-                "metadata-release-candidate-smoke-failed",
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return Advance(
-            withEvidence,
-            MetadataReleaseStage.MetadataApply,
-            $"Candidate revision {release.CandidateRevision} passed smoke before activation: {smoke.Message}");
-    }
-
-    private async Task<WorkflowOperationRecord> RunSloWatchAsync(
-        WorkflowOperationRecord operation,
-        MetadataReleaseExecutionPlan plan,
-        CancellationToken cancellationToken)
-    {
-        var release = operation.MetadataRelease!;
-        var live = await activator.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        MetadataReleaseSmokeResult smoke;
-        try
-        {
-            smoke = await smokeChecker.RunAsync(
-                    plan,
-                    new MetadataReleaseSmokeRequest
-                    {
-                        Phase = MetadataReleaseSmokePhase.Activated,
-                        Revision = live.Revision,
-                        BaselineRevision = release.PriorRevision,
-                        ExpectNewField = true
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && !ReleaseReconciliationTransientErrors.IsTransient(ex))
-        {
-            var message = $"Smoke check threw {ex.GetType().Name} after activation of revision {live.Revision}.";
-            Log.MetadataReleaseSmokeFailed(logger, operation.OperationId, message);
-            return RequestRollback(WithEvidence(operation, "smoke"), message);
-        }
-
-        var withEvidence = WithEvidence(operation, "smoke");
-        if (smoke.Passed)
-        {
-            return Complete(withEvidence, $"Smoke check passed on live revision {live.Revision}: {smoke.Message}");
-        }
-
-        Log.MetadataReleaseSmokeFailed(logger, operation.OperationId, smoke.Message);
-        return RequestRollback(withEvidence, $"Smoke check failed after activation of revision {live.Revision}: {smoke.Message}");
     }
 
     private async Task<WorkflowOperationRecord> CapturePriorAsync(

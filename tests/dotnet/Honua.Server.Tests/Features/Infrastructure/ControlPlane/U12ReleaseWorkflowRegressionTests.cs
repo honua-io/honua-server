@@ -70,7 +70,7 @@ public sealed class U12ReleaseWorkflowRegressionTests
         activator.GetCurrentAsync(Arg.Any<CancellationToken>())
             .Returns<Task<MetadataV2GraphSnapshot>>(_ => throw new HttpRequestException("transient network blip"));
 
-        var act = () => CreateMetadataReconciler(harness.Store, activator, Substitute.For<IMetadataReleaseDataJobDispatcher>(), Substitute.For<IMetadataReleaseSmokeChecker>())
+        var act = () => CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator })
             .ReconcileMetadataReleaseAsync(op.OperationId);
         await act.Should().ThrowAsync<HttpRequestException>();
 
@@ -115,7 +115,7 @@ public sealed class U12ReleaseWorkflowRegressionTests
         dispatcher.DispatchAndAwaitAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(call => { capturedDispatchId = call.ArgAt<string>(1); return true; });
 
-        await CreateMetadataReconciler(harness.Store, Substitute.For<IMetadataReleaseActivator>(), dispatcher, Substitute.For<IMetadataReleaseSmokeChecker>())
+        await CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Dispatcher = dispatcher })
             .ReconcileMetadataReleaseAsync(op.OperationId);
 
         capturedDispatchId.Should().NotBeNull().And.NotBe(op.OperationId).And.Contain("-r1");
@@ -136,7 +136,7 @@ public sealed class U12ReleaseWorkflowRegressionTests
         dispatcher.DispatchAndAwaitAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns<Task<bool>>(_ => throw new HttpRequestException("transient job store read error"));
 
-        var act = () => CreateMetadataReconciler(harness.Store, activator, dispatcher, Substitute.For<IMetadataReleaseSmokeChecker>())
+        var act = () => CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Dispatcher = dispatcher })
             .ReconcileMetadataReleaseAsync(op.OperationId);
         await act.Should().ThrowAsync<HttpRequestException>();
 
@@ -180,7 +180,7 @@ public sealed class U12ReleaseWorkflowRegressionTests
         smoke.RunAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<MetadataReleaseSmokeRequest>(), Arg.Any<CancellationToken>())
             .Returns<Task<MetadataReleaseSmokeResult>>(_ => throw new InvalidOperationException("smoke query crashed"));
 
-        await CreateMetadataReconciler(harness.Store, activator, Substitute.For<IMetadataReleaseDataJobDispatcher>(), smoke)
+        await CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Smoke = smoke })
             .ReconcileMetadataReleaseAsync(op.OperationId);
 
         await activator.Received(1).DiscardAsync(2, Arg.Any<CancellationToken>());
@@ -205,7 +205,7 @@ public sealed class U12ReleaseWorkflowRegressionTests
         smoke.RunAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<MetadataReleaseSmokeRequest>(), Arg.Any<CancellationToken>())
             .Returns<Task<MetadataReleaseSmokeResult>>(_ => throw new InvalidOperationException("live smoke crashed"));
 
-        await CreateMetadataReconciler(harness.Store, activator, Substitute.For<IMetadataReleaseDataJobDispatcher>(), smoke)
+        await CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Smoke = smoke })
             .ReconcileMetadataReleaseAsync(op.OperationId);
 
         var stored = (await harness.Store.GetAsync(op.OperationId))!;
@@ -236,11 +236,17 @@ public sealed class U12ReleaseWorkflowRegressionTests
         };
     }
 
-    private static MetadataReleaseReconciler CreateMetadataReconciler(
-        IWorkflowOperationStore store,
-        IMetadataReleaseActivator activator,
-        IMetadataReleaseDataJobDispatcher dispatcher,
-        IMetadataReleaseSmokeChecker smoke)
+    private sealed class ReconcilerDeps
+    {
+        public IMetadataReleaseActivator? Activator { get; init; }
+        public IMetadataReleaseDataJobDispatcher? Dispatcher { get; init; }
+        public IMetadataReleaseSmokeChecker? Smoke { get; init; }
+    }
+
+    private static MetadataReleaseReconciler CreateMetadataReconciler(IWorkflowOperationStore store, ReconcilerDeps deps)
         => new(store, Substitute.For<IMetadataReleasePreflightGate>(), Substitute.For<IMetadataReleaseScriptExecutor>(),
-            dispatcher, activator, smoke, NullLogger<MetadataReleaseReconciler>.Instance);
+            deps.Dispatcher ?? Substitute.For<IMetadataReleaseDataJobDispatcher>(),
+            deps.Activator ?? Substitute.For<IMetadataReleaseActivator>(),
+            deps.Smoke ?? Substitute.For<IMetadataReleaseSmokeChecker>(),
+            NullLogger<MetadataReleaseReconciler>.Instance);
 }

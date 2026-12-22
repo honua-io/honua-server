@@ -70,25 +70,33 @@ internal sealed partial class CoordinatedReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            await HandleReconciliationFailureAsync(operationId, reconciledVersion, ex, (callerCancellation, reconciliationCancellation)).ConfigureAwait(false);
+            await HandleReconciliationFailureAsync(
+                new ReconciliationFailureContext(operationId, reconciledVersion, ex,
+                    callerCancellation.IsCancellationRequested || reconciliationCancellation.IsCancellationRequested,
+                    reconciliationCancellation)).ConfigureAwait(false);
             throw;
         }
     }
 
-    private async Task HandleReconciliationFailureAsync(
-        string operationId,
-        WorkflowOperationRecord? reconciledVersion,
-        Exception ex,
-        (CancellationToken Caller, CancellationTokenSource Reconciliation) cancellation)
+    private sealed record ReconciliationFailureContext(
+        string OperationId,
+        WorkflowOperationRecord? ReconciledVersion,
+        Exception Exception,
+        bool OuterCancelled,
+        CancellationTokenSource ReconciliationCancellation);
+
+    private async Task HandleReconciliationFailureAsync(ReconciliationFailureContext failure)
     {
-        var outerCancelled = cancellation.Caller.IsCancellationRequested || cancellation.Reconciliation.IsCancellationRequested;
-        if (outerCancelled ? ReleaseReconciliationTransientErrors.IsTransientInfrastructure(ex) : ReleaseReconciliationTransientErrors.IsTransient(ex))
+        var isTransient = failure.OuterCancelled
+            ? ReleaseReconciliationTransientErrors.IsTransientInfrastructure(failure.Exception)
+            : ReleaseReconciliationTransientErrors.IsTransient(failure.Exception);
+        if (isTransient)
         {
-            Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
+            Log.CoordinatedReleaseDeferred(logger, failure.OperationId, failure.Exception.GetType().Name);
             return;
         }
 
-        await MarkFailedAsync(reconciledVersion, ex, cancellation.Reconciliation).ConfigureAwait(false);
+        await MarkFailedAsync(failure.ReconciledVersion, failure.Exception, failure.ReconciliationCancellation).ConfigureAwait(false);
     }
 
     private async Task<WorkflowOperationRecord> AdvanceForwardAsync(

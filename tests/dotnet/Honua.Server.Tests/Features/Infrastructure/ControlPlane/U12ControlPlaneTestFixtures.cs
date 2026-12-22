@@ -33,12 +33,14 @@ internal static class U12ControlPlaneTestFixtures
         return registry;
     }
 
-    public readonly record struct DeploySeed(
-        string OperationId,
-        string TargetId,
-        DeployTargetKind Kind,
-        string Backend,
-        WorkflowOperationStatus Status);
+    public sealed class DeploySeed
+    {
+        public required string OperationId { get; init; }
+        public required string TargetId { get; init; }
+        public required DeployTargetKind Kind { get; init; }
+        public required string Backend { get; init; }
+        public required WorkflowOperationStatus Status { get; init; }
+    }
 
     public static WorkflowOperationRecord CreateDeployOperation(DeploySeed seed)
         => new()
@@ -61,7 +63,13 @@ internal static class U12ControlPlaneTestFixtures
             }
         };
 
-    public readonly record struct RestoreSeed(string RestoreId, string ProposalId, string DesiredChar, string CurrentChar);
+    public sealed class RestoreSeed
+    {
+        public required string RestoreId { get; init; }
+        public required string ProposalId { get; init; }
+        public required string DesiredChar { get; init; }
+        public required string CurrentChar { get; init; }
+    }
 
     public static (WorkflowOperationRecord Restore, DeployExecutionPayload Payload, OperationProposal Proposal) CreateRestoreFixture(RestoreSeed seed)
     {
@@ -243,6 +251,13 @@ internal static class U12ControlPlaneTestFixtures
         public RecordingWorkflowHarness()
         {
             Store = Substitute.For<IWorkflowOperationStore>();
+            ConfigureWrites();
+            ConfigureReads();
+            ConfigureLeases();
+        }
+
+        private void ConfigureWrites()
+        {
             Store.TryCreateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
                 .Returns(call => _records.TryAdd(call.Arg<WorkflowOperationRecord>().OperationId, call.Arg<WorkflowOperationRecord>() with { Version = 1 }));
             Store.SetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
@@ -264,6 +279,10 @@ internal static class U12ControlPlaneTestFixtures
                         if (_records.TryUpdate(op.OperationId, op with { Version = current.Version + 1 }, current)) return true;
                     }
                 });
+        }
+
+        private void ConfigureReads()
+        {
             Store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
@@ -278,6 +297,10 @@ internal static class U12ControlPlaneTestFixtures
                     var kind = call.Arg<WorkflowOperationKind?>();
                     return _records.Values.Where(r => kind is null || r.Kind == kind).ToList();
                 });
+        }
+
+        private void ConfigureLeases()
+        {
             Store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {

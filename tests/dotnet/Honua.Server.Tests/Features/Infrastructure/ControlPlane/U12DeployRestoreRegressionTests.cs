@@ -20,7 +20,7 @@ public sealed class U12DeployRestoreRegressionTests
     public async Task DurableRestoreReconcileAsync_ReleaseCellThrowsAfterSucceeded_KeepsSucceeded()
     {
         var harness = new RecordingWorkflowHarness();
-        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed("restore-1", "prop-1", "a", "b"));
+        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed { RestoreId = "restore-1", ProposalId = "prop-1", DesiredChar = "a", CurrentChar = "b" });
         await harness.Store.TryCreateAsync(restore);
         await harness.Store.TryCreateAsync(CreateSucceededChildDeploy(restore.PreMigrationRestore!.DeployOperationId!, payload.DesiredRevision));
 
@@ -39,7 +39,7 @@ public sealed class U12DeployRestoreRegressionTests
     public async Task DurableRestoreReconcileAsync_TransientErrorInAwaitingDeploy_KeepsReconciling()
     {
         var harness = new RecordingWorkflowHarness();
-        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed("restore-2", "prop-2", "c", "d"));
+        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed { RestoreId = "restore-2", ProposalId = "prop-2", DesiredChar = "c", CurrentChar = "d" });
         await harness.Store.TryCreateAsync(restore);
         var deployId = restore.PreMigrationRestore!.DeployOperationId!;
         harness.OnGet = id => { if (id == deployId) throw new HttpRequestException("transient read error"); };
@@ -66,7 +66,7 @@ public sealed class U12DeployRestoreRegressionTests
             });
 
         var service = CreateDeployService(harness.Store, backend, CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops"));
-        var opRecord = CreateDeployOperation(new DeploySeed("dep-1", "lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops", WorkflowOperationStatus.Reconciling));
+        var opRecord = CreateDeployOperation(new DeploySeed { OperationId = "dep-1", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(opRecord);
 
         var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "bad deploy");
@@ -88,7 +88,7 @@ public sealed class U12DeployRestoreRegressionTests
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.Succeeded, Message = "Stale forward success" });
 
         var service = CreateDeployService(harness.Store, backend, CreateTargetRegistry("k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes"));
-        var opRecord = CreateDeployOperation(new DeploySeed("dep-2", "k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes", WorkflowOperationStatus.Reconciling));
+        var opRecord = CreateDeployOperation(new DeploySeed { OperationId = "dep-2", TargetId = "k8s-prod", Kind = DeployTargetKind.Kubernetes, Backend = "honua-gitops-kubernetes", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(opRecord);
 
         var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "rollback now");
@@ -116,7 +116,7 @@ public sealed class U12DeployRestoreRegressionTests
             [backend],
             Substitute.For<IDeployTelemetrySignalEvaluator>(),
             NullLogger<DeployWorkflowReconciler>.Instance);
-        var opRecord = CreateDeployOperation(new DeploySeed("dep-rb", "k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes", WorkflowOperationStatus.RollbackRequested));
+        var opRecord = CreateDeployOperation(new DeploySeed { OperationId = "dep-rb", TargetId = "k8s-prod", Kind = DeployTargetKind.Kubernetes, Backend = "honua-gitops-kubernetes", Status = WorkflowOperationStatus.RollbackRequested });
         await harness.Store.TryCreateAsync(opRecord);
 
         await reconciler.ReconcileWorkflowOperationAsync(opRecord.OperationId);
