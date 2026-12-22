@@ -124,13 +124,13 @@ internal static class ExecutionJobCancellationHelper
         ArgumentNullException.ThrowIfNull(jobStore);
 
         var cancelNow = DateTimeOffset.UtcNow;
-        var cancelled = KeepPolicyFailure(job, job with
+        var cancelled = job with
         {
             Status = ExecutionJobStatus.Cancelled,
             UpdatedAt = cancelNow,
             CompletedAt = cancelNow,
             CurrentPhase = "Cancelled before submission"
-        });
+        };
 
         if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
@@ -211,7 +211,6 @@ internal static class ExecutionJobCancellationHelper
                     CompletedAt = now,
                     CurrentPhase = cancelledPhase
                 };
-                cancelled = KeepPolicyFailure(current, cancelled);
 
                 if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
