@@ -13,7 +13,8 @@ async function fixture(t) {
   await writeFile(path.join(root, '.github/server-test-artifact-projects.json'), JSON.stringify({projects:[{csproj:project,artifact_suffix:'fixture'}]}));
   const projectsFile = path.join(root, 'projects.json');
   await writeFile(projectsFile, JSON.stringify([project]));
-  const env = {RUNNER_TEMP:root,GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'2'};
+  // The client inherits process.env, and a build-host runner may name its own artifact store there.
+  const env = {RUNNER_TEMP:root,GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'2',HONUA_MANAGED_ARTIFACT_LOCAL_STORE:''};
   const opts = {root,projectsFile,mode:'consume'};
   const runner = async (file,args,identity) => {
     if (file === 'git') return {stdout:sha+'\n'};
