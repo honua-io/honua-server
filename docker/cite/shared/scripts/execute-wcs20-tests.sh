@@ -188,30 +188,14 @@ if [ -n "$HTML_REPORT" ] && [ -f "$HTML_REPORT" ]; then
     cp -R "$(dirname "$HTML_REPORT")/." "$RESULTS_DIR/html-report/" 2>/dev/null || true
 fi
 
-extract_count() {
-    attr="$1"
-    file="$2"
-    value=$(grep -o "${attr}=\"[0-9][0-9]*\"" "$file" | head -n 1 | tr -cd '0-9')
-    if [ -n "$value" ]; then
-        printf '%s\n' "$value"
-    else
-        printf '0\n'
-    fi
-}
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=cite-testng-counts.sh
+. "$SCRIPT_DIR/cite-testng-counts.sh"
 
 IGNORED=0
+CANTTELL=0
 if [ -n "$TESTNG_RESULTS" ] && [ -f "$TESTNG_RESULTS" ]; then
-    TOTAL=$(extract_count "total" "$TESTNG_RESULTS")
-    PASSED=$(extract_count "passed" "$TESTNG_RESULTS")
-    FAILED=$(extract_count "failed" "$TESTNG_RESULTS")
-    SKIPPED=$(extract_count "skipped" "$TESTNG_RESULTS")
-    IGNORED=$(extract_count "ignored" "$TESTNG_RESULTS")
-    CANTTELL=0
-    SUM=$((PASSED + FAILED + SKIPPED + IGNORED))
-    if [ "$SUM" -ne "$TOTAL" ]; then
-        echo -e "${RED}Inconsistent TestNG counts: total=${TOTAL} != passed(${PASSED}) + failed(${FAILED}) + skipped(${SKIPPED}) + ignored(${IGNORED})${NC}"
-        exit 2
-    fi
+    parse_testng_counts "$TESTNG_RESULTS" || exit $?
 else
     RESULT_CODE_LINES=$(grep -Rho 'endtest result="[0-9][0-9]*"' "$RESULTS_DIR/te-logs" 2>/dev/null || true)
     if [ -n "$RESULT_CODE_LINES" ]; then
@@ -229,33 +213,11 @@ else
     fi
 fi
 
-if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$CANTTELL" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ] && [ "$TEST_EXIT_CODE" -eq 0 ]; then
-    COMPLIANCE_STATUS="COMPLIANT"
-elif [ "$TOTAL" -gt 0 ] && [ "$PASSED" -gt 0 ]; then
-    COMPLIANCE_STATUS="PARTIAL"
-elif [ "$TOTAL" -gt 0 ]; then
-    COMPLIANCE_STATUS="NON_COMPLIANT"
-else
-    COMPLIANCE_STATUS="UNKNOWN"
-fi
-
-cat > "$RESULTS_DIR/cite-compliance-report.xml" << EOF_REPORT
-<?xml version="1.0" encoding="UTF-8"?>
-<testReport>
-  <summary>
-    <testsRun>${TOTAL}</testsRun>
-    <testsPassed>${PASSED}</testsPassed>
-    <testsFailed>${FAILED}</testsFailed>
-    <testsSkipped>${SKIPPED}</testsSkipped>
-    <testsIgnored>${IGNORED}</testsIgnored>
-    <testsCantTell>${CANTTELL}</testsCantTell>
-    <profile>${TEST_PROFILE}</profile>
-    <executionSeconds>${EXECUTION_TIME}</executionSeconds>
-    <timestamp>$(date -Iseconds)</timestamp>
-  </summary>
-  <status>${COMPLIANCE_STATUS}</status>
-</testReport>
-EOF_REPORT
+derive_compliance_status
+write_cite_compliance_report "$RESULTS_DIR/cite-compliance-report.xml" \
+    "        <testsCantTell>${CANTTELL}</testsCantTell>
+        <executionSeconds>${EXECUTION_TIME}</executionSeconds>
+"
 
 echo -e "${BLUE}WCS 2.0 CITE result summary${NC}"
 echo "Total: $TOTAL"
@@ -278,7 +240,7 @@ if [ "$TOTAL" -le 0 ]; then
     exit 2
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$CANTTELL" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ] && [ "$TEST_EXIT_CODE" -eq 0 ]; then
+if [ "$COMPLIANCE_STATUS" = "COMPLIANT" ]; then
     echo -e "${GREEN}WCS 2.0 CITE compliance achieved${NC}"
     exit 0
 fi
