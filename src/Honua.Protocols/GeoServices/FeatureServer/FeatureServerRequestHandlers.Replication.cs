@@ -176,8 +176,8 @@ internal static partial class FeatureServerEndpoints
         // Serve /replicas from the live registry (IReplicaStore) rather than a lagging cached snapshot, so
         // the enumeration reflects createReplica / unRegisterReplica immediately.
         var replicaStore = context.RequestServices.GetRequiredService<IReplicaStore>();
-        var replicas = await ReplicaServiceNames.ListAsync(
-            serviceValidationResult.Service!, name => replicaStore.ListByServiceAsync(name, cancellationToken)).ConfigureAwait(false);
+        var replicas = await ReplicasOf(serviceValidationResult.Service!, context).ListAsync(
+            address => replicaStore.ListByServiceAsync(address, cancellationToken), cancellationToken).ConfigureAwait(false);
 
         var response = replicas
             .Where(record => IsReplicaOwnerOrAdmin(context, record.OwnerId))
@@ -228,7 +228,7 @@ internal static partial class FeatureServerEndpoints
         var snapshot = serviceValidationResult.Snapshot!;
         var replicaRepository = context.RequestServices.GetRequiredService<IReplicaRepository>();
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
-        if (record == null || !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
+        if (record == null || !await ReplicasOf(service, context).IncludeAsync(record.Value.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -610,7 +610,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!ReplicaServiceNames.Identify(service, replica.ServiceId))
+        if (!await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -673,11 +673,11 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var history = await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken);
-        var fullResyncRequired = RestartLayersInCompactedHistory(sinceByLayer, history);
+        var fullResyncRequired = RestartLayersInCompactedHistory(
+            sinceByLayer, await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken));
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            sinceByLayer.Values.Any(history.IsBehind) ? null : replicaId,
+            fullResyncRequired ? null : replicaId,
             replicaLayers,
             sinceByLayer,
             throughGeneration,
@@ -1034,7 +1034,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!ReplicaServiceNames.Identify(service, replica.ServiceId))
+        if (!await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -1439,8 +1439,7 @@ internal static partial class FeatureServerEndpoints
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
             var heldGeneration = acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration;
-            var history = await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken);
-            downloadFullResync = history.Holds(heldGeneration);
+            downloadFullResync = (await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken)).Covers(heldGeneration);
             var downloadSinceGen = downloadFullResync ? 0L : heldGeneration;
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
@@ -1449,7 +1448,7 @@ internal static partial class FeatureServerEndpoints
             // failing every download.
             var (delivery, deltaError) = await AssembleReplicaDeliveryAsync(
                 context,
-                history.IsBehind(downloadSinceGen) ? null : replicaId,
+                downloadFullResync ? null : replicaId,
                 downloadSinceGen,
                 currentGen,
                 replicaLayers,
@@ -1474,7 +1473,7 @@ internal static partial class FeatureServerEndpoints
         {
             LastSyncTime = DateTimeOffset.UtcNow,
             LastSyncGeneration = isDownloadDirection
-                ? downloadFullResync ? downloadThroughGen : ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
+                ? ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
                 : replica.LastSyncGeneration,
             // A replayed upload applied nothing, so it keeps the upload cursor its fingerprint record is keyed to.
             UploadBaseGeneration = didUpload && !uploadReplayed ? currentGen : replica.UploadBaseGeneration
@@ -2147,7 +2146,7 @@ internal static partial class FeatureServerEndpoints
 
         var replica = await replicaStore.GetAsync(replicaId, cancellationToken);
         if (replica == null ||
-            !ReplicaServiceNames.Identify(service, replica.ServiceId))
+            !await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -2211,6 +2210,9 @@ internal static partial class FeatureServerEndpoints
                 + "because changes to that table are not tracked for sync. Remove it from the replica's layers, "
                 + "or read it through FeatureServer query or OGC API Features.")
             : null;
+
+    private static ServiceReplicas ReplicasOf(MetadataV2Service service, HttpContext context)
+        => new(context.RequestServices.GetRequiredService<IResourceValidator>(), service);
 
     private static async Task<ReplicationServiceValidationResult> ValidateReplicationServiceV2Async(
         string serviceId,

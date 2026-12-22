@@ -8,17 +8,14 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
-    // Compaction stops at every registered replica's cursor, so all changes after that cursor are still in the log
-    // even when compaction ran before the replica was created.
+    // Compaction never passes a registered replica's cursor. A cursor below the compacted history therefore belongs to
+    // a replica created after compaction and still in its first download, and nothing it was sent has been compacted.
     private readonly record struct CompactedHistory(long CompactedThrough, long? ReplicaCursor)
     {
-        // A client rebuilding its copy also needs the edits it uploaded itself.
-        public bool IsBehind(long sinceGeneration) => sinceGeneration < CompactedThrough;
-
-        public bool Holds(long sinceGeneration)
+        public bool Covers(long sinceGeneration)
             => sinceGeneration > 0 &&
-               IsBehind(sinceGeneration) &&
-               (ReplicaCursor is not { } cursor || sinceGeneration < cursor);
+               sinceGeneration < CompactedThrough &&
+               !(ReplicaCursor < CompactedThrough);
     }
 
     private static async Task<CompactedHistory> ReadCompactedHistoryAsync(
@@ -29,7 +26,7 @@ internal static partial class FeatureServerEndpoints
 
     private static bool RestartLayersInCompactedHistory(Dictionary<int, long> sinceByLayer, CompactedHistory history)
     {
-        var restarted = sinceByLayer.Where(layer => history.Holds(layer.Value)).Select(static layer => layer.Key).ToArray();
+        var restarted = sinceByLayer.Where(layer => history.Covers(layer.Value)).Select(static layer => layer.Key).ToArray();
         foreach (var layerId in restarted)
         {
             sinceByLayer[layerId] = 0;

@@ -81,8 +81,8 @@ internal static class ReplicaManagementEndpoints
             return serviceProblem!;
         }
 
-        var records = await ReplicaServiceNames.ListAsync(
-            service, name => replicaRepository.ListByServiceAsync(name, cancellationToken)).ConfigureAwait(false);
+        var records = await new ServiceReplicas(resourceValidator, service).ListAsync(
+            address => replicaRepository.ListByServiceAsync(address, cancellationToken), cancellationToken).ConfigureAwait(false);
 
         var response = new ReplicaManagementListResponse
         {
@@ -112,7 +112,7 @@ internal static class ReplicaManagementEndpoints
 
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
         if (record is null ||
-            !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
+            !await new ServiceReplicas(resourceValidator, service).IncludeAsync(record.Value.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 context,
@@ -430,7 +430,7 @@ internal static class ReplicaManagementEndpoints
 
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
         if (record is null ||
-            !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
+            !await new ServiceReplicas(resourceValidator, service).IncludeAsync(record.Value.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return (default, ProblemDetailsHelpers.CreateAdminProblem(
                 context,

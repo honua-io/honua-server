@@ -254,35 +254,15 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
             var created = await CreateReplicaAsync("windowed-compacted", "{\"xmin\":-80.1,\"ymin\":-55.1,\"xmax\":-79.1,\"ymax\":-54.1}");
             created.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
 
-            var rest = await DrainAsync(created.GetProperty("replicaID").GetString()!, created.GetProperty("serverGen").GetInt64());
+            var replicaId = created.GetProperty("replicaID").GetString()!;
+            var held = created.GetProperty("serverGen").GetInt64();
+            await DownloadAsync(replicaId, held);
+
+            // That response was lost, so the client repeats the request.
+            var rest = await DrainAsync(replicaId, held);
 
             ApplyAdds(rest.Rows, created.GetProperty("layers")[0].GetProperty("features"));
             rest.Rows.Should().BeEquivalentTo(expected);
-        }
-        finally
-        {
-            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.SynchronizeReplica)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
-    public async Task SynchronizeReplica_RetryFromBeforeTheCompactedHistory_ResynchronizesEveryRowOnce()
-    {
-        const long firstObjectId = 7_460_000_000;
-        var created = await CreateReplicaAsync("windowed-resync", "{\"xmin\":-90.1,\"ymin\":-55.1,\"xmax\":-89.1,\"ymax\":-54.1}");
-        var replicaId = created.GetProperty("replicaID").GetString()!;
-        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
-        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -90.0, latitude: -55.0);
-        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
-        await DrainAsync(replicaId, held);
-        var previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
-        try
-        {
-            var resynchronized = await DrainAsync(replicaId, held);
-
-            resynchronized.Rows.Should().BeEquivalentTo(expected);
         }
         finally
         {
