@@ -168,6 +168,60 @@ public sealed class GeometryOutputProcessorTests
     }
 
     [UnitTest]
+    public void ApplyLimitsInPlace_RepeatedPrecision_OnlyAllocatesForBoundsInvalidation()
+    {
+        const int Iterations = 512;
+        var line = WiggleWithoutSrid();
+        GeometryOutputProcessor.ApplyLimitsInPlace(line, _roundingLimits);
+
+        var baseline = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < Iterations; i++)
+        {
+            line.GeometryChanged();
+        }
+
+        var invalidation = GC.GetAllocatedBytesForCurrentThread() - baseline;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < Iterations; i++)
+        {
+            GeometryOutputProcessor.ApplyLimitsInPlace(line, _roundingLimits);
+        }
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(invalidation + 1024);
+    }
+
+    [UnitTest]
+    public void ApplyLimitsInPlace_RoundedPolygon_RefreshesAllCachedEnvelopes()
+    {
+        var shell = new LinearRing([new(0, 0), new(5.125, 0), new(0, 5.125), new(0, 0)]);
+        var hole = new LinearRing([new(1, 1), new(1, 2.125), new(2.125, 1), new(1, 1)]);
+        var polygon = new Polygon(shell, [hole]);
+        var owned = new MultiPolygon([polygon]);
+        owned.EnvelopeInternal.MaxX.Should().Be(5.125);
+        hole.EnvelopeInternal.MaxY.Should().Be(2.125);
+
+        GeometryOutputProcessor.ApplyLimitsInPlace(owned, _roundingLimits);
+
+        owned.EnvelopeInternal.MaxX.Should().Be(5.13);
+        polygon.EnvelopeInternal.MaxY.Should().Be(5.13);
+        shell.EnvelopeInternal.MaxX.Should().Be(5.13);
+        hole.EnvelopeInternal.MaxY.Should().Be(2.13);
+    }
+
+    [UnitTest]
+    public void ApplyLimitsInPlace_MeasuredCoordinates_RoundsAllOrdinatesAwayFromZero()
+    {
+        var owned = new Point(new CoordinateZM(-1.125, 1.125, -2.125, 2.125));
+
+        GeometryOutputProcessor.ApplyLimitsInPlace(owned, _roundingLimits);
+
+        owned.X.Should().Be(-1.13);
+        owned.Y.Should().Be(1.13);
+        owned.Z.Should().Be(-2.13);
+        owned.M.Should().Be(2.13);
+    }
+
+    [UnitTest]
     public void ApplyDimensionFilter_WithSharedGeometry_DropsZOnACopy()
     {
         var shared = CreatePrecisePointZ();

@@ -69,14 +69,9 @@ internal sealed partial class OgcFeaturesGeometryServices
             return false;
         }
 
-        var x = point.X;
-        var y = point.Y;
-        if (_geometryLimits.MaxCoordinatePrecision >= 0)
-        {
-            var precision = Math.Clamp(_geometryLimits.MaxCoordinatePrecision, 0, 15);
-            x = Math.Round(x, precision, MidpointRounding.AwayFromZero);
-            y = Math.Round(y, precision, MidpointRounding.AwayFromZero);
-        }
+        var precision = GeometryOutputProcessor.GetPrecision(_geometryLimits);
+        var x = GeometryOutputProcessor.RoundOrdinate(point.X, precision);
+        var y = GeometryOutputProcessor.RoundOrdinate(point.Y, precision);
 
         var first = axisOrder == AxisOrder.NorthEast ? y : x;
         var second = axisOrder == AxisOrder.NorthEast ? x : y;

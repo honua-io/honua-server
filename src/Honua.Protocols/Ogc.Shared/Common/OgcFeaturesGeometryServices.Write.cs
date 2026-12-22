@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 using NetTopologySuite;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
@@ -38,7 +40,8 @@ internal sealed partial class OgcFeaturesGeometryServices
         byte[]? wkb,
         in OgcGeoJsonMemberWriter members)
     {
-        if (TryWriteWkbPoint(writer, wkb, members.AxisOrder))
+        if (TryWriteWkbPoint(writer, wkb, members.AxisOrder) ||
+            TryWriteWkbLine(writer, wkb, members.AxisOrder))
         {
             return;
         }
@@ -63,6 +66,46 @@ internal sealed partial class OgcFeaturesGeometryServices
         writer.WritePropertyName("coordinates");
         new ShapeCoordinateWriter(writer, members.AxisOrder).Write(geometry);
         writer.WriteEndObject();
+    }
+
+    private bool TryWriteWkbLine(Utf8JsonWriter writer, ReadOnlySpan<byte> wkb, AxisOrder axisOrder)
+    {
+        const int HeaderSize = 9;
+        const int PositionSize = 2 * sizeof(double);
+        if (wkb.Length < HeaderSize + 2 * PositionSize || wkb[0] != 1 ||
+            ReadWkbType(wkb) != OgcGeometryType.LineString ||
+            !CanUsePreformattedGeoJson || !ReferenceEquals(DefaultServices, NtsGeometryServices.Instance) ||
+            DefaultServices.DefaultPrecisionModel.PrecisionModelType != PrecisionModels.Floating ||
+            BinaryPrimitives.ReadUInt32LittleEndian(wkb[5..]) * (long)PositionSize != wkb.Length - HeaderSize)
+        {
+            return false;
+        }
+
+        // Fall back before emitting any JSON if even the last ordinate needs library handling.
+        var points = wkb[HeaderSize..];
+        for (var i = 0; i < points.Length; i += sizeof(double))
+        {
+            if (!double.IsFinite(BinaryPrimitives.ReadDoubleLittleEndian(points[i..])))
+            {
+                return false;
+            }
+        }
+
+        var precision = GeometryOutputProcessor.GetPrecision(_geometryLimits);
+        writer.WriteStartObject();
+        writer.WriteString("type", "LineString");
+        writer.WriteStartArray("coordinates");
+        var positions = new PositionWriter(writer, axisOrder);
+        for (var i = 0; i < points.Length; i += PositionSize)
+        {
+            var x = BinaryPrimitives.ReadDoubleLittleEndian(points[i..]);
+            var y = BinaryPrimitives.ReadDoubleLittleEndian(points[(i + sizeof(double))..]);
+            positions.Write(GeometryOutputProcessor.RoundOrdinate(x, precision), GeometryOutputProcessor.RoundOrdinate(y, precision));
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        return true;
     }
 
     private static bool CanWriteShape(Geometry geometry) => geometry switch
@@ -166,29 +209,41 @@ internal sealed partial class OgcFeaturesGeometryServices
             // Iterating backwards avoids copying a ring just to change its winding.
             var reverse = role != LineRole.LineString && points.Count >= 4 &&
                 Orientation.IsCCW(points) != (role == LineRole.ExteriorRing);
-            var swapAxes = axisOrder == AxisOrder.NorthEast;
             writer.WriteStartArray();
-            var options = writer.Options;
-            // A raw position bypasses WriteStartArray's depth check and indentation.
-            var canWritePair = !options.Indented &&
-                writer.CurrentDepth < (options.MaxDepth == 0 ? 1000 : options.MaxDepth);
+            var positions = new PositionWriter(writer, axisOrder);
             for (var i = 0; i < points.Count; i++)
             {
                 var index = reverse ? points.Count - i - 1 : i;
-                var x = points.GetX(index);
-                var y = points.GetY(index);
-                var first = swapAxes ? y : x;
-                var second = swapAxes ? x : y;
-                if (!canWritePair || !TryWriteRawPosition(writer, first, second))
-                {
-                    writer.WriteStartArray();
-                    WriteOrdinate(writer, first);
-                    WriteOrdinate(writer, second);
-                    writer.WriteEndArray();
-                }
+                positions.Write(points.GetX(index), points.GetY(index));
             }
 
             writer.WriteEndArray();
+        }
+    }
+
+    private readonly struct PositionWriter(Utf8JsonWriter writer, AxisOrder axisOrder)
+    {
+        private readonly bool _swapAxes = axisOrder == AxisOrder.NorthEast;
+        private readonly bool _canWritePair = CanWritePair(writer);
+
+        private static bool CanWritePair(Utf8JsonWriter output)
+        {
+            // A raw position bypasses WriteStartArray's depth check and indentation.
+            var options = output.Options;
+            return !options.Indented && output.CurrentDepth < (options.MaxDepth == 0 ? 1000 : options.MaxDepth);
+        }
+
+        public void Write(double x, double y)
+        {
+            var first = _swapAxes ? y : x;
+            var second = _swapAxes ? x : y;
+            if (!_canWritePair || !TryWriteRawPosition(writer, first, second))
+            {
+                writer.WriteStartArray();
+                WriteOrdinate(writer, first);
+                WriteOrdinate(writer, second);
+                writer.WriteEndArray();
+            }
         }
     }
 

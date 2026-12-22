@@ -114,10 +114,38 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [InlineData(double.PositiveInfinity)]
     public void WriteGeometry_NonFiniteLine_PreservesMaterializedGeoJsonBytes(double ordinate)
     {
-        var line = new LineString([new Coordinate(1, 2), new Coordinate(ordinate, 4), new Coordinate(5, 6)]);
-        var wkb = new WKBWriter().Write(line);
-        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
+        foreach (var line in new[]
+        {
+            new LineString([new Coordinate(1, 2), new Coordinate(ordinate, 4), new Coordinate(5, 6)]),
+            new LineString([new Coordinate(1, 2), new Coordinate(3, ordinate)])
+        })
+        {
+            var wkb = new WKBWriter().Write(line);
+            VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
+            VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
+        }
+    }
+
+    [UnitTest]
+    public void WriteGeometry_PlainLineWithTrailingPosition_RespectsDeclaredCount()
+    {
+        var wkb = new WKBWriter().Write(new WKTReader().Read("LINESTRING (1 2,3 4,5 6)"));
+        wkb[5] = 2;
         VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
+    }
+
+    [UnitTest]
+    public void WriteGeometry_PlainLineWithTruncatedPosition_FailsBeforeWriting()
+    {
+        var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
+        var wkb = new WKBWriter().Write(new WKTReader().Read("LINESTRING (1 2,3 4,5 6)"))[..^1];
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+
+        Action write = () => members.WriteGeometry(writer, wkb);
+
+        write.Should().Throw<ParseException>();
+        (writer.BytesCommitted + writer.BytesPending).Should().Be(0);
     }
 
     [UnitTest]
@@ -231,17 +259,24 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     }
 
     [UnitTest]
-    public void WriteGeometry_LargeLine_AvoidsPerVertexObjects()
+    public void WriteGeometry_PlainLine_AvoidsCopyingTheCoordinateBuffer()
     {
         var line = new LineString(CreatePolygonShell(PolygonWinding.Clockwise)[..200]);
-        MeasureGeometryAllocations(line).Should().BeLessThan(5_000);
+        MeasureGeometryAllocations(line).Should().BeLessThan(512);
+    }
+
+    [UnitTest]
+    public void WriteGeometry_LargeMultiLine_AvoidsPerVertexObjects()
+    {
+        var line = new LineString(CreatePolygonShell(PolygonWinding.Clockwise)[..200]);
+        MeasureGeometryAllocations(new MultiLineString([line])).Should().BeLessThan(5_000);
     }
 
     [UnitTest]
     public void WriteGeometry_FirstLineInRequest_AvoidsPerRequestFactoryCache()
     {
         var line = new LineString([new Coordinate(1, 2), new Coordinate(3, 4)]) { SRID = 4326 };
-        var plain = new WKBWriter().Write(line);
+        var plain = new WKBWriter(ByteOrder.BigEndian, handleSRID: false).Write(line);
         var withSrid = new WKBWriter(ByteOrder.LittleEndian, true).Write(line);
         var buffer = new ArrayBufferWriter<byte>(256);
         using var writer = new Utf8JsonWriter(buffer);
