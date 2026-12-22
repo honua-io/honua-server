@@ -259,6 +259,10 @@ class LegacyCiteParserTests(unittest.TestCase):
             self.assertEqual("0", env.get("IGNORED_TESTS"))
             self.assertEqual("COMPLIANT", env.get("COMPLIANCE_STATUS"))
 
+    def test_report_xml_tests_ignored_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
             (results / "cite-compliance-report.xml").write_text(
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 "<testReport><summary>"
@@ -268,7 +272,6 @@ class LegacyCiteParserTests(unittest.TestCase):
                 "</summary><status>PARTIAL</status></testReport>\n",
                 encoding="utf-8",
             )
-            (results / "testng-results.xml").unlink()
             proc, env = _run_parser(results, "wcs20")
             self.assertEqual(1, proc.returncode, proc.stdout + proc.stderr)
             self.assertEqual("false", env.get("PARSE_ERROR"))
