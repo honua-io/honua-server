@@ -192,48 +192,47 @@ internal static class FeatureCollectionPBufferAssertions
         var offset = 0;
         while (offset < payload.Length)
         {
-            offset = ReadNextField(payload, offset, visitor);
+            var (tag, nextOffset) = ReadVarint(payload, offset);
+            var fieldNumber = checked((int)(tag >> 3));
+            fieldNumber.Should().BeGreaterThan(0, "protobuf field numbers must be positive");
+            var wireType = (int)(tag & 0x07);
+            var (varint, bytes, afterField) = ReadFieldValue(payload, nextOffset, wireType);
+            visitor(fieldNumber, wireType, varint, bytes);
+            offset = afterField;
         }
     }
 
-    private static int ReadNextField(ReadOnlySpan<byte> payload, int offset, FieldVisitor visitor)
+    private static (ulong Varint, ReadOnlySpan<byte> Bytes, int NextOffset) ReadFieldValue(
+        ReadOnlySpan<byte> payload,
+        int offset,
+        int wireType)
     {
-        var (tag, nextOffset) = ReadVarint(payload, offset);
-        var fieldNumber = checked((int)(tag >> 3));
-        fieldNumber.Should().BeGreaterThan(0, "protobuf field numbers must be positive");
-        var wireType = (int)(tag & 0x07);
-
-        return wireType switch
+        switch (wireType)
         {
-            0 => VisitVarint(payload, nextOffset, fieldNumber, visitor),
-            1 => VisitFixed(payload, nextOffset, 8, fieldNumber, wireType, visitor),
-            2 => VisitLengthDelimited(payload, nextOffset, fieldNumber, visitor),
-            5 => VisitFixed(payload, nextOffset, 4, fieldNumber, wireType, visitor),
-            _ => throw new InvalidOperationException($"Unsupported protobuf wire type {wireType}.")
-        };
+            case 0:
+                var (value, next) = ReadVarint(payload, offset);
+                return (value, default, next);
+            case 1:
+                return ReadFixedField(payload, offset, 8);
+            case 2:
+                var (lengthValue, start) = ReadVarint(payload, offset);
+                var length = checked((int)lengthValue);
+                (length >= 0 && start + length <= payload.Length).Should().BeTrue("truncated length-delimited protobuf field");
+                return (0, payload.Slice(start, length), start + length);
+            case 5:
+                return ReadFixedField(payload, offset, 4);
+            default:
+                throw new InvalidOperationException($"Unsupported protobuf wire type {wireType}.");
+        }
     }
 
-    private static int VisitVarint(ReadOnlySpan<byte> payload, int offset, int fieldNumber, FieldVisitor visitor)
-    {
-        var (value, nextOffset) = ReadVarint(payload, offset);
-        visitor(fieldNumber, 0, value, default);
-        return nextOffset;
-    }
-
-    private static int VisitLengthDelimited(ReadOnlySpan<byte> payload, int offset, int fieldNumber, FieldVisitor visitor)
-    {
-        var (lengthValue, start) = ReadVarint(payload, offset);
-        var length = checked((int)lengthValue);
-        (length >= 0 && start + length <= payload.Length).Should().BeTrue("truncated length-delimited protobuf field");
-        visitor(fieldNumber, 2, 0, payload.Slice(start, length));
-        return start + length;
-    }
-
-    private static int VisitFixed(ReadOnlySpan<byte> payload, int offset, int width, int fieldNumber, int wireType, FieldVisitor visitor)
+    private static (ulong Varint, ReadOnlySpan<byte> Bytes, int NextOffset) ReadFixedField(
+        ReadOnlySpan<byte> payload,
+        int offset,
+        int width)
     {
         (offset + width <= payload.Length).Should().BeTrue($"truncated {width * 8}-bit protobuf field");
-        visitor(fieldNumber, wireType, 0, payload.Slice(offset, width));
-        return offset + width;
+        return (0, payload.Slice(offset, width), offset + width);
     }
 
     private static (ulong Value, int NextOffset) ReadVarint(ReadOnlySpan<byte> data, int offset)
