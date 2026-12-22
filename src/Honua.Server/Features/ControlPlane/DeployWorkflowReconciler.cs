@@ -451,7 +451,7 @@ internal sealed partial class DeployWorkflowReconciler(
             or WorkflowOperationStatus.RolledBack
             or WorkflowOperationStatus.ManualInterventionRequired;
 
-    private static async Task<DeployObservation> RequestProviderRollbackAsync(
+    private async Task<DeployObservation> RequestProviderRollbackAsync(
         WorkflowOperationRecord operation,
         IDeployBackend backend,
         CancellationToken cancellationToken)
@@ -460,13 +460,17 @@ internal sealed partial class DeployWorkflowReconciler(
         {
             return await backend.RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or DeployProviderTransientException) &&
-            ReleaseReconciliationTransientErrors.IsTransient(ex))
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            (operation.Status == WorkflowOperationStatus.RollbackRequested ||
+                (ex is not DeployProviderTransientException && ReleaseReconciliationTransientErrors.IsTransient(ex))))
         {
+            // The claim moved the stored version on, so a thrown error has to settle on the claimed record.
+            Log.WorkflowOperationReconcileFailed(logger, operation.OperationId, ex);
+            var isTransient = ReleaseReconciliationTransientErrors.IsTransient(ex);
             return new DeployObservation
             {
-                Status = operation.Status,
-                IsTransientFailure = true,
+                Status = isTransient ? operation.Status : WorkflowOperationStatus.Failed,
+                IsTransientFailure = isTransient,
                 Message = $"Rollback provider submission was not confirmed ({ex.GetType().Name})."
             };
         }

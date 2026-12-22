@@ -110,6 +110,31 @@ public sealed class DeployRollbackRecoveryTests
     }
 
     [UnitTest]
+    public async Task DeployReconciler_RollbackRetryThrowsAPermanentError_RequiresManualIntervention()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("aws-lambda-gitops");
+        backend.TargetKind.Returns(DeployTargetKind.AwsLambda);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
+        backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested });
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(
+            _ => new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true },
+            _ => throw new InvalidOperationException("the previous revision no longer exists"));
+        var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
+        var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-permanent", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
+        await harness.Store.TryCreateAsync(operation);
+        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(operation.OperationId, "alice", "bad deploy");
+
+        await new DeployWorkflowReconciler(
+                harness.Store, registry, [backend], Substitute.For<IDeployTelemetrySignalEvaluator>(), NullLogger<DeployWorkflowReconciler>.Instance)
+            .ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        (await harness.Store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
+    }
+
+    [UnitTest]
     public async Task RequestRollbackAsync_TransientFailureLosesToAConcurrentObservation_StillRecordsTheRetry()
     {
         var harness = new RecordingWorkflowHarness();
