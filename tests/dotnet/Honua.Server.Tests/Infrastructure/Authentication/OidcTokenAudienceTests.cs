@@ -156,6 +156,27 @@ public sealed class OidcTokenAudienceTests
     }
 
     [UnitTest]
+    public void Build_TwoClientsOfOneAuthority_AcceptsConfiguredAgentAudience()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Generic:Enabled"] = "true",
+            ["Generic:Authority"] = "https://example.okta.test/oauth2/default/",
+            ["Generic:ClientId"] = "client-a",
+            ["Okta:Enabled"] = "true",
+            ["Okta:OrgUrl"] = "example.okta.test",
+            ["Okta:ClientId"] = "client-b",
+            ["AgentAudiences:0"] = "agent-aud"
+        }).Build();
+        var options = new OidcAuthenticationOptions();
+        configuration.Bind(options);
+        var parameters = OidcTokenValidationParametersFactory.Build(options, NoRuntimeProviders).Parameters;
+        var token = new JwtSecurityToken(issuer: "https://example.okta.test/oauth2/default", audience: "agent-aud");
+
+        Assert.True(parameters.AudienceValidator!(token.Audiences, token, parameters));
+    }
+
+    [UnitTest]
     public void Build_UnpairedIssuer_DoesNotAcceptProviderSpecificAudiences()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
