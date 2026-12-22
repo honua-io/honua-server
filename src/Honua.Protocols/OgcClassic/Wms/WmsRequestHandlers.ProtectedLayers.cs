@@ -73,13 +73,9 @@ internal static partial class WmsRequestHandlers
         var accessibleLayerList = new List<WmsLayer>(wmsLayers.Length);
         foreach (var layer in wmsLayers)
         {
-            if (!access.IsAccessible(layer.Resource))
-            {
-                continue;
-            }
-
-            if (await ResolveCallerResourceAsync(
-                context, (layer, validatedMapLayer), cancellationToken).ConfigureAwait(false) is { } callerResource)
+            if (access.IsAccessible(layer.Resource) &&
+                await ResolveCallerResourceAsync(
+                    context, (layer, validatedMapLayer), cancellationToken).ConfigureAwait(false) is { } callerResource)
             {
                 accessibleLayerList.Add(layer with { Resource = callerResource });
             }

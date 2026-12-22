@@ -17,7 +17,13 @@ internal sealed partial class OgcFeaturesGeometryServices
     private const int PolygonHeaderSize = 9;
     private const int PolygonPositionSize = 2 * sizeof(double);
 
-    private readonly record struct PackedRing(int Start, int Length, bool Reverse)
+    private enum RingTraversal
+    {
+        Forward,
+        Reverse
+    }
+
+    private readonly record struct PackedRing(int Start, int Length, RingTraversal Traversal)
     {
         public void Write(Utf8JsonWriter writer, ReadOnlySpan<double> coordinates, AxisOrder axisOrder)
         {
@@ -26,7 +32,7 @@ internal sealed partial class OgcFeaturesGeometryServices
             var positions = new PositionWriter(writer, axisOrder);
             for (var i = 0; i < xy.Length; i += 2)
             {
-                var index = Reverse ? xy.Length - i - 2 : i;
+                var index = Traversal == RingTraversal.Reverse ? xy.Length - i - 2 : i;
                 positions.Write(xy[index], xy[index + 1]);
             }
 
@@ -113,7 +119,8 @@ internal sealed partial class OgcFeaturesGeometryServices
             }
 
             // Normalize the exterior counterclockwise and holes clockwise before swapping axes.
-            rings[i] = new PackedRing(offset, ring.Length, counterClockwise != (i == 0));
+            var traversal = counterClockwise == (i == 0) ? RingTraversal.Forward : RingTraversal.Reverse;
+            rings[i] = new PackedRing(offset, ring.Length, traversal);
             data = data[points.Length..];
             offset += ring.Length;
         }
