@@ -7,9 +7,11 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
@@ -31,6 +33,8 @@ internal sealed class FakeWorkflowRunStore : IWorkflowRunStore
         _leases.TryRemove(new KeyValuePair<string, string>(operationId, ownerId));
         return Task.CompletedTask;
     }
+
+    public void Expire(string runId) => _runs.TryRemove(runId, out _);
 
     public Exception? NextTryCreateFailure { get; set; }
 
@@ -75,14 +79,43 @@ internal sealed class FakeWorkflowRunStore : IWorkflowRunStore
 internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
 {
     private readonly ConcurrentDictionary<string, WorkflowDefinition> _definitions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _scheduleClaims = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _scheduleClaims = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _scheduleCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _pendingScheduleCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _triggerCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _triggerClaims = new(StringComparer.Ordinal);
 
-    public Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
-        => Task.FromResult(_definitions.TryGetValue(workflowId, out var d) ? d : null);
+    public InMemoryLeaseStore Leases { get; set; } = new();
+
+    public Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
+        => ResourceHold.TryTakeAsync(new(Leases, packageId), cancellationToken);
+
+    // Runs once, right after a read that found nothing.
+    public Func<Task>? AfterMissedRead { get; set; }
+
+    public Exception? NextReadFailure { get; set; }
+
+    public async Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
+    {
+        if (NextReadFailure is { } failure)
+        {
+            NextReadFailure = null;
+            throw failure;
+        }
+
+        if (_definitions.TryGetValue(workflowId, out var definition))
+        {
+            return definition;
+        }
+
+        if (AfterMissedRead is { } afterMissedRead)
+        {
+            AfterMissedRead = null;
+            await afterMissedRead();
+        }
+
+        return null;
+    }
 
     public Task<bool> TryCreateAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
         => Task.FromResult(_definitions.TryAdd(definition.WorkflowId, definition));
@@ -92,6 +125,17 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
         _definitions[definition.WorkflowId] = definition;
         return Task.CompletedTask;
     }
+
+    public Task<bool> TryReplaceAsync(
+        WorkflowDefinition expected,
+        WorkflowDefinition? replacement,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(
+            _definitions.TryGetValue(expected.WorkflowId, out var stored)
+            && (stored.CreatedAt, stored.UpdatedAt) == (expected.CreatedAt, expected.UpdatedAt)
+            && (replacement is null
+                ? _definitions.TryRemove(KeyValuePair.Create(expected.WorkflowId, stored))
+                : _definitions.TryUpdate(expected.WorkflowId, replacement, stored)));
 
     public Task<IReadOnlyList<WorkflowDefinition>> ListAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<WorkflowDefinition>>(_definitions.Values.ToArray());
@@ -111,14 +155,23 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
         return Task.FromResult(removed);
     }
 
+    // Claims never expire without a clock.
+    public TimeProvider? ClaimClock { get; init; }
+
     public Task<bool> TryClaimScheduleFireAsync(
         string workflowId,
         DateTimeOffset fireTime,
         TimeSpan retention,
         CancellationToken cancellationToken = default)
     {
-        _ = retention;
-        return Task.FromResult(_scheduleClaims.TryAdd(BuildClaimKey(workflowId, fireTime), 0));
+        var key = BuildClaimKey(workflowId, fireTime);
+        var now = ClaimClock?.GetUtcNow() ?? DateTimeOffset.MinValue;
+        if (_scheduleClaims.TryGetValue(key, out var expiresAt) && expiresAt <= now)
+        {
+            _scheduleClaims.TryRemove(new KeyValuePair<string, DateTimeOffset>(key, expiresAt));
+        }
+
+        return Task.FromResult(_scheduleClaims.TryAdd(key, now + retention));
     }
 
     public Task ReleaseScheduleClaimAsync(

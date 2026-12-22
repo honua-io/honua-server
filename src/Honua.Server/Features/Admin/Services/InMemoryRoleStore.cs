@@ -99,6 +99,34 @@ internal sealed class InMemoryRoleStore : IRoleStore
         }
     }
 
+    public Task<RoleDefinition?> UpdateRoleDescriptionAsync(
+        Guid roleId,
+        string? description,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_mutationGate)
+        {
+            if (!_roles.TryGetValue(roleId, out var existing))
+            {
+                return Task.FromResult<RoleDefinition?>(null);
+            }
+
+            var updated = new RoleDefinition
+            {
+                RoleId = existing.RoleId,
+                Name = existing.Name,
+                Description = description ?? existing.Description,
+                IsBuiltIn = existing.IsBuiltIn,
+                Permissions = existing.Permissions,
+                CreatedAt = existing.CreatedAt,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+
+            _roles[roleId] = updated;
+            return Task.FromResult<RoleDefinition?>(updated);
+        }
+    }
+
     public Task<bool> DeleteRoleAsync(Guid roleId, CancellationToken cancellationToken = default)
     {
         lock (_mutationGate)

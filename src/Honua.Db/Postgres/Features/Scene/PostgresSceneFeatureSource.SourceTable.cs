@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 
 namespace Honua.Db.Postgres.Features.Scene;
@@ -31,12 +32,12 @@ internal sealed partial class PostgresSceneFeatureSource
         List<MetadataV2Field> attributeFields,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // The bound reader applies the saved filter itself. Resolving it here first keeps its text out of
-        // the exception a filter failure logs.
-        _ = ResolveScenePermanentFilter(layer.Resource);
+        // Resolve resource and published-layer filters first so parser failures omit filter text
+        // and source-backed reads apply publication filters without a validated request snapshot.
+        var combinedFilter = ResolveCombinedPermanentFilter(layer);
 
         var sourceStream = await ResolveSourceStreamAsync(layer, cancellationToken).ConfigureAwait(false);
-        var query = BuildSourceQuery(layer.Resource, attributeFields);
+        var query = BuildSourceQuery(layer.Resource, attributeFields, combinedFilter);
         await foreach (var feature in sourceStream
             .StreamFeaturesAsync(layer.StorageLayerId, query, cancellationToken)
             .ConfigureAwait(false))
@@ -70,9 +71,13 @@ internal sealed partial class PostgresSceneFeatureSource
                 "that scene generation cannot read: the layer is not published in a service, or its data provider does not stream features.");
     }
 
-    private static FeatureQuery BuildSourceQuery(MetadataV2Object resource, List<MetadataV2Field> attributeFields)
+    internal static FeatureQuery BuildSourceQuery(
+        MetadataV2Object resource,
+        List<MetadataV2Field> attributeFields,
+        SqlFragment? sqlFilter = null)
         => new()
         {
+            SqlFilter = sqlFilter,
             OutFields = attributeFields.Select(static field => field.Name).ToImmutableArray(),
             ExcludeAttributes = attributeFields.Count == 0,
             IncludeZ = true,

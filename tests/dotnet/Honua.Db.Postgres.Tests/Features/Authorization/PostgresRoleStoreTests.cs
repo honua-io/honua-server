@@ -235,6 +235,45 @@ public sealed class PostgresRoleStoreTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task UpdateRoleDescription_PreservesCurrentPermissionsAndReturnsNullWhenDeleted()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRoleStoreTests));
+        try
+        {
+            await EnsureRbacTablesAsync(schema);
+            var store = CreateStore(schema);
+
+            var role = new RoleDefinition
+            {
+                RoleId = Guid.NewGuid(),
+                Name = "field-crew",
+                Description = "Initial",
+                IsBuiltIn = false,
+                Permissions = [new PermissionGrant { Service = "parcels", Layer = "*", Operation = "edit" }],
+            };
+            await store.CreateRoleAsync(role);
+            await store.SetPermissionsAsync(role.RoleId, []);
+
+            var updated = await store.UpdateRoleDescriptionAsync(role.RoleId, "Read-only field crew");
+            updated.Should().NotBeNull();
+            updated!.Description.Should().Be("Read-only field crew");
+            updated.Permissions.Should().BeEmpty();
+            (await store.GetPermissionsAsync(role.RoleId)).Should().BeEmpty();
+
+            var kept = await store.UpdateRoleDescriptionAsync(role.RoleId, description: null);
+            kept.Should().NotBeNull();
+            kept!.Description.Should().Be("Read-only field crew");
+
+            (await store.DeleteRoleAsync(role.RoleId)).Should().BeTrue();
+            (await store.UpdateRoleDescriptionAsync(role.RoleId, "After delete")).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetEffectivePermissions_ResolvesAcrossMultipleRoles_Deduplicated()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRoleStoreTests));

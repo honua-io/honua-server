@@ -537,10 +537,10 @@ public sealed class AuditFixGeoServicesBatch2Tests
         hillshadeMap.Supported.Should().BeFalse("BandId=int.MaxValue must not wrap around to int.MinValue");
 
         var bandArithDoc = JsonSerializer.Deserialize(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,2147483647]}}""",
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2147483648 1"}}""",
             ImageServerJsonContext.Default.RasterFunctionDocument)!;
         var bandArithMap = ImageServerRasterFunctionPlanner.MapRenderingRule(bandArithDoc);
-        bandArithMap.Supported.Should().BeFalse("BandIndexes containing int.MaxValue must be rejected");
+        bandArithMap.Supported.Should().BeFalse("a band number past int.MaxValue must be rejected");
 
         var stretchDoc = JsonSerializer.Deserialize(
             """{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":3,"NumberOfStandardDeviations":"Infinity"}}""",

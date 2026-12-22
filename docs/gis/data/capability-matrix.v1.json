@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 438,
-      "provingTestCount": 2357,
+      "provingTestCount": 2361,
       "maturity": {
         "implemented": 436,
         "experimental": 2
@@ -1526,10 +1526,10 @@
       "category": "Raster",
       "edition": "Pro",
       "status": null,
-      "entryCount": 12,
-      "provingTestCount": 36,
+      "entryCount": 14,
+      "provingTestCount": 38,
       "maturity": {
-        "implemented": 12
+        "implemented": 14
       },
       "noSurface": null,
       "cite": [],
@@ -2494,7 +2494,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 268,
+      "provingTestCount": 270,
       "maturity": {
         "implemented": 2
       },
@@ -2906,7 +2906,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 25,
+      "provingTestCount": 26,
       "maturity": {
         "implemented": 2
       },

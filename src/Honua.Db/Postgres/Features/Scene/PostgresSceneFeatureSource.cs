@@ -86,7 +86,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 .Append(" AS \"a_").Append(i.ToString(CultureInfo.InvariantCulture)).Append('"');
         }
 
-        _boundPermanentFilter = ResolveScenePermanentFilter(resource);
+        _boundPermanentFilter = ResolveCombinedPermanentFilter(layer);
         var sql = $"""
             SELECT {selectColumns}
             FROM {qualifiedTable}
@@ -126,6 +126,12 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
 
     internal static (long NextLastKey, bool HasMore) AdvancePagination(SceneBatch batch, int pageSize)
         => (batch.LastObjectId, batch.RawRowCount == pageSize);
+
+    internal SqlFragment? ResolveCombinedPermanentFilter(SceneSourceLayer layer)
+        => layer.PublishedLayerFilters.Aggregate(
+            ResolveScenePermanentFilter(layer.Resource),
+            (combined, filter) => SqlFragmentHelpers.CombineSqlFilters(
+                combined, ResolveScenePermanentFilter(layer.Resource with { PermanentFilter = filter })));
 
     internal SqlFragment? ResolveScenePermanentFilter(MetadataV2Object resource)
     {

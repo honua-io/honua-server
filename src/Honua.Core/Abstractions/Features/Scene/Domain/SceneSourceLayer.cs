@@ -10,4 +10,6 @@ public sealed record SceneSourceLayer(MetadataV2Object Resource, int StorageLaye
     public MetadataV2StorageBinding? StorageBinding { get; init; }
 
     public MetadataV2GraphSnapshot? Snapshot { get; init; }
+
+    public IReadOnlyList<MetadataV2PermanentFilter> PublishedLayerFilters { get; init; } = [];
 }
