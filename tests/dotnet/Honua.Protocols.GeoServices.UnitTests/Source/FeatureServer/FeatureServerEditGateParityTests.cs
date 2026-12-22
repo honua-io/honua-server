@@ -243,6 +243,61 @@ public sealed class FeatureServerEditGateParityTests
         context.UpdateResults![0]!.Error!.Description.Should().NotContain("250").And.NotContain("salary");
     }
 
+    [UnitTheory]
+    [InlineData("alice", "size", GeoServicesEditErrorCodes.NotPermitted)]
+    [InlineData("alice", "name", GeoServicesEditErrorCodes.NotPermitted)]
+    [InlineData("bob", "size", GeoServicesEditErrorCodes.ValidationFailed)]
+    public async Task ProcessEditOperations_UpdateOfAnOwnedRow_AnswersOwnershipBeforeValues(string caller, string field, int expectedCode)
+    {
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("owner", "bob").Add("color", "red").Add("size", "S"));
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, [field] = "XL" } }]
+            },
+            new FeatureServerEditsHandler.EditTarget
+            {
+                Resource = OwnedResourceWhoseHiddenSubtypeIsRecalculated(),
+                StorageLayerId = 7,
+                Principal = new EditPrincipal(caller, IsAuthenticated: true, IsAdmin: false),
+            },
+            CancellationToken.None);
+
+        context.UpdateFeatures.Should().BeEmpty();
+        context.UpdateResults![0]!.Error!.Code.Should().Be(expectedCode);
+    }
+
+    private static MetadataV2Object OwnedResourceWhoseHiddenSubtypeIsRecalculated()
+    {
+        var resource = CreatePartialUpdateSubtypeResource();
+        return resource with
+        {
+            SchemaFields =
+            [
+                .. resource.SchemaFields.Select(static field => field.Name == "color" ? field with { Hidden = true } : field),
+                new MetadataV2Field { Name = "owner", Type = MetadataV2FieldType.String },
+            ],
+            OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "owner" },
+            AttributeRules =
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "calc-color",
+                    Type = MetadataV2AttributeRuleType.Calculation,
+                    FieldName = "color",
+                    ScriptExpression = "'blue'",
+                    TriggeringEvents = ["update"],
+                    IsEnabled = true
+                }
+            ],
+        };
+    }
+
     private static MetadataV2Subtypes RedSmallOnlySubtypes()
         => new()
         {
