@@ -152,9 +152,13 @@ cite_gate_passed() {
         && $PASSED_TESTS -eq $TOTAL_TESTS ]]
 }
 
-cite_exit_with_verdict() {
-    local require_compliant="${1:-false}"
-    if cite_gate_passed && { [[ "$require_compliant" != "true" || "$COMPLIANCE_STATUS" == "COMPLIANT" ]]; }; then
+cite_emit_exit_verdict() {
+    local verdict_policy="$1"
+    local compliance_ok=true
+    if [[ "$verdict_policy" == "compliant" && "$COMPLIANCE_STATUS" != "COMPLIANT" ]]; then
+        compliance_ok=false
+    fi
+    if cite_gate_passed && [[ "$compliance_ok" == "true" ]]; then
         echo -e "${GREEN}CITE conformance testing completed successfully!${NC}"
         exit 0
     elif [[ $CITE_RUNNER_EXIT_CODE -eq 124 ]]; then
@@ -173,4 +177,12 @@ cite_exit_with_verdict() {
         echo -e "${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
         exit "${PARSE_EXIT_CODE:-1}"
     fi
+}
+
+cite_exit_with_verdict() {
+    cite_emit_exit_verdict "counts"
+}
+
+cite_exit_with_compliant_verdict() {
+    cite_emit_exit_verdict "compliant"
 }

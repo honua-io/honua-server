@@ -439,4 +439,4 @@ echo "Compliance Status: $COMPLIANCE_STATUS"
 echo "Execution Time: ${TEST_DURATION}s"
 
 # Determine exit code (fail closed on runner crash, missing/malformed XML, or non-zero failure counts)
-cite_exit_with_verdict true
+cite_exit_with_compliant_verdict
