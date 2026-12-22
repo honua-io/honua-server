@@ -48533,6 +48533,10 @@
           "totalRequests": {
             "type": "integer",
             "format": "int64"
+          },
+          "collectionStatus": {
+            "type": "string",
+            "description": "Reports \"not-collected\" while automatic Share traffic ingestion is not active."
           }
         }
       },
@@ -48584,6 +48588,10 @@
             "items": {
               "$ref": "#/components/schemas/ShareTrafficBucketResponse"
             }
+          },
+          "collectionStatus": {
+            "type": "string",
+            "description": "Reports \"not-collected\" while automatic Share traffic ingestion is not active."
           }
         }
       },

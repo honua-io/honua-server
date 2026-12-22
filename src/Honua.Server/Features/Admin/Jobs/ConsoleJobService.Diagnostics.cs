@@ -396,8 +396,8 @@ internal sealed partial class ConsoleJobService
         else
         {
             var dispatch = await ResolveRetryDispatchAsync(job, throwOnCapabilityFailure: false, cancellationToken).ConfigureAwait(false);
-            allowed = canExecute && dispatch.IsAllowed;
-            disabledReason = allowed ? null : ResolveRetryDisabledReason(canExecute, dispatch.DisabledReason);
+            (allowed, disabledReason) = await ResolveDiagnosticRetryOutcomeAsync(job, dispatch, canExecute, cancellationToken)
+                .ConfigureAwait(false);
             requiresApproval = approvalGate.CheckApproval(user, new()
             {
                 ResourceType = OperatorResourceType.Job,

@@ -430,6 +430,7 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("totalRequests").GetInt64().Should().Be(9);
             doc.RootElement.GetProperty("byInteractionType").GetProperty("openData").GetInt64().Should().Be(4);
+            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var item = await _client.GetAsync($"/api/v1/admin/services/parcels/layers/7/share/traffic?{range}&resourceId=content-parcels");
@@ -439,6 +440,7 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
             doc.RootElement.GetProperty("itemRef").GetProperty("resourceId").GetString().Should().Be("content-parcels");
             doc.RootElement.GetProperty("totalRequests").GetInt64().Should().Be(5);
             doc.RootElement.GetProperty("byInteractionType").GetProperty("export").GetInt64().Should().Be(2);
+            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var aggregateSeries = await _client.GetAsync($"/api/v1/admin/share/traffic/series?{range}&bucketMinutes=60");
@@ -447,6 +449,7 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("buckets").GetArrayLength().Should().Be(2);
             doc.RootElement.GetProperty("buckets")[0].GetProperty("total").GetInt64().Should().Be(9);
+            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var itemSeries = await _client.GetAsync($"/api/v1/admin/services/parcels/layers/7/share/traffic/series?{range}&resourceId=content-parcels&bucketMinutes=60");
@@ -455,6 +458,7 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("buckets")[0].GetProperty("total").GetInt64().Should().Be(5);
             doc.RootElement.GetProperty("buckets")[1].GetProperty("total").GetInt64().Should().Be(0);
+            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
     }
 

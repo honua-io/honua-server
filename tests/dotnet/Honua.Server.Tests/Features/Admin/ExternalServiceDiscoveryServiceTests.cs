@@ -377,6 +377,105 @@ public sealed class ExternalServiceDiscoveryServiceTests
         factory.RequestedUrls.Should().Equal("https://services.example.test/geoservices/rest/services?f=json");
     }
 
+    [UnitTest]
+    public async Task DiscoverAsync_CatalogServiceTimesOut_SkipsSlowServiceAndReturnsOthers()
+    {
+        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://services.example.test/arcgis/rest/services?f=json"] = """
+            {"folders":[],"services":[{"name":"SlowSvc","type":"FeatureServer"},{"name":"FastSvc","type":"FeatureServer"}]}
+            """,
+            ["https://services.example.test/arcgis/rest/services/FastSvc/FeatureServer?f=json"] = """
+            {"serviceDescription":"FastSvc","spatialReference":{"wkid":4326},"layers":[{"id":0,"name":"Points"}]}
+            """,
+            ["https://services.example.test/arcgis/rest/services/FastSvc/FeatureServer/0?f=json"] = """
+            {"id":0,"name":"Points","type":"Feature Layer","geometryType":"esriGeometryPoint","fields":[]}
+            """
+        };
+        using var handler = new DelayingHttpMessageHandler(
+            responses,
+            "https://services.example.test/arcgis/rest/services/SlowSvc/FeatureServer?f=json");
+        using var client = new HttpClient(handler);
+        var factory = new SingleClientFactory(client);
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://services.example.test/arcgis/rest/services",
+            TimeoutSeconds = 1
+        });
+
+        response.Services.Should().ContainSingle(s => s.ServiceName == "FastSvc");
+        response.Warnings.Should().ContainSingle(w => w.Contains("SlowSvc", StringComparison.Ordinal) && w.Contains("timed out", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public async Task DiscoverAsync_FeatureServerLayerTimesOut_SkipsSlowLayerWithWarning()
+    {
+        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://services.example.test/arcgis/rest/services/Planning/FeatureServer?f=json"] = """
+            {"serviceDescription":"Planning","spatialReference":{"wkid":4326},"layers":[{"id":0,"name":"Slow"},{"id":1,"name":"Fast"}]}
+            """,
+            ["https://services.example.test/arcgis/rest/services/Planning/FeatureServer/1?f=json"] = """
+            {"id":1,"name":"Fast","type":"Feature Layer","geometryType":"esriGeometryPoint","featureCount":5,"fields":[]}
+            """
+        };
+        using var handler = new DelayingHttpMessageHandler(
+            responses,
+            "https://services.example.test/arcgis/rest/services/Planning/FeatureServer/0?f=json");
+        using var client = new HttpClient(handler);
+        var factory = new SingleClientFactory(client);
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://services.example.test/arcgis/rest/services/Planning/FeatureServer",
+            TimeoutSeconds = 1
+        });
+
+        response.Candidates.Should().Contain(c => c.LayerId == 1 && c.FeatureCount == 5);
+        response.Warnings.Should().ContainSingle(w => w.Contains("Layer 0", StringComparison.Ordinal) && w.Contains("timed out", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class DelayingHttpMessageHandler(
+        IReadOnlyDictionary<string, string> responses,
+        string hangUrl) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri?.ToString() ?? string.Empty;
+            if (string.Equals(url, hangUrl, StringComparison.Ordinal))
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            if (!responses.TryGetValue(url, out var body))
+            {
+                return new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            return new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
     internal sealed class StubHttpClientFactory : IHttpClientFactory, IDisposable
     {
         private readonly StubHttpMessageHandler _handler;
