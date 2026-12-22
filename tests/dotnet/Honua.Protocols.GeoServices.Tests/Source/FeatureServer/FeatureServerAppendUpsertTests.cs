@@ -114,7 +114,7 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         (await CountStoredAsync("source-renamed")).Should().Be(0);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [InlineData("true")]
     [InlineData("false")]
     [Operation(Operations.Append)]
