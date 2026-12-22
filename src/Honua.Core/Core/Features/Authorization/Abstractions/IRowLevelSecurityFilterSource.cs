@@ -17,4 +17,7 @@ public interface IRowLevelSecurityFilterSource
     // Background jobs are not counted: they read catalog layers through the layer source, which
     // already refuses a layer the metadata index does not know.
     bool IsCallerRead => false;
+
+    // The metadata the current request already validated this resource against, if any.
+    MetadataV2GraphSnapshot? FindValidatedSnapshot(MetadataV2Object resource) => null;
 }

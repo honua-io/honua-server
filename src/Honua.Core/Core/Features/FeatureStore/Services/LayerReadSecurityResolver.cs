@@ -77,7 +77,10 @@ public sealed class LayerReadSecurityResolver
     public Task<LayerReadSecurityTarget> ResolveTargetAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
-        => LayerReadSecurityTarget.ResolveAsync(_v2Provider, resource, cancellationToken);
+        => LayerDefinitionFilterScope.CurrentFor(resource) is null
+           && _rlsFilterSource?.FindValidatedSnapshot(resource) is { } validated
+            ? Task.FromResult(LayerReadSecurityTarget.ForAnyLayer(validated, resource))
+            : LayerReadSecurityTarget.ResolveAsync(_v2Provider, resource, cancellationToken);
 
     public async Task<FeatureQuery> ApplyAsync(
         LayerReadSecurityTarget target,
