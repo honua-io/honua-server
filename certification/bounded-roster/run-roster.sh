@@ -67,14 +67,16 @@ SOURCE_SHA="$(docker image inspect "$CANDIDATE_REF" --format '{{index .Config.La
 IMAGE_CREATED="$(docker image inspect "$CANDIDATE_REF" --format '{{index .Config.Labels "org.opencontainers.image.created"}}')"
 PLATFORM_ID="$(docker image inspect "$CANDIDATE_REF" --format '{{.Id}}')"
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "image carries no source revision label" >&2; exit 1; }
+[[ "$IMAGE_CREATED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] || { echo "image carries invalid created timestamp label" >&2; exit 1; }
 if [[ -n "$CUT_AT" ]]; then CUT_LABEL="frozen release candidate cut at $CUT_AT"; else CUT_AT="$IMAGE_CREATED"; CUT_LABEL="pre-cut proof on the imaged trunk nightly (operator ruling A, 2026-09-16); no release cut exists"; fi
 export HONUA_CANDIDATE_IMAGE="$IMAGE_REPO@$INDEX_DIGEST"
 
 RUN_ID="roster-$(date -u +%Y%m%dT%H%M%SZ)-${SOURCE_SHA:0:7}"
 export ROSTER_RUN_DIR="$RUN_ROOT/$RUN_ID"
 export ROSTER_HOME ROSTER_REPO_ROOT="$REPO_ROOT"
+export ROSTER_UID_GID="$(id -u):$(id -g)"
 mkdir -p "$ROSTER_RUN_DIR"/{wire,observations,assets}
-chmod -R a+rwX "$ROSTER_RUN_DIR"
+chmod 0700 "$ROSTER_RUN_DIR" "$ROSTER_RUN_DIR/wire" "$ROSTER_RUN_DIR/observations" "$ROSTER_RUN_DIR/assets"
 log "run $RUN_ID candidate $SOURCE_SHA $INDEX_DIGEST producer $PRODUCER_SHA"
 
 # The fixture auth profile lives in the client-compat `honua` service definition.
@@ -135,7 +137,7 @@ cid="$(docker create honua-roster/lane-maplibre:local)"
 docker cp "$cid:/opt/roster-assets/." "$ROSTER_RUN_DIR/assets/" >/dev/null
 docker rm "$cid" >/dev/null
 cp "$ROSTER_HOME/lanes/maplibre/page/index.html" "$ROSTER_RUN_DIR/assets/index.html"
-chmod -R a+rwX "$ROSTER_RUN_DIR" 2>/dev/null || true
+chmod -R go-w "$ROSTER_RUN_DIR/assets"
 
 log "starting the recording proxy"
 "${COMPOSE[@]}" --profile roster up -d wire
@@ -144,7 +146,7 @@ sleep 3
 run_lane() {
   local service="$1" lane="$2" identity="$3"; shift 3
   log "lane $lane ($service): $*"
-  "${COMPOSE[@]}" --profile roster run --rm -e ROSTER_LANE_IDENTITY_COMMAND="$identity" "$service" \
+  "${COMPOSE[@]}" --profile roster run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROSTER_LANE_IDENTITY_COMMAND="$identity" "$service" \
     sh -c "cd /roster && exec \$(command -v python3 || command -v python) /roster/lib/runlane.py $lane $*" \
     >"$ROSTER_RUN_DIR/lane-$lane.log" 2>&1 || log "lane $lane reported harness failures (see lane-$lane.log)"
 }
@@ -156,21 +158,33 @@ run_lane lane-maplibre maplibre "cat /opt/roster-assets/versions.txt" maplibre_c
 
 # --- identities, receipts, verdict ------------------------------------------
 log "recording candidate, fixture and lane identities"
-python3 - "$ROSTER_RUN_DIR" <<PY
-import hashlib, json, subprocess, sys
+ROSTER_HOME="$ROSTER_HOME" \
+RUN_ID="$RUN_ID" \
+CUT_LABEL="$CUT_LABEL" \
+CUT_AT="$CUT_AT" \
+TAG="$TAG" \
+HONUA_CANDIDATE_IMAGE="$HONUA_CANDIDATE_IMAGE" \
+INDEX_DIGEST="$INDEX_DIGEST" \
+PLATFORM_ID="$PLATFORM_ID" \
+SOURCE_SHA="$SOURCE_SHA" \
+IMAGE_CREATED="$IMAGE_CREATED" \
+PRODUCER_SHA="$PRODUCER_SHA" \
+EVIDENCE="$EVIDENCE" \
+python3 - "$ROSTER_RUN_DIR" <<'PY'
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
-sys.path.insert(0, "$ROSTER_HOME/lib")
+sys.path.insert(0, str(Path(os.environ["ROSTER_HOME"]) / "lib"))
 from image_identity import pinned_base_digests
 run = Path(sys.argv[1])
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def inspect(image, template):
     return subprocess.run(["docker", "image", "inspect", image, "--format", template], capture_output=True, text=True).stdout.strip()
 candidate = {
-    "run_id": "$RUN_ID", "release": "2026.1", "cut": "$CUT_LABEL", "cut_at": "$CUT_AT",
-    "tag": "$TAG", "image": "$HONUA_CANDIDATE_IMAGE", "index_digest": "$INDEX_DIGEST", "platform_image_id": "$PLATFORM_ID",
-    "source_sha": "$SOURCE_SHA", "image_created": "$IMAGE_CREATED",
-    "producer_source_sha": "$PRODUCER_SHA", "target": "local-docker",
-    "durable_uri_base": "https://github.com/honua-io/honua-server/blob/trunk/$EVIDENCE/receipts/",
+    "run_id": os.environ["RUN_ID"], "release": "2026.1", "cut": os.environ["CUT_LABEL"], "cut_at": os.environ["CUT_AT"],
+    "tag": os.environ["TAG"], "image": os.environ["HONUA_CANDIDATE_IMAGE"], "index_digest": os.environ["INDEX_DIGEST"], "platform_image_id": os.environ["PLATFORM_ID"],
+    "source_sha": os.environ["SOURCE_SHA"], "image_created": os.environ["IMAGE_CREATED"],
+    "producer_source_sha": os.environ["PRODUCER_SHA"], "target": "local-docker",
+    "durable_uri_base": f"https://github.com/honua-io/honua-server/blob/trunk/{os.environ['EVIDENCE']}/receipts/",
 }
 try:
     candidate["server_version"] = json.loads((run / "server-version.json").read_text())
