@@ -63,6 +63,12 @@ internal sealed partial class AwsEcsAlbDeployBackend
             stable.Deployments.Any(deployment =>
                 deployment.RunningCount > 0 && string.Equals(deployment.TaskDefinitionArn, candidate, StringComparison.Ordinal));
 
+    // Healthy targets prove the prior revision only once no task of another revision can be behind them.
+    private static bool IsReplacingTasksWithThePriorRevision(WorkflowOperationRecord operation, AwsEcsServiceState stable)
+        => string.Equals(stable.TaskDefinitionArn, operation.Deploy!.CurrentRevision, StringComparison.Ordinal) &&
+            stable.Deployments.Any(deployment =>
+                deployment.RunningCount > 0 && !string.Equals(deployment.TaskDefinitionArn, stable.TaskDefinitionArn, StringComparison.Ordinal));
+
     private async Task<bool> HasHealthyStableTargetAsync(AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
         => (await AlbClient.DescribeTargetHealthAsync(target.StableTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false)).HealthyCount > 0;
 

@@ -1375,7 +1375,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                     cancellationToken)
                 .ConfigureAwait(false);
             stableTaskDefinition = stable.TaskDefinitionArn;
-            if (IsReplacingCandidateTasks(operation, stable))
+            if (IsReplacingTasksWithThePriorRevision(operation, stable))
             {
                 return StableRollbackInProgress(operation, stable);
             }

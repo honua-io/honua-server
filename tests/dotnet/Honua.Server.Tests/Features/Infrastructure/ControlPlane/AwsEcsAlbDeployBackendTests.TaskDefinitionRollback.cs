@@ -61,7 +61,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     }
 
     [UnitTest]
-    public async Task Rollback_StableServiceOneTaskShort_MovesTrafficAndReachesTheCompletionDecision()
+    public async Task Rollback_StableServiceOneTaskShort_MovesTrafficAndCompletes()
     {
         var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(1) };
         await SetCanaryShareAsync(albClient, 100);
@@ -75,7 +75,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         var observation = await backend.ObserveAsync(operation);
 
         CanaryShare(albClient).Should().Be(0);
-        observation.Message.Should().NotContain("still rolling back");
+        observation.Status.Should().Be(WorkflowOperationStatus.RolledBack);
     }
 
     [UnitTheory]

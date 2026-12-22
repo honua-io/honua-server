@@ -296,14 +296,16 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         CanaryShare(albClient).Should().Be(100);
     }
 
-    [UnitTest]
-    public async Task ObserveAsync_RollbackAfterTheHandoff_WaitsForTheStableRollout()
+    [UnitTheory]
+    [InlineData(TaskDefArn)]
+    [InlineData(OlderTaskDefArn)]
+    public async Task ObserveAsync_RollbackWhileTheStableServiceReplacesTasks_WaitsForTheStableRollout(string replacedRevision)
     {
         var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };
         await SetCanaryShareAsync(albClient, 0);
         var ecsClient = StableServiceRunning(PreviousTaskDefArn);
         ecsClient.ServicesByName[StableService] = ServiceWithRollouts(
-            ("PRIMARY", PreviousTaskDefArn, "IN_PROGRESS"), ("ACTIVE", TaskDefArn, "COMPLETED"));
+            ("PRIMARY", PreviousTaskDefArn, "IN_PROGRESS"), ("ACTIVE", replacedRevision, "COMPLETED"));
 
         var observation = await CreateBackend(albClient, ecsClient).ObserveAsync(CreateOperation(
             status: WorkflowOperationStatus.RollbackRequested,
