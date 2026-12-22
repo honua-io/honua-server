@@ -571,6 +571,35 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
         Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /scim/v2/Groups")]
+    [Endpoint("PUT /scim/v2/Groups/{id}")]
+    public async Task GroupWrites_MemberWithoutAReadableValue_ReturnInvalidValueAndKeepTheMembers()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var userName = $"readable-user-{suffix}@example.com";
+        var groupName = $"readable-{suffix}";
+        await CreateUserAsync(userName);
+
+        foreach (var unreadable in new object?[] { new { display = userName }, new { value = " " }, null })
+        {
+            await AssertInvalidValueAsync(await _client.PostAsJsonAsync("/scim/v2/Groups", GroupWith(unreadable)));
+        }
+
+        var created = await _client.PostAsJsonAsync("/scim/v2/Groups", GroupWith());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var groupId = (await ReadAsync(created)).GetProperty("id").GetString()!;
+
+        foreach (var unreadable in new object?[] { new { display = userName }, new { value = " " }, null })
+        {
+            await AssertInvalidValueAsync(await _client.PutAsJsonAsync($"/scim/v2/Groups/{groupId}", GroupWith(unreadable)));
+            Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+        }
+
+        object GroupWith(params object?[] others)
+            => new { displayName = groupName, members = new object?[] { new { value = userName } }.Concat(others) };
+    }
+
     private Task<HttpResponseMessage> PatchMembersAsync(string groupId, string op, object value)
         => _client.PatchAsync($"/scim/v2/Groups/{groupId}", JsonContent.Create(new
         {
