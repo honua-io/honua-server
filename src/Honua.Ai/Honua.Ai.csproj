@@ -46,10 +46,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- MCP serves only the skills that work on any deployment. The install, ops and tuning skills
-         drive a Compose install and ship only in the quickstart package. -->
+    <!-- MCP serves only the skills that work on any deployment. The install and tuning skills
+         and the compose pages of the ops skill drive a Compose install and ship only in the quickstart package. -->
     <EmbeddedResource Include="../../skills/**/*"
-                      Exclude="../../skills/honua-install/**;../../skills/honua-ops/**;../../skills/honua-tuning/**"
+                      Exclude="../../skills/honua-install/**;../../skills/honua-ops/references/compose*.md;../../skills/honua-tuning/**"
                       LogicalName="Honua.Ai.Skills/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- AiBuilder fixture JSON catalog. Logical names preserved so
          AiBuilderFixtureCatalog.GetManifestResourceStream lookups keep
