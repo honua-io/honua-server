@@ -2492,21 +2492,35 @@ jobs:
       - name: Report skipped certification
         if: steps.setup.outputs.cert-available != 'true'
         shell: bash
+        env:
+          SDK_REF: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
+          TRANSPORT: ${{ matrix.transport }}
         run: |
+          set -euo pipefail
+          if [[ ! "${SDK_REF}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+            echo "::error::Invalid SDK ref format."
+            exit 1
+          fi
           echo "::warning::test:certification script not found in honua-sdk-js/mcp — certification skipped"
-          echo "## ⚠️ MCP Certification Skipped (${{ matrix.transport }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ⚠️ MCP Certification Skipped (${TRANSPORT})" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}\`)." >> "$GITHUB_STEP_SUMMARY"
+          echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${SDK_REF}\`)." >> "$GITHUB_STEP_SUMMARY"
           echo "**No certification tests were executed and no artifacts were produced.**" >> "$GITHUB_STEP_SUMMARY"
           echo "Land the certification scripts in \`honua-sdk-js\` to activate this gate." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Warn if SDK ref is not pinned
         if: steps.setup.outputs.cert-available == 'true'
         shell: bash
+        env:
+          SDK_REF: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
         run: |
-          REF="${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}"
-          if ! echo "$REF" | grep -qE '^[0-9a-f]{7,40}$|^v[0-9]'; then
-            echo "::warning::MCP_SDK_REF ($REF) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
+          set -euo pipefail
+          if [[ ! "${SDK_REF}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+            echo "::error::Invalid SDK ref format."
+            exit 1
+          fi
+          if ! echo "${SDK_REF}" | grep -qE '^[0-9a-f]{7,40}$|^v[0-9]'; then
+            echo "::warning::MCP_SDK_REF (${SDK_REF}) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
           fi
 
       - name: Run MCP Certification Tests
