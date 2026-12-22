@@ -3,6 +3,7 @@ import { defineConfig } from '@playwright/test';
 // Installation owns secrets and teardown. Never record passwords, cookies or request bodies.
 export default defineConfig({
   testDir: './quickstart',
+  forbidOnly: !!process.env.CI,
   workers: 1,
   retries: 0,
   timeout: 120_000,
