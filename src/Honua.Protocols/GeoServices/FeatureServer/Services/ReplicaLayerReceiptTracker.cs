@@ -31,6 +31,7 @@ internal sealed class ReplicaLayerReceiptTracker(
             };
         }
 
+        var priorUnrecorded = HasUnrecordedDispatch;
         HasUnrecordedDispatch = true;
         ReplicaLayerApplyResult result;
         try
@@ -39,36 +40,34 @@ internal sealed class ReplicaLayerReceiptTracker(
         }
         catch
         {
-            await ReleaseIfUndispatchedAsync(publicLayerId, reservation).ConfigureAwait(false);
+            if (!applier.LastApplyDispatched)
+            {
+                HasUnrecordedDispatch = priorUnrecorded;
+                await receipts.ReleaseAsync(publicLayerId, reservation).ConfigureAwait(false);
+            }
+
             throw;
         }
 
-        return await FinalizeLayerAsync(publicLayerId, reservation, result).ConfigureAwait(false);
-    }
-
-    private async Task ReleaseIfUndispatchedAsync(int publicLayerId, string reservation)
-    {
-        if (!applier.LastApplyDispatched)
-        {
-            HasUnrecordedDispatch = false;
-            await receipts.ReleaseAsync(publicLayerId, reservation).ConfigureAwait(false);
-        }
+        return await FinalizeLayerAsync(publicLayerId, reservation, (result, priorUnrecorded)).ConfigureAwait(false);
     }
 
     private async Task<ReplicaLayerApplyResult> FinalizeLayerAsync(
         int publicLayerId,
         string reservation,
-        ReplicaLayerApplyResult result)
+        (ReplicaLayerApplyResult Result, bool PriorUnrecorded) state)
     {
+        var (result, priorUnrecorded) = state;
         if (CommittedAnyRow(result))
         {
             var addResults = applier.AddResults.LastOrDefault(layer => layer.Id == publicLayerId);
-            HasUnrecordedDispatch = !await receipts.RecordAsync(publicLayerId, reservation, new(result, addResults)).ConfigureAwait(false);
+            var recorded = await receipts.RecordAsync(publicLayerId, reservation, new(result, addResults)).ConfigureAwait(false);
+            HasUnrecordedDispatch = priorUnrecorded || !recorded;
             return result;
         }
 
         await receipts.ReleaseAsync(publicLayerId, reservation).ConfigureAwait(false);
-        HasUnrecordedDispatch = false;
+        HasUnrecordedDispatch = priorUnrecorded;
         return result;
     }
 

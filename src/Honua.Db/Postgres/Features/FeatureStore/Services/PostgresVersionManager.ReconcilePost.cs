@@ -516,14 +516,24 @@ internal sealed partial class PostgresVersionManager
         bool Conflicted,
         IReadOnlyList<(int LayerId, long ObjectId)> ConflictingKeys);
 
+    private readonly record struct VersionCommandScope(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
+
     private async Task<GdbVersion?> LoadVersionAsync(Guid versionId, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await LoadVersionAsync(new VersionCommandScope(connection, Transaction: null), versionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<GdbVersion?> LoadVersionAsync(
+        VersionCommandScope scope,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
         await using var command = new NpgsqlCommand("""
             SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
             FROM honua.gdb_versions
             WHERE version_id = @id
-            """, connection);
+            """, scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("id", versionId);
         return await ReadSingleAsync(command, cancellationToken).ConfigureAwait(false);
     }
