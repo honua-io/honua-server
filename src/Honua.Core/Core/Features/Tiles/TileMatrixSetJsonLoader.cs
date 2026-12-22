@@ -187,7 +187,7 @@ public static class TileMatrixSetJsonLoader
         throw new InvalidDataException($"{sourceName} has unsupported CRS identifier '{crs}'.");
     }
 
-    private static LoadedCatalog BuildCatalog()
+    internal static LoadedCatalog BuildCatalog()
     {
         var manifest = JsonSerializer.Deserialize(
             ReadEmbeddedResource(ManifestResource),
@@ -265,7 +265,7 @@ public static class TileMatrixSetJsonLoader
         }
     }
 
-    private sealed record LoadedCatalog(
+    internal sealed record LoadedCatalog(
         ImmutableArray<string> Ids,
         Dictionary<string, CustomTileMatrixSet> Definitions,
         Dictionary<string, double> PixelSizes);
