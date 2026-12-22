@@ -23,12 +23,14 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsBoundaryMatrixTests
 {
-    private readonly record struct RequestSpec(
-        string Method,
-        string Path,
-        string Query = "",
-        string? ContentType = null,
-        string? Body = null);
+    private sealed class RequestSpec
+    {
+        public required string Method { get; init; }
+        public required string Path { get; init; }
+        public string Query { get; init; } = "";
+        public string? ContentType { get; init; }
+        public string? Body { get; init; }
+    }
 
     private static DefaultHttpContext CreateContext(RequestSpec spec)
     {
@@ -86,7 +88,7 @@ public sealed class SensorThingsBoundaryMatrixTests
         string? contentType)
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new(method, path, ContentType: contentType, Body: """{"name":"x"}"""));
+        var context = CreateContext(new() { Method = method, Path = path, ContentType = contentType, Body = """{"name":"x"}""" });
 
         var result = await InvokeWriteAsync(context, store);
 
@@ -103,7 +105,7 @@ public sealed class SensorThingsBoundaryMatrixTests
         string contentType)
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new(method, path, ContentType: contentType, Body: "{}"));
+        var context = CreateContext(new() { Method = method, Path = path, ContentType = contentType, Body = "{}" });
 
         var result = await InvokeWriteAsync(context, store);
 
@@ -120,7 +122,7 @@ public sealed class SensorThingsBoundaryMatrixTests
     public async Task CreateThing_WithInvalidJsonOrEntityId_Returns400WithoutStoreCall(string body)
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new("POST", "/sta/v1.1/Things", ContentType: "application/json", Body: body));
+        var context = CreateContext(new() { Method = "POST", Path = "/sta/v1.1/Things", ContentType = "application/json", Body = body });
 
         var result = await InvokeWriteAsync(context, store);
 
@@ -135,11 +137,13 @@ public sealed class SensorThingsBoundaryMatrixTests
     {
         var items = string.Join(',', Enumerable.Repeat("""{"result":1}""", count));
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new(
-            "POST",
-            "/sta/v1.1/Observations",
-            ContentType: "application/json",
-            Body: $$"""{"value":[{{items}}]}"""));
+        var context = CreateContext(new()
+        {
+            Method = "POST",
+            Path = "/sta/v1.1/Observations",
+            ContentType = "application/json",
+            Body = $$"""{"value":[{{items}}]}"""
+        });
 
         var result = await InvokeWriteAsync(context, store);
 
@@ -158,7 +162,7 @@ public sealed class SensorThingsBoundaryMatrixTests
     public async Task ReadThings_WithInvalidPagingOrCount_Returns400WithoutQueryingEntities(string query)
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new("GET", "/sta/v1.1/Things", Query: query));
+        var context = CreateContext(new() { Method = "GET", Path = "/sta/v1.1/Things", Query = query });
 
         var result = await InvokeReadAsync(context, store);
 
@@ -179,7 +183,7 @@ public sealed class SensorThingsBoundaryMatrixTests
     public async Task ReadThing_WithTamperedIdentifier_Returns400WithoutStoreCall(string path)
     {
         var store = Substitute.For<ISensorThingsEntityStore>();
-        var context = CreateContext(new("GET", path));
+        var context = CreateContext(new() { Method = "GET", Path = path });
 
         var result = await InvokeReadAsync(context, store);
 

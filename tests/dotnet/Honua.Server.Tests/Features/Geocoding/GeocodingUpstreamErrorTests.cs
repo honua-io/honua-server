@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 using CoreBatchGeocodeRequest = Honua.Geocoding.Features.Geocoding.Domain.BatchGeocodeRequest;
 using CoreForwardGeocodeRequest = Honua.Geocoding.Features.Geocoding.Domain.ForwardGeocodeRequest;
 using CoreGeocodeCandidate = Honua.Geocoding.Features.Geocoding.Domain.GeocodeCandidate;
@@ -93,7 +94,7 @@ public sealed class GeocodingUpstreamErrorTests
             {
                 services.AddGeocodeProvider(provider.Name, _ => provider, ServiceLifetime.Singleton);
                 services.RemoveAll<ICoordinateTransformService>();
-                services.AddSingleton<ICoordinateTransformService, StubCoordinateTransformService>();
+                services.AddSingleton(Substitute.For<ICoordinateTransformService>());
             });
         });
 
@@ -123,16 +124,5 @@ public sealed class GeocodingUpstreamErrorTests
 
         public Task<CoreGeocodeProviderHealth> CheckHealthAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new CoreGeocodeProviderHealth(Name, false));
-    }
-
-    private sealed class StubCoordinateTransformService : ICoordinateTransformService
-    {
-        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
-            double minX, double minY, double maxX, double maxY, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>((minX, minY, maxX, maxY));
-
-        public ValueTask<(double X, double Y)?> TransformPointAsync(
-            double x, double y, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<(double X, double Y)?>((x, y));
     }
 }
