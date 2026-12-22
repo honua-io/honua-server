@@ -1112,9 +1112,12 @@ public sealed partial class DeployControlEndpointsTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public Dictionary<string, TimeSpan?> RequestedRetention { get; } = new(StringComparer.Ordinal);
+
         public Task<bool> TrySetAsync(WorkflowOperationRecord operation, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
             _operations[operation.OperationId] = operation;
+            RequestedRetention[operation.OperationId] = ttl;
             IndexMetadataReleaseOperation(operation);
             return Task.FromResult(true);
         }

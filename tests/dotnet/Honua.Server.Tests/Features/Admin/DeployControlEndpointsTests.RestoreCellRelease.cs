@@ -49,6 +49,7 @@ public sealed partial class DeployControlEndpointsTests
             released.StatusCode.Should().Be(HttpStatusCode.OK);
             (await store.GetAsync(FailedRestoreId))!.Audit.DeployHumanApproval!.Action
                 .Should().Be(RestoreDeployAdmission.ReleaseCellAction);
+            store.RequestedRetention[FailedRestoreId].Should().Be(TimeSpan.FromDays(365), "the cell stays fenced until an admission reads the release");
 
             using var admitted = await CreatePlannedDeployAsync(machine);
             admitted.StatusCode.Should().Be(HttpStatusCode.Created);
