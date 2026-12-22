@@ -486,7 +486,7 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateHonuaHttpPreset(IReadOnlyDictionary<string, string> parameters)
     {
-        var selector = BuildPrometheusSelector(parameters, HonuaHttpSource).Value;
+        var selector = BuildPrometheusSelector(parameters, AggregateSource).Value;
 
         return string.IsNullOrWhiteSpace(selector)
             ? InvalidPreset("Deploy telemetry policy 'kubernetes-honua-http' requires a Prometheus selector or job.")
@@ -495,7 +495,7 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateGpBatchPreset(IReadOnlyDictionary<string, string> parameters)
     {
-        var selector = BuildPrometheusSelector(parameters, HonuaHttpSource).Value;
+        var selector = BuildPrometheusSelector(parameters, AggregateSource).Value;
 
         // Longer bake (5m) and a low sample floor (10) suit GP's sparse/bursty per-job metrics;
         // operators typically override the synthesized PromQL with GP-specific queries.
@@ -564,13 +564,13 @@ internal sealed record DeployTelemetryPolicy
 
     private readonly record struct PrometheusSelector(string Value, bool UsedFallback);
 
-    private static readonly PrometheusSelectorSource HonuaHttpSource =
+    private static readonly PrometheusSelectorSource AggregateSource =
         new("telemetry.prometheus.selector", "telemetry.prometheus.job", DefaultPrometheusJob);
 
     private static readonly PrometheusSelectorSource CanarySource =
         new("telemetry.prometheus.canary_selector", "telemetry.prometheus.canary_job", DefaultCanaryPrometheusJob)
         {
-            Fallback = HonuaHttpSource
+            Fallback = AggregateSource
         };
 
     private static PrometheusSelector BuildPrometheusSelector(
