@@ -43,7 +43,7 @@ public static partial class FeatureEditGate
             }
             else if (row.Feature is { } feature && result.CalculatedFields.Count > 0)
             {
-                var validation = ValidateCalculatedFields(check.Resource, feature, result);
+                var validation = ValidateCalculatedFields(check, row, result);
                 if (!validation.IsValid)
                 {
                     rejected.Add(new(row.Kind, row.Index, validation.ErrorMessage!));
@@ -58,24 +58,35 @@ public static partial class FeatureEditGate
 
     private static AttributeRuleApplicationResult EvaluateRules(FeatureEditCheck check, FeatureEditRow row)
         => AttributeRuleEngine.Apply(check.Resource,
-            check.EffectiveAttributes?.Invoke(row) ?? row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty,
-            Event(row.Kind), check.UnsupportedExpressions);
+            AttributesBeforeRules(check, row), Event(row.Kind), check.UnsupportedExpressions);
+
+    private static IReadOnlyDictionary<string, object?> AttributesBeforeRules(FeatureEditCheck check, FeatureEditRow row)
+        => check.EffectiveAttributes?.Invoke(row) ?? row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
+
+    // Their own domain did not apply under the row's previous subtype, so it has not been checked yet.
+    private static IEnumerable<string> FieldsLosingTheirSubtypeDomain(
+        FeatureEditCheck check, FeatureEditRow row, IReadOnlySet<string> subtypeDomainFields)
+        => SubtypeDomainValidator.FieldsWithSubtypeDomain(check.Resource, AttributesBeforeRules(check, row))
+            .Where(field => !subtypeDomainFields.Contains(field) &&
+                row.Feature!.Value.Attributes.Keys.Contains(field, StringComparer.OrdinalIgnoreCase));
 
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateCalculatedFields(
-        MetadataV2Object resource, Feature feature, AttributeRuleApplicationResult result)
+        FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
+        var resource = check.Resource;
+        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var calculated = result.CalculatedFields
-            .Concat(SubtypeDomainValidator.FieldsRejudgedAfter(resource, result.CalculatedFields, feature.Attributes))
+            .Concat(FieldsLosingTheirSubtypeDomain(check, row, subtypeDomainFields))
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
         return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
         {
-            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes),
+            SubtypeDomainFields = subtypeDomainFields,
         });
     }
 

@@ -36,7 +36,7 @@ public sealed partial class GrpcApplyEditsGateTests
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     public async Task PartialUpdate_CodedDateInTheDeclaredSpelling_IsAccepted()
     {
-        const string declaredDate = "2026-01-01T00:00:00Z";
+        const string declaredDate = "2026-01-01T00:00:00+00:00";
         var resource = SubtypedShirtResource("blue");
         var harness = Harness(resource: resource with
         {

@@ -28,8 +28,6 @@ internal sealed partial class HonuaFeatureService
 
         public EditGate? Gate { get; init; }
 
-        public ImmutableArray<Feature> SubmittedUpdates { get; init; } = [];
-
         public IReadOnlyList<FeatureEditHookRejection> InvalidRows { get; init; } = [];
 
         public HashSet<int> InvalidUpdates => RejectedRows(InvalidRows, FeatureEditOperationKind.Update);
@@ -57,11 +55,7 @@ internal sealed partial class HonuaFeatureService
                     "The layer's storage binding does not support managed writes."));
             }
         }
-        return new PreparedGrpcEdit(call, validated.Batch, globalIds)
-        {
-            InvalidRows = validated.Rejections,
-            SubmittedUpdates = batch.Updates,
-        };
+        return new PreparedGrpcEdit(call, validated.Batch, globalIds) { InvalidRows = validated.Rejections };
     }
 
     // One stamp per call: every layer of a multi-layer ApplyServiceEdits records the same
@@ -225,7 +219,6 @@ internal sealed partial class HonuaFeatureService
     }
 
     // The stored row can use a subtype without its own domain for a field, so the field's own domain applies.
-    // Coded values match the text as submitted, before temporal values are put in canonical form.
     private static IEnumerable<FeatureEditHookRejection> StoredSubtypeViolations(
         PreparedGrpcEdit edit, FeatureEditBatch batch, IReadOnlyDictionary<long, Feature> storedRows)
     {
@@ -240,8 +233,7 @@ internal sealed partial class HonuaFeatureService
                 continue;
             }
 
-            var submitted = GrpcReadBackValues.ToStoredForms(resource, edit.SubmittedUpdates[index].Attributes).Value!
-                .Where(pair => awaiting.Contains(pair.Key)).ToImmutableDictionary();
+            var submitted = row.Attributes.Where(pair => awaiting.Contains(pair.Key)).ToImmutableDictionary();
             var result = FeatureAttributeValidator.Validate(resource, submitted, UpdateOptions(
                 SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, FeatureEditGate.ValidationSnapshot(stored).Attributes)));
             if (!result.IsValid)
