@@ -47,6 +47,43 @@ public sealed partial class GrpcServiceEditsIntegrationTests
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, FilteredName)).Should().Be(1);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/ListAttachments")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ListAttachments")]
+    public async Task ListAttachments_OfARowOnlyASiblingLayerHides_AreReturned()
+    {
+        var request = await ListStoredRowAttachmentsAsync();
+        _fixture.HideRowsThroughASiblingLayer();
+
+        var response = await _client!.ListAttachmentsAsync(request, _headers);
+
+        response.Attachments.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/ListAttachments")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ListAttachments")]
+    public async Task ListAttachments_OfARowTheLayerHides_IsNotFound()
+    {
+        var request = await ListStoredRowAttachmentsAsync();
+        _fixture.HideRowsThroughTheTestLayer();
+
+        var act = async () => await _client!.ListAttachmentsAsync(request, _headers);
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+    }
+
+    private async Task<Proto.ListAttachmentsRequest> ListStoredRowAttachmentsAsync()
+        => new()
+        {
+            Parent = new Proto.AttachmentParent
+            {
+                ServiceId = WebAppFixture.TestServiceId,
+                LayerId = WebAppFixture.TestLayerId,
+                ObjectId = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, FilteredName),
+            },
+        };
+
     public enum StoredRowEdit
     {
         Update,

@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -62,17 +63,53 @@ public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(1, body);
     }
 
-    private async Task<string> TransactAsync(string action, string properties)
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    public async Task Transaction_OnTwoLayersOfOneResource_ChecksEachRowUnderItsOwnLayer()
+    {
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, static resource => resource with
+        {
+            AttributeRules =
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "allow deletes", Type = MetadataV2AttributeRuleType.Constraint, ScriptExpression = "true",
+                    TriggeringEvents = ["delete"], IsEnabled = true,
+                },
+            ],
+        });
+        _fixture.HideRowsThroughASiblingLayer();
+        const string siblingDelete = """
+            <wfs:Delete typeName="sibling-layer"><fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>objectid</fes:ValueReference><fes:Literal>1</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter></wfs:Delete>
+            """;
+
+        var body = await PostTransactionAsync(siblingDelete + StoredRowAction("Delete", string.Empty));
+
+        body.Should().Contain("<wfs:totalDeleted>2</wfs:totalDeleted>");
+        (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(0, body);
+    }
+
+    private Task<string> TransactAsync(string action, string properties) => PostTransactionAsync(StoredRowAction(action, properties));
+
+    private static string StoredRowAction(string action, string properties) => $$"""
+        <wfs:{{action}} typeName="{{WebAppFixture.TestOgcLayerLocalName}}">
+          {{properties}}
+          <fes:Filter><fes:PropertyIsEqualTo>
+            <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{StoredName}}</fes:Literal>
+          </fes:PropertyIsEqualTo></fes:Filter>
+        </wfs:{{action}}>
+        """;
+
+    private async Task<string> PostTransactionAsync(string actions)
     {
         var transaction = $$"""
             <wfs:Transaction service="WFS" version="2.0.0"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0">
-              <wfs:{{action}} typeName="{{WebAppFixture.TestOgcLayerLocalName}}">
-                {{properties}}
-                <fes:Filter><fes:PropertyIsEqualTo>
-                  <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{StoredName}}</fes:Literal>
-                </fes:PropertyIsEqualTo></fes:Filter>
-              </wfs:{{action}}>
+              {{actions}}
             </wfs:Transaction>
             """;
         using var content = new StringContent(transaction, Encoding.UTF8, "application/xml");
