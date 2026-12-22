@@ -10,11 +10,21 @@ internal readonly record struct LocalMetricOrigin(double X, double Y);
 
 internal readonly record struct LocalMetricScale(double MetersPerX, double MetersPerY);
 
+internal enum LocalMetricMode
+{
+    Native,
+    Geographic,
+    WebMercator
+}
+
 internal readonly record struct LocalMetricConversion(
     double Value,
-    bool UseLocalMetricSpace,
-    bool IsGeographic,
-    double AngularUnitToRadians);
+    LocalMetricMode Mode,
+    double AngularUnitToRadians)
+{
+    public static LocalMetricConversion Native(double value)
+        => new(value, LocalMetricMode.Native, Math.PI / 180d);
+}
 
 // Projects a geometry into a local tangent-plane metric space centered on its envelope so
 // explicit linear-unit tolerances and distances in generalize/offset match ground meters
@@ -38,16 +48,20 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         var valueMeters = valueInUnit * GeometryServiceRequestParser.GetUnitMultiplier(unitName);
         if (!double.IsFinite(valueMeters))
         {
-            return new LocalMetricConversion(double.NaN, false, crs.IsGeographic, Math.PI / 180d);
+            return LocalMetricConversion.Native(double.NaN);
         }
 
-        if (crs.IsGeographic || SpatialReferenceExtensions.IsWebMercatorSrid(crs.Srid))
+        if (crs.IsGeographic)
         {
-            var angularUnitToRadians = crs.MetersPerNativeUnit / MeanEarthRadiusMeters;
-            return new LocalMetricConversion(valueMeters, true, crs.IsGeographic, angularUnitToRadians);
+            return new LocalMetricConversion(valueMeters, LocalMetricMode.Geographic, crs.MetersPerNativeUnit / MeanEarthRadiusMeters);
         }
 
-        return new LocalMetricConversion(valueMeters / crs.MetersPerNativeUnit, false, false, Math.PI / 180d);
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(crs.Srid))
+        {
+            return new LocalMetricConversion(valueMeters, LocalMetricMode.WebMercator, Math.PI / 180d);
+        }
+
+        return LocalMetricConversion.Native(valueMeters / crs.MetersPerNativeUnit);
     }
 
     public static GeometryServiceLocalMetricSpace? CreateForGeographic(Geometry geometry, double angularUnitToRadians)

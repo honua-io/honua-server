@@ -1246,7 +1246,7 @@ internal sealed partial class GeometryServiceHandler(
                 return CreateError(context, 400, deviationError);
             }
 
-            var conversion = new LocalMetricConversion(maxDeviation, false, false, Math.PI / 180d);
+            var conversion = LocalMetricConversion.Native(maxDeviation);
             var deviationUnit = GeometryServiceRequestParser.GetValue(values, "deviationUnit");
             if (!string.IsNullOrWhiteSpace(deviationUnit))
             {
@@ -1267,9 +1267,7 @@ internal sealed partial class GeometryServiceHandler(
                 GeometryType = geomType,
                 SR = sr!.Value,
                 MaxDeviation = conversion.Value,
-                UseLocalMetricSpace = conversion.UseLocalMetricSpace,
-                IsGeographic = conversion.IsGeographic,
-                AngularUnitToRadians = conversion.AngularUnitToRadians,
+                MetricConversion = conversion,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -1628,7 +1626,7 @@ internal sealed partial class GeometryServiceHandler(
             // in a per-geometry local tangent-plane metric space so meridian convergence and
             // sec(latitude) scale are respected.
             var offsetUnit = GeometryServiceRequestParser.GetValue(values, "offsetUnit");
-            var conversion = new LocalMetricConversion(offsetDistance, false, false, Math.PI / 180d);
+            var conversion = LocalMetricConversion.Native(offsetDistance);
             if (!string.IsNullOrWhiteSpace(offsetUnit))
             {
                 var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
@@ -1651,9 +1649,7 @@ internal sealed partial class GeometryServiceHandler(
                 OffsetUnit = offsetUnit,
                 OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
                 BevelRatio = bevelRatio,
-                UseLocalMetricSpace = conversion.UseLocalMetricSpace,
-                IsGeographic = conversion.IsGeographic,
-                AngularUnitToRadians = conversion.AngularUnitToRadians,
+                MetricConversion = conversion,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -2855,10 +2851,7 @@ internal sealed partial class GeometryServiceHandler(
             .Select(geomJson =>
             {
                 var geometry = ReadGeometry(geomJson);
-                var space = ResolveLocalMetricSpace(
-                    geometry,
-                    new LocalMetricConversion(
-                        parameters.OffsetDistance, parameters.UseLocalMetricSpace, parameters.IsGeographic, parameters.AngularUnitToRadians));
+                var space = ResolveLocalMetricSpace(geometry, parameters.MetricConversion);
                 var offsetGeometry = space is null
                     ? GeometryServiceOffset.Draw(geometry, joinStyle, parameters)
                     : space.FromMetricCopy(GeometryServiceOffset.Draw(space.ToMetricCopy(geometry), joinStyle, parameters));
@@ -3615,18 +3608,16 @@ internal sealed partial class GeometryServiceHandler(
     private static GeometryServiceLocalMetricSpace? ResolveLocalMetricSpace(
         Geometry geometry,
         LocalMetricConversion conversion)
-        => !conversion.UseLocalMetricSpace
-            ? null
-            : conversion.IsGeographic
-                ? GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians)
-                : GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry);
+        => conversion.Mode switch
+        {
+            LocalMetricMode.Geographic => GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians),
+            LocalMetricMode.WebMercator => GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry),
+            _ => null
+        };
 
     private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
     {
-        var space = ResolveLocalMetricSpace(
-            geometry,
-            new LocalMetricConversion(
-                parameters.MaxDeviation, parameters.UseLocalMetricSpace, parameters.IsGeographic, parameters.AngularUnitToRadians));
+        var space = ResolveLocalMetricSpace(geometry, parameters.MetricConversion);
         if (space is not null)
         {
             var metric = space.ToMetricCopy(geometry);

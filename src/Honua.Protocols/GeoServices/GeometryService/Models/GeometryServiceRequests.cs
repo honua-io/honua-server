@@ -107,9 +107,7 @@ internal sealed class GeneralizeParameters
     public string? GeometryType { get; init; }
     public int SR { get; init; }
     public double MaxDeviation { get; init; }
-    public bool UseLocalMetricSpace { get; init; }
-    public bool IsGeographic { get; init; }
-    public double AngularUnitToRadians { get; init; } = Math.PI / 180d;
+    public LocalMetricConversion MetricConversion { get; init; }
     public required GeometryServiceResultBudget ResultBudget { get; init; }
     public required GeometryServiceOverlayBudget OverlayBudget { get; init; }
 }
@@ -151,9 +149,7 @@ internal sealed class OffsetParameters
     public string? OffsetUnit { get; init; }
     public string? OffsetHow { get; init; }
     public double BevelRatio { get; init; }
-    public bool UseLocalMetricSpace { get; init; }
-    public bool IsGeographic { get; init; }
-    public double AngularUnitToRadians { get; init; } = Math.PI / 180d;
+    public LocalMetricConversion MetricConversion { get; init; }
     public required GeometryServiceResultBudget ResultBudget { get; init; }
     public required GeometryServiceOverlayBudget OverlayBudget { get; init; }
 }
