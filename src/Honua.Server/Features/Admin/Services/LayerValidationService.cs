@@ -143,17 +143,25 @@ internal sealed class LayerValidationService(
             return (null, resolveError);
         }
 
+        NpgsqlConnection externalConnection;
         try
         {
-            await using var externalConnection = new NpgsqlConnection(connectionString);
-            await externalConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            var externalTable = await FindStorageTableAsync(externalConnection, storageMapping, cancellationToken)
-                .ConfigureAwait(false);
-            return (externalTable, null);
+            externalConnection = new NpgsqlConnection(connectionString);
         }
         catch (ArgumentException)
         {
             return (null, "Mapped external storage connection is not a supported PostgreSQL connection.");
+        }
+
+        try
+        {
+            await using (externalConnection)
+            {
+                await externalConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                var externalTable = await FindStorageTableAsync(externalConnection, storageMapping, cancellationToken)
+                    .ConfigureAwait(false);
+                return (externalTable, null);
+            }
         }
         catch (Exception ex) when (ex is DbException or TimeoutException or System.Security.Authentication.AuthenticationException or ServiceUnavailableException or DataConnectionUnusableException)
         {

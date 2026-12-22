@@ -87,7 +87,7 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea)
+            DeterministicText = BuildDeterministicSummary(new(distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea))
         };
 
         return new AnalysisReportDraft
@@ -102,14 +102,17 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         };
     }
 
-    private static string BuildDeterministicSummary(
-        double? distance,
-        string? unit,
-        string? dissolve,
-        double? bufferedCount,
-        double? dissolvedCount,
-        double? totalArea)
+    private sealed record BufferSummaryMetrics(
+        double? Distance,
+        string? Unit,
+        string? Dissolve,
+        double? BufferedCount,
+        double? DissolvedCount,
+        double? TotalArea);
+
+    private static string BuildDeterministicSummary(BufferSummaryMetrics metrics)
     {
+        var (distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea) = metrics;
         var unitLabel = unit ?? "not recorded";
         var distancePhrase = distance is { } d
             ? (unit is null

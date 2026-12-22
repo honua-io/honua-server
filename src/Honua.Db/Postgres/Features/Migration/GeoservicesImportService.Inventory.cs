@@ -380,12 +380,15 @@ internal sealed partial class GeoservicesImportService
             return null;
         }
 
-        var relationshipId = record.Metadata["relationshipId"];
-        var partnerRole = isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin";
+        var query = new RelationshipPartnerQuery(
+            record,
+            record.Metadata["relationshipId"],
+            isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin",
+            missingKey);
         var matches = relationshipIndices
             .Where(otherIndex => otherIndex != index)
             .Select(otherIndex => classifications[otherIndex])
-            .Where(other => IsMatchingPartnerRelationship(record, other, relationshipId, partnerRole, missingKey))
+            .Where(other => IsMatchingPartnerRelationship(query, other))
             .ToArray();
         if (matches.Length != 1)
         {
@@ -401,17 +404,20 @@ internal sealed partial class GeoservicesImportService
         };
     }
 
+    private sealed record RelationshipPartnerQuery(
+        MigrationFidelityClassificationRecord Record,
+        string RelationshipId,
+        string PartnerRole,
+        string KeyName);
+
     private static bool IsMatchingPartnerRelationship(
-        MigrationFidelityClassificationRecord record,
-        MigrationFidelityClassificationRecord candidate,
-        string relationshipId,
-        string partnerRole,
-        string keyName)
-        => string.Equals(candidate.Metadata.GetValueOrDefault("relationshipId"), relationshipId, StringComparison.Ordinal)
-            && string.Equals(candidate.Metadata.GetValueOrDefault("role"), partnerRole, StringComparison.OrdinalIgnoreCase)
-            && PointsToResource(record, candidate.SourceId)
-            && PointsToResource(candidate, record.SourceId)
-            && !string.IsNullOrWhiteSpace(candidate.Metadata.GetValueOrDefault(keyName));
+        RelationshipPartnerQuery query,
+        MigrationFidelityClassificationRecord candidate)
+        => string.Equals(candidate.Metadata.GetValueOrDefault("relationshipId"), query.RelationshipId, StringComparison.Ordinal)
+            && string.Equals(candidate.Metadata.GetValueOrDefault("role"), query.PartnerRole, StringComparison.OrdinalIgnoreCase)
+            && PointsToResource(query.Record, candidate.SourceId)
+            && PointsToResource(candidate, query.Record.SourceId)
+            && !string.IsNullOrWhiteSpace(candidate.Metadata.GetValueOrDefault(query.KeyName));
 
     private static bool PointsToResource(MigrationFidelityClassificationRecord relationship, string targetSourceId)
     {

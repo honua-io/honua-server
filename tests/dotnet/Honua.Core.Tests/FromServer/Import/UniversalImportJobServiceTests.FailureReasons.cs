@@ -31,6 +31,7 @@ public sealed partial class UniversalImportJobServiceTests
     [InlineData(ImportValidationErrorCodes.GeometryTooLarge, KnownReason)]
     [InlineData(ImportValidationErrorCodes.FeatureLimitExceeded, KnownReason)]
     [InlineData(ImportValidationErrorCodes.AllRowsFailed, KnownReason)]
+    [InlineData(ImportValidationErrorCodes.SourceFileInvalid, KnownReason)]
     [InlineData("import.something_unexpected", BackgroundImportFailure.GenericMessage)]
     [InlineData(null, BackgroundImportFailure.GenericMessage)]
     [Operation(Operations.Import)]

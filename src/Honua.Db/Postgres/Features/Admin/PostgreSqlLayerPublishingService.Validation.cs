@@ -37,31 +37,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var result = new List<ColumnInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var field in selected)
+        foreach (var field in selected.Where(static value => !string.IsNullOrWhiteSpace(value)))
         {
-            if (string.IsNullOrWhiteSpace(field))
-            {
-                continue;
-            }
-
             var (column, ambiguousMatches) = ResolveColumnByName(field.Trim(), exactLookup, caseInsensitiveLookup);
             if (ambiguousMatches is not null)
             {
-                checks.Add(Error(
-                    "selected-field",
+                checks.Add(Error("selected-field",
                     $"Field '{field}' is ambiguous because multiple source columns match ignoring case: {string.Join(", ", ambiguousMatches)}.",
-                    field,
-                    null));
+                    field, null));
                 continue;
             }
 
             if (column is null)
             {
-                checks.Add(Error(
-                    "selected-field",
-                    $"Field '{field}' was not found on the source table.",
-                    field,
-                    null));
+                checks.Add(Error("selected-field", $"Field '{field}' was not found on the source table.", field, null));
                 continue;
             }
 

@@ -316,13 +316,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 catch (InvalidDataException ex)
                 {
                     errorMessage = SanitizeImportValidationMessage(ex);
-                    result = ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        errorMessage,
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.SourceFileInvalid);
+                    result = ImportResult.CreateFailure(request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -342,13 +336,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 if (!IsZipFileName(request.FileName))
                 {
                     errorMessage = "Shapefile imports require a .zip containing .shp and .dbf files.";
-                    result = ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        errorMessage,
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.SourceFileInvalid);
+                    result = ImportResult.CreateFailure(request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -378,13 +366,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 warnings = discovery.Warnings;
                 if (discovery.Layers.Length == 0)
                 {
-                    return ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        "No features found in file",
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.EmptyDataset);
+                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed, warnings, ImportValidationErrorCodes.EmptyDataset);
                 }
 
                 FileGdb.FileGdbReader.FileGdbLayerInfo layer;
@@ -394,14 +376,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 }
                 catch (InvalidDataException ex)
                 {
-                    errorMessage = ex.Message;
-                    result = ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        errorMessage,
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.SourceFileInvalid);
+                    errorMessage = SanitizeImportValidationMessage(ex);
+                    result = ImportResult.CreateFailure(request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -417,13 +393,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 if (prep.ErrorMessage != null)
                 {
                     errorMessage = prep.ErrorMessage;
-                    result = ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        errorMessage,
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.SourceFileInvalid);
+                    result = ImportResult.CreateFailure(request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings, ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -641,13 +611,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 else
                 {
                     errorMessage = "No features found in file";
-                    result = ImportResult.CreateFailure(
-                        request.TableName,
-                        format.Value,
-                        errorMessage,
-                        stopwatch.Elapsed,
-                        warnings,
-                        ImportValidationErrorCodes.EmptyDataset);
+                    result = ImportResult.CreateFailure(request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings, ImportValidationErrorCodes.EmptyDataset);
                 }
 
                 return result;

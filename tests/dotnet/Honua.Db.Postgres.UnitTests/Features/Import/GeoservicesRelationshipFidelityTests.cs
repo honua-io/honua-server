@@ -20,6 +20,9 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class GeoservicesRelationshipFidelityTests
 {
+    private const string ServiceBasePath = "/geoservices/rest/services/Inspections/FeatureServer";
+    private const string ServiceUrl = "https://example.com" + ServiceBasePath;
+
     [Fact]
     public async Task ScanSourceAsync_SimpleRelationshipWithCardinalityAndKeyField_EmitsAutomatedFidelity()
     {
@@ -29,7 +32,7 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -51,41 +54,11 @@ public sealed class GeoservicesRelationshipFidelityTests
     [Fact]
     public async Task ScanSourceAsync_PairedOriginAndDestinationRelationships_ResolvesDistinctKeyFields()
     {
-        var rootJson = "{" +
-            "\"currentVersion\":11.2," +
-            "\"serviceDescription\":\"Relationships Test\"," +
-            "\"capabilities\":\"Query\"," +
-            "\"layers\":[{\"id\":0,\"name\":\"Inspections\"}]," +
-            "\"tables\":[{\"id\":3,\"name\":\"Photos\"}]" +
-            "}";
-        var originLayerJson = "{" +
-            "\"id\":0,\"name\":\"Inspections\"," +
-            "\"geometryType\":\"esriGeometryPoint\"," +
-            "\"capabilities\":\"Query\"," +
-            "\"spatialReference\":{\"wkid\":3857}," +
-            "\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleOrigin\",\"keyField\":\"GlobalID\",\"relatedTableId\":3}]," +
-            "\"drawingInfo\":{\"renderer\":{\"type\":\"simple\"}}," +
-            "\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"GlobalID\",\"type\":\"esriFieldTypeGlobalID\"}]" +
-            "}";
-        var destTableJson = "{" +
-            "\"id\":3,\"name\":\"Photos\"," +
-            "\"capabilities\":\"Query\"," +
-            "\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleDestination\",\"keyField\":\"ParentGlobalID\",\"relatedTableId\":0}]," +
-            "\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"ParentGlobalID\",\"type\":\"esriFieldTypeGUID\"}]" +
-            "}";
-        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["/arcgis/rest/services/Inspections/FeatureServer?f=json"] = rootJson,
-            ["/arcgis/rest/services/Inspections/FeatureServer/0?f=json"] = originLayerJson,
-            ["/arcgis/rest/services/Inspections/FeatureServer/0/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":1}",
-            ["/arcgis/rest/services/Inspections/FeatureServer/3?f=json"] = destTableJson,
-            ["/arcgis/rest/services/Inspections/FeatureServer/3/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":2}"
-        };
-        var service = CreateService(new FixtureHttpHandler(responses));
+        var service = CreateService(new FixtureHttpHandler(BuildPairedRelationshipResponses()));
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -100,6 +73,19 @@ public sealed class GeoservicesRelationshipFidelityTests
         destRecord.Metadata["originKeyField"].Should().Be("GlobalID");
     }
 
+    private static Dictionary<string, string> BuildPairedRelationshipResponses()
+        => new(StringComparer.Ordinal)
+        {
+            [$"{ServiceBasePath}?f=json"] =
+                "{\"currentVersion\":11.2,\"serviceDescription\":\"Relationships Test\",\"capabilities\":\"Query\",\"layers\":[{\"id\":0,\"name\":\"Inspections\"}],\"tables\":[{\"id\":3,\"name\":\"Photos\"}]}",
+            [$"{ServiceBasePath}/0?f=json"] =
+                "{\"id\":0,\"name\":\"Inspections\",\"geometryType\":\"esriGeometryPoint\",\"capabilities\":\"Query\",\"spatialReference\":{\"wkid\":3857},\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleOrigin\",\"keyField\":\"GlobalID\",\"relatedTableId\":3}],\"drawingInfo\":{\"renderer\":{\"type\":\"simple\"}},\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"GlobalID\",\"type\":\"esriFieldTypeGlobalID\"}]}",
+            [$"{ServiceBasePath}/0/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":1}",
+            [$"{ServiceBasePath}/3?f=json"] =
+                "{\"id\":3,\"name\":\"Photos\",\"capabilities\":\"Query\",\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleDestination\",\"keyField\":\"ParentGlobalID\",\"relatedTableId\":0}],\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"ParentGlobalID\",\"type\":\"esriFieldTypeGUID\"}]}",
+            [$"{ServiceBasePath}/3/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":2}"
+        };
+
     [Fact]
     public async Task ScanSourceAsync_CompositeRelationship_EmitsManualReviewFidelity()
     {
@@ -109,7 +95,7 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -130,7 +116,7 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -153,7 +139,7 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -181,7 +167,7 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            ServiceUrl = ServiceUrl,
             TimeoutSeconds = 5
         });
 
@@ -220,9 +206,9 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["/arcgis/rest/services/Inspections/FeatureServer?f=json"] = rootJson,
-            ["/arcgis/rest/services/Inspections/FeatureServer/0?f=json"] = layerJson,
-            ["/arcgis/rest/services/Inspections/FeatureServer/0/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":1}"
+            [$"{ServiceBasePath}?f=json"] = rootJson,
+            [$"{ServiceBasePath}/0?f=json"] = layerJson,
+            [$"{ServiceBasePath}/0/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":1}"
         };
     }
 
