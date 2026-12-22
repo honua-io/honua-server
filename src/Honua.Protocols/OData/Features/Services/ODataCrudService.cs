@@ -345,7 +345,7 @@ internal sealed partial class ODataCrudService
                 var attributesResult = resource.ValidateUpdateV2(
                     new AttributeUpdate(
                         submittedAttributes,
-                        replace ? mergedAttributes : FeatureEditGate.ValidationSnapshot(existingFeatureValue).Attributes),
+                        replace ? mergedAttributes : existingFeatureValue.Attributes),
                     ValidationExtensions.AttributeValidationMode.Strict);
                 if (!attributesResult.IsValid)
                 {

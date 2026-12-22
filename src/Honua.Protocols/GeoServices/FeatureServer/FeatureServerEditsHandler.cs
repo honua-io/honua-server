@@ -2006,7 +2006,7 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        // A masked subtype field is missing from the visible attributes but still decides the domains.
+        // A masked subtype field still decides the domains, judged after the owner check.
         var carriedOver = existingFeature is { } stored && !feature.ReplaceAttributes
             ? FeatureEditGate.ValidationSnapshot(stored).Attributes
             : attributes.ToImmutable();
@@ -2017,7 +2017,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 ValidationExtensions.AttributeValidationMode.GeoServices)
             : _mutationValidator.ValidateUpdate(
                 resource,
-                new AttributeUpdate(attributesToValidate, carriedOver),
+                new AttributeUpdate(attributesToValidate, attributes.ToImmutable()),
                 ValidationExtensions.AttributeValidationMode.GeoServices);
         if (!attributesResult.IsValid)
         {

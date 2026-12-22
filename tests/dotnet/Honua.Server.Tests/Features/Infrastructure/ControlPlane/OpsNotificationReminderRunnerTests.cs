@@ -114,11 +114,13 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         };
         await harness.CreateProposalStore().TryCreateAsync(proposal);
         var outbox = Substitute.For<IAlertOutboxWriter>();
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        await channelState.RecordDeadLetterAsync(new(AlertChannelType.Email, 1, DateTimeOffset.UtcNow.AddHours(1)));
         var notifications = CreateNotifications(outbox, new AlertOptions
         {
             Enabled = true,
-            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
-        });
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook", "email"] }
+        }, channelState);
         var runner = new OpsNotificationReminderRunner(harness.CreateNotificationStore(), findings,
             harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
         await runner.RunAsync(CancellationToken.None);
@@ -126,7 +128,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         (await harness.CreateProposalStore().GetAsync(proposal.ProposalId))!.Status.Should().Be(OperationProposalStatus.Expired);
         await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
-                entries[0].AlertEvent.ProposalId == proposal.ProposalId), Arg.Any<CancellationToken>());
+                entries[0].AlertEvent.ProposalId == proposal.ProposalId &&
+                entries[0].Channels.SequenceEqual(new[] { AlertChannelType.Webhook, AlertChannelType.Email })), Arg.Any<CancellationToken>());
         var tomorrow = await harness.CreateNotificationStore().ListDueAsync(clock.GetUtcNow().AddDays(1), 100);
         tomorrow.Should().ContainSingle(schedule => schedule.Source == "finding" && schedule.SubjectId == "finding-1");
         tomorrow.Should().NotContain(schedule => schedule.Source == "proposal");
@@ -606,7 +609,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         EvidenceRefs = []
     };
 
-    private static OpsNotificationService CreateNotifications(IAlertOutboxWriter outbox, AlertOptions options)
+    private static OpsNotificationService CreateNotifications(IAlertOutboxWriter outbox, AlertOptions options,
+        IAlertChannelDeliveryStateStore? channelState = null)
     {
         outbox.CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>())
@@ -614,7 +618,7 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var configured = Options.Create(options);
         var metrics = TestTelemetry.CreateAlertPipelineMetrics();
         return new OpsNotificationService(new AlertDispatchWriter(outbox, metrics, NullLogger<AlertDispatchWriter>.Instance),
-            AlertChannelGateTestServices.CreateBreaker(configured), configured, metrics, NullLogger<OpsNotificationService>.Instance);
+            AlertChannelGateTestServices.CreateBreaker(configured, channelState), configured, metrics, NullLogger<OpsNotificationService>.Instance);
     }
 
     private sealed class ReminderClock(DateTimeOffset now) : TimeProvider

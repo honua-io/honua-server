@@ -159,7 +159,7 @@ internal sealed partial class ODataBatchHandler
         {
             var attributesResult = existing.HasValue || objectId.HasValue
                 ? _mutationValidator.ValidateUpdate(layer.Resource,
-                    new AttributeUpdate(submittedAttributes, StoredAttributes(existing)), ValidationExtensions.AttributeValidationMode.Strict)
+                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Strict)
                 : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
@@ -177,11 +177,6 @@ internal sealed partial class ODataBatchHandler
             geometry,
             attributes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase));
     }
-
-    private static ImmutableDictionary<string, object?> StoredAttributes(Feature? existing)
-        => existing is { } stored
-            ? FeatureEditGate.ValidationSnapshot(stored).Attributes
-            : ImmutableDictionary<string, object?>.Empty;
 
     private async ValueTask<AxisOrder> ResolveAxisOrderAsync(ODataBatchLayerContext layer, CancellationToken cancellationToken)
     {
