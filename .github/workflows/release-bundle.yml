@@ -74,9 +74,6 @@ concurrency:
 env:
   REGISTRY_GHCR: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  # Cross-repo dispatch needs a PAT with actions:write on the SDK/esri repos;
-  # falls back to the repo-scoped token for same-repo dispatch.
-  GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
 
 jobs:
   workflow-contract-tests:
@@ -114,8 +111,18 @@ jobs:
         shell: bash
         env:
           PROMOTE: ${{ github.event.inputs.promote }}
+          RELEASE_ID: ${{ github.event.inputs.release_id }}
+          CHANNEL: ${{ github.event.inputs.channel }}
         run: |
           set -euo pipefail
+          if [[ ! "${RELEASE_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+            echo "::error::release_id must match ^[a-z0-9][a-z0-9._-]{0,63}$."
+            exit 1
+          fi
+          if [[ ! "${CHANNEL}" =~ ^(preview|rc|ga)$ ]]; then
+            echo "::error::channel must be one of preview, rc, ga."
+            exit 1
+          fi
           if [[ "${GITHUB_REF}" == "refs/heads/trunk" ]]; then
             echo "candidate=true" >> "$GITHUB_OUTPUT"
             echo "tag_prefix=rc" >> "$GITHUB_OUTPUT"
@@ -154,15 +161,22 @@ jobs:
 
       - name: Compute immutable RC tag
         id: ref
+        env:
+          TAG_PREFIX: ${{ needs.release-context.outputs.tag_prefix }}
+          RELEASE_ID: ${{ github.event.inputs.release_id }}
         run: |
           set -euo pipefail
+          if [[ ! "${RELEASE_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+            echo "::error::release_id must match ^[a-z0-9][a-z0-9._-]{0,63}$."
+            exit 1
+          fi
           server_sha="$(git rev-parse HEAD)"
           if [[ "$server_sha" != "${GITHUB_SHA}" ]]; then
             echo "::error::Checked-out server SHA $server_sha does not match the workflow SHA ${GITHUB_SHA}."
             exit 1
           fi
           short="$(git rev-parse --short HEAD)"
-          tag="${{ needs.release-context.outputs.tag_prefix }}-${{ github.event.inputs.release_id }}-${short}"
+          tag="${TAG_PREFIX}-${RELEASE_ID}-${short}"
           echo "server_sha=${server_sha}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "image_ref=${REGISTRY_GHCR}/${IMAGE_NAME}:${tag}" >> "$GITHUB_OUTPUT"
@@ -251,24 +265,35 @@ jobs:
         run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REF" "$CANDIDATE"
 
       - name: Record image digest
+        env:
+          IMAGE_REF: ${{ steps.ref.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "RC image: ${{ steps.ref.outputs.image_ref }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Digest:   ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "RC image: ${IMAGE_REF}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Digest:   ${IMAGE_DIGEST}" >> "$GITHUB_STEP_SUMMARY"
 
   integration:
     name: Integration & conformance evidence
-    needs: rc-image
-    if: ${{ github.event.inputs.run_integration != 'false' }}
+    needs: [release-context, rc-image]
+    # Off-trunk runs have no candidate dispatch token (actions: read only);
+    # skip dispatchable evidence lanes explicitly instead of emitting missing rows.
+    if: ${{ github.event.inputs.run_integration != 'false' && needs.release-context.outputs.candidate == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run integration lanes against the RC image
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
+          IMAGE_REF: ${{ needs.rc-image.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ref='${{ needs.rc-image.outputs.image_ref }}'
-          digest='${{ needs.rc-image.outputs.image_digest }}'
+          ref="${IMAGE_REF}"
+          digest="${IMAGE_DIGEST}"
           image="${ref}@${digest}"
           mkdir -p artifacts/release
           : > artifacts/release/integration-evidence.ndjson
@@ -288,7 +313,7 @@ jobs:
             # Same-repo suites use the candidate SHA; cross-repo suites must use the
             # target repo's default branch (the candidate is pinned via the image input).
             dispatch_ref="trunk"
-            [ "$repo" = "${{ github.repository }}" ] && dispatch_ref="${{ github.sha }}"
+            [ "$repo" = "${CURRENT_REPOSITORY}" ] && dispatch_ref="${CURRENT_SHA}"
             args=(--id "$id" --repo "$repo" --workflow "$(basename "$wf")" --ref "$dispatch_ref"
               --expected-image "$image" --image-input "$input")
             [ -n "$input" ] && args+=(--input "${input}=${image}")
@@ -304,18 +329,24 @@ jobs:
 
   sdk-cut:
     name: SDK cut (dry-run) & compat evidence
-    needs: rc-image
-    if: ${{ github.event.inputs.run_sdk != 'false' }}
+    needs: [release-context, rc-image]
+    # Off-trunk runs have no candidate dispatch token (actions: read only);
+    # skip dispatchable evidence lanes explicitly instead of emitting missing rows.
+    if: ${{ github.event.inputs.run_sdk != 'false' && needs.release-context.outputs.candidate == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cut SDKs (dry-run) and collect compat evidence vs the RC image
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
+          IMAGE_REF: ${{ needs.rc-image.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
         run: |
           set -euo pipefail
-          ref='${{ needs.rc-image.outputs.image_ref }}'
-          digest='${{ needs.rc-image.outputs.image_digest }}'
+          ref="${IMAGE_REF}"
+          digest="${IMAGE_DIGEST}"
           image="${ref}@${digest}"
           mkdir -p artifacts/release
           : > artifacts/release/sdk-evidence.ndjson
@@ -418,8 +449,23 @@ jobs:
         continue-on-error: true
       - name: Assemble evidence -> manifest -> scoreboard bundle
         id: validate
+        env:
+          RELEASE_ID: ${{ github.event.inputs.release_id }}
+          CHANNEL: ${{ github.event.inputs.channel }}
+          SERVER_REF: ${{ needs.rc-image.outputs.server_sha }}
+          REF_SOURCE: ${{ github.ref_name }}
+          IMAGE_TAG: ${{ needs.rc-image.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
         run: |
           set -euo pipefail
+          if [[ ! "${RELEASE_ID}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+            echo "::error::release_id must match ^[a-z0-9][a-z0-9._-]{0,63}$."
+            exit 1
+          fi
+          if [[ ! "${CHANNEL}" =~ ^(preview|rc|ga)$ ]]; then
+            echo "::error::channel must be one of preview, rc, ga."
+            exit 1
+          fi
           mkdir -p artifacts/release
           observed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ./scripts/release/collect-evidence.sh \
@@ -429,24 +475,24 @@ jobs:
             --output artifacts/release/evidence.json
           ./scripts/release/build-release-manifest.sh \
             --evidence artifacts/release/evidence.json \
-            --release-id '${{ github.event.inputs.release_id }}' \
-            --channel '${{ github.event.inputs.channel }}' \
-            --server-ref '${{ needs.rc-image.outputs.server_sha }}' \
-            --ref-source '${{ github.ref_name }}' \
+            --release-id "${RELEASE_ID}" \
+            --channel "${CHANNEL}" \
+            --server-ref "${SERVER_REF}" \
+            --ref-source "${REF_SOURCE}" \
             --image-repository "${REGISTRY_GHCR}/${IMAGE_NAME}" \
-            --image-tag '${{ needs.rc-image.outputs.image_tag }}' \
-            --image-digest '${{ needs.rc-image.outputs.image_digest }}' \
+            --image-tag "${IMAGE_TAG}" \
+            --image-digest "${IMAGE_DIGEST}" \
             --observed-at "$observed" \
-            --output "artifacts/release/${{ github.event.inputs.release_id }}.json"
+            --output "artifacts/release/${RELEASE_ID}.json"
           chmod +x .honua-devops/scripts/compat-train-release-validation.sh
           COMPAT_TRAIN_MODE=advisory \
           COMPAT_TRAIN_BUNDLE_OUTPUT="artifacts/release/release-validation-bundle.json" \
             .honua-devops/scripts/compat-train-release-validation.sh \
-            "artifacts/release/${{ github.event.inputs.release_id }}.json" || true
+            "artifacts/release/${RELEASE_ID}.json" || true
           verdict="$(jq -r '.verdict' artifacts/release/release-validation-bundle.json)"
           echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
           {
-            echo "## Release-train scoreboard — ${{ github.event.inputs.release_id }}"
+            echo "## Release-train scoreboard — ${RELEASE_ID}"
             echo "Verdict: **${verdict}**"
             echo '```'
             jq -r '.followUps[] | "- " + (.url // "(no issue yet)") + " — " + .reason' artifacts/release/release-validation-bundle.json
@@ -459,8 +505,11 @@ jobs:
           path: artifacts/release/
       - name: Fail if promoting on a non-green train
         if: ${{ github.event.inputs.promote == 'true' && steps.validate.outputs.verdict != 'pass' }}
+        env:
+          RELEASE_ID: ${{ github.event.inputs.release_id }}
+          VERDICT: ${{ steps.validate.outputs.verdict }}
         run: |
-          echo "::error::Cannot promote ${{ github.event.inputs.release_id }} — validator verdict is '${{ steps.validate.outputs.verdict }}', not 'pass'."
+          echo "::error::Cannot promote ${RELEASE_ID} — validator verdict is '${VERDICT}', not 'pass'."
           exit 1
 
   promote:
@@ -480,9 +529,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish SDKs (real) and retag the RC image as release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ github.event.inputs.release_id }}
+          IMAGE_REF: ${{ needs.rc-image.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
+          CHANNEL: ${{ github.event.inputs.channel }}
         run: |
           set -euo pipefail
-          echo "Promoting ${{ github.event.inputs.release_id }} (verdict=pass)."
+          echo "Promoting ${RELEASE_ID} (verdict=pass)."
           # Real SDK publishes (dry_run=false) — gated behind the protected environment.
           jq -c '.sdk[]' eng/release/bundle-suites.v1.json | while read -r entry; do
             repo="$(jq -r '.owningRepo' <<<"$entry")"
@@ -508,9 +563,9 @@ jobs:
           # Promote the verified JIT image to explicit -jit channel tags only;
           # canonical unsuffixed GA tags (:latest, :latest-aot) are promoted
           # from the certified multi-arch Native AOT image by promote-server-tags.yml.
-          ref='${{ needs.rc-image.outputs.image_ref }}'
-          digest='${{ needs.rc-image.outputs.image_digest }}'
-          channel='${{ github.event.inputs.channel }}'
+          ref="${IMAGE_REF}"
+          digest="${IMAGE_DIGEST}"
+          channel="${CHANNEL}"
           targets=(
             --tag "${REGISTRY_GHCR}/${IMAGE_NAME}:${channel}-jit"
           )
