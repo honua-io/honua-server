@@ -41,18 +41,23 @@ internal static class FeatureChangePrefix
     }
 
     // Publishes until the prefix covers every generation allocated before this call, or until
-    // SettleBudget elapses, and returns the published prefix. An explicit target is a caller's own
-    // committed rows; that wait has no budget (cancellation still applies), because a lower prefix
-    // would make the caller record a position before its own changes.
+    // SettleBudget elapses, and returns the published prefix. An explicit target also uses a
+    // bounded wait so an unrelated long-running transaction cannot stall callers indefinitely;
+    // when the budget elapses, callers read the safe committed horizon instead.
     public static Task<long> SettleAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
         => SettleAsync(connection, target: null, cancellationToken);
 
     public static async Task<long> SettleAsync(NpgsqlConnection connection, long? target, CancellationToken cancellationToken)
     {
         var through = target ?? await ReadAllocatedAsync(connection, cancellationToken).ConfigureAwait(false);
-        var budget = target is null ? SettleBudget : Timeout.InfiniteTimeSpan;
+        var budget = ResolveSettleBudget(target);
         return await PublishUntilAsync(connection, new SettleWindow(through, budget), cancellationToken).ConfigureAwait(false);
     }
+
+    internal static TimeSpan ResolveSettleBudget(long? target)
+        => target is null ? SettleBudget : PostSettleBudget;
+
+    internal static readonly TimeSpan PostSettleBudget = TimeSpan.FromSeconds(5);
 
     // A realtime head or cursor read: wait at most CatchUpBudget for writers already in flight,
     // so a read that lands during a short edit does not leave that edit for the next poll.
