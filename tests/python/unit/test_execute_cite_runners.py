@@ -172,5 +172,48 @@ class ExecuteWfs20RunnerTests(unittest.TestCase):
                 self.assertNotIn("<status>COMPLIANT</status>", report)
 
 
+class RunCiteWms11RunnerTests(unittest.TestCase):
+    """run-cite-wms11-tests.sh must parse ignored= and reject ignored or mismatched counts."""
+
+    def _run_wms11_analysis(self, xml: str, expected_total: int = 4) -> subprocess.CompletedProcess[str]:
+        script_path = REPO_ROOT / "scripts/conformance/cite/run-cite-wms11-tests.sh"
+        section = _extract_section(script_path, "RESULTS_FOUND=false")
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            (results_dir / "testng-results.xml").write_text(xml, encoding="utf-8")
+            preamble = (
+                "set -euo pipefail\n"
+                'BLUE=""; RED=""; GREEN=""; YELLOW=""; NC=""\n'
+                f'CITE_RESULTS_DIR="{results_dir}"\n'
+                f'EXPECTED_TOTAL_TESTS={expected_total}\n'
+                'VERBOSE=false\n'
+                'runner_exit=0\n'
+                'PROFILE="default"\n'
+                'CAPS_URL="http://example.invalid"\n'
+                'FAILED_TESTS=0\n'
+            )
+            return subprocess.run(
+                ["bash", "-c", preamble + section],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_passing_run_exits_zero(self) -> None:
+        proc = self._run_wms11_analysis(_testng((4, 4, 0, 0), 0))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_ignored_and_mismatched_counts_fail_closed(self) -> None:
+        cases = [
+            ("ignored", _testng((4, 3, 0, 0), 1), 1),
+            ("mismatch", _testng((4, 4, 0, 0), 1), 2),
+        ]
+        for label, xml, expected_rc in cases:
+            with self.subTest(case=label):
+                proc = self._run_wms11_analysis(xml)
+                self.assertEqual(proc.returncode, expected_rc, proc.stdout + proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

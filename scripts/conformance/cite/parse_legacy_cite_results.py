@@ -169,11 +169,13 @@ def _parse_testng_xml(path: Path) -> ParsedResults:
 
 
 def _read_report_counts(root: ET.Element, canttell_raw: str | None) -> dict[str, int]:
+    ignored_raw = _optional_element_text(root, "testsIgnored")
     return {
         "total": _parse_non_negative_int(_required_element_text(root, "testsRun"), "testsRun"),
         "passed": _parse_non_negative_int(_required_element_text(root, "testsPassed"), "testsPassed"),
         "failed": _parse_non_negative_int(_required_element_text(root, "testsFailed"), "testsFailed"),
         "skipped": _parse_non_negative_int(_required_element_text(root, "testsSkipped"), "testsSkipped"),
+        "ignored": _parse_non_negative_int(ignored_raw, "testsIgnored") if ignored_raw is not None else 0,
         "canttell": (
             _parse_non_negative_int(canttell_raw, "testsCantTell")
             if canttell_raw is not None

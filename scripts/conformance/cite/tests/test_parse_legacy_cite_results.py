@@ -259,6 +259,21 @@ class LegacyCiteParserTests(unittest.TestCase):
             self.assertEqual("0", env.get("IGNORED_TESTS"))
             self.assertEqual("COMPLIANT", env.get("COMPLIANCE_STATUS"))
 
+            (results / "cite-compliance-report.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                "<testReport><summary>"
+                "<testsRun>4</testsRun><testsPassed>3</testsPassed>"
+                "<testsFailed>0</testsFailed><testsSkipped>0</testsSkipped>"
+                "<testsIgnored>1</testsIgnored><testsCantTell>0</testsCantTell>"
+                "</summary><status>PARTIAL</status></testReport>\n",
+                encoding="utf-8",
+            )
+            (results / "testng-results.xml").unlink()
+            proc, env = _run_parser(results, "wcs20")
+            self.assertEqual(1, proc.returncode, proc.stdout + proc.stderr)
+            self.assertEqual("false", env.get("PARSE_ERROR"))
+            self.assertEqual("1", env.get("IGNORED_TESTS"))
+
 
 if __name__ == "__main__":
     unittest.main()

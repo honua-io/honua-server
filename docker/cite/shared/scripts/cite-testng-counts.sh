@@ -21,7 +21,8 @@ parse_testng_counts() {
     IGNORED=$(extract_count "ignored" "$testng_file")
     SUM=$((PASSED + FAILED + SKIPPED + IGNORED))
     if [ "$SUM" -ne "$TOTAL" ]; then
-        echo -e "${RED}Inconsistent TestNG counts: total=${TOTAL} != passed(${PASSED}) + failed(${FAILED}) + skipped(${SKIPPED}) + ignored(${IGNORED})${NC}"
+        printf '%sInconsistent TestNG counts: total=%s != passed(%s) + failed(%s) + skipped(%s) + ignored(%s)%s\n' \
+            "$RED" "$TOTAL" "$PASSED" "$FAILED" "$SKIPPED" "$IGNORED" "$NC"
         return 2
     fi
     return 0
