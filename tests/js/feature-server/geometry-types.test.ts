@@ -94,14 +94,13 @@ async function verifyGeometryRoundtrip(
   expect(queryResponse.status).toBe(200);
   const data = assertGeoJsonFeatureCollection(queryResponse);
 
-  if (data.features.length > 0 && data.features[0].geometry) {
-    // Validate basic geometry structure
-    const retrievedGeom = data.features[0].geometry;
-    expect(retrievedGeom.type).toBeDefined();
-    const hasCoordinates = 'coordinates' in retrievedGeom;
-    const hasGeometries = 'geometries' in retrievedGeom;
-    expect(hasCoordinates || hasGeometries).toBe(true);
-  }
+  expect(data.features).toHaveLength(1);
+  expect(data.features[0].geometry).toBeTruthy();
+  const retrievedGeom = data.features[0].geometry!;
+  expect(retrievedGeom.type).toBeDefined();
+  const hasCoordinates = 'coordinates' in retrievedGeom;
+  const hasGeometries = 'geometries' in retrievedGeom;
+  expect(hasCoordinates || hasGeometries).toBe(true);
 }
 
 // =============================================================================
@@ -117,17 +116,17 @@ describe('Geometry Types - Individual Tests', () => {
 
     it('should handle point at origin', async () => {
       const point = geometryGenerator.point('point_origin', 0, 0);
-      await verifyGeometryRoundtrip(point, { mayFail: true });
+      await verifyGeometryRoundtrip(point);
     });
 
     it('should handle point at max coordinates', async () => {
       const point = geometryGenerator.point('point_max', 180, 90);
-      await verifyGeometryRoundtrip(point, { mayFail: true });
+      await verifyGeometryRoundtrip(point);
     });
 
     it('should handle point at min coordinates', async () => {
       const point = geometryGenerator.point('point_min', -180, -90);
-      await verifyGeometryRoundtrip(point, { mayFail: true });
+      await verifyGeometryRoundtrip(point);
     });
   });
 
@@ -229,24 +228,25 @@ describe('Geometry Types - Individual Tests', () => {
         ],
       });
 
-      // May succeed or fail depending on layer configuration
-      if (addResponse.status === 200) {
-        const addResult = addResponse.data.addResults?.[0];
-        if (addResult?.success && addResult?.objectId) {
-          createdObjectIds.push(addResult.objectId);
+      expect(addResponse.status).toBe(200);
+      const addResult = addResponse.data.addResults?.[0];
+      expect(addResult).toBeDefined();
+      if (addResult?.success) {
+        expect(addResult.objectId).toBeDefined();
+        createdObjectIds.push(addResult.objectId!);
 
-          // Query back
-          const queryResponse = await client.query({
-            where: `OBJECTID = ${addResult.objectId}`,
-            returnGeometry: true,
-          });
+        // Query back
+        const queryResponse = await client.query({
+          where: `OBJECTID = ${addResult.objectId}`,
+          returnGeometry: true,
+        });
 
-          expect(queryResponse.status).toBe(200);
-          const data = assertEsriFeatureSet(queryResponse);
-          if (data.features.length > 0) {
-            expect(data.features[0].geometry).toBeNull();
-          }
-        }
+        expect(queryResponse.status).toBe(200);
+        const data = assertEsriFeatureSet(queryResponse);
+        expect(data.features).toHaveLength(1);
+        expect(data.features[0].geometry).toBeNull();
+      } else {
+        expect(addResult?.error ?? addResponse.data.error).toBeDefined();
       }
     });
   });
