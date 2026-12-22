@@ -240,7 +240,7 @@ public sealed partial class LayerReconciliationService
             Reason = reason
         };
 
-    private static void CollectAttributeKeys(List<Feature> features, HashSet<string> targetFields)
+    private static void CollectAttributeKeys(IReadOnlyList<Feature> features, HashSet<string> targetFields)
     {
         foreach (var feature in features)
         {
