@@ -101,14 +101,16 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
     public async Task Append_UpsertOnALayerPublishedFromASourceTable_IsRefusedBeforeAnyKeyLookup()
     {
         await AddGaugeFieldAsync();
+        // A lookup would report the repeated key instead of the refusal.
+        await InsertGaugeAsync("source-stored", "0.1");
         await InsertGaugeAsync("source-stored", "0.1");
         BindTestLayerToASourceConnection();
 
         var body = await PostUpsertOnAsync("gauge", WithGauge("source-renamed", 0.1));
 
         using var document = JsonDocument.Parse(body);
-        document.RootElement.TryGetProperty("error", out _).Should().BeTrue(body);
-        (await CountStoredAsync("source-stored")).Should().Be(1);
+        document.RootElement.GetProperty("error").GetRawText().Should().Contain("published over a source table");
+        (await CountStoredAsync("source-stored")).Should().Be(2);
         (await CountStoredAsync("source-renamed")).Should().Be(0);
     }
 
