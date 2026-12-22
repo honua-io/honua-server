@@ -1907,6 +1907,14 @@ internal sealed partial class FeatureServerEditsHandler(
         bool useGlobalIds = false,
         TimeProvider? timeProvider = null)
     {
+        // Whether the caller may edit the row is answered before anything about its values.
+        var storedOwner = existingFeature is { } existing ? SnapshotFor(ownerSnapshots, existing.Id) : null;
+        var ownerDecision = OwnerEditPolicyFieldAccess.Decide(resource.OwnerEditPolicy, editEvent, principal, storedOwner);
+        if (!ownerDecision.IsAllowed)
+        {
+            throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
+        }
+
         byte[]? geometry = existingFeature?.Geometry;
         if (feature.ClearGeometry)
         {
@@ -1993,17 +2001,6 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributesToValidate,
                 useGlobalIds ? ClientGlobalIdHandling.Preserve : ClientGlobalIdHandling.Omit);
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
-            resource,
-            attributesToValidate,
-            ValidationExtensions.AttributeValidationMode.GeoServices,
-            isUpdate: existingFeature is not null);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(
-                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
-        }
-
         var attributes = existingFeature is not null && !feature.ReplaceAttributes
             ? existingFeature.Value.Attributes.ToBuilder()
             : ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -2016,6 +2013,26 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributes[field.Name] = currentAttributes[field.Name];
             }
         }
+
+        // A masked subtype field still decides the domains, judged after the owner check.
+        var carriedOver = existingFeature is { } stored && !feature.ReplaceAttributes
+            ? FeatureEditGate.ValidationSnapshot(stored).Attributes
+            : attributes.ToImmutable();
+        var attributesResult = existingFeature is null
+            ? _mutationValidator.ValidateAttributes(
+                resource,
+                attributesToValidate,
+                ValidationExtensions.AttributeValidationMode.GeoServices)
+            : _mutationValidator.ValidateUpdate(
+                resource,
+                new AttributeUpdate(attributesToValidate, attributes.ToImmutable()),
+                ValidationExtensions.AttributeValidationMode.GeoServices);
+        if (!attributesResult.IsValid)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
+        }
+
         foreach (var (key, value) in attributesResult.Value!)
         {
             attributes[key] = value;
@@ -2062,25 +2079,10 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        // Owner-based edit policy: authorize update against the batch's
-        // unmasked owner read and stamp the owner on insert. That read is not copied into
-        // attributes. When the owner was masked, the writer keeps the stored value via
-        // PreserveOmittedMaskedAttributes, so the response still omits it.
+        // The unmasked owner read is not copied into attributes. When the owner was masked, the
+        // writer keeps the stored value via PreserveOmittedMaskedAttributes, so the response still omits it.
         if (resource.OwnerEditPolicy is { Enabled: true } ownerPolicy)
         {
-            var updateSnapshot = editEvent == AttributeRuleEditEvent.Insert || existingFeature is not { } existing
-                ? null
-                : SnapshotFor(ownerSnapshots, existing.Id);
-            var ownerDecision = OwnerEditPolicyFieldAccess.Decide(
-                ownerPolicy,
-                editEvent,
-                principal,
-                updateSnapshot);
-            if (!ownerDecision.IsAllowed)
-            {
-                throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
-            }
-
             if (editEvent == AttributeRuleEditEvent.Insert &&
                 OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(ownerPolicy))
             {
@@ -2094,7 +2096,7 @@ internal sealed partial class FeatureServerEditsHandler(
                         ownerFieldPresent: ownerAttribute.Key is not null,
                         replacesAllAttributes: feature.ReplaceAttributes,
                         submittedOwner: ownerAttribute.Value,
-                        storedOwner: updateSnapshot?.Owner))
+                        storedOwner: storedOwner?.Owner))
                 {
                     // Reject reassignment without turning a full replacement into a partial update
                     // or copying the unmasked owner snapshot into the response attribute bag.
@@ -2128,7 +2130,7 @@ internal sealed partial class FeatureServerEditsHandler(
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
-            .Concat(FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch))
+            .Concat(ValidateStoredSubtypeDomains(resource, rowBatch, carriedOver))
             .ToList();
         if (rowRejections.Count > 0)
         {
@@ -2147,6 +2149,23 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         return edited;
+    }
+
+    private static IEnumerable<FeatureEditHookRejection> ValidateStoredSubtypeDomains(
+        MetadataV2Object resource,
+        FeatureEditBatch rowBatch,
+        ImmutableDictionary<string, object?> carriedOver)
+    {
+        var visibleRejections = FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch);
+        if (visibleRejections.Count > 0)
+        {
+            return visibleRejections;
+        }
+
+        var storedRows = rowBatch.Updates.ToDictionary(row => row.Id, row => Feature.Create(row.Id, null, carriedOver));
+        return FeatureEditGate
+            .ValidateSubtypeDomains(resource, rowBatch, row => FeatureEditGate.EffectiveAttributes(row, storedRows))
+            .Select(rejection => rejection with { Message = FeatureEditGate.UnreadableDomainMessage });
     }
 
     internal static Feature MarkPartialGeoServicesUpdate(Feature edited, bool isPartialUpdate)

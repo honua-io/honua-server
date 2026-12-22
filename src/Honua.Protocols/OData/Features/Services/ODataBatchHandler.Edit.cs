@@ -157,11 +157,10 @@ internal sealed partial class ODataBatchHandler
             : payload.Attributes;
         if (submittedAttributes.Count > 0)
         {
-            var attributesResult = _mutationValidator.ValidateAttributes(
-                layer.Resource,
-                submittedAttributes,
-                ValidationExtensions.AttributeValidationMode.Strict,
-                isUpdate: existing.HasValue || objectId.HasValue);
+            var attributesResult = existing.HasValue || objectId.HasValue
+                ? _mutationValidator.ValidateUpdate(layer.Resource,
+                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Strict)
+                : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Strict);
             if (!attributesResult.IsValid)
             {
                 throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");

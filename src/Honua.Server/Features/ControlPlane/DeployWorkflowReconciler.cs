@@ -57,18 +57,12 @@ internal sealed partial class DeployWorkflowReconciler(
             var cutover = await ((IDeployBackend)backend).PromoteAsync(operation, cancellationToken).ConfigureAwait(false);
             if (cutover.RollbackRecommended)
             {
-                var rollback = await ((IDeployBackend)backend).RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-                var status = rollback.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack
-                    ? rollback.Status : WorkflowOperationStatus.ManualInterventionRequired;
-                var recovering = operation with
+                var failed = operation with
                 {
-                    Status = status,
-                    CurrentPhase = rollback.Message ?? "Cutover failed; rollback requested.",
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                    CompletedAt = status == WorkflowOperationStatus.ManualInterventionRequired ? DateTimeOffset.UtcNow : null,
+                    ErrorMessage = cutover.Message ?? "Cutover failed; rollback requested.",
                     Deploy = operation.Deploy! with { TrafficExposedAt = operation.Deploy.TrafficExposedAt ?? DateTimeOffset.UtcNow }
                 };
-                await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await RollBackFailedStepAsync(failed, (IDeployBackend)backend, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -233,6 +227,11 @@ internal sealed partial class DeployWorkflowReconciler(
             return null;
         }
 
+        if (FindInterruptedSubmission(operation, backend) is { } resumable)
+        {
+            return await ResumeSubmissionAsync(operation, resumable, cancellationToken).ConfigureAwait(false);
+        }
+
         return await ObserveAndApplyDeploySignalsAsync(operation, backend, cancellationToken).ConfigureAwait(false);
     }
 
@@ -256,7 +255,7 @@ internal sealed partial class DeployWorkflowReconciler(
         IDeployBackend backend)
     {
         if (backend is ICheckpointedDeployBackend candidate &&
-            candidate.RequiresCheckpoint(operation) &&
+            (candidate.RequiresCheckpoint(operation) || operation.CurrentPhase == ICheckpointedDeployBackend.RampPhase) &&
             operation.Status != WorkflowOperationStatus.RollbackRequested &&
             operation.CurrentPhase is ICheckpointedDeployBackend.PendingPhase or
                 ICheckpointedDeployBackend.PreparingPhase or ICheckpointedDeployBackend.PreparedPhase or
@@ -1191,7 +1190,8 @@ internal sealed partial class DeployWorkflowReconciler(
                 }
             };
             var rampedOperation = current with { Deploy = rampedSpec };
-            if (backend is ICheckpointedDeployBackend rampCheckpoint && rampCheckpoint.RequiresCheckpoint(current))
+            // A step saved before its provider call can be repeated when the outcome of that call is unknown.
+            if (backend is ICheckpointedDeployBackend)
             {
                 return rampedOperation with
                 {

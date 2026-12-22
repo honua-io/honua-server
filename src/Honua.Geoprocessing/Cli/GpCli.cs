@@ -1312,8 +1312,13 @@ public static class GpCli
 
         // Publishing a workflow package can involve a non-trivial upload; use a generous
         // but bounded timeout rather than none (the CLI would otherwise hang indefinitely
-        // on an unresponsive/unreachable --server).
-        var http = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(5) };
+        // on an unresponsive/unreachable --server), and never follow redirects so request
+        // headers stay bound to the configured --server origin.
+        var http = new HttpClient(NoRedirectHandler, disposeHandler: false)
+        {
+            BaseAddress = baseAddress,
+            Timeout = TimeSpan.FromMinutes(5),
+        };
         return new WorkflowPackagePublishClient(http, options.ApiKey, options.BearerToken);
     }
 

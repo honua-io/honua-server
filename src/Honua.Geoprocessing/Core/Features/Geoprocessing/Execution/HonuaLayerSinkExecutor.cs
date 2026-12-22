@@ -323,12 +323,11 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
     private sealed record SinkDestination(string Schema, string Table, HonuaLayerLoadMode LoadMode);
 
-    // An upsert deletes every row that matches an incoming key before it inserts, so it needs delete as well as update.
     private static AuthorizationOperation[] RequiredOperations(HonuaLayerLoadMode loadMode) => loadMode switch
     {
         HonuaLayerLoadMode.Append => [AuthorizationOperation.Insert],
         HonuaLayerLoadMode.Replace => [AuthorizationOperation.Insert, AuthorizationOperation.Delete],
-        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete],
+        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update],
     };
 
     private static HonuaLayerLoadMode ParseLoadMode(string raw) => raw.Trim().ToLowerInvariant() switch

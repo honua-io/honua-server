@@ -6,11 +6,8 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
-using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
-using Honua.Infrastructure.MultiTenancy;
-using IOperationExecutor = Honua.Core.Features.Operations.Abstractions.IOperationExecutor;
 
 namespace Honua.Server.Features.Operations;
 
@@ -114,11 +111,10 @@ internal sealed partial class ApprovedProposalReconciliation(
             return instance;
         }
 
-        // A deploy records its id before it starts, so only the backend can say whether that job exists.
-        if (string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
-            || (proposal.Kind == OperationClass.Deploy
-                && !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, cancellationToken)
-                    .ConfigureAwait(false)))
+        var jobId = proposal.Kind == OperationClass.Deploy
+            ? await FindDeployJobAsync(proposal, cancellationToken).ConfigureAwait(false)
+            : proposal.ExecutionOperationId;
+        if (string.IsNullOrWhiteSpace(jobId))
         {
             return null;
         }
@@ -127,29 +123,32 @@ internal sealed partial class ApprovedProposalReconciliation(
         var queued = instance with
         {
             Status = OperationHandleStatus.Queued,
-            JobId = proposal.ExecutionOperationId,
+            JobId = jobId,
             UpdatedAt = clock.GetUtcNow(),
         };
         await WriteInstanceAsync(queued, cancellationToken).ConfigureAwait(false);
         return queued;
     }
 
-    private async Task<bool> BackendKnowsJobAsync(OperationHandle instance, CancellationToken cancellationToken)
+    // The approval claim records the id a restore would use; any other deploy derives its id from its key. Both are
+    // known before the deploy starts, so only the stored workflow says whether it did. A key can name another
+    // proposal's deploy, so a workflow found by key must also name this proposal.
+    private async Task<string?> FindDeployJobAsync(OperationProposal proposal, CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(instance.TenantId))
+        if (Services.GetService<IWorkflowOperationStore>() is not { } workflows)
         {
-            Services.GetRequiredService<RequestTenantContext>().Set(instance.TenantId, TenantContextSource.Default);
+            return null;
         }
 
-        var executor = Services.GetServices<IOperationExecutor>()
-            .SingleOrDefault(candidate => string.Equals(candidate.OperationId, instance.OperationId, StringComparison.Ordinal));
+        if (proposal.ExecutionOperationId is { Length: > 0 } recordedId
+            && await workflows.GetAsync(recordedId, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return recordedId;
+        }
 
-        // An executor answers with the status it was given when its backend has no record of the job.
-        return executor is not null
-            && (await executor.GetStatusAsync(
-                    instance with { Status = OperationHandleStatus.Indeterminate },
-                    cancellationToken).ConfigureAwait(false))
-                .Status != OperationHandleStatus.Indeterminate;
+        var derivedId = DeployWorkflowService.CreateOperationId(ApprovedExecutionKey.For(proposal));
+        var workflow = await workflows.GetAsync(derivedId, cancellationToken).ConfigureAwait(false);
+        return workflow?.Audit.ProposalId == proposal.ProposalId ? derivedId : null;
     }
 
     private async Task AbandonAsync(OperationProposal proposal, OperationHandle? instance, CancellationToken cancellationToken)

@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
@@ -49,6 +50,21 @@ public sealed class Wfs20TransactionTargetingTests
         replayed.Operations[0].Feature!.Value.Attributes["code"].Should().Be("changed elsewhere");
         replayed.Preconditions.Should().ContainSingle()
             .Which.ExpectedStateToken.Should().Be(FeatureStateToken.FromReadSnapshot(RacingStore.ChangedRow));
+    }
+
+    [UnitTest]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    public async Task HandleTransactionAsync_ActionsOnOneLayer_NameThatLayerToTheWriter()
+    {
+        var store = new RacingStore(losingWrites: 0);
+
+        var (status, body) = await ExecuteAsync(
+            "<wfs:Insert><cities:cities><cities:name>created</cities:name></cities:cities></wfs:Insert>" + RenameAction,
+            store);
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        store.WrittenUnder.Should().Equal("svc-cities-layer-1");
     }
 
     [UnitTest]
@@ -203,6 +219,7 @@ public sealed class Wfs20TransactionTargetingTests
             {
                 var batch = call.ArgAt<FeatureEditBatch>(1);
                 Written.Add(batch);
+                WrittenUnder.Add(LayerDefinitionFilterScope.Current?.Metadata.Id);
                 return Task.FromResult(Written.Count <= _losingWrites ? Lost(batch) : Won(batch));
             });
         }
@@ -212,6 +229,8 @@ public sealed class Wfs20TransactionTargetingTests
         public IFeatureWriter Writer { get; }
 
         public List<FeatureEditBatch> Written { get; } = [];
+
+        public List<string?> WrittenUnder { get; } = [];
 
         private static Feature Row(string code)
             => Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("code", code));

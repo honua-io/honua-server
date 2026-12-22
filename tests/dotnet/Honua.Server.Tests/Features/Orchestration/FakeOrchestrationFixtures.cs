@@ -355,6 +355,8 @@ internal sealed class FakeWorkflowJobExecutor : IWorkflowJobExecutor
 
     public Func<AnalysisPlan, string?, ExecutionJobRecord>? OnSubmit { get; set; }
 
+    public Exception? PlanRefusal { get; set; }
+
     public HashSet<string> DenyExecutionAuthorizationForPlanIds { get; } = new(StringComparer.Ordinal);
 
     public Dictionary<string, string> RequiredExecutionRoleForPlanIds { get; } = new(StringComparer.Ordinal);
@@ -395,6 +397,11 @@ internal sealed class FakeWorkflowJobExecutor : IWorkflowJobExecutor
         {
             _executionAuthChecked.Add(plan);
             _executionAuthPrincipals.Add(principal);
+        }
+
+        if (PlanRefusal is not null)
+        {
+            throw PlanRefusal;
         }
 
         if (DenyExecutionAuthorizationForPlanIds.Contains(plan.PlanId))

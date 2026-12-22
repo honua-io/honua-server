@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Admin;
 using Microsoft.Extensions.Logging;
@@ -346,7 +347,7 @@ internal sealed class LayerStyleService : ILayerStyleService
     private static LayerStyleSnapshot BuildSnapshot(LayerStyleDefinition stored, string mapLibreJson, string drawingInfoJson)
     {
         return new LayerStyleSnapshot(
-            StyleJsonUtilities.ParseJsonElement(mapLibreJson),
+            StyleJsonUtilities.ParseJsonElement(StyleGlyphs.EnsureReferenced(mapLibreJson)),
             StyleJsonUtilities.ParseJsonElement(drawingInfoJson),
             stored.StyleVersion,
             stored.StyleRevisedAt,
