@@ -1,6 +1,17 @@
 import { test, expect } from './support/test-fixtures.js';
 import { initFeatureLayer, initDynamicMapLayer, waitForLayerLoad, waitForMapIdle, assertMapNotBlank } from './support/map-harness.js';
 
+const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
+
+function assertValidExportImage(exported: { status: number; contentType: string; body: Buffer }): void {
+  expect(exported.status, 'MapServer export HTTP status').toBe(200);
+  expect(exported.contentType, 'MapServer export content-type').toMatch(/^image\//i);
+  expect(exported.body.length, 'MapServer export non-empty image body').toBeGreaterThan(0);
+  if (exported.contentType.includes('image/png')) {
+    expect([...exported.body.subarray(0, 8)], 'MapServer export PNG magic').toEqual(PNG_MAGIC);
+  }
+}
+
 test.describe('Visual Rendering Assertions', () => {
   test('[CERT-RNDR-01][CERT-RNDR-SYM-01][EL-EXT-01] FeatureLayer symbology renders with drawingInfo', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId, layerId } = config;
@@ -73,14 +84,7 @@ test.describe('Visual Rendering Assertions', () => {
 
     const exports = await Promise.all(exportResponses);
     expect(exports.length, 'DynamicMapLayer issued export requests').toBeGreaterThan(0);
-    for (const exported of exports) {
-      expect(exported.status, 'MapServer export HTTP status').toBe(200);
-      expect(exported.contentType, 'MapServer export content-type').toMatch(/^image\//i);
-      expect(exported.body.length, 'MapServer export non-empty image body').toBeGreaterThan(0);
-      if (exported.contentType.includes('image/png')) {
-        expect([...exported.body.subarray(0, 8)], 'MapServer export PNG magic').toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
-      }
-    }
+    for (const exported of exports) assertValidExportImage(exported);
 
     const notBlank = await assertMapNotBlank(page);
     expect(notBlank, 'DynamicMapLayer export rendered content').toBe(true);

@@ -23,13 +23,18 @@ function ogcMapUrl(): string {
   return `${BASE_URL}/ogc/maps/collections/${POINT_LAYER_ID}/map?${params}`;
 }
 
+const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
+
+function assertPngBytes(status: number, contentType: string, body: Buffer): void {
+  expect(status).toBe(200);
+  expect(contentType).toContain('image/png');
+  expect([...body.subarray(0, 8)]).toEqual(PNG_MAGIC);
+}
+
 test.describe('OGC API Maps Image Source', () => {
   test('collection map endpoint returns image bytes', async ({ request }) => {
     const response = await request.get(ogcMapUrl());
-    expect(response.status()).toBe(200);
-    expect(response.headers()['content-type'] ?? '').toContain('image/png');
-    const body = await response.body();
-    expect([...body.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    assertPngBytes(response.status(), response.headers()['content-type'] ?? '', await response.body());
   });
 
   test('MapLibre can mount /ogc/maps output as an image source', async ({ page, request }) => {
@@ -46,46 +51,37 @@ test.describe('OGC API Maps Image Source', () => {
     const mapResponsePromise = page.waitForResponse((res) =>
       res.url().includes(`/ogc/maps/collections/${POINT_LAYER_ID}/map`)
     );
-    await page.evaluate(
-      ({ coordinates, url }) =>
-        new Promise<void>((resolve, reject) => {
-          const maplibreMap = (window as any).__map;
-          if (!maplibreMap) {
-            reject(new Error('MapLibre map not initialized'));
-            return;
-          }
-
-          const timeoutId = setTimeout(() => reject(new Error('OGC API Maps image source idle timeout')), 15_000);
-          maplibreMap.once('idle', () => {
-            clearTimeout(timeoutId);
-            if (!maplibreMap.isSourceLoaded('ogc-api-map')) {
-              reject(new Error('OGC API Maps image source did not finish loading'));
-              return;
-            }
-            resolve();
-          });
-          maplibreMap.addSource('ogc-api-map', {
-            type: 'image',
-            url,
-            coordinates,
-          });
-          maplibreMap.addLayer({
-            id: 'ogc-api-map',
-            type: 'raster',
-            source: 'ogc-api-map',
-          });
-        }),
-      { coordinates: IMAGE_COORDINATES, url: ogcMapUrl() },
-    );
-
+    await mountOgcImageSource(page, ogcMapUrl());
     const mapResponse = await mapResponsePromise;
-    expect(mapResponse.status()).toBe(200);
-    expect(mapResponse.headers()['content-type'] ?? '').toContain('image/png');
-    const mapBody = await mapResponse.body();
-    expect([...mapBody.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    assertPngBytes(mapResponse.status(), mapResponse.headers()['content-type'] ?? '', await mapResponse.body());
 
     const afterPixels = await map.countNonBackgroundPixels();
     expect(afterPixels).toBeGreaterThan(0);
     expect(afterPixels).toBeGreaterThanOrEqual(beforePixels);
   });
 });
+
+async function mountOgcImageSource(page: import('@playwright/test').Page, url: string): Promise<void> {
+  await page.evaluate(
+    ({ coordinates, imageUrl }) =>
+      new Promise<void>((resolve, reject) => {
+        const maplibreMap = (window as any).__map;
+        if (!maplibreMap) {
+          reject(new Error('MapLibre map not initialized'));
+          return;
+        }
+        const timeoutId = setTimeout(() => reject(new Error('OGC API Maps image source idle timeout')), 15_000);
+        maplibreMap.once('idle', () => {
+          clearTimeout(timeoutId);
+          if (!maplibreMap.isSourceLoaded('ogc-api-map')) {
+            reject(new Error('OGC API Maps image source did not finish loading'));
+            return;
+          }
+          resolve();
+        });
+        maplibreMap.addSource('ogc-api-map', { type: 'image', url: imageUrl, coordinates });
+        maplibreMap.addLayer({ id: 'ogc-api-map', type: 'raster', source: 'ogc-api-map' });
+      }),
+    { coordinates: IMAGE_COORDINATES, imageUrl: url },
+  );
+}
