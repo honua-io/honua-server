@@ -412,7 +412,7 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                builder.Add(new ParsedGroupBy(field, alias, label, limit, nullLabel));
+                builder.Add(new ParsedGroupBy(ResolveSchemaFieldName(resource, field), alias, label, limit, nullLabel));
             }
 
             groupBy = builder.ToImmutable();

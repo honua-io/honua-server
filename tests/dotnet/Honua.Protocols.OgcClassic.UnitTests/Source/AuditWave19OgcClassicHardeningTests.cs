@@ -201,6 +201,61 @@ public sealed class AuditWave19OgcClassicHardeningTests
         maxIndex.Should().Be((long)int.MaxValue + 1L);
     }
 
+    [UnitTest]
+    public void ResolveValueReference_SourceAttributeNamedObjectIdWithSeparatePrimaryKey_ReadsAttribute()
+    {
+        var graph = new Honua.TestKit.Infrastructure.TestMetadataV2GraphBuilder()
+            .AddService("svc-obj", "test-service")
+            .AddResource(
+                "res-obj",
+                "assets",
+                fields:
+                [
+                    new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
+                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = true }
+                ])
+            .AddPublication("pub-obj", "svc-obj", "res-obj", layerIndex: 0)
+            .Build();
+        var resource = graph.Resources[0];
+        var publication = graph.Publications[0];
+        var snapshot = new MetadataV2GraphSnapshot(graph, "\"etag\"", DateTimeOffset.UtcNow);
+        var descriptorType = typeof(Wfs20Handler).GetNestedType(
+            "WfsFeatureTypeDescriptor",
+            BindingFlags.NonPublic);
+        descriptorType.Should().NotBeNull();
+        var descriptor = Activator.CreateInstance(
+            descriptorType!,
+            resource,
+            publication,
+            null,
+            0,
+            "honua:assets",
+            "assets",
+            "honua",
+            "http://honua.io/test",
+            snapshot)!;
+
+        var resolveMethod = typeof(Wfs20Handler).GetMethod(
+            "ResolveValueReference",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        var extractMethod = typeof(Wfs20Handler).GetMethod(
+            "ExtractValue",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        resolveMethod.Should().NotBeNull();
+        extractMethod.Should().NotBeNull();
+
+        var resolved = resolveMethod!.Invoke(null, [descriptor, "objectid"])!;
+        resolved.GetType().GetProperty("IsFeatureId")!.GetValue(resolved).Should().Be(false);
+        resolved.GetType().GetProperty("CanonicalName")!.GetValue(resolved).Should().Be("objectid");
+
+        var feature = Honua.Core.Features.FeatureStore.Domain.Feature.Create(
+            id: 7L,
+            geometry: null,
+            attributes: ImmutableDictionary<string, object?>.Empty.Add("objectid", 4242));
+        var value = extractMethod!.Invoke(null, [feature, resolved]);
+        value.Should().Be(4242);
+    }
+
     private static Wfs20Handler CreateWfsHandlerWithGraph(IMetadataV2GraphProvider graphProvider)
     {
         var queryServices = new Wfs20QueryServices(

@@ -135,6 +135,15 @@ internal static partial class FeatureServerEndpoints
                 [$"Field '{binDefinition.Field}' does not exist on the layer."]);
         }
 
+        var canonicalBinField = ResolveSchemaFieldName(resource, binDefinition.Field);
+        binDefinition = binDefinition with
+        {
+            Field = canonicalBinField,
+            DateBin = binDefinition.DateBin is { } parsedDateBin
+                ? parsedDateBin with { BinField = canonicalBinField }
+                : null
+        };
+
         // Parse optional outStatistics
         var outStatsJson = GetValueString(values, "outStatistics");
         if (!string.IsNullOrWhiteSpace(outStatsJson))
@@ -345,6 +354,9 @@ internal static partial class FeatureServerEndpoints
                 fieldName,
                 StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string ResolveSchemaFieldName(MetadataV2Object resource, string fieldName)
+        => resource.FindVisibleSchemaField(fieldName)?.Name ?? fieldName;
 
     private static bool TryValidateStatisticsFields(
         MetadataV2Object resource,
@@ -645,9 +657,16 @@ internal static partial class FeatureServerEndpoints
         // Parse inner bin definition (calendarBin or fixedBin)
         string? calendarUnit = null;
         TimeSpan? fixedInterval = null;
+        DateTimeOffset? fixedIntervalOrigin = null;
 
         if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
         {
+            if (ValidateCalendarBinMembers(calEl, "dateBin.calendarBin") is { } calendarMemberError)
+            {
+                error = calendarMemberError;
+                return false;
+            }
+
             var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
             if (string.IsNullOrWhiteSpace(requestedUnit))
             {
@@ -672,6 +691,14 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
+            var (origin, originError) = ParseFixedBinOrigin(fixEl, "dateBin.fixedBin");
+            if (originError is not null)
+            {
+                error = originError;
+                return false;
+            }
+
+            fixedIntervalOrigin = origin;
             fixedInterval = interval;
         }
         else
@@ -688,7 +715,8 @@ internal static partial class FeatureServerEndpoints
             {
                 BinField = field,
                 CalendarUnit = calendarUnit,
-                FixedInterval = fixedInterval
+                FixedInterval = fixedInterval,
+                FixedIntervalOrigin = fixedIntervalOrigin
             }
         };
         return true;
