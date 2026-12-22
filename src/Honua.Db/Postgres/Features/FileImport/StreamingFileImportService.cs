@@ -757,7 +757,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 errorMessage,
                 stopwatch.Elapsed,
                 skipped is null ? warnings : [.. warnings, skipped.SkippedWarning],
-                validationErrors: skipped?.SkippedIssues);
+                ImportFailureCodes.SourceUnreadable,
+                skipped?.SkippedIssues);
             return result;
         }
         catch (Npgsql.PostgresException ex)

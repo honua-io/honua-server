@@ -131,7 +131,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
+        var failedJobSource = await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
         await EvaluatePlatformReleaseRuntimeDivergenceAsync(now, findings, workflowCollection, managedTargets, cancellationToken).ConfigureAwait(false);
@@ -149,7 +149,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 WorkflowOperationStoreBackendId);
 
-        var storeSources = new List<EvidenceSourceEnvelope> { workflowSource, catalogSource };
+        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource };
         if (cacheSource is not null) storeSources.Add(cacheSource);
         if (selfCheckEvaluation is not null)
         {
@@ -204,7 +204,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 SignalValidity),
             BuildStoreSource(
                 EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
-                "execution-job-store",
+                JobStoreBackendId,
                 _jobStore is not null,
                 now),
             .. storeSources,
@@ -347,6 +347,16 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 RequestedTo = now,
             });
     }
+
+    // A read that stopped at its row limit cannot show that a condition is absent.
+    private static EvidenceSourceEnvelope BuildTruncatedStoreSource(string sourceId, string backendId, DateTimeOffset now)
+        => EvidencePostureFactory.Partial(
+            sourceId,
+            EvidencePostureVocabulary.BackendKinds.DurableStore,
+            backendId,
+            now,
+            SignalValidity,
+            EvidencePostureVocabulary.ReasonCodes.PartialResult);
 
     private static EvidenceSourceEnvelope BuildStoreSource(
         string sourceId,
