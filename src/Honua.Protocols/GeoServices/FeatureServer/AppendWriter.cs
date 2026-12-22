@@ -45,8 +45,8 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
 
     public void Dispose() => _turn?.Dispose();
 
-    // Another request can add or change one of the rows after the lookup. The store refuses the batch before
-    // writing it, and the next lookup sees that row as it is now.
+    // The store refuses the batch before writing it when a new key has been added since the lookup, or a row to
+    // update changes while the batch waits. The next lookup sees the rows as they are now.
     public async Task<AppendWriteResult> WriteAsync(CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)

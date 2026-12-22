@@ -43,12 +43,11 @@ internal sealed partial class FeatureDataAccess
 
         public async ValueTask DisposeAsync()
         {
+            await using var connection = owner.ConfigureAwait(false);
             if (Transaction is not null)
             {
                 await Transaction.DisposeAsync().ConfigureAwait(false);
             }
-
-            await owner.DisposeAsync().ConfigureAwait(false);
         }
     }
 }
