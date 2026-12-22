@@ -46,6 +46,8 @@ public sealed partial class OgcFeaturesGeometryServicesTests
 
     [UnitTheory]
     [InlineData("POLYGON ((10 20,10 30,15 30,15 20,10 20),(11 21,13 21,13 23,11 23,11 21))")]
+    [InlineData("POLYGON ((0 0,10 0,10 10,0 10,0 0),(1 1,3 1,2 3,1 1),(5 1,6 3.001,7 3.002,8 1,5 1))")]
+    [InlineData("POLYGON ((0 0,10 0,10 10,0 10,0 0),(1 1,2 3,3 2,4 3,5 1,1 1))")]
     [InlineData("POLYGON ((-0 0,1.125 -3.375,2.125000005 1.005,0 0))")]
     [InlineData("POLYGON ((0.001 0.001,0.001 0.003,0.003 0.003,0.001 0.001))")]
     [InlineData("POLYGON ((1 1,2 2,3 3,1 1))")]
@@ -157,12 +159,13 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     }
 
     [UnitTheory]
-    [InlineData("LINESTRING (1 2,3 4,5 6)")]
-    [InlineData("POLYGON ((0 0,2 0,1 2,0 0))")]
-    public void WriteGeometry_TruncatedPosition_FailsBeforeWriting(string wkt)
+    [InlineData("LINESTRING (1 2,3 4,5 6)", 1)]
+    [InlineData("POLYGON ((0 0,2 0,1 2,0 0))", 1)]
+    [InlineData("POLYGON ((0 0,10 0,10 10,0 10,0 0),(1 1,3 1,2 3,1 1))", 16)]
+    public void WriteGeometry_TruncatedPosition_FailsBeforeWriting(string wkt, int missingBytes)
     {
         var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
-        var wkb = new WKBWriter().Write(new WKTReader().Read(wkt))[..^1];
+        var wkb = new WKBWriter().Write(new WKTReader().Read(wkt))[..^missingBytes];
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
 
@@ -286,9 +289,16 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [InlineData(PolygonWinding.Clockwise)]
     public void WriteGeometry_PlainPolygon_AvoidsPerVertexObjects(PolygonWinding winding)
     {
-        var shell = CreatePolygonShell(winding);
-        var bytes = MeasureGeometryAllocations(new Polygon(new LinearRing(shell)));
+        var bytes = MeasureGeometryAllocations(new Polygon(new LinearRing(CreatePolygonShell(winding))));
         bytes.Should().BeLessThan(1_024, "ordinary polygon rings should use packed XY coordinates");
+    }
+
+    [UnitTest]
+    public void WriteGeometry_PolygonWithHole_AvoidsPerVertexObjects()
+    {
+        var shell = new LinearRing(CreatePolygonShell(PolygonWinding.Clockwise));
+        var hole = new LinearRing(CreatePolygonShell(PolygonWinding.CounterClockwise, radius: 0.5));
+        MeasureGeometryAllocations(new Polygon(shell, [hole])).Should().BeLessThan(2_048);
     }
 
     [UnitTest]
@@ -370,13 +380,13 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         return bytes;
     }
 
-    private static Coordinate[] CreatePolygonShell(PolygonWinding winding)
+    private static Coordinate[] CreatePolygonShell(PolygonWinding winding, double radius = 1)
     {
         var shell = new Coordinate[271];
         for (var i = 0; i < shell.Length - 1; i++)
         {
             var angle = 2 * Math.PI * i / (shell.Length - 1);
-            shell[i] = new Coordinate(-157 + Math.Cos(angle), 21 + Math.Sin(angle));
+            shell[i] = new Coordinate(-157 + radius * Math.Cos(angle), 21 + radius * Math.Sin(angle));
         }
 
         shell[^1] = shell[0].Copy();

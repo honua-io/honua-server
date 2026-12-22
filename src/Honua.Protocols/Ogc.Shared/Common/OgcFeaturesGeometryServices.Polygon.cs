@@ -14,35 +14,57 @@ namespace Honua.Protocols.Ogc.Common;
 
 internal sealed partial class OgcFeaturesGeometryServices
 {
-    private const int ShellHeaderSize = 13;
+    private const int PolygonHeaderSize = 9;
+    private const int PolygonPositionSize = 2 * sizeof(double);
 
-    private bool CanWriteShell(ReadOnlySpan<byte> wkb)
+    private readonly record struct PackedRing(int Start, int Length, bool Reverse)
     {
-        const int PositionSize = 2 * sizeof(double);
-        // Keep scratch rentals at or below 64 KiB, even on large exports.
-        return wkb.Length is >= ShellHeaderSize + 4 * PositionSize and <= ShellHeaderSize + 65_536 &&
-            wkb[0] == 1 && ReadWkbType(wkb) == OgcGeometryType.Polygon &&
-            CanUsePreformattedGeoJson && ReferenceEquals(DefaultServices, NtsGeometryServices.Instance) &&
-            DefaultServices.DefaultPrecisionModel.PrecisionModelType == PrecisionModels.Floating &&
-            BinaryPrimitives.ReadUInt32LittleEndian(wkb[5..]) == 1 &&
-            BinaryPrimitives.ReadUInt32LittleEndian(wkb[9..]) * (long)PositionSize == wkb.Length - ShellHeaderSize &&
-            wkb.Slice(ShellHeaderSize, PositionSize).SequenceEqual(wkb[^PositionSize..]);
+        public void Write(Utf8JsonWriter writer, ReadOnlySpan<double> coordinates, AxisOrder axisOrder)
+        {
+            var xy = coordinates.Slice(Start, Length);
+            writer.WriteStartArray();
+            var positions = new PositionWriter(writer, axisOrder);
+            for (var i = 0; i < xy.Length; i += 2)
+            {
+                var index = Reverse ? xy.Length - i - 2 : i;
+                positions.Write(xy[index], xy[index + 1]);
+            }
+
+            writer.WriteEndArray();
+        }
+    }
+
+    private int GetPackedRingCount(ReadOnlySpan<byte> wkb)
+    {
+        const int MaxRings = 8;
+        if (wkb.Length < PolygonHeaderSize || wkb[0] != 1 || ReadWkbType(wkb) != OgcGeometryType.Polygon ||
+            !CanUsePreformattedGeoJson || !ReferenceEquals(DefaultServices, NtsGeometryServices.Instance) ||
+            DefaultServices.DefaultPrecisionModel.PrecisionModelType != PrecisionModels.Floating)
+        {
+            return 0;
+        }
+
+        var count = BinaryPrimitives.ReadInt32LittleEndian(wkb[5..]);
+        return count is > 0 and <= MaxRings ? count : 0;
     }
 
     private bool TryWriteWkbPolygon(Utf8JsonWriter writer, ReadOnlySpan<byte> wkb, AxisOrder axisOrder)
     {
-        if (!CanWriteShell(wkb))
+        var ringCount = GetPackedRingCount(wkb);
+        // Exclude the point counts from the pooled scratch rental and keep it at or below 64 KiB.
+        var coordinateBytes = wkb.Length - PolygonHeaderSize - ringCount * sizeof(int);
+        if (ringCount == 0 || coordinateBytes < ringCount * 4 * PolygonPositionSize ||
+            coordinateBytes > 65_536 || coordinateBytes % PolygonPositionSize != 0)
         {
             return false;
         }
 
-        var data = wkb[ShellHeaderSize..];
-        var count = data.Length / sizeof(double);
-        var coordinates = ArrayPool<double>.Shared.Rent(count);
+        Span<PackedRing> rings = stackalloc PackedRing[ringCount];
+        var coordinates = ArrayPool<double>.Shared.Rent(coordinateBytes / sizeof(double));
         try
         {
-            var xy = coordinates.AsSpan(0, count);
-            if (!TryReadRing(data, xy) || GetShellOrientation(xy) is not { } counterClockwise)
+            var xy = coordinates.AsSpan(0, coordinateBytes / sizeof(double));
+            if (!TryReadRings(wkb[PolygonHeaderSize..], xy, rings))
             {
                 return false;
             }
@@ -50,15 +72,11 @@ internal sealed partial class OgcFeaturesGeometryServices
             writer.WriteStartObject();
             writer.WriteString("type", "Polygon");
             writer.WriteStartArray("coordinates");
-            writer.WriteStartArray();
-            var positions = new PositionWriter(writer, axisOrder);
-            for (var i = 0; i < xy.Length; i += 2)
+            foreach (var ring in rings)
             {
-                var index = counterClockwise ? i : xy.Length - i - 2;
-                positions.Write(xy[index], xy[index + 1]);
+                ring.Write(writer, xy, axisOrder);
             }
 
-            writer.WriteEndArray();
             writer.WriteEndArray();
             writer.WriteEndObject();
             return true;
@@ -67,6 +85,40 @@ internal sealed partial class OgcFeaturesGeometryServices
         {
             ArrayPool<double>.Shared.Return(coordinates, clearArray: true);
         }
+    }
+
+    private bool TryReadRings(ReadOnlySpan<byte> data, Span<double> xy, Span<PackedRing> rings)
+    {
+        var offset = 0;
+        for (var i = 0; i < rings.Length; i++)
+        {
+            if (data.Length < sizeof(int))
+            {
+                return false;
+            }
+
+            var count = BinaryPrimitives.ReadInt32LittleEndian(data);
+            data = data[sizeof(int)..];
+            if (count < 4 || count > data.Length / PolygonPositionSize || count > (xy.Length - offset) / 2)
+            {
+                return false;
+            }
+
+            var points = data[..(count * PolygonPositionSize)];
+            var ring = xy.Slice(offset, count * 2);
+            if (!points[..PolygonPositionSize].SequenceEqual(points[^PolygonPositionSize..]) ||
+                !TryReadRing(points, ring) || GetRingOrientation(ring) is not { } counterClockwise)
+            {
+                return false;
+            }
+
+            // Normalize the exterior counterclockwise and holes clockwise before swapping axes.
+            rings[i] = new PackedRing(offset, ring.Length, counterClockwise != (i == 0));
+            data = data[points.Length..];
+            offset += ring.Length;
+        }
+
+        return data.IsEmpty;
     }
 
     private bool TryReadRing(ReadOnlySpan<byte> data, Span<double> xy)
@@ -86,7 +138,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         return true;
     }
 
-    private static bool? GetShellOrientation(ReadOnlySpan<double> xy)
+    private static bool? GetRingOrientation(ReadOnlySpan<double> xy)
     {
         // NTS determines winding at the highest point or flat top. For a single
         // peak or two adjacent high vertices, give it just that turn and its
