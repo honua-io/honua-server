@@ -207,6 +207,31 @@ public sealed partial class McpStyleToolTests
     [Operation(Operations.Update)]
     [Endpoint("POST /mcp tools/call honua_apply_style_preset")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_ApplyStylePreset_SnakeCaseDryRun_IsRefusedWithoutMutating()
+    {
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset());
+        catalog.AssociatePrimaryLayerAsync(StorageLayerId, PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset());
+        var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
+
+        var response = await DispatchAsync(
+            ApplyStylePresetTool.ToolName,
+            $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}", "dry_run": true }""",
+            new() { Catalog = catalog, GraphSync = graphSync });
+
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
+        result.GetProperty("structuredContent").GetProperty("code").GetString().Should().Be("invalid_argument");
+        result.ToString().Should().Contain("dry_run");
+        await catalog.DidNotReceiveWithAnyArgs().AssociatePrimaryLayerAsync(default, default!, default);
+        await graphSync.DidNotReceiveWithAnyArgs().SyncLayerStylesAsync(default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /mcp tools/call honua_apply_style_preset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_ApplyStylePreset_QueryOnlyPrincipal_ReturnsPermissionDenied()
     {
         // A query-only principal holds Read/Discover grants but not the
