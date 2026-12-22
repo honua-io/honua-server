@@ -78,14 +78,15 @@ class TestQueryRelatedRecordsBasic:
             },
         )
 
-        if response.status_code == 200:
-            data = response.json()
-            # PA-070/PA-117 (#2418): a 200 may now carry a GeoServices
-            # {"error": {...}} body instead of a success payload; only assert the
-            # success structure when no error object is present.
-            if "error" not in data:
-                assert "relatedRecordGroups" in data
-                assert isinstance(data["relatedRecordGroups"], list)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        # A 200 may carry a GeoServices {"error": {...}} body when relationshipId 0
+        # is not configured; otherwise verify the success structure unconditionally.
+        if "error" in data:
+            assert isinstance(data["error"], dict) and "code" in data["error"], data
+        else:
+            assert "relatedRecordGroups" in data
+            assert isinstance(data["relatedRecordGroups"], list)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
