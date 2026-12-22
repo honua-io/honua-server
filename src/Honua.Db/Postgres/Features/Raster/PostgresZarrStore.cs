@@ -33,7 +33,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             SELECT id, layer_id, name, description, provider, bucket, root_path,
-                   metadata, metadata_scanned_at, created_at
+                   root_version, metadata, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE id = @id
             """, connection);
@@ -118,7 +118,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             SELECT id, layer_id, name, description, provider, bucket, root_path,
-                   metadata, metadata_scanned_at, created_at
+                   root_version, metadata, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE layer_id = @layerId
             ORDER BY created_at DESC, id DESC
@@ -159,7 +159,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         }
     }
 
-    internal async Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
+    public async Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
         long id,
         string? rootVersion,
         CancellationToken cancellationToken = default)
@@ -198,6 +198,7 @@ internal sealed class PostgresZarrStore : IZarrStore
             ? null
             : ZarrStoreCatalogJsonContext.Deserialize(reader.GetString(metadataOrd));
         var scannedOrd = reader.GetOrdinal("metadata_scanned_at");
+        var rootVersionOrd = reader.GetOrdinal("root_version");
 
         return new ZarrRegistration
         {
@@ -210,6 +211,7 @@ internal sealed class PostgresZarrStore : IZarrStore
             Provider = provider,
             Bucket = reader.GetString(reader.GetOrdinal("bucket")),
             RootPath = reader.GetString(reader.GetOrdinal("root_path")),
+            RootVersion = reader.IsDBNull(rootVersionOrd) ? null : reader.GetString(rootVersionOrd),
             Metadata = metadata,
             MetadataScannedAt = reader.IsDBNull(scannedOrd)
                 ? null

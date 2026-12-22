@@ -454,6 +454,13 @@ internal sealed partial class FeatureDataAccess
         // rather than letting the exception propagate past the batch boundary.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (ex is AdaptiveCreatePartialFailureException partialCreateFailure)
+            {
+                partialCreatedIds = partialCreateFailure.CreatedIds;
+                partialCreateResults = partialCreateFailure.Results;
+                ex = partialCreateFailure.InnerException!;
+            }
+
             if (ex is not OperationCanceledException)
             {
                 Log.ApplyEditsFailed(_logger, layerId, editBatch.TotalOperations, ex);
@@ -2031,12 +2038,16 @@ internal sealed partial class FeatureDataAccess
             // insert the same rows again if the statement had already committed.
             throw;
         }
-        // Intentionally broad: adaptive bisection on any batch-insert failure, recursively split in
-        // half and retry each half so a single bad row can't fail the whole batch. No logging here
-        // by design — the recursion bottoms out at singleCreateAsync's single-row path, which
-        // sanitizes and reports the actual failing row via GetSafeEditOperationError.
+        // Intentionally broad: adaptive bisection only on confirmed non-commit failures so a
+        // single bad row can't fail the whole batch. Unknown-outcome and connection errors are
+        // rethrown without splitting because retrying could duplicate committed rows.
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
+            if (!IsKnownNonCommitFailure(caughtException))
+            {
+                throw;
+            }
+
             var midpoint = features.Length / 2;
             var left = Slice(features, 0, midpoint);
             var right = Slice(features, midpoint, features.Length - midpoint);
@@ -2052,23 +2063,59 @@ internal sealed partial class FeatureDataAccess
                 return leftOutcome;
             }
 
-            try
-            {
-                var rightOutcome = await ExecuteAdaptiveNonTransactionalCreateBatchAsync(
+            return await AppendAdaptiveRightHalfAsync(
+                leftOutcome,
+                () => ExecuteAdaptiveNonTransactionalCreateBatchAsync(
                     right,
                     batchCreateAsync,
                     singleCreateAsync,
                     createSuccessResult,
-                    cancellationToken).ConfigureAwait(false);
-                return (
-                    leftOutcome.createdIds.AddRange(rightOutcome.createdIds),
-                    leftOutcome.results.AddRange(rightOutcome.results));
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return leftOutcome;
-            }
+                    cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<(ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results)> AppendAdaptiveRightHalfAsync(
+        (ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results) leftOutcome,
+        Func<Task<(ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results)>> runRightAsync,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var rightOutcome = await runRightAsync().ConfigureAwait(false);
+            return (
+                leftOutcome.createdIds.AddRange(rightOutcome.createdIds),
+                leftOutcome.results.AddRange(rightOutcome.results));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return leftOutcome;
+        }
+        catch (AdaptiveCreatePartialFailureException partial)
+        {
+            throw new AdaptiveCreatePartialFailureException(
+                leftOutcome.createdIds.AddRange(partial.CreatedIds),
+                leftOutcome.results.AddRange(partial.Results),
+                partial.InnerException!);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !IsKnownNonCommitFailure(ex))
+        {
+            throw new AdaptiveCreatePartialFailureException(
+                leftOutcome.createdIds,
+                leftOutcome.results,
+                ex);
+        }
+    }
+
+    internal sealed class AdaptiveCreatePartialFailureException(
+        ImmutableArray<long> createdIds,
+        ImmutableArray<EditOperationResult> results,
+        Exception innerException)
+        : Exception("Adaptive create batch failed after committing earlier rows.", innerException)
+    {
+        public ImmutableArray<long> CreatedIds { get; } = createdIds;
+
+        public ImmutableArray<EditOperationResult> Results { get; } = results;
     }
 
     private static ImmutableArray<T> Slice<T>(ImmutableArray<T> source, int start, int length)
@@ -2517,11 +2564,11 @@ internal sealed partial class FeatureDataAccess
     }
 
     private static bool IsKnownNonCommitFailure(Exception exception)
-        => exception is PostgresException
-            or ResourceNotFoundException
-            or FeatureEditPreconditionFailedException
-            or ResourceConflictException
-            or GeometryRequiredForCreateException
-            or ValidationException
-            or ArgumentException;
+        => (exception is PostgresException postgresException && IsConfirmedCommitRejection(postgresException))
+            || exception is ResourceNotFoundException
+            || exception is FeatureEditPreconditionFailedException
+            || exception is ResourceConflictException
+            || exception is GeometryRequiredForCreateException
+            || exception is ValidationException
+            || exception is ArgumentException;
 }

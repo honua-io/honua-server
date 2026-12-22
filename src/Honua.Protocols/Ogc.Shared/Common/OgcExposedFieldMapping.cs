@@ -176,6 +176,35 @@ internal sealed class OgcExposedFieldMapping
         return projected;
     }
 
+    // Renames a built GeoJSON feature's properties to their exposed names and adds the computed ones.
+    public GeoJsonFeature ApplyTo(
+        GeoJsonFeature feature,
+        IReadOnlyDictionary<string, object?> physicalAttributes,
+        IReadOnlySet<string>? projectedProperties)
+    {
+        var exposedProperties = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, value) in feature.Properties)
+        {
+            var targetName = FindField(key) is { } field ? ExposedNameOf(field) : key;
+            if (projectedProperties is null || projectedProperties.Contains(key) || projectedProperties.Contains(targetName))
+            {
+                exposedProperties[targetName] = value;
+            }
+        }
+
+        var computed = ProjectProperties(physicalAttributes, projectedProperties);
+        foreach (var computedField in _index.ComputedFields)
+        {
+            var exposedName = ExposedNameOf(computedField);
+            if (computed.TryGetValue(exposedName, out var computedValue))
+            {
+                exposedProperties[exposedName] = computedValue;
+            }
+        }
+
+        return feature with { Properties = exposedProperties };
+    }
+
     public FilterExpression RewriteFilter(FilterExpression expression)
     {
         if (!HasAliases)

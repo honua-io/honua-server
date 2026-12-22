@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import shutil
@@ -23,8 +24,14 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-@unittest.skipIf(h5py is None, "NetCDF fixture checks require h5py, numpy, xarray and h5netcdf")
+@unittest.skipIf(h5py is None and not os.getenv("HONUA_CNG_REQUIRE_NETCDF"),
+                 "NetCDF fixture checks require h5py, numpy, xarray and h5netcdf")
 class NetcdfFidelityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.getenv("HONUA_CNG_REQUIRE_NETCDF") and h5py is None:
+            raise AssertionError("Required NetCDF dependencies (h5py, numpy, xarray, h5netcdf) are missing")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
