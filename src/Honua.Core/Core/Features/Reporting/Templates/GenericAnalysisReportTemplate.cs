@@ -49,8 +49,7 @@ internal sealed class GenericAnalysisReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(package, processId),
-            LlmHint = "One short paragraph that summarizes what this analysis produced and how to read the artifacts."
+            DeterministicText = BuildDeterministicSummary(package, processId)
         };
 
         return new AnalysisReportDraft

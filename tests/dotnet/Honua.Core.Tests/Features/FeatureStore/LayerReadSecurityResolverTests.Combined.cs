@@ -20,6 +20,7 @@ public sealed partial class LayerReadSecurityResolverTests
     {
         var resource = CreateResource(withPermanentFilter: true);
         var rows = new Mock<IRowLevelSecurityFilterSource>(MockBehavior.Strict);
+        rows.Setup(source => source.FindValidatedSnapshot(It.IsAny<MetadataV2Object>())).Returns((MetadataV2GraphSnapshot?)null);
         var joint = rows.As<ICombinedReadSecuritySource>();
         var masks = new Mock<IFieldMaskSource>(MockBehavior.Strict);
         joint.Setup(source => source.CanResolveWith(masks.Object)).Returns(true);
@@ -58,6 +59,7 @@ public sealed partial class LayerReadSecurityResolverTests
     {
         var resource = CreateResource(false);
         var rows = new Mock<IRowLevelSecurityFilterSource>(MockBehavior.Strict);
+        rows.Setup(source => source.FindValidatedSnapshot(It.IsAny<MetadataV2Object>())).Returns((MetadataV2GraphSnapshot?)null);
         var joint = rows.As<ICombinedReadSecuritySource>();
         var masks = new Mock<IFieldMaskSource>(MockBehavior.Strict);
         rows.Setup(source => source.ResolveAsync(resource, It.IsAny<CancellationToken>())).ReturnsAsync(new SqlFragment("TRUE", []));

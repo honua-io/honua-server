@@ -4,12 +4,17 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -362,6 +367,51 @@ public class RoleEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
         Assert.Equal(HttpStatusCode.OK, multiLine.StatusCode);
     }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/roles/{id}")]
+    public async Task UpdateRole_DeletedBetweenReadAndWrite_ReturnsNotFound()
+    {
+        var roleId = Guid.NewGuid();
+        var store = Substitute.For<IRoleStore>();
+        store.GetRoleAsync(roleId, Arg.Any<CancellationToken>())
+            .Returns(new RoleDefinition { RoleId = roleId, Name = "vanishing-role", Description = "Before delete" });
+        store.UpdateRoleDescriptionAsync(roleId, "After delete", Arg.Any<CancellationToken>())
+            .Returns((RoleDefinition?)null);
+
+        var fixture = CreateFixtureWithRoleStore(store);
+        await fixture.InitializeAsync();
+        try
+        {
+            using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            using var response = await client.PutAsJsonAsync(
+                $"/api/v1/admin/roles/{roleId}",
+                new UpdateRoleRequest { Description = "After delete" },
+                _jsonOptions);
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            await store.DidNotReceive().UpdateRoleAsync(Arg.Any<RoleDefinition>(), Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateFixtureWithRoleStore(IRoleStore store)
+        => new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+            })
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IRoleStore>();
+                services.AddSingleton(store);
+            });
 
     private async Task<RoleResponse> CreateRoleAsync(string name)
     {

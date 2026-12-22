@@ -26,6 +26,18 @@ public sealed partial class OpsFindingsServiceTests
     private const string ActiveAlarm =
         """{"source":"aws.cloudwatch","detail-type":"CloudWatch Alarm State Change","detail":{"state":{"value":"ALARM"}}}""";
 
+    private const string LowDatabaseStorage =
+        """{"source":"aws.rds","detail-type":"RDS DB Instance Event","detail":{"EventCategories":["low storage"]}}""";
+
+    private const string DatabaseStorageExtended =
+        """{"source":"aws.rds","detail-type":"RDS DB Instance Event","detail":{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0017"}}""";
+
+    private const string CertificateExpired =
+        """{"source":"aws.acm","detail-type":"ACM Certificate Expired","detail":{}}""";
+
+    private const string CertificateAvailable =
+        """{"source":"aws.acm","detail-type":"ACM Certificate Available","detail":{}}""";
+
     [IntegrationTheory]
     [InlineData(WatchdogObservation)]
     [InlineData(FinishedBatchJob)]
@@ -40,6 +52,26 @@ public sealed partial class OpsFindingsServiceTests
 
             Assert.Contains(evaluation.Findings, finding => finding.Rule == "cloudwatch-alarm");
             Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, ExternalEventCompleteness(evaluation));
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_ConditionsFixedAfterManyHeartbeats_ClosesThemAndKeepsTheActiveAlarm()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            foreach (var problem in new[] { ActiveAlarm, LowDatabaseStorage, CertificateExpired })
+            {
+                await database.SeedAsync(problem, count: 1, age: TimeSpan.FromDays(5));
+            }
+
+            await database.SeedAsync(WatchdogObservation, count: 2500, age: TimeSpan.FromDays(4));
+            var whileBroken = await EvaluateExternalEventsAsync(database.Store);
+            await database.SeedAsync(DatabaseStorageExtended, count: 1, age: TimeSpan.FromDays(1));
+            await database.SeedAsync(CertificateAvailable, count: 1, age: TimeSpan.FromDays(1));
+            var onceFixed = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Equal(["certificate-expired", "cloudwatch-alarm", "rds-storage"], ExternalEventRules(whileBroken));
+            Assert.Equal(["cloudwatch-alarm"], ExternalEventRules(onceFixed));
         });
 
     [IntegrationTest]
@@ -61,6 +93,11 @@ public sealed partial class OpsFindingsServiceTests
             new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
             new FakeAlertDispatchHealth(), new FakeDeployPreflightProbe(BuildDeploySnapshot()),
             extendedSignals: new OpsFindingsExtendedSignals { ExternalEventStore = store }).EvaluateWithEvidenceAsync();
+
+    private static IEnumerable<string> ExternalEventRules(OpsFindingsEvaluation evaluation)
+        => evaluation.Findings
+            .Where(finding => finding.EvidenceRefs.Any(reference => reference.StartsWith("aws-event:", StringComparison.Ordinal)))
+            .Select(finding => finding.Rule).Order(StringComparer.Ordinal);
 
     private static string ExternalEventCompleteness(OpsFindingsEvaluation evaluation)
         => Assert.Single(evaluation.Posture.Sources,

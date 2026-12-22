@@ -58,12 +58,15 @@ internal static class OpsExternalEventMapper
         var targetId = costAnomaly is { Service.Length: > 0 } ? costAnomaly.Service : Resource(root, detail);
         var healthEventArn = template.Rule.StartsWith(HealthFamily, StringComparison.Ordinal) ? Text(detail, "eventArn") : "";
         var sourceEventId = healthEventArn.Length > 0 ? healthEventArn
-            : costAnomaly is { AnomalyId.Length: > 0 } ? costAnomaly.AnomalyId : externalEvent.Id;
+            : costAnomaly is { AnomalyId.Length: > 0 } ? costAnomaly.AnomalyId
+            : ResourceConditionRules.Contains(template.Rule) && targetId != Text(root, "source") ? targetId
+            : externalEvent.Id;
         var operationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn
             : healthEventArn.Length > 0 ? healthEventArn : null;
         return new OpsFinding
         {
-            // Every update of one health event or cost anomaly shares an id, so the open finding keeps its reminder episode.
+            // Every report of one health event, cost anomaly or resource condition shares an id, so the open
+            // finding keeps its reminder episode.
             Id = OpsFindingId.Create(template.Rule, sourceEventId),
             Rule = template.Rule,
             Severity = template.Severity,
@@ -84,11 +87,10 @@ internal static class OpsExternalEventMapper
     // Turns the finding of each event into one finding per open condition.
     internal static IReadOnlyList<OpsFinding> Consolidate(IReadOnlyList<OpsFinding> mapped, DateTimeOffset now)
     {
-        var findings = mapped.Where(f => StateFamily(f) is null)
+        var findings = OpenConditions(mapped)
             .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
-            .GroupBy(f => (Family: StateFamily(f), f.Subject.TargetId,
-                IncidentId: StateFamily(f) is "watchdog-incident" or HealthFamily ? f.Subject.OperationId : null))
+            .GroupBy(StateKey)
             .Select(g => g.OrderByDescending(f => f.DetectedAt)
                 .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
                 .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
@@ -117,6 +119,25 @@ internal static class OpsExternalEventMapper
         return findings;
     }
 
+    // One health event names a different first resource in each update, so its event identity alone groups it.
+    private static (string? Family, string? TargetId, string? IncidentId) StateKey(OpsFinding finding)
+        => StateFamily(finding) switch
+        {
+            HealthFamily when finding.Subject.OperationId is { } eventArn => (HealthFamily, null, eventArn),
+            "watchdog-incident" => ("watchdog-incident", finding.Subject.TargetId, finding.Subject.OperationId),
+            var family => (family, finding.Subject.TargetId, null),
+        };
+
+    // Findings without a state family, minus those a later report on the same resource closed.
+    private static IEnumerable<OpsFinding> OpenConditions(IReadOnlyList<OpsFinding> mapped)
+    {
+        var latest = mapped.GroupBy(f => (f.Rule, f.Subject.TargetId))
+            .ToDictionary(reports => reports.Key, reports => reports.Max(f => f.DetectedAt));
+        return mapped.Where(f => StateFamily(f) is null && !ConditionFixedRules.Contains(f.Rule))
+            .Where(f => !ClosingRules.GetValueOrDefault(f.Rule, []).Any(closing =>
+                latest.TryGetValue((closing, f.Subject.TargetId), out var closedAt) && closedAt >= f.DetectedAt));
+    }
+
     // Repeated reports of one source event are one finding: the latest detail, dated from the first report
     // and aged from the latest, so an anomaly still being reported stays actionable.
     private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports, DateTimeOffset now)
@@ -131,20 +152,54 @@ internal static class OpsExternalEventMapper
 
     // An informational one-time event stays actionable for a day; after that it is history, not a reason to remind.
     private static OpsFinding AgeOneTimeEvent(OpsFinding finding, DateTimeOffset now)
-        => OneTimeRules.Contains(finding.Rule) && finding.Severity > OpsFindingSeverity.Info
-            && finding.DetectedAt <= now - OneTimeEventActionableFor
+        => finding.Severity > OpsFindingSeverity.Info
+            && (OneTimeRules.Contains(finding.Rule) ? OneTimeEventActionableFor
+                : finding.Rule == "certificate-expiring" ? DailyReportActionableFor
+                : (TimeSpan?)null) is { } actionableFor
+            && finding.DetectedAt <= now - actionableFor
             ? finding with { Severity = OpsFindingSeverity.Info }
             : finding;
 
     internal static readonly TimeSpan OneTimeEventActionableFor = TimeSpan.FromHours(24);
 
+    // ACM reports an expiring certificate every day until it is renewed; one missed day is not a renewal.
+    internal static readonly TimeSpan DailyReportActionableFor = TimeSpan.FromHours(48);
+
     private const string HealthFamily = "aws-health-event";
+
+    // A lasting condition of the resource the event names: every report of it is the same finding.
+    private static readonly HashSet<string> ResourceConditionRules = new(StringComparer.Ordinal)
+    {
+        "image-pull-failed",
+        "rds-storage",
+        "certificate-expiring",
+        "certificate-renewal-action-required",
+        "certificate-expired",
+    };
+
+    private static readonly HashSet<string> ConditionFixedRules = new(StringComparer.Ordinal)
+    {
+        "rds-storage-extended",
+        "certificate-available",
+    };
+
+    // The later reports on the same resource that close a condition: it was fixed, or it became the worse one.
+    private static readonly Dictionary<string, string[]> ClosingRules = new(StringComparer.Ordinal)
+    {
+        ["rds-storage"] = ["rds-storage-extended"],
+        ["certificate-expiring"] = ["certificate-available", "certificate-expired"],
+        ["certificate-renewal-action-required"] = ["certificate-available", "certificate-expired"],
+        ["certificate-expired"] = ["certificate-available"],
+    };
 
     private static readonly HashSet<string> OneTimeRules = new(StringComparer.Ordinal)
     {
         HealthFamily,
         OpsCostAnomaly.Rule,
         "ecs-task-oom",
+        "ecs-task-stopped",
+        "image-pull-failed",
+        "gp-job-failed",
         "backup-job-failed",
         "backup-copy-failed",
         "rds-failover",
@@ -194,6 +249,8 @@ internal static class OpsExternalEventMapper
             Warning("certificate-renewal-action-required", "A TLS certificate cannot renew without action", "ACM could not renew the certificate on its own. Check its DNS validation records or reimport the customer-supplied certificate before it expires.")),
         new(new("aws.acm", "ACM Certificate Expired"), _ =>
             new("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.") { Severity = OpsFindingSeverity.Critical }),
+        new(new("aws.acm", "ACM Certificate Available"), _ =>
+            new("certificate-available", "A TLS certificate is ready", "ACM reports the certificate was issued, renewed or imported.") { Severity = OpsFindingSeverity.Info }),
         new(new("aws.health", "AWS Health Event"), detail => Text(detail, "statusCode") == "closed"
             ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
             : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action.")),
@@ -251,6 +308,11 @@ internal static class OpsExternalEventMapper
     {
         var categories = detail.TryGetProperty("EventCategories", out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()).ToArray() : [];
+        if (Text(detail, "EventID") is "RDS-EVENT-0017" or "RDS-EVENT-0218")
+        {
+            return new("rds-storage-extended", "The database storage was extended", "RDS reports the allocated storage change finished.") { Severity = OpsFindingSeverity.Info };
+        }
+
         if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))
         {
             return new("rds-recovered", "The database recovered", "RDS reports the instance recovered.") { Severity = OpsFindingSeverity.Info };

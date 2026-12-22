@@ -181,6 +181,16 @@ public sealed class I3sSceneServiceBuilderTests
     }
 
     [UnitTest]
+    public void BuildLayer_AdvertisesEarthCenteredFrameMatchingGeometryTranscoder()
+    {
+        var layer = I3sSceneServiceBuilder.BuildLayer(Scene, ExtentWithZ, advertiseNodePages: true);
+
+        layer.Store!.NormalReferenceFrame.Should().Be("earth-centered");
+        layer.Store.IndexCrs.Should().Be("http://www.opengis.net/def/crs/EPSG/0/4326");
+        layer.Store.VertexCrs.Should().Be("http://www.opengis.net/def/crs/EPSG/0/4978");
+    }
+
+    [UnitTest]
     public void BuildService_WrapsSingleLayer()
     {
         var service = I3sSceneServiceBuilder.BuildService(Scene, Extent);

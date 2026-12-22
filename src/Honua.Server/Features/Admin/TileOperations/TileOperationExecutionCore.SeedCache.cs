@@ -8,10 +8,12 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Progress;
+using Honua.Infrastructure.Rendering;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -35,7 +37,6 @@ internal sealed partial class TileOperationExecutionCore
     {
         public required ICloudFileStorage Storage { get; init; }
         public CloudStorageOptions? StorageOptions { get; init; }
-        public required string ServiceKey { get; init; }
         public required string MatrixSetId { get; init; }
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
         public required long Generation { get; init; }
@@ -48,7 +49,6 @@ internal sealed partial class TileOperationExecutionCore
     private sealed record TileSeedUnit
     {
         public required TileSource Source { get; init; }
-        public required int LayerId { get; init; }
         public required int Z { get; init; }
         public required int X { get; init; }
         public required int Y { get; init; }
@@ -57,7 +57,6 @@ internal sealed partial class TileOperationExecutionCore
 
     private sealed record SeedCacheResolveInput
     {
-        public required TileOperationStartRequest Request { get; init; }
         public required IMetadataV2GraphProvider GraphProvider { get; init; }
         public required IServiceProvider ServiceProvider { get; init; }
         public TileOptions? TileOptions { get; init; }
@@ -65,13 +64,13 @@ internal sealed partial class TileOperationExecutionCore
 
     internal sealed record SeededMvtTileKeyParts
     {
-        public required string ServiceKey { get; init; }
         public required string MatrixSetId { get; init; }
         public required string MetadataEtag { get; init; }
         public required long Generation { get; init; }
         public required string ScopeKey { get; init; }
-        public required int LayerId { get; init; }
         public required int StorageLayerId { get; init; }
+        public string? ResourceId { get; init; }
+        public string? StorageBindingId { get; init; }
         public required int Z { get; init; }
         public required int X { get; init; }
         public required int Y { get; init; }
@@ -105,8 +104,7 @@ internal sealed partial class TileOperationExecutionCore
         {
             Storage = storage,
             StorageOptions = storageOptions,
-            ServiceKey = string.IsNullOrWhiteSpace(input.Request.ServiceId) ? "all" : input.Request.ServiceId,
-            MatrixSetId = string.IsNullOrWhiteSpace(input.Request.TileMatrixSetId) ? "WebMercatorQuad" : input.Request.TileMatrixSetId,
+            MatrixSetId = MvtTileCache.DefaultMatrixSetId,
             Snapshot = snapshot,
             Generation = generation,
             ScopeKey = scopeKey,
@@ -150,9 +148,11 @@ internal sealed partial class TileOperationExecutionCore
         TileSeedWriteTarget target,
         CancellationToken cancellationToken)
     {
+        // The tile routes serve these bytes, so they are drawn with the query those routes run.
+        var servedQuery = VectorTileExecution.CreateQuery(unit.Source.Resource?.ReadSrid() ?? SpatialReference.WGS84.Wkid);
         var tileBytes = await unit.Source.Provider.GetMvtTileAsync(
             unit.Source.StorageLayerId, unit.X, unit.Y, unit.Z,
-            query: null, _tileOptions, _tileLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
+            servedQuery, _tileOptions, _tileLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (unit.Cache is null || target.ObjectKey is null || tileBytes is not { Length: > 0 })
         {
             return;
@@ -194,13 +194,13 @@ internal sealed partial class TileOperationExecutionCore
     private static string BuildSeededTileCacheKey(TileSeedCacheContext cache, TileSeedUnit unit)
         => BuildSeededMvtObjectKey(cache.StorageOptions, new SeededMvtTileKeyParts
         {
-            ServiceKey = cache.ServiceKey,
             MatrixSetId = cache.MatrixSetId,
             MetadataEtag = cache.Snapshot.Etag,
             Generation = cache.Generation,
             ScopeKey = cache.ScopeKey,
-            LayerId = unit.LayerId,
             StorageLayerId = unit.Source.StorageLayerId,
+            ResourceId = unit.Source.Resource?.Metadata.Id,
+            StorageBindingId = unit.Source.StorageBindingId,
             Z = unit.Z,
             X = unit.X,
             Y = unit.Y,
@@ -212,12 +212,12 @@ internal sealed partial class TileOperationExecutionCore
             storageOptions,
             new MvtTileCacheKeyParts
             {
-                ServiceKey = parts.ServiceKey,
+                ServiceKey = MvtTileCacheAddress.ServiceKey,
                 MatrixSetId = parts.MatrixSetId,
                 MetadataEtag = parts.MetadataEtag,
                 Generation = parts.Generation,
                 ScopeKey = parts.ScopeKey,
-                LayerKey = parts.LayerId.ToString(CultureInfo.InvariantCulture),
+                LayerKey = MvtTileCacheAddress.LayerKey(parts.StorageLayerId, parts.ResourceId, parts.StorageBindingId),
                 StorageLayerId = parts.StorageLayerId,
                 Z = parts.Z,
                 X = parts.X,
@@ -232,8 +232,9 @@ internal sealed partial class TileOperationExecutionCore
         => ImmutableDictionary<string, string>.Empty
             .Add("operation", operation)
             .Add("protocol", "mvt")
-            .Add("serviceId", cache.ServiceKey)
-            .Add("layerId", unit.LayerId.ToString(CultureInfo.InvariantCulture))
+            .Add("serviceId", MvtTileCacheAddress.ServiceKey)
+            .Add("layerId", MvtTileCacheAddress.LayerKey(
+                unit.Source.StorageLayerId, unit.Source.Resource?.Metadata.Id, unit.Source.StorageBindingId))
             .Add("tileMatrixSetId", cache.MatrixSetId)
             .Add("z", unit.Z.ToString(CultureInfo.InvariantCulture))
             .Add("x", unit.X.ToString(CultureInfo.InvariantCulture))

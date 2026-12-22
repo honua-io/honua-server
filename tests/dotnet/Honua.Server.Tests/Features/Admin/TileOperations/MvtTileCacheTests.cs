@@ -42,12 +42,10 @@ public sealed class MvtTileCacheTests
             null,
             new TileOperationExecutionCore.SeededMvtTileKeyParts
             {
-                ServiceKey = "parcels",
                 MatrixSetId = "WebMercatorQuad",
                 MetadataEtag = "etag-1",
                 Generation = 7,
                 ScopeKey = scope,
-                LayerId = 0,
                 StorageLayerId = 41,
                 Z = 2,
                 X = 1,
@@ -58,12 +56,12 @@ public sealed class MvtTileCacheTests
             null,
             new MvtTileCacheKeyParts
             {
-                ServiceKey = "parcels",
+                ServiceKey = MvtTileCacheAddress.ServiceKey,
                 MatrixSetId = "WebMercatorQuad",
                 MetadataEtag = "etag-1",
                 Generation = 7,
                 ScopeKey = scope,
-                LayerKey = "0",
+                LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 StorageLayerId = 41,
                 Z = 2,
                 X = 1,
@@ -116,8 +114,8 @@ public sealed class MvtTileCacheTests
                 Y = 3,
                 Z = 2,
                 Query = null,
-                ServiceId = "parcels",
-                LayerId = "0",
+                ServiceId = MvtTileCacheAddress.ServiceKey,
+                LayerId = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 TileMatrixSetId = "WebMercatorQuad"
             },
             CancellationToken.None);
@@ -132,12 +130,12 @@ public sealed class MvtTileCacheTests
     {
         var baseParts = new MvtTileCacheKeyParts
         {
-            ServiceKey = "parcels",
+            ServiceKey = MvtTileCacheAddress.ServiceKey,
             MatrixSetId = "WebMercatorQuad",
             MetadataEtag = "etag-1",
             Generation = 7,
             ScopeKey = CloudTileCache.FormatScopeKey(null, null),
-            LayerKey = "0",
+            LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
             StorageLayerId = 41,
             Z = 2,
             X = 1,
@@ -157,12 +155,10 @@ public sealed class MvtTileCacheTests
     private static TileOperationExecutionCore.SeededMvtTileKeyParts CreateSeededParts(
         MvtTileCacheKeyParts parts, TileOptions? tileOptions) => new()
         {
-            ServiceKey = parts.ServiceKey,
             MatrixSetId = parts.MatrixSetId,
             MetadataEtag = parts.MetadataEtag,
             Generation = parts.Generation,
             ScopeKey = parts.ScopeKey,
-            LayerId = 0,
             StorageLayerId = parts.StorageLayerId,
             Z = parts.Z,
             X = parts.X,
@@ -272,7 +268,7 @@ public sealed class MvtTileCacheTests
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(CancellationToken.None);
         var resource = snapshot.Index.ResourcesByStorageLayerId[41];
-        var query = await VectorTileQuery.ForLayerAsync(context, resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(resource, null), new FeatureQuery());
 
         var result = await VectorTileExecution.ExecuteAsync(
             context,
