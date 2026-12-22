@@ -52,6 +52,11 @@ Honua normalizes all three issuance tracks onto a single ISV-signed file format.
 
 ### Canonical License Envelope
 
+> **Historical note (2026-12-21):** The `version: 1` / `"honua.license/v1"` / Ed25519
+> envelope format below reflects the original `#338` baseline. On `origin/trunk`,
+> the active format is `version: 2` / `"honua.license/v2"` signed with **ML-DSA-65**
+> (`MlDsaLicenseSignatureVerifier.cs`; see `docs/concepts/editions-and-licensing.md`).
+
 - **Format**: UTF-8 JSON envelope with `version`, `keyId`, `payload`, and
   `signature`. `payload` is Base64URL-encoded UTF-8 JSON. `signature` is a
   Base64URL Ed25519 signature over the exact decoded payload bytes.

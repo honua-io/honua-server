@@ -121,10 +121,10 @@ Media types: `application/vnd.mapbox.style+json`, `application/vnd.ogc.sld+xml;v
 the server derives it via the existing converters and caches the result. The canonical store
 only needs MapLibre.
 
-### 4. Write surface, given current storage
+### 4. Write surface, given current storage *(Historical Phase 1 — Phase 2 catalog now implemented)*
 
-Until the independent style catalog exists (Phase 2), a "style" is still physically bound to its
-layer. Therefore the OGC `manage-styles` surface is **partial** in Phase 1:
+*(At authoring time, before the independent style catalog landed in Phase 2,)* a "style" was still physically bound to its
+layer. Therefore the OGC `manage-styles` surface was **partial** in Phase 1:
 - `PUT /ogc/styles/{styleId}` (update existing) + `style-validation` — adapts to
   `ILayerStyleService.UpdateStyleAsync`.
 - `POST` (create standalone) and `DELETE` return `405`/`501` with a clear message until the

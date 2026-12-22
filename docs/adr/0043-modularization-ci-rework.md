@@ -14,14 +14,14 @@ Accepted *(partially implemented — see amendment below)*
 >   (`scripts/ci/honua-server-targeted-tests.sh`, `scripts/ci/compute-affected-shards.py`,
 >   `scripts/ci/compute-affected-projects.sh`), and `.github/workflows/{ci,trunk-affected}.yml`
 >   are active.
-> - The `~125 min wall-clock` baseline and `#1236` reference reflect May 2026.
+> - The original CI baseline and `#1236` reference reflect May 2026.
 > - `docs/ci/gate-model.md` does not exist on `origin/trunk`.
 > - The statement in §5 that `0044-…` records the final gate model is stale;
 >   [ADR-0044](0044-server-infrastructure-decomposition.md) records Infrastructure Decomposition.
 
 ## Context
 
-Critical-path CI on `.github/workflows/ci.yml` is ~125 min wall-clock today.
+Critical-path CI on `.github/workflows/ci.yml` exceeded the target budget at authoring time.
 The modularization plan targets ≤30 min once
 the protocol/test extractions (Phases 1 and 2) land. Phase 3 is the workflow
 rework that converts the build-graph and test-project separation produced by

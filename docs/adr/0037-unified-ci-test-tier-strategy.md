@@ -26,8 +26,7 @@ Accepted
 
 The .NET test suite has grown to the point where every pull request runs every
 test that is wired into `ci.yml`. The `Honua.Server.Tests` matrix is the
-largest contributor: oversized protocol shards have run 30-60 minutes
-wall-clock, and the
+largest contributor: oversized protocol shards caused long wall-clock runs, and the
 cumulative runner contention has produced three concrete failure modes in the
 last quarter:
 
