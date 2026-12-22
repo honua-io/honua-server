@@ -35,14 +35,30 @@ jobs:
     steps:
       - name: Resolve release tag
         id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_EVENT: ${{ github.event.release.tag_name }}
+          PRERELEASE_EVENT: ${{ github.event.release.prerelease }}
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
-            echo "prerelease=${{ github.event.release.prerelease }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "release" ]; then
+            tag="${RELEASE_TAG_EVENT}"
+            prerelease="${PRERELEASE_EVENT}"
           else
-            echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            tag="${RELEASE_TAG_INPUT}"
+            prerelease="false"
           fi
+          if [[ ! "${tag}" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$ ]]; then
+            echo "::error::Invalid release tag format."
+            exit 1
+          fi
+          if [[ ! "${prerelease}" =~ ^(true|false)$ ]]; then
+            echo "::error::Invalid prerelease flag."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch to geobench
         env:
@@ -53,6 +69,11 @@ jobs:
           SAVE_BASELINE_INPUT: ${{ github.event.inputs.save_baseline || 'false' }}
         run: |
           set -euo pipefail
+
+          if [[ ! "${TAG}" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$ ]]; then
+            echo "::error::Invalid release tag format."
+            exit 1
+          fi
 
           if [ -z "${DISPATCH_TOKEN}" ]; then
             echo "::warning::GEOBENCH_DISPATCH_TOKEN is not set; geobench benchmark was not triggered for ${TAG}."
@@ -68,10 +89,18 @@ jobs:
             save_baseline="true"
           fi
 
+          if [[ ! "${save_baseline}" =~ ^(true|false)$ ]]; then
+            echo "::error::save_baseline must be true or false."
+            exit 1
+          fi
+
           echo "Dispatching geobench benchmark for ${TAG} (save_baseline=${save_baseline})"
 
-          payload=$(printf '{"event_type":"honua-server-release","client_payload":{"release_tag":"%s","honua_image":"ghcr.io/honua-io/honua-server:%s","regression_threshold":"0.20","runs":"3","save_baseline":"%s"}}' \
-            "${TAG}" "${TAG}" "${save_baseline}")
+          payload="$(jq -n \
+            --arg tag "${TAG}" \
+            --arg image "ghcr.io/honua-io/honua-server:${TAG}" \
+            --arg save_baseline "${save_baseline}" \
+            '{event_type:"honua-server-release",client_payload:{release_tag:$tag,honua_image:$image,regression_threshold:"0.20",runs:"3",save_baseline:$save_baseline}}')"
 
           GH_TOKEN="${DISPATCH_TOKEN}" gh api repos/honua-io/geobench/dispatches \
             --method POST \
