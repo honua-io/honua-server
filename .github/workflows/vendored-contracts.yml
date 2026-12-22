@@ -1,0 +1,46 @@
+name: Vendored contracts
+
+on:
+  pull_request:
+    paths:
+      - 'eng/contracts/vendored-contracts.v1.json'
+      - 'scripts/ci/check-vendored-contracts.py'
+      - 'scripts/ci/check-vendored-contracts.test.py'
+      - 'tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/**'
+      - 'tests/python/fixtures/release-promise/**'
+      - '.github/workflows/vendored-contracts.yml'
+  push:
+    branches: [trunk]
+    paths:
+      - 'eng/contracts/vendored-contracts.v1.json'
+      - 'scripts/ci/check-vendored-contracts.py'
+      - 'scripts/ci/check-vendored-contracts.test.py'
+      - 'tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/**'
+      - 'tests/python/fixtures/release-promise/**'
+      - '.github/workflows/vendored-contracts.yml'
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify vendored contract checksums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run vendored contract checker tests
+        run: python3 scripts/ci/check-vendored-contracts.test.py
+
+      - name: Verify checksums and manifest completeness
+        run: python3 scripts/ci/check-vendored-contracts.py
+
+      - name: Check pin staleness (weekly schedule)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 scripts/ci/check-vendored-contracts.py --check-staleness

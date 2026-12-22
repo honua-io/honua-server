@@ -1,0 +1,944 @@
+{
+  "schema": "honua.vendored-contracts/v1",
+  "groups": [
+    {
+      "id": "geospatial-mcp-conformance-schemas",
+      "producerRepository": "honua-io/geospatial-mcp",
+      "sourceSha": "417d6a111f7a28b7f5405170b4b2923f0572e111",
+      "scopedPins": [
+        {
+          "sourceSha": "7a6132ef66393139fe03648ac4670c7db18cec5e",
+          "scope": "service-local selectors (query_features, render_map, get_style, apply_style_preset, list_layers, resolve_entity, common/service-layer-reference.schema.json)"
+        },
+        {
+          "sourceSha": "5c844454e7170727d8f7adb1eb7db655a75f5519",
+          "scope": "deploy_operations.result.schema.json, platform_release_status.result.schema.json, and matching fixtures"
+        }
+      ],
+      "pinnedAt": "2026-12-21",
+      "maxAgeDays": 30,
+      "trackedRoots": [
+        "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas"
+      ],
+      "files": [
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/README.md",
+          "owner": "honua-server",
+          "sha256": "0a9e090f97012b747d7699f467823deb2733f1d80eb5431a409986e00235c703"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact-reference-wire-kind.json",
+          "owner": "producer",
+          "sha256": "e2af68a98a64419e0bd484f10777c5a014320a743b18af4189ee2b68c26b5b56"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact.json",
+          "owner": "producer",
+          "sha256": "c624fd707cc35b10fd7b3defc0a31cc6dcc2f5d545939ae08990d2716fdd1515"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact_wire_spelling.json",
+          "owner": "producer",
+          "sha256": "d6c410b562550903edbadf0fd784b912d25a7ffb0f6049ec06e15bca64aa6cb7"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/deployment/deployment.json",
+          "owner": "producer",
+          "sha256": "efd5533173621ba8557d61f2b206d99d0a589f88409547adf88ed2b0ae697152"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/ops-findings/ops-findings.json",
+          "owner": "producer",
+          "sha256": "615b4ce2aa299c759c44edbcd477d5960d835922767a9601252e3b8154eaf4ba"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/ops-health/ops-health.json",
+          "owner": "producer",
+          "sha256": "e9ca6d817178762bba86500aaa67ef018d2e04effc1229f443c53fb54c6e0b20"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/provenance/provenance.json",
+          "owner": "producer",
+          "sha256": "5956252d7c85b551548403bdb8a00b8c2a7514b2d50eec5083db830c21a257cc"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/published-service/published-service.json",
+          "owner": "producer",
+          "sha256": "c4a6a5e829959b322eae4050c463ce25acfa81e5546bddeb75a1e8d1a76f80bb"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/result-package/result-package.json",
+          "owner": "producer",
+          "sha256": "a886441967fff70d48e3e6cea0fa942b3b0e93405640cef9297f63f63fd3f8ee"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/workspace/workspace.json",
+          "owner": "producer",
+          "sha256": "7da9d4e2f1da8eeec6dbc8dfa8cd9feb7ee04e710d28941b43f83e07cb4ed198"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/add_control/add_control.json",
+          "owner": "producer",
+          "sha256": "958bf1963739ea3238e3c3d995d5da34e7fb5ab4f2c919b3e60e6010d0087b84"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/alert_events/alert_events.json",
+          "owner": "producer",
+          "sha256": "3d747348964ee96c736dfd62425d4a5aa05041e8cd850da15ff86c17160650df"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/alert_events/alert_events_result.json",
+          "owner": "producer",
+          "sha256": "e4ce211f34a8d1908a12d154a8511e7ad0a719828b594192408a2357466e0f2b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/apply_style_preset/apply_style_preset.json",
+          "owner": "producer",
+          "sha256": "8973138495580fb9c076dd834b4df6a05eac89d37adb343b72aa1baa1c79a2a3"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/apply_style_preset/apply_style_preset_result.json",
+          "owner": "producer",
+          "sha256": "64c464a2f3a31eef0f794f785a8e31730e23aa6fa435eb7dc3407edf601acb87"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/bind_component_context/bind_component_context.json",
+          "owner": "producer",
+          "sha256": "b7b3094aa21316242e645099fb8d3a30f495ebaa37c9f739156fc54047868c87"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/bind_interaction/bind_interaction.json",
+          "owner": "producer",
+          "sha256": "669268efa81ffdd1ce4ecf6a4fb60dc12e6a6c21323bcd726bfe8d49f42e0b9b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/buffer_features/buffer_features.json",
+          "owner": "producer",
+          "sha256": "1e259ec6afec738843d0eb0041dfa12b470177eccf617493193eca10ce146274"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/cancel_job/cancel_job.json",
+          "owner": "producer",
+          "sha256": "ae1d4ee836c7d2969da81cb9f6e631f82035c254738cdd3b1e5cbcc89188b8d1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/clarify_intent/clarify_intent.json",
+          "owner": "producer",
+          "sha256": "ddddb91bcedded34e69df7f702abf56739433244abcb7ba128c44cf7aa0b9149"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/create_app/create_app.json",
+          "owner": "producer",
+          "sha256": "35b7715ee22f3af6c9969e634164d0d9c5e44dbbd2123f27494456c964028cb9"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/create_exploration_context/create_exploration_context.json",
+          "owner": "producer",
+          "sha256": "f590ff3e7bf346ca4cb5c4405663d0897b7c5ef3d8579f6a33c732d750bc8a0e"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/create_map/create_map.json",
+          "owner": "producer",
+          "sha256": "0db5d341cf60a136b4c8074654fa57e0ab2528bad47f62cb0645822e12dbef19"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/deploy_operations/deploy_operations_get.json",
+          "owner": "producer",
+          "sha256": "3045558478ac914cf68457c310c7c23ecd7544ae6d0434ddab6995ca0e0452da"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/deploy_operations/deploy_operations_list.json",
+          "owner": "producer",
+          "sha256": "47980e816ae93ed83f17d66951224f619f3f1c50954bb1b892deaa4df9a38434"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/deploy_operations/deploy_operations_result.json",
+          "owner": "producer",
+          "sha256": "edcd1ff7c9782f7f7b6a05b8f6fe3bce0f0fcfe4ce631eb5784302624129f4df"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/deploy_operations/deploy_operations_result_posture.json",
+          "owner": "producer",
+          "sha256": "1cf509c071b7ccfe8288fa1f51d394514bbb7c5724f2d493ec7485b671947910"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/edit_features/edit_features.json",
+          "owner": "producer",
+          "sha256": "a2ab27cd7c9b3c27be2aa1cfd92a0742ec491ac5e111ec889e8a196c7054e1c1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/execute_plan/execute_plan.json",
+          "owner": "producer",
+          "sha256": "d81aa11b4f3155c2b70ae792a8ede0f24cbb0d2218ee467db810471b4cae26e3"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/export_dataset/export_dataset.json",
+          "owner": "producer",
+          "sha256": "8873bc3cca37862f16096e28cc59bc2674306c9aa3fc2d1a522ae96bbbe2d686"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/geocode_address/geocode_address.json",
+          "owner": "producer",
+          "sha256": "444e48cd1e83ffca9d6d4eeec899a854e50bc850b71cb7c562a60f2d5a5e37b8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/geocode_addresses/geocode_addresses.json",
+          "owner": "producer",
+          "sha256": "c1f67abc5a0d968d392b030db237bb0e4889c2c9db8468d41387e886b8e14736"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/get_style/get_style.json",
+          "owner": "producer",
+          "sha256": "68ad1fe50b2f5f872e6a987c96228cfc6ead014a97de1c31d1a9c61cc5b195e1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/get_style/get_style_by_layer.json",
+          "owner": "producer",
+          "sha256": "4dafd82b5ab0ac6d0fdf9bf5f4949e26e75bfdb156f76a9789d5f98d1e536681"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ground_candidates/ground_candidates.json",
+          "owner": "producer",
+          "sha256": "36c382205b6a38839e2477e526b5363a9113451a84e823b478db75eb26770189"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ingest_dataset/ingest_dataset.json",
+          "owner": "producer",
+          "sha256": "8e8bd585d0ce1acf7b0a92f41023a6ef6c99414f205d06e4213ed24889ef8cda"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ingest_dataset/ingest_dataset_geojson.json",
+          "owner": "producer",
+          "sha256": "dc33395f3071dc0a9672e7e8c0340087261558c41b49ee21cbe954079f9d7d21"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/join_features/join_features_attribute.json",
+          "owner": "producer",
+          "sha256": "49573c5613204fea92f78b6505fd42638803e681f7646f952f98b5cf58779326"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/join_features/join_features_spatial.json",
+          "owner": "producer",
+          "sha256": "ce83b0b82383512432f91eaa4ce36fa44e64f8d19f7737dc4a7fc9ae086e948d"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/list_capabilities/list_capabilities.json",
+          "owner": "producer",
+          "sha256": "4774eeb5be931846556c5b74596b8271f87bc87424e34cbf6efed1b962257b8a"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/list_layers/list_layers.json",
+          "owner": "producer",
+          "sha256": "82a9ca1d007a597503630466739ba69b87083d7946bc03a45e0883e5c97e740f"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/list_layers/list_layers_result.json",
+          "owner": "producer",
+          "sha256": "5195a4837b151e4bcd62875eef9fdc01b2a9d9d6b9002f296dc416d28b5750e5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/operate_events/operate_events.json",
+          "owner": "producer",
+          "sha256": "42aeaa97c56cf28e76b767629b35ee8cd9559883cdc7fcb0239c439f014f6b79"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/operate_events/operate_events_result.json",
+          "owner": "producer",
+          "sha256": "5acc328ee577d4321277fe118ca122c699e8e0c91a32ec8db5a8a5c8a3a54575"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ops_findings/ops_findings_get.json",
+          "owner": "producer",
+          "sha256": "bb388f631b877e8e6d3f7e1a134a1135c57f42350f0dadaabf9c57939aa56aa8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ops_findings/ops_findings_list.json",
+          "owner": "producer",
+          "sha256": "1cc023244f3c2484adb7d6e16b3f1ea474d348e323baed1d38265d67e9e826a0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/ops_health/ops_health.json",
+          "owner": "producer",
+          "sha256": "79c95be896a43fa06e00c8051f2ead68c3c497ea9333d3bf93ad133cdf32660e"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/overlay_features/overlay_features.json",
+          "owner": "producer",
+          "sha256": "d2cb287acf3e81c46d3457171414d5092b8b40c0bb54f81e0a24d34d623671fd"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/plan_analysis/plan_analysis.json",
+          "owner": "producer",
+          "sha256": "1b85ad947dc78e5cdd53e101d6b6c0510345473d7cdfd3727607217adbc6c472"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/platform_release_status/platform_release_status.json",
+          "owner": "producer",
+          "sha256": "d0850d74ce702ee9491d268b0ba43f1e72e4621bee6e112223972a9b36c3ea79"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/platform_release_status/platform_release_status_result.json",
+          "owner": "producer",
+          "sha256": "de54f4054aaf7ee39c13a6056c5cdeb0a19631d23fc3f2bd23ca9292b28ea82a"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/platform_release_status/platform_release_status_result_null_execution.json",
+          "owner": "producer",
+          "sha256": "5a56a5798c02d1e94c38637feec58b23f807fd2d76e4ffe0ae804b54b0f2eeec"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/platform_release_status/platform_release_status_result_null_serving.json",
+          "owner": "producer",
+          "sha256": "d729801681d3f120797ea53b212451cc6e1b4a615ee46f6a0dad9af79297aa87"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/propose_operation/propose_operation.json",
+          "owner": "producer",
+          "sha256": "21fbd94a882f603ebbbe233210ec432f2b70b0856a882b8938783368dba1ccfa"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/propose_rollback/propose_rollback.json",
+          "owner": "producer",
+          "sha256": "15d53352b27c59f676b8f4c34d2c61f9095ad93e642c6c8547a11e3a5c8ab655"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/publish_result/publish_result.json",
+          "owner": "producer",
+          "sha256": "2a3ed29cce8af7ec2ba416552b00feaf428feb9fe8c90e04900db6a2c4e6eab1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/query_features/query_features.json",
+          "owner": "producer",
+          "sha256": "35268bbf55fac82f4e1edbe490ababb06b60b76d62dcc8b1dcb48be36d8452fe"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/query_features/query_features_geometry_precision.json",
+          "owner": "producer",
+          "sha256": "de1bae2bb828827655ee71f5b6e664548d67f9e78257841ed8f86dafb21c6c2c"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/query_features/query_features_paging.json",
+          "owner": "producer",
+          "sha256": "d7632e8acd96dcba0a245ec84681a29bf3fc8d6ab0dfed5b43f32f8ba1bc8196"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/query_features/query_features_result.json",
+          "owner": "producer",
+          "sha256": "54b77d777ea671d64f8df384eacb010658eb050654c6e34e9a60815eef63dd6e"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/remove_control/remove_control.json",
+          "owner": "producer",
+          "sha256": "58bb43e18c93ecb6c0674b488fb48de28ced46dd00fa3aef65576435b0671803"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/remove_exploration_context/remove_exploration_context.json",
+          "owner": "producer",
+          "sha256": "d81b306eaac2e7700fe9ce7102fcae6c0d057ff0c68e140115e048f4d6f5aef3"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/remove_interaction/remove_interaction.json",
+          "owner": "producer",
+          "sha256": "5f1d3ac4d93967a75888a02665c2c218940630200625b27cbc7304133b7afd50"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/render_map/render_map.json",
+          "owner": "producer",
+          "sha256": "b6d1ae8957546d5c65e7cb8580be23bcaf4efddeacc0533af1960f5bc1b4977b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/render_map/render_map_inline_bytes.json",
+          "owner": "producer",
+          "sha256": "fe81efa816843e2405203ad5b6d25ab0a5be7fcdc4f61d99347ba2dbbcf8f54b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/render_map/render_map_result.json",
+          "owner": "producer",
+          "sha256": "e5fab53ba61a3bbf0d74265aa2ea79693bd234ea52ebf6f80ef9ad657cd00c4b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/reproject_features/reproject_features.json",
+          "owner": "producer",
+          "sha256": "d3e91ec4bfc3cecbbc021437aa1dc199f2659e535c59e60fd95be8102450b2e7"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/resolve_entity/resolve_entity.json",
+          "owner": "producer",
+          "sha256": "ed9ba82ef2a0d391224cd2c28a26d2fe47dda29dab47ba9449d60413fcf1e2c0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/resolve_entity/resolve_entity_result.json",
+          "owner": "producer",
+          "sha256": "e62ca9bb77f3132225c7b3c49242693e2ebd6f631545938f3f1ff714e3d9838c"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/solve_route/solve_route.json",
+          "owner": "producer",
+          "sha256": "f4781a467b49d515de01d2e04616a44e5915768774c355f40517b8edc97a4457"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/summarize_statistics/summarize_statistics.json",
+          "owner": "producer",
+          "sha256": "e5bb566cf1b681717ff8703e73c3cc1ad6c6eb1bcedda65a6b9a5b6380781e14"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/supported_operation_kinds/supported_operation_kinds.json",
+          "owner": "producer",
+          "sha256": "0137d9f05321a430947853c2a3b1b29cc4ba3e277a14bd4c25be0a28e54a11f8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/supported_operation_kinds/supported_operation_kinds_result.json",
+          "owner": "producer",
+          "sha256": "46b7546e54477e5d24ba80183328dbbf53c5a223bb157a6f1e9843298840db3b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/validate_plan/validate_plan.json",
+          "owner": "producer",
+          "sha256": "50e6530fb90f31f909edd5a915089459d2c6d7c7a849fa066495da15b1cc47dd"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/validate_plan/validate_plan_empty.json",
+          "owner": "producer",
+          "sha256": "0132b80a344c8326f6ad71bfd7aa94bcdc881f2be9240f3d2193e2b3e4a51475"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/README.md",
+          "owner": "honua-server",
+          "sha256": "162688583128948e726d5911f7e8920eb7dd0c749d34aad42c65ed9002862162"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/controls.schema.json",
+          "owner": "producer",
+          "sha256": "f4b98a515fe31e4620589d8857260f894c4d7dc4464ce21f2536ea460ba21fa9"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/exploration.schema.json",
+          "owner": "producer",
+          "sha256": "2d28a115e1aec4eaff0dde8162b75fcf9aed1b9ade128a8b380396d327682a65"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/geoprocessing-error.schema.json",
+          "owner": "producer",
+          "sha256": "c2e56b4aadf6177475e5ac1ab00ee7b5ad64fb68d0cddb8018dcc5bffc9b2015"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/interactions.schema.json",
+          "owner": "producer",
+          "sha256": "f7424792a173dbfcdf6d7c97ce530fc259a515e6c14bc88c0f2ba0f23828334b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/service-layer-reference.schema.json",
+          "owner": "producer",
+          "sha256": "dca5612242b0d1bc78cb353ffdc47816f9109a3a7014ba1c3a5e169c3d9956c9"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/conformance/manifest.schema.json",
+          "owner": "producer",
+          "sha256": "45de6479349db58daa92c3fdc503c95fb6fb0c50f51bdb9656f9c3f5610acfe8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json",
+          "owner": "producer",
+          "sha256": "aa940c6d697b98a6aa0c770ecfce62513273ba1e0d0b1eaeda6ed74d1bb272d0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/ops-parity-map.yaml",
+          "owner": "honua-server",
+          "sha256": "483dcba195e21c0a4ef4b41b447038c943f1fe07501499d31fac7ef783ba72c1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/app-template.schema.json",
+          "owner": "producer",
+          "sha256": "6b048ef67d9b9d7a43b55e6a4e18db394c51461ba53def0ad5909e45b4cd4b17"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/app.schema.json",
+          "owner": "producer",
+          "sha256": "3e76108af59c37598c821b7056eb9545154f13c1a1344cde7725118a168a0609"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/artifact.schema.json",
+          "owner": "producer",
+          "sha256": "7427fc8701e0d8349bb02160090cc8ac3de6b27e92123e2edf2648521d8ea60b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/deployment.schema.json",
+          "owner": "producer",
+          "sha256": "efe40c788c26638e3f572b0a34891ca6cfaa0778f0e028d2b3870d19cb7e3ef2"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/map-template.schema.json",
+          "owner": "producer",
+          "sha256": "00937f5b5275d5498943361ca4aed8e46c2d8dd4744f9e8e2134f0bfbc742aca"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/map.schema.json",
+          "owner": "producer",
+          "sha256": "4d36ae34cf0ea9390a12b2075492546bf0f385e634b0cd96f2cd03e3a0cc71c5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/ops-findings.schema.json",
+          "owner": "producer",
+          "sha256": "84c1a65b7bc4c3aad6c308d5623e701fadfc80fc803748a81c72f9ebae665161"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/ops-health.schema.json",
+          "owner": "producer",
+          "sha256": "292dae51921ef2f1c6bbe57cfbf93c4445938e6f0f3e5d2b4633adf809038356"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/provenance.schema.json",
+          "owner": "producer",
+          "sha256": "cd53a0405a9a60c196c91863d3a58565accb837b85ca0e7fed9feb0741502400"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/published-service.schema.json",
+          "owner": "producer",
+          "sha256": "19b38f2be502e36ae7d2e33f4e192a05e0737b1ae97c7c9b268f71c5ae570ed8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/result-package.schema.json",
+          "owner": "producer",
+          "sha256": "32839d7677ed6c2c62033ce6cbc0724e6797cf771a2f29f28ac130bc19eae777"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/style.schema.json",
+          "owner": "producer",
+          "sha256": "d3f7b1e949458b9cf5c21d6c6ca613007ad42c2df6a3507e90869138868b4305"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/theme.schema.json",
+          "owner": "producer",
+          "sha256": "7c2a86ca3468c6496e85b68107c758a7e50e538d323542bea73d4893c65c4b78"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/workspace.schema.json",
+          "owner": "producer",
+          "sha256": "4b0b934fe05016c1eda5da2a11db41da31fc30a89c07a6011121dbe4c90c9f6c"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/skills/catalog.json",
+          "owner": "producer",
+          "sha256": "bb918ebc5f49a24f02041d66ea2ac889d0ba081de00f1ee969ba2fcc7551b186"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/skills/catalog.schema.json",
+          "owner": "producer",
+          "sha256": "c8defdb636dac8784ef7fa6bbc12052f4fa173eb28d32f0c99b0afc6a58d9eee"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/skills/contracts/live-surface.json",
+          "owner": "producer",
+          "sha256": "e91b12d3071c3799992b1c1c62a79d06cd8e4d906bbd9bf98a638b9c719186c0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/add_control.schema.json",
+          "owner": "producer",
+          "sha256": "2d27ea287b87790d876df2461a9b861a1d5fa7cae2ad32a86529d0d8dde189de"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/alert_events.result.schema.json",
+          "owner": "producer",
+          "sha256": "61a0a097250d03cf6dc7606657a15abb11d7f20047c58b3f7bc21907ffef5d1d"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/alert_events.schema.json",
+          "owner": "producer",
+          "sha256": "22862b4d1d030679be335e03e378a63c9f76e9b33c91f979317dee8ac4bc580b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/apply_style_preset.result.schema.json",
+          "owner": "producer",
+          "sha256": "700ca41538be526965c464c9a67246cdc0119acbc92b213b87d410facd27dc94"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/apply_style_preset.schema.json",
+          "owner": "producer",
+          "sha256": "bb9412fed90b68970d5b9870da0b9197d9956ec74f56bd76716c45deca956c4d"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/bind_component_context.schema.json",
+          "owner": "producer",
+          "sha256": "b79bfd10ef867d83d02dcfd26025aefa17f049e9b5db5dc23bdc839e8d50e018"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/bind_interaction.schema.json",
+          "owner": "producer",
+          "sha256": "d19b5484e93952cdd4e32fbdddc42ddc51eb2b9fb0cf85f3ea0a4d0cccb995af"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/buffer_features.schema.json",
+          "owner": "producer",
+          "sha256": "2d3fb26cf17b07d3b404b090e3b1b02726fe3851d9b53dc18d9d3f13b23d81a5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/cancel_job.schema.json",
+          "owner": "producer",
+          "sha256": "c49dbc0c6156d73b72a8540e40d0ece9719956c038adda5df0fa360f0aff2f84"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/clarify_intent.schema.json",
+          "owner": "producer",
+          "sha256": "ba5a4c0d94852aac4de09aace1a6f37dd8b1df802f51653ba1ddbb8809f046f0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/compose_mixed_protocol_map.schema.json",
+          "owner": "producer",
+          "sha256": "cd1ec7dbeb246d271cb3d1b075987033ac4f97029b7909373adf15bfb9b5c9a5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/create_app.schema.json",
+          "owner": "producer",
+          "sha256": "0f27074794b5f7c6b27b302e30ed7c33c8b6280b052a859b23fe53e903116253"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/create_exploration_context.schema.json",
+          "owner": "producer",
+          "sha256": "401fe564f361e4ee2796983d4dc4f35c8579ce1eda9c19c46eb4670efe2a94ba"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/create_map.schema.json",
+          "owner": "producer",
+          "sha256": "f7fe4fbe93b3f9782ea96f01b38e9eda3fd502e04ef3092983650e5b941e94f9"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/deploy_operations.result.schema.json",
+          "owner": "producer",
+          "sha256": "d6ab98939e24605cc84ef50a76024011b1815892bc3b7aba7a7216e2cedcaafc"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/deploy_operations.schema.json",
+          "owner": "producer",
+          "sha256": "87c803378aa1178a7e3f31417c8040ff4822aed0d2d4b445bcea1e1f261a6ec0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/describe_layer.schema.json",
+          "owner": "honua-server",
+          "sha256": "85f7a545b2d6cf07264fe4320463d435a027d8e03e2cd05cf2ee4e7c79c0a53b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/diagnose_job.schema.json",
+          "owner": "honua-server",
+          "sha256": "baeb53074d418e99a9585ce1c7e27e1d70f821dda03e81b4f59a677f3d51cbde"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/edit_features.schema.json",
+          "owner": "producer",
+          "sha256": "7c22bfec65240c090535b23c984e70b25a668b8bc53fd4e6e9091624d711f545"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/execute_plan.schema.json",
+          "owner": "producer",
+          "sha256": "7fd235c7ea2cfc1d9d8be13574f5f43d2ecaa9ed7704800af23a23a95210a96f"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/export_dataset.schema.json",
+          "owner": "producer",
+          "sha256": "21070faca53a6690a523b1a8ff05d26403c39dc4476ab0efc5d146117ca49247"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/geocode_address.schema.json",
+          "owner": "producer",
+          "sha256": "30079b445373815e72d9c746f25e9e8e321ef41c6a136cc003247fe357804fa6"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/geocode_addresses.schema.json",
+          "owner": "producer",
+          "sha256": "3e7013bcc82e68ca981ea8da81644b7aa31951d2ceaa0aacafb89a4cf68aa5ec"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/get_job_results.schema.json",
+          "owner": "honua-server",
+          "sha256": "8fd199e496a8f1bb5405be36f9a6151cea8a1d871979866dc4ba256ccf784a07"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/get_style.schema.json",
+          "owner": "producer",
+          "sha256": "51a2e2f81ecdfef0cbd02aed90d3c5afbf7b431d9f6c2fc5516f9123cd6ede06"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ground_candidates.schema.json",
+          "owner": "producer",
+          "sha256": "a92a64896602c063779b6f0362d33548708f7d577041a1c1106fc920a1581545"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ingest_dataset.schema.json",
+          "owner": "producer",
+          "sha256": "cde7ea6035bf796bda4541204428139828a6697add7a455b01591f134081b960"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ingest_job_artifact.schema.json",
+          "owner": "honua-server",
+          "sha256": "47c284d6d39933c006305f9829a85c50d33c7b5ccc7eef35cfd7186e161452c5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/job_evidence.schema.json",
+          "owner": "honua-server",
+          "sha256": "d6043d4f26144fdfc6333b683479d65f488f6a071b8261d63ef04433e8f8fdb2"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/join_features.schema.json",
+          "owner": "producer",
+          "sha256": "ff007c4dc1958c07f98ea1926f42040cc47c0001da838c148cecf4464e91cfa4"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/list_capabilities.schema.json",
+          "owner": "honua-server",
+          "sha256": "bd4bf221b53c6ec95f0f5fb96f92b763d94171595940d31fede00ef75f6267fc"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/list_jobs.schema.json",
+          "owner": "honua-server",
+          "sha256": "e8b812ffcc043baab7b3b0ebd3f5ca016e43df6fbd33e142460a54e5f1e1eef1"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/list_layers.result.schema.json",
+          "owner": "producer",
+          "sha256": "6f7726c31a4baf3323f01e6c52d297c8472e33d591f369904afbe7ae796b7567"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/list_layers.schema.json",
+          "owner": "producer",
+          "sha256": "64b6b17075589585f929ad6fb86906c954f1b3f39d59c069e52738bd90a0ddfb"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/operate_events.result.schema.json",
+          "owner": "producer",
+          "sha256": "a9cdd4f802a18ebdf0b38d9ce76dbd57fc90327e45de730bcddfb7b1e5c7db24"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/operate_events.schema.json",
+          "owner": "producer",
+          "sha256": "ff333acf9b19d8a047dc277f664b46987620a0985c95241abd359dc2297e7224"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ops_findings.schema.json",
+          "owner": "producer",
+          "sha256": "075735ed2b445887b0594932e74e72448f257bb5331502f9850137b6a3f94368"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ops_health.schema.json",
+          "owner": "producer",
+          "sha256": "576797bde0c41f40718ce8fa8ef840df258c37386fddb1bb86659da8457609a6"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/overlay_features.schema.json",
+          "owner": "producer",
+          "sha256": "981c393df41510be8cc1dd663fa6516ca7a456925301bd83af1acaf9456af497"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/plan_analysis.schema.json",
+          "owner": "producer",
+          "sha256": "1b5e8f836fab5a8f03cd4f0bc8f88f2053f8907883ac13882e69dd60ff6b7cea"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/platform_release_status.result.schema.json",
+          "owner": "producer",
+          "sha256": "80576011be2903679a352e9b7cc6f0d2e6fc7ac7fbe790f18728e1443c6aec8a"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/platform_release_status.schema.json",
+          "owner": "producer",
+          "sha256": "7919b9a7610ce65703116d19955a4011d0b5cb20b40d95f164c4cfe90ae789e2"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/preview_app.schema.json",
+          "owner": "producer",
+          "sha256": "ef7e9eb05ed9d126ed3bfd615b7598c348a4bd4743e20935361e3125283368f4"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/preview_content.schema.json",
+          "owner": "producer",
+          "sha256": "c6f0c4528169be063e983be53f970a14a31b8b1ae568d8eddb4508f6f7d9c934"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/preview_map.schema.json",
+          "owner": "producer",
+          "sha256": "c5cadd50758095462b09b57f65c849093d27d3bc384dbb9b56d37471429893c6"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_deploy_operation.schema.json",
+          "owner": "honua-server",
+          "sha256": "4dba2d0922f2c72f50e8654ea6bcc25f336d55360fa406be8294357a0fef7e9d"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_deploy_plan.schema.json",
+          "owner": "honua-server",
+          "sha256": "d8a6bd3c9506ed81466dd581feef34663076a5732c4ff5d42fde58937834f176"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_finding.schema.json",
+          "owner": "honua-server",
+          "sha256": "004236cd24618d82e66ff1003ad9fbc25abd634c35f4bb63a93ef21c10c45305"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_metadata_release.schema.json",
+          "owner": "honua-server",
+          "sha256": "56f324e75c0b6fda786dff04a079418f1fad0cd97f4fc45b1d889645dc4977fa"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_operation.schema.json",
+          "owner": "producer",
+          "sha256": "b9ebacc080036161d12bd0be9f6fbc23ad6151fb2128d533a24fa48b5994ffe2"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_platform_release_convergence.schema.json",
+          "owner": "honua-server",
+          "sha256": "5c5a1d11d1bc24774b86d94ed3effed4296c4a58e1aafb447ac52421bc455ddb"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/propose_rollback.schema.json",
+          "owner": "producer",
+          "sha256": "a6d2ad0d5509010d0bcb804e745f8a11510a0803ca6f6b260c19f37f801202b8"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/publish_map.schema.json",
+          "owner": "honua-server",
+          "sha256": "9ffc113ffeafb505a551fba7cfb820d71df2d9bc0fa632691c410be899b47cbf"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/publish_result.schema.json",
+          "owner": "producer",
+          "sha256": "54cc80ee00511c80b624667eb91f15ef53faafbcb7cfda6ed9068fdbca8ae897"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/publish_service.schema.json",
+          "owner": "producer",
+          "sha256": "e2c6b8bbda4af897add8104a071fa09859ee44462df3a75041b8e73edb7d0f3c"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/query_features.result.schema.json",
+          "owner": "producer",
+          "sha256": "ef7562d3b95f8e8053fc571d3fce77830cfb7e3467ffef96d8a4eb0b8a80370c"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/query_features.schema.json",
+          "owner": "producer",
+          "sha256": "5a51d8ab71938a46412298144ae091ff09b391667f3ff17f79e9443275c5af93"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/refine_map.schema.json",
+          "owner": "producer",
+          "sha256": "85434f40c160f13e36038dd87ca4e8f4f5cf24b1664cfb93a25522c608cdd07d"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/remove_control.schema.json",
+          "owner": "producer",
+          "sha256": "4b2082c2f549ec0f394d482d5c370c9e67bc29db23ad379c23a1412e892a1a6b"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/remove_exploration_context.schema.json",
+          "owner": "producer",
+          "sha256": "40b15af5672cb1009893bb95f1be312a46e1db56e10a31aa07282b587b779235"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/remove_interaction.schema.json",
+          "owner": "producer",
+          "sha256": "6d9b3d5d85b3ff5e6333e7814045b9c9850fd02d71125caff03cf1b5608229d6"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/render_map.result.schema.json",
+          "owner": "producer",
+          "sha256": "f36a735b510b9aa59dffce57d6a2654d8802a42442cc52beb1fc2ff374d963a4"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/render_map.schema.json",
+          "owner": "producer",
+          "sha256": "4432c14deffcc44b991c5c66d616ec6c28e8f2e48ecb32916996d9f3b2ab5559"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/reproject_features.schema.json",
+          "owner": "producer",
+          "sha256": "0fbe4d0673f891f25d86af81ada683c7deb39ed529fd0f345d5d4f451d442d09"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/resolve_entity.result.schema.json",
+          "owner": "honua-server",
+          "sha256": "9b0a6441a518daae3b32ef633a05921279861a5d599a56c3cf45b1a72832d8ce"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/resolve_entity.schema.json",
+          "owner": "honua-server",
+          "sha256": "f1ecc4be721bfd649fa6c918ca2a5db04e741e99c040ef11687e83a0e76704c2"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/scene_get.schema.json",
+          "owner": "honua-server",
+          "sha256": "81d38bf23128fbade81949bb824019b4f7935cd5263e18bc5fc5146b65a9da41"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/scene_list.schema.json",
+          "owner": "honua-server",
+          "sha256": "92f39d0d94194ee533c4c169af8d8cacf3d48c07144019f17461cd6cb09cce88"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/scene_resolve.schema.json",
+          "owner": "honua-server",
+          "sha256": "7936af478c7d54a4230b424871f9f23b1f0405883075f16f03be15d9c17dd142"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/solve_route.schema.json",
+          "owner": "producer",
+          "sha256": "b6c4f2f81af06605c3ceb94b6e7ff94c9fce3ccffe87d90750a3d69efce0aed0"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/summarize_statistics.schema.json",
+          "owner": "producer",
+          "sha256": "9afa298f3804cc7abbc440bc874d3e8b03f745875c2684e880ddcb2dc34a3a6a"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/supported_operation_kinds.result.schema.json",
+          "owner": "honua-server",
+          "sha256": "1f4a36e1a6fd60293d9b2d57dd7502c2d44c04f428e0439aae5c50de613929f5"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/supported_operation_kinds.schema.json",
+          "owner": "producer",
+          "sha256": "407735215b9dd539001673d832e0e15bc3049761444c876ec806d9804342b8cd"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/validate_content.schema.json",
+          "owner": "producer",
+          "sha256": "e37df14111887d210b6622fda8024b5f4fae2ff78521ba2ba8bc78393ef21914"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/validate_plan.schema.json",
+          "owner": "producer",
+          "sha256": "bef668274c9af16f4cd643ca4783b0d8913af58cb7979cf981ea43dc663b3d16"
+        }
+      ]
+    },
+    {
+      "id": "honua-release-promise-fixture",
+      "producerRepository": "honua-io/honua-release",
+      "sourceSha": "3b721999926682cb11176ce468185ccbe790eba6",
+      "pinnedAt": "2026-12-20",
+      "maxAgeDays": 30,
+      "trackedRoots": [
+        "tests/python/fixtures/release-promise"
+      ],
+      "files": [
+        {
+          "path": "tests/python/fixtures/release-promise/README.md",
+          "owner": "honua-server",
+          "sha256": "6bf0574682e2b15ab7f8fb223f58fa731ea572feaf0fe6c43441efdded121c3c"
+        },
+        {
+          "path": "tests/python/fixtures/release-promise/execution_order.py",
+          "owner": "producer",
+          "sha256": "23ca275c3ce43c8d392534d324b1a19e4a8da9eca3c57c354f205f02a1c199d5"
+        },
+        {
+          "path": "tests/python/fixtures/release-promise/release-promise.v2.json",
+          "owner": "producer",
+          "sha256": "4d494bbad4c0c26cc2872ffd1da74c56d07f1b760d456bbac1e5d800267f9951"
+        },
+        {
+          "path": "tests/python/fixtures/release-promise/release_promise_v2.py",
+          "owner": "producer",
+          "sha256": "0457a52bd40f6823d07268ece8d09a03af4b37d23ec6ade2a0b7131f1470362a"
+        }
+      ]
+    }
+  ]
+}
