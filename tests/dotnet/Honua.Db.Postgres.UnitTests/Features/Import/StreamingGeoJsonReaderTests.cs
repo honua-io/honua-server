@@ -520,4 +520,37 @@ public sealed class StreamingGeoJsonReaderTests
         root.GetProperty("tags").ValueKind.Should().Be(JsonValueKind.Array);
         root.GetProperty("tags")[1].GetProperty("kind").GetString().Should().Be("commercial");
     }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void ImportJsonContext_DictionaryStringObject_SerializesGuidAndTypedArrays()
+    {
+        var id = Guid.Parse("9d21f23c-76a4-4e20-b6f0-90b33864b8d1");
+        var properties = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["id"] = id,
+            ["strings"] = new[] { "alpha", "beta" },
+            ["ints"] = new[] { 1, 2 },
+            ["longs"] = new[] { 10L, 20L },
+            ["doubles"] = new[] { 1.5, 2.5 },
+            ["bools"] = new[] { true, false },
+            ["objects"] = new object?[] { "x", 3 },
+            ["list"] = new List<object?> { "y", 4 },
+            ["duration"] = TimeSpan.FromMinutes(5)
+        };
+
+        var json = JsonSerializer.Serialize(properties, ImportJsonContext.Default.DictionaryStringObject);
+
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        root.GetProperty("id").GetString().Should().Be(id.ToString());
+        root.GetProperty("strings").GetRawText().Should().Be("""["alpha","beta"]""");
+        root.GetProperty("ints").GetRawText().Should().Be("[1,2]");
+        root.GetProperty("longs").GetRawText().Should().Be("[10,20]");
+        root.GetProperty("doubles").GetRawText().Should().Be("[1.5,2.5]");
+        root.GetProperty("bools").GetRawText().Should().Be("[true,false]");
+        root.GetProperty("objects").GetRawText().Should().Be("""["x",3]""");
+        root.GetProperty("list").GetRawText().Should().Be("""["y",4]""");
+        root.GetProperty("duration").GetString().Should().Be("00:05:00");
+    }
 }

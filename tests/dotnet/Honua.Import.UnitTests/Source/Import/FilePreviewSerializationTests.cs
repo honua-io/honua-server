@@ -49,4 +49,41 @@ public sealed class FilePreviewSerializationTests
         sample.GetProperty("tags").GetRawText().Should().Be("""["a",1,null]""");
         sample.GetProperty("empty").GetRawText().Should().Be("{}");
     }
+
+    [UnitTest]
+    public void Preview_WithGuidAndTypedArraySampleProperties_SerializesThemAsJson()
+    {
+        var id = Guid.Parse("9d21f23c-76a4-4e20-b6f0-90b33864b8d1");
+        var preview = new FilePreview
+        {
+            Format = SupportedFileFormat.GeoParquet,
+            TotalFeatureCount = 1,
+            SampleProperties = new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["strings"] = new[] { "alpha", "beta" },
+                ["ints"] = new[] { 1, 2 },
+                ["longs"] = new[] { 10L, 20L },
+                ["doubles"] = new[] { 1.5, 2.5 },
+                ["bools"] = new[] { true, false },
+                ["objects"] = new object?[] { "x", 3 },
+                ["list"] = new List<object?> { "y", 4 },
+                ["duration"] = TimeSpan.FromMinutes(5)
+            },
+        };
+
+        var json = JsonSerializer.Serialize(preview, ImportJsonContext.Default.FilePreview);
+
+        using var result = JsonDocument.Parse(json);
+        var sample = result.RootElement.GetProperty("sampleProperties");
+        sample.GetProperty("id").GetString().Should().Be(id.ToString());
+        sample.GetProperty("strings").GetRawText().Should().Be("""["alpha","beta"]""");
+        sample.GetProperty("ints").GetRawText().Should().Be("[1,2]");
+        sample.GetProperty("longs").GetRawText().Should().Be("[10,20]");
+        sample.GetProperty("doubles").GetRawText().Should().Be("[1.5,2.5]");
+        sample.GetProperty("bools").GetRawText().Should().Be("[true,false]");
+        sample.GetProperty("objects").GetRawText().Should().Be("""["x",3]""");
+        sample.GetProperty("list").GetRawText().Should().Be("""["y",4]""");
+        sample.GetProperty("duration").GetString().Should().Be("00:05:00");
+    }
 }

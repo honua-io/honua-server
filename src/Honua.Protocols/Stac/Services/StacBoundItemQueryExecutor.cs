@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
+using System.Collections;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
@@ -124,7 +126,9 @@ internal static class StacBoundItemQueryExecutor
         return properties;
     }
 
-    private static JsonElement SerializePropertyValue(object? value)
+    private const int MaxCollectionDepth = 32;
+
+    private static JsonElement SerializePropertyValue(object? value, int depth = 0)
     {
         if (value is null or DBNull)
         {
@@ -142,8 +146,37 @@ internal static class StacBoundItemQueryExecutor
             return JsonSerializer.SerializeToElement(value, typeInfo);
         }
 
+        if (value is Array or (IEnumerable and not string and not byte[] and not IDictionary))
+        {
+            return SerializeEnumerable((IEnumerable)value, depth);
+        }
+
         return JsonSerializer.SerializeToElement(
             Convert.ToString(value, CultureInfo.InvariantCulture),
             StacJsonContext.Default.String);
+    }
+
+    private static JsonElement SerializeEnumerable(IEnumerable enumerable, int depth)
+    {
+        if (depth >= MaxCollectionDepth)
+        {
+            throw new NotSupportedException(
+                $"STAC property collection nesting exceeded depth limit of {MaxCollectionDepth}.");
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var item in enumerable)
+            {
+                SerializePropertyValue(item, depth + 1).WriteTo(writer);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
     }
 }

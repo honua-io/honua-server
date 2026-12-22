@@ -4,13 +4,14 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Services;
 using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Events;
 
-internal static class FeatureChangeEventEnrichment
+internal static partial class FeatureChangeEventEnrichment
 {
     // GeoJsonWriter must not be shared across threads; a thread-static instance reuses one writer
     // per thread and avoids allocating one per enriched feature (mirrors WkbReaderCache).
@@ -24,7 +25,10 @@ internal static class FeatureChangeEventEnrichment
     }
 
     // WKB written without an SRID still needs the layer CRS, or the GeoJSON is dropped even when that CRS is known.
-    public static FeatureChangeEventEnrichmentResult FromFeatureSnapshot(Feature? feature, int? fallbackSrid = null)
+    public static FeatureChangeEventEnrichmentResult FromFeatureSnapshot(
+        Feature? feature,
+        int? fallbackSrid = null,
+        ILogger? logger = null)
     {
         if (feature is null)
         {
@@ -32,7 +36,7 @@ internal static class FeatureChangeEventEnrichment
         }
 
         var (envelope, geometryJson, geometrySrid) = ExtractGeometry(feature.Value.Geometry, fallbackSrid);
-        var propertiesJson = SerializeAttributes(feature.Value.Attributes);
+        var propertiesJson = SerializeAttributes(feature.Value.Attributes, logger);
         return new FeatureChangeEventEnrichmentResult(envelope, propertiesJson, geometryJson, geometrySrid);
     }
 
@@ -78,7 +82,7 @@ internal static class FeatureChangeEventEnrichment
         }
     }
 
-    private static string? SerializeAttributes(ImmutableDictionary<string, object?>? attributes)
+    private static string? SerializeAttributes(ImmutableDictionary<string, object?>? attributes, ILogger? logger)
     {
         if (attributes is null || attributes.Count == 0)
         {
@@ -89,12 +93,20 @@ internal static class FeatureChangeEventEnrichment
         {
             return JsonSerializer.Serialize(attributes, FeatureChangeEventEnrichmentJsonContext.Default.ImmutableDictionaryStringObject);
         }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
+        catch (Exception caughtException) when (caughtException is NotSupportedException or JsonException or ArgumentException)
         {
             // Unsupported runtime attribute value — skip enrichment rather than failing the write.
+            if (logger is not null)
+            {
+                LogAttributeSerializationFailed(logger, caughtException);
+            }
+
             return null;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Feature change event attribute serialization failed; omitting PropertiesJson.")]
+    private static partial void LogAttributeSerializationFailed(ILogger logger, Exception exception);
 }
 
 internal readonly record struct FeatureChangeEventEnrichmentResult(
@@ -107,25 +119,9 @@ internal readonly record struct FeatureChangeEventEnrichmentResult(
     PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 [System.Text.Json.Serialization.JsonSerializable(typeof(ImmutableDictionary<string, object?>))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, object?>))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(List<object?>))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(object[]))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(object))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(string))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(int))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(long))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(double))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(float))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(decimal))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(bool))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(byte[]))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(Guid))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(DateTime))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(DateTimeOffset))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(DateOnly))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(TimeOnly))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(AotFeatureAttributeTypes))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(bool[]))]
 [System.Text.Json.Serialization.JsonSerializable(typeof(TimeSpan))]
-[System.Text.Json.Serialization.JsonSerializable(typeof(JsonElement))]
 internal sealed partial class FeatureChangeEventEnrichmentJsonContext : System.Text.Json.Serialization.JsonSerializerContext
 {
 }
