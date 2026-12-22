@@ -428,7 +428,8 @@ internal sealed partial class JobReconciliationService(
         if (IsProviderOwned(current))
         {
             using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            if (!await TryCancelRemoteProviderAsync(current, cancelTimeout.Token).ConfigureAwait(false))
+            if (!await TryCancelRemoteProviderAsync(current, cancelTimeout.Token).ConfigureAwait(false)
+                && ExecutionJobCancellationHelper.MayRetryProviderCancel(current, freshNow))
             {
                 await RequestPendingTimeoutCancelAsync(current, freshNow, cancellationToken).ConfigureAwait(false);
                 return false;
@@ -440,7 +441,7 @@ internal sealed partial class JobReconciliationService(
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,
             CompletedAt = now,
-            ErrorMessage = $"Job exceeded maximum execution duration of {(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
+            ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
             CurrentPhase = "Failed (timeout)"
         };
         if (!await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
@@ -490,7 +491,7 @@ internal sealed partial class JobReconciliationService(
         {
             CancellationRequestedAt = current.CancellationRequestedAt ?? freshNow,
             UpdatedAt = freshNow,
-            ErrorMessage = $"Job exceeded maximum execution duration of {(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
+            ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
             CurrentPhase = "Cancelling (timeout; remote provider cancel pending retry)"
         };
         await jobStore.TrySetAsync(pending, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -505,8 +506,8 @@ internal sealed partial class JobReconciliationService(
 
         try
         {
-            await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
-            return true;
+            var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+            return observation.Status.IsTerminal();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

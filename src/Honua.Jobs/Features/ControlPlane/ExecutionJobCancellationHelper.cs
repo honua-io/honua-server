@@ -72,6 +72,20 @@ internal static class ExecutionJobCancellationHelper
     internal static bool RequiresCommitRecovery(ExecutionJobRecord job)
         => job.Spec.Kind == ExecutionJobKind.GeoservicesImport && job.AttemptCount > 0;
 
+    internal static readonly TimeSpan ProviderCancelRetryLimit = TimeSpan.FromMinutes(30);
+    internal const string LicenseExpiredError = "license expired";
+    internal const string TimeoutErrorPrefix = "Job exceeded maximum execution duration of ";
+
+    // A provider that keeps refusing the cancel must not hold the job open indefinitely.
+    internal static bool MayRetryProviderCancel(ExecutionJobRecord job, DateTimeOffset now)
+        => !job.Status.IsTerminal()
+            && (job.CancellationRequestedAt is not { } requestedAt || now - requestedAt < ProviderCancelRetryLimit);
+
+    // A timeout or an expired license requested this cancel, so the finished job is a failure.
+    internal static bool WasCancelledByPolicy(ExecutionJobRecord job)
+        => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
+            || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
+
     public static bool HasSubmittedProviderMarker(ExecutionJobRecord job)
         => !string.IsNullOrEmpty(job.ProviderOperationId)
             || (job.AttemptCount > 0 && !job.NextRetryAt.HasValue);

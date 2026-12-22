@@ -7,8 +7,6 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class ExecutionJobReconciler
 {
-    internal static readonly TimeSpan ExpiredCancelRetryLimit = TimeSpan.FromMinutes(30);
-
     private enum LateSuccessHandling
     {
         Preserve,
@@ -24,7 +22,7 @@ internal sealed partial class ExecutionJobReconciler
         }
 
         var cancelConfirmed = await TryCancelExpiredProviderJobAsync(job!).ConfigureAwait(false);
-        if (!cancelConfirmed && MayRetryExpiredCancel(job!))
+        if (!cancelConfirmed && ExecutionJobCancellationHelper.MayRetryProviderCancel(job!, DateTimeOffset.UtcNow))
         {
             await RecordLicenseExpiryPendingCancelAsync(operationId).ConfigureAwait(false);
             return;
@@ -32,13 +30,6 @@ internal sealed partial class ExecutionJobReconciler
 
         await RecordLicenseExpiredFailedAsync(operationId, lateSuccess).ConfigureAwait(false);
     }
-
-    // A finished job has no provider work left to stop, and a provider that keeps refusing the cancel
-    // must not hold the job open indefinitely.
-    private static bool MayRetryExpiredCancel(ExecutionJobRecord job)
-        => !job.Status.IsTerminal()
-            && (job.CancellationRequestedAt is not { } requestedAt
-                || DateTimeOffset.UtcNow - requestedAt < ExpiredCancelRetryLimit);
 
     private static bool ShouldSkipExpiredWrite(ExecutionJobRecord? job, LateSuccessHandling lateSuccess)
         => job is null
@@ -59,8 +50,12 @@ internal sealed partial class ExecutionJobReconciler
         {
             // Cancellation of the provider workload must use a token independent of the expired license.
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
-            return true;
+            var observation = await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
+
+            // A local worker stops once it sees the terminal record. A remote provider reports a refused
+            // or still-propagating cancel as a non-terminal observation.
+            return observation.Status.IsTerminal()
+                || string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -82,7 +77,7 @@ internal sealed partial class ExecutionJobReconciler
             var now = DateTimeOffset.UtcNow;
             var pending = current! with
             {
-                ErrorMessage = "license expired",
+                ErrorMessage = ExecutionJobCancellationHelper.LicenseExpiredError,
                 CurrentPhase = "Cancelling: license expired (provider cancel pending retry)",
                 UpdatedAt = now,
                 CompletedAt = null,
@@ -112,7 +107,7 @@ internal sealed partial class ExecutionJobReconciler
             var failed = current! with
             {
                 Status = ExecutionJobStatus.Failed,
-                ErrorMessage = "license expired",
+                ErrorMessage = ExecutionJobCancellationHelper.LicenseExpiredError,
                 CurrentPhase = "Failed: license expired",
                 UpdatedAt = now,
                 CompletedAt = now,

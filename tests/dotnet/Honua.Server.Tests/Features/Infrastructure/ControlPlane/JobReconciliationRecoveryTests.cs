@@ -143,7 +143,7 @@ public sealed class JobReconciliationRecoveryTests
         var job = CreateJob("job-lic-cancel-limit", "aws-batch", BatchComputeTargetKind.AwsBatch) with
         {
             ProviderOperationId = "remote-job-2",
-            CancellationRequestedAt = DateTimeOffset.UtcNow - ExecutionJobReconciler.ExpiredCancelRetryLimit - TimeSpan.FromMinutes(1)
+            CancellationRequestedAt = DateTimeOffset.UtcNow - ExecutionJobCancellationHelper.ProviderCancelRetryLimit - TimeSpan.FromMinutes(1)
         };
         var (store, getPersisted) = CreateJobStore(job);
         var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
@@ -156,6 +156,68 @@ public sealed class JobReconciliationRecoveryTests
             .ReconcileExecutionJobAsync(job.OperationId);
 
         getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
+    public async Task ReconcileExecutionJob_LicenseExpiredAndProviderStillRunning_KeepsJobNonTerminal()
+    {
+        using var expiry = new CancellationTokenSource();
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+        var job = CreateJob("job-lic-propagating", "aws-batch", BatchComputeTargetKind.AwsBatch) with { ProviderOperationId = "remote-job-3" };
+        var (store, getPersisted) = CreateJobStore(job);
+        expiry.Cancel();
+
+        await new ExecutionJobReconciler(
+                store, [CreateCancellingBackend(ExecutionJobStatus.Running)], Substitute.For<IUniversalProgressStore>(),
+                NullLogger<ExecutionJobReconciler>.Instance, policy)
+            .ReconcileExecutionJobAsync(job.OperationId);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
+        getPersisted()!.CancellationRequestedAt.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task TimedOutJob_ProviderFinishesTheCancelLater_EndsFailedNotCancelled()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var job = CreateJob("job-timeout-propagating", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            ProviderOperationId = "remote-job-4",
+            ClaimedBy = "worker-1",
+            ClaimedAt = now.AddMinutes(-10),
+            LastHeartbeatAt = now,
+            TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromMinutes(1) }
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+        using var sweep = new JobReconciliationService(
+            store,
+            Substitute.For<IJobQueue>(),
+            Substitute.For<IQueueClaimReconciler>(),
+            new ExecutionJobCancellationTokens(),
+            [],
+            null,
+            NullLogger<JobReconciliationService>.Instance,
+            new JobReconciliationContext { Backends = [CreateCancellingBackend(ExecutionJobStatus.Running)] });
+
+        await sweep.SweepActiveJobsAsync(CancellationToken.None);
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
+        await new ExecutionJobReconciler(
+                store, [CreateCancellingBackend(ExecutionJobStatus.Cancelled)], Substitute.For<IUniversalProgressStore>(),
+                NullLogger<ExecutionJobReconciler>.Instance)
+            .ReconcileExecutionJobAsync(job.OperationId);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+        getPersisted()!.ErrorMessage.Should().StartWith(ExecutionJobCancellationHelper.TimeoutErrorPrefix);
+    }
+
+    private static IBatchComputeBackend CreateCancellingBackend(ExecutionJobStatus observedAfterCancel)
+    {
+        var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new BatchComputeCapabilities { SupportsCancellation = true });
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeObservation { Status = observedAfterCancel });
+        return backend;
     }
 
     private static IBatchComputeBackend CreateBackend(string name, BatchComputeTargetKind targetKind)
