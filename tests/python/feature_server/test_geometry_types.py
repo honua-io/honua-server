@@ -208,27 +208,28 @@ class TestGeometryTypes:
             data={"adds": json.dumps(adds), "f": "json"},
         )
 
-        # May succeed or fail depending on layer configuration
-        if response.status_code == 200:
-            data = response.json()
-            add_results = data.get("addResults", [])
-            if add_results and add_results[0].get("success"):
-                # Verify null geometry was stored
-                object_id = add_results[0].get("objectId")
-                query_response = http_client.get(
-                    f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
-                    params={
-                        "where": f"OBJECTID = {object_id}",
-                        "returnGeometry": "true",
-                        "f": "json",
-                    },
-                )
-                if query_response.status_code == 200:
-                    query_data = query_response.json()
-                    features = query_data.get("features", [])
-                    if features:
-                        # Geometry should be null
-                        assert features[0].get("geometry") is None
+        assert response.status_code == 200, response.text
+        data = response.json()
+        add_results = data.get("addResults", [])
+        assert len(add_results) == 1, data
+        if add_results[0].get("success"):
+            # Verify null geometry was stored
+            object_id = add_results[0].get("objectId")
+            assert object_id is not None, data
+            query_response = http_client.get(
+                f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
+                params={
+                    "where": f"OBJECTID = {object_id}",
+                    "returnGeometry": "true",
+                    "f": "json",
+                },
+            )
+            assert query_response.status_code == 200, query_response.text
+            features = query_response.json().get("features", [])
+            assert len(features) == 1, query_response.text
+            assert features[0].get("geometry") is None, features[0]
+        else:
+            assert "error" in add_results[0] or "error" in data, data
 
     def _verify_geometry_roundtrip(
         self,
@@ -265,9 +266,7 @@ class TestGeometryTypes:
             pytest.skip(f"Geometry type {test_geom.geometry_type} not supported")
             return
 
-        if response.status_code != 200:
-            pytest.skip(f"Add operation not supported")
-            return
+        assert response.status_code == 200, response.text
 
         data = response.json()
         add_results = data.get("addResults", [])
@@ -275,10 +274,11 @@ class TestGeometryTypes:
         if not add_results or not add_results[0].get("success"):
             if may_fail:
                 pytest.skip(f"Geometry type {test_geom.geometry_type} add failed")
-            return
+            raise AssertionError(f"Add failed for {test_geom.geometry_type}: {data}")
 
         # Query back the feature
         object_id = add_results[0].get("objectId")
+        assert object_id is not None, data
         query_response = http_client.get(
             f"/rest/services/{service_id}/FeatureServer/{layer_id}/query",
             params={
@@ -288,15 +288,15 @@ class TestGeometryTypes:
             },
         )
 
-        if query_response.status_code == 200:
-            query_data = query_response.json()
-            features = query_data.get("features", [])
-            if features and features[0].get("geometry"):
-                # Validate retrieved geometry with shapely
-                retrieved_geom = shape(features[0]["geometry"])
-                assert retrieved_geom.is_valid, (
-                    f"Retrieved {test_geom.geometry_type} geometry is invalid"
-                )
+        assert query_response.status_code == 200, query_response.text
+        query_data = query_response.json()
+        features = query_data.get("features", [])
+        assert len(features) == 1 and features[0].get("geometry") is not None, query_data
+        # Validate retrieved geometry with shapely
+        retrieved_geom = shape(features[0]["geometry"])
+        assert retrieved_geom.is_valid, (
+            f"Retrieved {test_geom.geometry_type} geometry is invalid"
+        )
 
 
 class TestGeometryMatrixCoverage:
