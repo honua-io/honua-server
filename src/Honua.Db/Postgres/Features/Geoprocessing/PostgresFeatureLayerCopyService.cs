@@ -59,22 +59,6 @@ internal sealed class PostgresFeatureLayerCopyService(
             ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
-        var prepared = await PrepareCopyTableAsync(
-            new CopyTableSetup
-            {
-                OperationId = operationId,
-                SourceLayerId = sourceLayerId,
-                TenantId = tenantId,
-                Snapshot = snapshot
-            },
-            cancellationToken).ConfigureAwait(false);
-        if (prepared.Existing is { } existingCopy)
-        {
-            return existingCopy;
-        }
-
-        var (connectionOwner, connection, schema, table, connectionString) = prepared.Created!.Value;
-        await using var _ = connectionOwner;
         var reader = await router.ResolveReaderAsync(snapshot, service, resource, publication,
             sourceLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
         var source = reader as IStreamingFeatureStore
@@ -91,6 +75,22 @@ internal sealed class PostgresFeatureLayerCopyService(
                 : f).ToArray();
         var fields = schemaFields.Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)).ToArray();
         var primary = ResolvePrimaryKeyFieldName(fields);
+        var prepared = await PrepareCopyTableAsync(
+            new CopyTableSetup
+            {
+                OperationId = operationId,
+                SourceLayerId = sourceLayerId,
+                TenantId = tenantId,
+                Snapshot = snapshot
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (prepared.Existing is { } existingCopy)
+        {
+            return existingCopy;
+        }
+
+        var (connectionOwner, connection, schema, table, connectionString) = prepared.Created!.Value;
+        await using var _ = connectionOwner;
         var qualified = SqlIdentifier.QuoteIdentifier(schema) + "." + SqlIdentifier.QuoteIdentifier(table);
         // A source with exact fields is copied as an exact layer; its DateTime fields then use a
         // zone-less column so the exact republish keeps them DateTime rather than TimestampOffset.
