@@ -159,6 +159,31 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         AssertGeoServicesConflict(conflictStatus, conflictBody);
     }
 
+    [UnitTheory]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(bool rowAppeared, int attempts)
+    {
+        using var harness = new AppendIdempotencyHarness();
+        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { RowAppeared = rowAppeared };
+        Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
+            """[{"attributes":{"code":"A","valid":true}}]""",
+            upsert: true,
+            upsertMatchingField: "code",
+            rollbackOnFailure: false,
+            idempotencyKey: "append-refused");
+
+        var refused = await AppendAsync();
+
+        AssertGeoServicesConflict(refused.Status, refused.Body);
+        harness.Writer.ApplyCallCount.Should().Be(attempts);
+
+        harness.Writer.Refusal = null;
+        var retried = await AppendAsync();
+        JsonSerializer.Deserialize(retried.Body, FeatureServerJsonContext.Default.AppendResponse)!
+            .NumFeaturesAppended.Should().Be(1, retried.Body);
+    }
+
     [UnitTest]
     public async Task HandleLayerAppend_ConcurrentInFlightIdempotencyKey_Returns409BeforeUpsertLookup()
     {
@@ -398,6 +423,8 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
 
         public int ApplyCallCount { get; private set; }
 
+        public ExpectedAbsenceException? Refusal { get; set; }
+
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
@@ -413,6 +440,11 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             CancellationToken cancellationToken = default)
         {
             ApplyCallCount++;
+            if (Refusal is not null)
+            {
+                throw Refusal;
+            }
+
             var createdIds = new List<long>();
             var createResults = new EditOperationResult[editBatch.Creates.Length];
             var createdCount = 0;
