@@ -1793,6 +1793,10 @@ jobs:
           python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
+      - name: Pull GDAL proof image
+        timeout-minutes: 5
+        run: scripts/ci/pull-gdal-proof-image.sh
+
       - name: Run Worker GDAL tests
         id: run-tests
         timeout-minutes: 10
@@ -1800,6 +1804,7 @@ jobs:
           python3 scripts/ci/run-quarantine-filtered-tests.py dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
             --no-build \
             --configuration Release \
+            --filter "Category!=GDAL&Category!=RasterExecutionProof&Category!=PdalExecutionProof" \
             --logger "trx;LogFileName=worker-gdal-tests.trx" \
             --logger "console;verbosity=minimal" \
             --results-directory ./artifacts/test-results
@@ -1807,9 +1812,9 @@ jobs:
       - name: Run the real-GDAL cases and prove they were not skipped
         # HONUA_REQUIRE_GDAL_CLI above already turns a missing tool into a test
         # FAILURE, so this is the tripwire for every other way the coverage could
-        # vanish (trait removed, attribute deleted, env var lost): re-run just the
-        # Category=GDAL subset into its own TRX and require at least one Passed
-        # and zero NotExecuted. `dotnet test` exits 0 when a filter matches
+        # vanish (trait removed, attribute deleted, env var lost): run the
+        # Category=GDAL subset once into its own TRX and require at least one
+        # Passed and zero NotExecuted. `dotnet test` exits 0 when a filter matches
         # nothing and when every matched case skips, so the counts — not the exit
         # code — are the assertion. Same idiom as warehouse-nightly.yml.
         #
@@ -1866,7 +1871,6 @@ jobs:
         id: raster-execution-proof
         timeout-minutes: 10
         run: |
-          scripts/ci/pull-gdal-proof-image.sh
           dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
             --no-build --no-restore --configuration Release -maxcpucount:4 \
             --filter 'Category=RasterExecutionProof' \
@@ -1913,6 +1917,25 @@ jobs:
             echo "::error::no raster execution proof case passed — the RasterExecutionProof trait or the cases themselves are gone"
             exit 1
           fi
+
+      - name: Prove PDAL execution with production native tools
+        id: pdal-execution-proof
+        timeout-minutes: 10
+        run: |
+          dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
+            --no-build --no-restore --configuration Release -maxcpucount:4 \
+            --filter 'Category=PdalExecutionProof' \
+            --logger 'trx;LogFileName=pdal-execution-proof.trx' \
+            --results-directory artifacts/test-results
+
+      - name: Prove the PDAL execution cases ran, not skipped
+        if: ${{ !cancelled() && steps.pdal-execution-proof.conclusion != 'skipped' }}
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "PDAL execution proof" \
+            --trx artifacts/test-results/pdal-execution-proof.trx \
+            --min-passed 1 \
+            --max-skipped 0
 
       - name: Upload Worker GDAL test results
         if: always()
@@ -2492,21 +2515,35 @@ jobs:
       - name: Report skipped certification
         if: steps.setup.outputs.cert-available != 'true'
         shell: bash
+        env:
+          SDK_REF: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
+          TRANSPORT: ${{ matrix.transport }}
         run: |
+          set -euo pipefail
+          if [[ ! "${SDK_REF}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+            echo "::error::Invalid SDK ref format."
+            exit 1
+          fi
           echo "::warning::test:certification script not found in honua-sdk-js/mcp — certification skipped"
-          echo "## ⚠️ MCP Certification Skipped (${{ matrix.transport }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ⚠️ MCP Certification Skipped (${TRANSPORT})" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}\`)." >> "$GITHUB_STEP_SUMMARY"
+          echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${SDK_REF}\`)." >> "$GITHUB_STEP_SUMMARY"
           echo "**No certification tests were executed and no artifacts were produced.**" >> "$GITHUB_STEP_SUMMARY"
           echo "Land the certification scripts in \`honua-sdk-js\` to activate this gate." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Warn if SDK ref is not pinned
         if: steps.setup.outputs.cert-available == 'true'
         shell: bash
+        env:
+          SDK_REF: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
         run: |
-          REF="${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}"
-          if ! echo "$REF" | grep -qE '^[0-9a-f]{7,40}$|^v[0-9]'; then
-            echo "::warning::MCP_SDK_REF ($REF) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
+          set -euo pipefail
+          if [[ ! "${SDK_REF}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+            echo "::error::Invalid SDK ref format."
+            exit 1
+          fi
+          if ! echo "${SDK_REF}" | grep -qE '^[0-9a-f]{7,40}$|^v[0-9]'; then
+            echo "::warning::MCP_SDK_REF (${SDK_REF}) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
           fi
 
       - name: Run MCP Certification Tests

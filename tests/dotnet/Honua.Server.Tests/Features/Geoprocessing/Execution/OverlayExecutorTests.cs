@@ -434,4 +434,31 @@ public sealed class OverlayExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed);
     }
+
+    [UnitTest]
+    public async Task Intersect_InconsistentInputAttributePresence_PrefixesOverlayFieldOnEveryRow()
+    {
+        var input = Uri(
+            Feature(Box(0, 0, 10, 10), ("id", 1), ("name", "row-a")),
+            Feature(Box(20, 0, 30, 10), ("id", 2)));
+        var overlay = Uri(Feature(Box(0, 0, 30, 10), ("name", "overlay-val")));
+
+        var (status, uri) = await RunAsync(
+            new OverlayIntersectExecutor(Options()),
+            OverlayIntersectExecutor.HandledProcessId,
+            ("input", input),
+            ("overlay", overlay));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().HaveCount(2);
+
+        var rowA = features.Single(f => Convert.ToInt32(f.Attributes.GetOptionalValue("id"), System.Globalization.CultureInfo.InvariantCulture) == 1);
+        var rowB = features.Single(f => Convert.ToInt32(f.Attributes.GetOptionalValue("id"), System.Globalization.CultureInfo.InvariantCulture) == 2);
+
+        rowA.Attributes.GetOptionalValue("name").Should().Be("row-a");
+        rowA.Attributes.GetOptionalValue("OVERLAY_name").Should().Be("overlay-val");
+        rowB.Attributes.Exists("name").Should().BeFalse("row B had no source 'name', so the overlay value must stay prefixed");
+        rowB.Attributes.GetOptionalValue("OVERLAY_name").Should().Be("overlay-val");
+    }
 }

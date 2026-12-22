@@ -48,21 +48,6 @@ public sealed class AuditFixODataBatch4Tests
     [UnitTest]
     public async Task ODataBatchAtomicGroup_PatchLockedFeature_Returns423Locked_OGC04()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .AddResource(
-                "res-parcels",
-                "parcels",
-                MetadataV2ObjectType.FeatureDataset,
-                fields:
-                [
-                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
-                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true }
-                ],
-                accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddService("svc-odata", "odata-svc", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddPublication("pub-parcels", "svc-odata", "res-parcels", layerIndex: 1, serviceLocalId: "1")
-            .BuildProvider();
-
         var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "original"));
         var reader = Substitute.For<IFeatureReader>();
         reader.GetAsync(1, 42, Arg.Any<CancellationToken>()).Returns(existing);
@@ -77,30 +62,7 @@ public sealed class AuditFixODataBatch4Tests
             CancellationToken.None);
         claim.IsSuccess.Should().BeTrue();
 
-        var postgisProvider = Substitute.For<IFeatureDataProvider>();
-        postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
-        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(writer);
-        var batchRouter = new FeatureProviderQueryRouter(
-            Substitute.For<ISecureConnectionRegistry>(),
-            new FeatureDataProviderRegistry([postgisProvider]));
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddValidationServices();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
-        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
-        services.AddSingleton(new ODataFeatureProviderResolver(reader, writer, batchRouter));
-        services.AddSingleton<IFeatureLockService>(lockService);
-        services.AddSingleton<IFeatureEditGuard>(new FeatureEditGuard(lockService));
-        services.AddSingleton(Options.Create(new ODataOptions()));
-        services.AddSingleton(Options.Create(new RbacOptions()));
-        services.AddSingleton(Options.Create(new LimitsOptions()));
-        using var sp = services.BuildServiceProvider();
-
-        var batchJson = """
+        const string batchJson = """
         {
           "requests": [
             {
@@ -115,37 +77,7 @@ public sealed class AuditFixODataBatch4Tests
         }
         """;
 
-        var ctx = new DefaultHttpContext
-        {
-            RequestServices = sp,
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "bob"), new Claim(ClaimTypes.Role, "admin")], "test"))
-        };
-        ctx.Request.Method = "POST";
-        ctx.Request.Path = "/odata/$batch";
-        ctx.Request.ContentType = "application/json";
-        ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
-        ctx.Response.Body = new MemoryStream();
-
-        var handler = new ODataBatchOperationHandler(
-            new ODataBatchDependencies(
-                reader,
-                writer,
-                Substitute.For<IGeometryService>(),
-                new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-                Substitute.For<ICrsRegistry>(),
-                new EditLimits(),
-                new ODataValidationService(
-                    new CommonQueryValidator(Options.Create(new LimitsOptions())),
-                    Options.Create(new ODataOptions())),
-                new ETagService(),
-                new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
-                new EditProcessor(NullLogger<EditProcessor>.Instance),
-                new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>())),
-            NullLogger<ODataBatchOperationHandler>.Instance);
-
-        var result = await handler.HandleBatchRequestAsync(ctx);
-        await result.ExecuteAsync(ctx);
-
+        var ctx = await ExecuteJsonBatchAsync(reader, writer, (batchJson, "bob", lockService));
         ctx.Response.Body.Position = 0;
         using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
         var subResponse = doc.RootElement.GetProperty("responses")[0];
@@ -282,5 +214,160 @@ public sealed class AuditFixODataBatch4Tests
         await act.Should().ThrowAsync<ArgumentException>(
             "non-terminal groupby/compute/aggregate segments must be rejected with 400 rather than silently dropped");
         await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default, default);
+    }
+
+    [UnitTest]
+    public async Task ODataBatchAtomicGroup_PutAndDeleteWithIfNoneMatch_RegistersSnapshotPreconditions()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(1, 42, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "orig-42")));
+        reader.GetAsync(1, 43, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(43, null, ImmutableDictionary<string, object?>.Empty.Add("name", "orig-43")));
+        var writer = new RecordingFeatureWriter();
+        const string batchJson = """
+        {
+          "requests": [
+            {
+              "id": "1",
+              "atomicityGroup": "g1",
+              "method": "PUT",
+              "url": "Layers(1)/Features(42)",
+              "headers": { "content-type": "application/json", "If-None-Match": "\"stale-etag\"" },
+              "body": { "name": "updated-42" }
+            },
+            {
+              "id": "2",
+              "atomicityGroup": "g1",
+              "method": "DELETE",
+              "url": "Layers(1)/Features(43)",
+              "headers": { "If-None-Match": "\"stale-etag\"" }
+            }
+          ]
+        }
+        """;
+
+        await ExecuteJsonBatchAsync(reader, writer, (batchJson, "alice", null));
+
+        writer.CapturedBatch.Should().NotBeNull();
+        writer.CapturedBatch!.Value.Preconditions.Should().Contain(p => p.ObjectId == 42);
+        writer.CapturedBatch.Value.Preconditions.Should().Contain(p => p.ObjectId == 43);
+    }
+
+    private static async Task<DefaultHttpContext> ExecuteJsonBatchAsync(
+        IFeatureReader reader,
+        IFeatureWriter writer,
+        (string Json, string User, IFeatureLockService? LockService) request)
+    {
+        using var sp = BuildBatchServiceProvider(reader, writer, request.LockService);
+        var ctx = new DefaultHttpContext
+        {
+            RequestServices = sp,
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, request.User), new Claim(ClaimTypes.Role, "admin")], "test"))
+        };
+        ctx.Request.Method = "POST";
+        ctx.Request.Path = "/odata/$batch";
+        ctx.Request.ContentType = "application/json";
+        ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(request.Json));
+        ctx.Response.Body = new MemoryStream();
+
+        var handler = CreateBatchHandler(reader, writer);
+        var result = await handler.HandleBatchRequestAsync(ctx);
+        await result.ExecuteAsync(ctx);
+        return ctx;
+    }
+
+    private static ServiceProvider BuildBatchServiceProvider(
+        IFeatureReader reader,
+        IFeatureWriter writer,
+        IFeatureLockService? lockService)
+    {
+        var graphProvider = CreateParcelsGraphProvider();
+        var postgisProvider = Substitute.For<IFeatureDataProvider>();
+        postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
+        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        postgisProvider.Reader.Returns(reader);
+        postgisProvider.Writer.Returns(writer);
+        var batchRouter = new FeatureProviderQueryRouter(
+            Substitute.For<ISecureConnectionRegistry>(),
+            new FeatureDataProviderRegistry([postgisProvider]));
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddValidationServices();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
+        services.AddSingleton(new ODataFeatureProviderResolver(reader, writer, batchRouter));
+        if (lockService is not null)
+        {
+            services.AddSingleton(lockService);
+            services.AddSingleton<IFeatureEditGuard>(new FeatureEditGuard(lockService));
+        }
+        services.AddSingleton(Options.Create(new ODataOptions()));
+        services.AddSingleton(Options.Create(new RbacOptions()));
+        services.AddSingleton(Options.Create(new LimitsOptions()));
+        return services.BuildServiceProvider();
+    }
+
+    private static TestMetadataV2GraphProvider CreateParcelsGraphProvider() =>
+        new TestMetadataV2GraphBuilder()
+            .AddResource(
+                "res-parcels",
+                "parcels",
+                MetadataV2ObjectType.FeatureDataset,
+                fields:
+                [
+                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
+                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true }
+                ],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService("svc-odata", "odata-svc", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("pub-parcels", "svc-odata", "res-parcels", layerIndex: 1, serviceLocalId: "1")
+            .BuildProvider();
+
+    private static ODataBatchOperationHandler CreateBatchHandler(IFeatureReader reader, IFeatureWriter writer) =>
+        new(
+            new ODataBatchDependencies(
+                reader,
+                writer,
+                Substitute.For<IGeometryService>(),
+                new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+                Substitute.For<ICrsRegistry>(),
+                new EditLimits(),
+                new ODataValidationService(
+                    new CommonQueryValidator(Options.Create(new LimitsOptions())),
+                    Options.Create(new ODataOptions())),
+                new ETagService(),
+                new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
+                new EditProcessor(NullLogger<EditProcessor>.Instance),
+                new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>())),
+            NullLogger<ODataBatchOperationHandler>.Instance);
+
+    private sealed class RecordingFeatureWriter : IFeatureWriter
+    {
+        public FeatureEditBatch? CapturedBatch { get; private set; }
+
+        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
+        {
+            CapturedBatch = editBatch;
+            return Task.FromResult(FeatureEditResult.Success(
+                createdCount: 0,
+                updatedCount: editBatch.Updates.Length,
+                deletedCount: editBatch.Deletes.Length,
+                createdIds: ImmutableArray<long>.Empty,
+                createResults: ImmutableArray<EditOperationResult>.Empty,
+                updateResults: editBatch.Updates.Select(u => EditOperationResult.Success(u.Id)).ToImmutableArray(),
+                deleteResults: editBatch.Deletes.Select(id => EditOperationResult.Success(id)).ToImmutableArray()));
+        }
     }
 }
