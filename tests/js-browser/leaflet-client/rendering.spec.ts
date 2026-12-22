@@ -3,6 +3,8 @@ import { initFeatureLayer, initDynamicMapLayer, waitForLayerLoad, waitForMapIdle
 
 const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
 
+type CapturedResponse = { url: string; status: number; contentType: string; body: Buffer };
+
 function assertValidExportImage(exported: { status: number; contentType: string; body: Buffer }): void {
   expect(exported.status, 'MapServer export HTTP status').toBe(200);
   expect(exported.contentType, 'MapServer export content-type').toMatch(/^image\//i);
@@ -10,6 +12,56 @@ function assertValidExportImage(exported: { status: number; contentType: string;
   if (exported.contentType.includes('image/png')) {
     expect([...exported.body.subarray(0, 8)], 'MapServer export PNG magic').toEqual(PNG_MAGIC);
   }
+}
+
+async function assertValidExportResponse(
+  exported: CapturedResponse,
+  imageResponses: Map<string, Promise<CapturedResponse>>,
+): Promise<void> {
+  expect(exported.status, 'MapServer export HTTP status').toBe(200);
+  if (!exported.contentType.includes('application/json')) {
+    assertValidExportImage(exported);
+    return;
+  }
+  const descriptor = JSON.parse(exported.body.toString('utf8')) as {
+    error?: unknown;
+    href?: unknown;
+    width?: unknown;
+    height?: unknown;
+  };
+  expect(descriptor.error, 'MapServer export JSON error').toBeUndefined();
+  expect(typeof descriptor.href, 'MapServer export JSON href').toBe('string');
+  expect((descriptor.href as string).length, 'MapServer export JSON non-empty href').toBeGreaterThan(0);
+  expect(descriptor.width, 'MapServer export JSON width').toBeGreaterThan(0);
+  expect(descriptor.height, 'MapServer export JSON height').toBeGreaterThan(0);
+  const imageUrl = new URL(descriptor.href as string, exported.url).href;
+  const capturedImage = imageResponses.get(imageUrl);
+  expect(capturedImage, `Browser fetched export image ${imageUrl}`).toBeDefined();
+  assertValidExportImage(await capturedImage!);
+}
+
+function captureExportResponses(page: Parameters<typeof initDynamicMapLayer>[0]): {
+  exportResponses: Promise<CapturedResponse>[];
+  imageResponses: Map<string, Promise<CapturedResponse>>;
+} {
+  const exportResponses: Promise<CapturedResponse>[] = [];
+  const imageResponses = new Map<string, Promise<CapturedResponse>>();
+  page.on('response', (response) => {
+    const responseUrl = response.url();
+    if (!responseUrl.includes('/MapServer/export') && !responseUrl.includes('/temp/')) return;
+    const capture = response.body().then((body) => ({
+      url: responseUrl,
+      status: response.status(),
+      contentType: response.headers()['content-type'] ?? '',
+      body,
+    }));
+    if (responseUrl.includes('/MapServer/export')) {
+      exportResponses.push(capture);
+    } else {
+      imageResponses.set(new URL(responseUrl).href, capture);
+    }
+  });
+  return { exportResponses, imageResponses };
 }
 
 test.describe('Visual Rendering Assertions', () => {
@@ -69,51 +121,13 @@ test.describe('Visual Rendering Assertions', () => {
 
   test('[CERT-RNDR-01][EL-EXT-02] DynamicMapLayer export image renders', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId } = config;
-    type CapturedResponse = { url: string; status: number; contentType: string; body: Buffer };
-    const exportResponses: Promise<CapturedResponse>[] = [];
-    const imageResponses = new Map<string, Promise<CapturedResponse>>();
-    page.on('response', (response) => {
-      const responseUrl = response.url();
-      if (!responseUrl.includes('/MapServer/export') && !responseUrl.includes('/temp/')) return;
-      const capture = response.body().then((body) => ({
-        url: responseUrl,
-        status: response.status(),
-        contentType: response.headers()['content-type'] ?? '',
-        body,
-      }));
-      if (responseUrl.includes('/MapServer/export')) {
-        exportResponses.push(capture);
-      } else {
-        imageResponses.set(new URL(responseUrl).href, capture);
-      }
-    });
+    const { exportResponses, imageResponses } = captureExportResponses(page);
     await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
     await waitForMapIdle(page);
 
     const exports = await Promise.all(exportResponses);
     expect(exports.length, 'DynamicMapLayer issued export requests').toBeGreaterThan(0);
-    for (const exported of exports) {
-      expect(exported.status, 'MapServer export HTTP status').toBe(200);
-      if (exported.contentType.includes('application/json')) {
-        const descriptor = JSON.parse(exported.body.toString('utf8')) as {
-          error?: unknown;
-          href?: unknown;
-          width?: unknown;
-          height?: unknown;
-        };
-        expect(descriptor.error, 'MapServer export JSON error').toBeUndefined();
-        expect(typeof descriptor.href, 'MapServer export JSON href').toBe('string');
-        expect((descriptor.href as string).length, 'MapServer export JSON non-empty href').toBeGreaterThan(0);
-        expect(descriptor.width, 'MapServer export JSON width').toBeGreaterThan(0);
-        expect(descriptor.height, 'MapServer export JSON height').toBeGreaterThan(0);
-        const imageUrl = new URL(descriptor.href as string, exported.url).href;
-        const capturedImage = imageResponses.get(imageUrl);
-        expect(capturedImage, `Browser fetched export image ${imageUrl}`).toBeDefined();
-        assertValidExportImage(await capturedImage!);
-      } else {
-        assertValidExportImage(exported);
-      }
-    }
+    for (const exported of exports) await assertValidExportResponse(exported, imageResponses);
 
     const notBlank = await assertMapNotBlank(page);
     expect(notBlank, 'DynamicMapLayer export rendered content').toBe(true);
