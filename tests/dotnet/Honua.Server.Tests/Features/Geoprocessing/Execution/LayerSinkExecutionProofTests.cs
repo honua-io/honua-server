@@ -132,7 +132,7 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    public async Task HonuaLayerSink_FailingRow_RollsBackKeyDeletionAndAllInsertedRows()
+    public async Task HonuaLayerSink_FailingRow_RollsBackKeyedUpdateAndAllInsertedRows()
     {
         var original = (await Read()).Should().ContainSingle().Which;
         var failed = await Run("upsert", "failed-batch", """
