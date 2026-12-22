@@ -127,11 +127,17 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
                 args.Add(dataType);
             }
 
-            // Propagate NoData: explicit override, else the source's band NoData
-            // extracted from the post-open gdalinfo inspection. --hideNoData is
-            // never used (it would DISABLE masking).
+            // Propagate finite NoData: explicit override, else the source's band
+            // NoData from post-open inspection. Non-finite --NoDataValue turns every
+            // masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so omit
+            // the flag when the source declares a non-finite sentinel and let
+            // gdal_calc.py pick its finite type default. --hideNoData is never used.
             var effectiveNoData = explicitNoData
                 ?? (probe.RawJson is null ? null : GdalNoData.ParseBandNoData(probe.RawJson));
+            if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
+            {
+                effectiveNoData = null;
+            }
             GdalNoData.AppendNoDataArg(args, effectiveNoData);
 
             args.Add("--overwrite");

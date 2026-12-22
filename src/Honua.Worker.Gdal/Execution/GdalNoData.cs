@@ -141,6 +141,116 @@ internal static class GdalNoData
         return null;
     }
 
+    internal static bool HasAnyBandNoData(string? gdalinfoJson)
+        => AnyBand(gdalinfoJson, static band =>
+            band.TryGetProperty("noDataValue", out var noData)
+            && noData.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined);
+
+    internal static bool HasAlphaBand(string? gdalinfoJson)
+        => AnyBand(gdalinfoJson, static band =>
+            band.TryGetProperty("colorInterpretation", out var color)
+            && color.ValueKind == JsonValueKind.String
+            && string.Equals(color.GetString()?.Trim(), "Alpha", StringComparison.OrdinalIgnoreCase));
+
+    internal static string? ReadBandType(string? gdalinfoJson, int bandNumber)
+    {
+        if (bandNumber < 1)
+        {
+            return null;
+        }
+
+        string? matched = null;
+        _ = AnyBand(gdalinfoJson, band =>
+        {
+            if (band.TryGetProperty("band", out var numberElement)
+                && numberElement.TryGetInt32(out var currentBand)
+                && currentBand == bandNumber
+                && band.TryGetProperty("type", out var typeElement)
+                && typeElement.ValueKind == JsonValueKind.String)
+            {
+                matched = typeElement.GetString()?.Trim();
+                return true;
+            }
+
+            return false;
+        });
+        return matched;
+    }
+
+    internal static List<string> ReadAllBandTypes(string? gdalinfoJson)
+    {
+        var result = new List<string>();
+        _ = AnyBand(gdalinfoJson, band =>
+        {
+            if (band.TryGetProperty("type", out var typeElement)
+                && typeElement.ValueKind == JsonValueKind.String
+                && typeElement.GetString()?.Trim() is { Length: > 0 } bandType)
+            {
+                result.Add(bandType);
+            }
+
+            return false;
+        });
+        return result;
+    }
+
+    private static bool AnyBand(string? gdalinfoJson, Func<JsonElement, bool> predicate)
+    {
+        if (string.IsNullOrWhiteSpace(gdalinfoJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(gdalinfoJson);
+            if (!document.RootElement.TryGetProperty("bands", out var bands)
+                || bands.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var band in bands.EnumerateArray())
+            {
+                if (predicate(band))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool AppendWarpMaskArgs(List<string> args, string? gdalinfoJson)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (string.IsNullOrWhiteSpace(gdalinfoJson))
+        {
+            return false;
+        }
+
+        var sourceNoData = ParseBandNoData(gdalinfoJson);
+        if (sourceNoData.HasValue)
+        {
+            args.Add("-dstnodata");
+            args.Add(sourceNoData.Value.ToString("R", CultureInfo.InvariantCulture));
+            return false;
+        }
+
+        if (HasAlphaBand(gdalinfoJson))
+        {
+            return false;
+        }
+
+        args.Add("-dstalpha");
+        return true;
+    }
+
     public static void AppendNoDataArg(List<string> args, double? noData)
     {
         ArgumentNullException.ThrowIfNull(args);

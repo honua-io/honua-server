@@ -55,7 +55,33 @@ public sealed class GdalRasterInterpolateExecutorTests
             invocation.Tool.Should().Be("gdal_grid");
             invocation.Arguments.Should().ContainInOrder("-a", "invdist:power=2:smoothing=0:nodata=nan");
             invocation.Arguments.Should().ContainInOrder("-zfield", "elevation");
-            invocation.Arguments.Should().Contain("-l").And.Contain("points");
+            invocation.Arguments.Should().NotContain("-l",
+                because: "GeoJSON FeatureCollections with a top-level name member expose that name instead of the filename");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Idw_NamedGeoJsonFeatureCollection_OmitsHardcodedLayerFilter()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("idw-tif"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterInterpolateJobExecutor.IdwProcessId,
+                ("points", Base64("{\"type\":\"FeatureCollection\",\"name\":\"survey_points\",\"features\":[]}")),
+                ("zField", "elevation"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var args = runner.Invocations.Single(i => i.Tool == "gdal_grid").Arguments;
+            args.Should().NotContain("-l");
+            args.Should().NotContain("points");
         }
         finally
         {

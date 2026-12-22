@@ -130,12 +130,17 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
                 args.Add(dataType);
             }
 
-            // Propagate NoData: explicit override, else the first source's band NoData
-            // extracted from the post-open gdalinfo inspection. Passing a real
-            // --NoDataValue tags the output band and fills gdal_calc's default-masked
-            // cells with it; --hideNoData is never used.
+            // Propagate finite NoData: explicit override, else the first source's
+            // band NoData from post-open inspection. Non-finite --NoDataValue turns
+            // every masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so
+            // fall back to the finite type default probe whenever the inherited
+            // sentinel is missing or non-finite. --hideNoData is never used.
             var effectiveNoData = explicitNoData
                 ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson));
+            if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
+            {
+                effectiveNoData = null;
+            }
             var noDataCliLiteral = effectiveNoData?.ToString("R", CultureInfo.InvariantCulture);
             var noDataCalcLiteral = effectiveNoData.HasValue
                 ? GdalNoData.FormatBareCalcLiteral(effectiveNoData.Value)

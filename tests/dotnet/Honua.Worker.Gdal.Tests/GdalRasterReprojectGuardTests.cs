@@ -15,10 +15,9 @@ public sealed class GdalRasterReprojectGuardTests
     private const string ScratchSuite = "honua-gdal-reproject-guard-test";
 
     [UnitTest]
-    public async Task RasterReproject_PolarGeographicToWebMercator_RejectsBeforeInvokingGdalwarp()
+    public async Task RasterReproject_PolarGeographicToWebMercator_RunsGdalwarpWithClampedBounds()
     {
-        var runner = new FakeGdalCommandRunner((_, _, _) =>
-            throw new InvalidOperationException("gdalwarp must not run for an unbounded polar WebMercator warp"));
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("warped-tif"));
         var scratch = GdalCli.NewScratch(ScratchSuite);
         try
         {
@@ -28,9 +27,9 @@ public sealed class GdalRasterReprojectGuardTests
 
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
-            result.Status.Should().Be(ExecutionJobStatus.Failed);
-            result.ErrorMessage.Should().Contain("WebMercator").And.Contain("unbounded");
-            runner.Invocations.Should().BeEmpty();
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var warpArgs = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
+            warpArgs.Should().Contain("-dstalpha");
         }
         finally
         {

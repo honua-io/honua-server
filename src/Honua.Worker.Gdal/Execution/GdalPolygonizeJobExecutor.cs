@@ -113,6 +113,12 @@ internal sealed partial class GdalPolygonizeJobExecutor(
                 return probe.Failure!;
             }
 
+            if (!TryValidateIntegerBand(probe.RawJson, band, out var bandTypeError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, bandTypeError);
+                return JobExecutionResult.InvalidInput($"Invalid polygonize inputs: {bandTypeError}");
+            }
+
             // gdal_polygonize.py [-8] -b band -f fmt -q raster out_file layer fieldname.
             var args = new List<string>();
             if (eightConnected)
@@ -188,6 +194,29 @@ internal sealed partial class GdalPolygonizeJobExecutor(
             File.Move(valid, raw, overwrite: true);
             return result;
         }
+    }
+
+    private static bool TryValidateIntegerBand(string? gdalInfoJson, int band, out string error)
+    {
+        error = string.Empty;
+        var bandType = GdalNoData.ReadBandType(gdalInfoJson, band);
+        if (bandType is null)
+        {
+            return true;
+        }
+
+        var isInteger = bandType.ToUpperInvariant() switch
+        {
+            "BYTE" or "INT8" or "UINT16" or "INT16" or "UINT32" or "INT32" or "UINT64" or "INT64" => true,
+            _ => false,
+        };
+        if (!isInteger)
+        {
+            error = $"band {band.ToString(CultureInfo.InvariantCulture)} has type '{bandType}'; gdal_polygonize.py supports integer bands only and would convert fractional values to integers";
+            return false;
+        }
+
+        return true;
     }
 
     private static partial class Log

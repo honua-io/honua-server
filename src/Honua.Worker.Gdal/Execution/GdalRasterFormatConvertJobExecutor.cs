@@ -94,6 +94,12 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
                 return inputProbe.Failure!;
             }
 
+            if (!TryValidateBandTypesForTargetDriver(format.Driver, inputProbe.RawJson, out var bandTypeError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, bandTypeError);
+                return JobExecutionResult.InvalidInput($"Invalid raster-format inputs: {bandTypeError}");
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_translate", cancellationToken).ConfigureAwait(false);
 
@@ -101,6 +107,10 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             {
                 "-of", format.Driver,
             };
+            if (IsByteLimitedDriver(format.Driver))
+            {
+                args.Add("-strict");
+            }
 
             if (format.SupportsCompression
                 && GdalJobInputReader.TryGetInput(parameters, "compression", out var compression)
@@ -169,6 +179,37 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private static bool IsByteLimitedDriver(string driver)
+        => string.Equals(driver, "PNG", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(driver, "JPEG", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryValidateBandTypesForTargetDriver(string driver, string? gdalInfoJson, out string error)
+    {
+        error = string.Empty;
+        if (!IsByteLimitedDriver(driver))
+        {
+            return true;
+        }
+
+        var isPng = string.Equals(driver, "PNG", StringComparison.OrdinalIgnoreCase);
+        var bandTypes = GdalNoData.ReadAllBandTypes(gdalInfoJson);
+        foreach (var bandType in bandTypes)
+        {
+            var supported = isPng
+                ? string.Equals(bandType, "Byte", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(bandType, "UInt16", StringComparison.OrdinalIgnoreCase)
+                : string.Equals(bandType, "Byte", StringComparison.OrdinalIgnoreCase);
+            if (!supported)
+            {
+                var allowed = isPng ? "Byte or UInt16" : "Byte";
+                error = $"target format '{driver}' supports {allowed} bands without clamping, but source band type is '{bandType}'; choose a numeric format such as GTiff";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static partial class Log

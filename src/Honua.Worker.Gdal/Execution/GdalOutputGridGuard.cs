@@ -1053,19 +1053,24 @@ internal static class GdalOutputGridGuard
         return ProjectedBoundsOutcome.Unsupported;
     }
 
+    private const double WebMercatorMaxLatitude = 85.05112877980659d;
+
     private static ProjectedBoundsOutcome TransformGeographicToWebMercator(CrsTransformRequest request)
     {
         var bounds = request.SourceBounds;
-        if (bounds.MinY <= -90d || bounds.MaxY >= 90d)
+        // gdalwarp clamps geographic-to-WebMercator inputs to Web Mercator's
+        // latitude limit (~85.05 degrees), so global extents touching +/-90 are bounded.
+        var clampedMinY = Math.Clamp(bounds.MinY, -WebMercatorMaxLatitude, WebMercatorMaxLatitude);
+        var clampedMaxY = Math.Clamp(bounds.MaxY, -WebMercatorMaxLatitude, WebMercatorMaxLatitude);
+        if (clampedMaxY <= clampedMinY)
         {
-            return ProjectedBoundsOutcome.Failed(
-                "derived output grid for polar-to-WebMercator reprojection is unbounded at latitude +/-90 degrees");
+            return ProjectedBoundsOutcome.Unsupported;
         }
 
         var minX = MercatorX(bounds.MinX);
         var maxX = MercatorX(bounds.MaxX);
-        var minY = MercatorY(bounds.MinY);
-        var maxY = MercatorY(bounds.MaxY);
+        var minY = MercatorY(clampedMinY);
+        var maxY = MercatorY(clampedMaxY);
         var cellSize = SuggestedDiagonalCellSize(maxX - minX, maxY - minY, request.Dimensions);
         return ProjectedBoundsOutcome.FromBounds(new GeoTiffBounds
         {

@@ -111,6 +111,7 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
 
             args.Add("-t_srs");
             args.Add(GdalSrsToken.Normalize(targetSrs));
+            var addedAlpha = GdalNoData.AppendWarpMaskArgs(args, inputProbe.RawJson);
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(outputPath);
@@ -122,7 +123,7 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
                     args,
                     workspace,
                     opts,
-                    minBytesPerPixel: 1L,
+                    minBytesPerPixel: addedAlpha ? 2L : 1L,
                     "Invalid reprojection inputs",
                     cancellationToken).ConfigureAwait(false);
                 if (probeFailure is not null)
