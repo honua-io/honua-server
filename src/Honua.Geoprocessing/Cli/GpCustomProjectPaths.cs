@@ -76,6 +76,32 @@ internal static class GpCustomProjectPaths
         return fullReceipt;
     }
 
+    public static void EnsurePhysicalUnderDirectory(string rootDirectory, string targetPath, string fieldName)
+    {
+        var fullRoot = TrimTrailingSeparators(Path.GetFullPath(rootDirectory));
+        if (!Directory.Exists(fullRoot))
+        {
+            return;
+        }
+
+        var physicalRoot = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRoot));
+        var physicalTarget = ResolveExistingAncestor(Path.GetFullPath(targetPath));
+        if (physicalTarget is null)
+        {
+            return;
+        }
+
+        if (!IsSameOrUnderDirectory(physicalRoot, physicalTarget))
+        {
+            throw new InvalidDataException(
+                $"{fieldName} resolves outside the allowed directory via a symbolic link.");
+        }
+    }
+
+    private static bool IsSameOrUnderDirectory(string rootDirectory, string targetPath)
+        => string.Equals(targetPath, rootDirectory, PathComparison)
+           || targetPath.StartsWith(rootDirectory + Path.DirectorySeparatorChar, PathComparison);
+
     public static string ResolvePhysicalDirectory(string directory)
     {
         var remainingLinks = 64;
@@ -150,26 +176,7 @@ internal static class GpCustomProjectPaths
     }
 
     private static void EnsurePhysicalUnderOrEqualRoot(string fullRoot, string resolved, string fieldName)
-    {
-        if (!Directory.Exists(fullRoot))
-        {
-            return;
-        }
-
-        var physicalRoot = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRoot));
-        var physicalAncestor = ResolveExistingAncestor(resolved);
-        if (physicalAncestor is null)
-        {
-            return;
-        }
-
-        if (!string.Equals(physicalAncestor, physicalRoot, PathComparison)
-            && !physicalAncestor.StartsWith(physicalRoot + Path.DirectorySeparatorChar, PathComparison))
-        {
-            throw new InvalidDataException(
-                $"{GpProjectManifest.FileName}: '{fieldName}' resolves outside the project directory via a symbolic link.");
-        }
-    }
+        => EnsurePhysicalUnderDirectory(fullRoot, resolved, $"{GpProjectManifest.FileName}: '{fieldName}'");
 
     private static void EnsurePhysicalStrictlyUnderRoot(string fullRoot, string resolved, string fieldName)
     {
@@ -204,29 +211,21 @@ internal static class GpCustomProjectPaths
     private static void EnsurePhysicalReceiptDirectory(string fullRuns, string fullReceipt)
     {
         var receiptDir = Path.GetDirectoryName(fullReceipt);
-        if (receiptDir is null || !Directory.Exists(fullRuns))
+        if (receiptDir is null)
         {
             return;
         }
 
-        var physicalRuns = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRuns));
-        var physicalAncestor = ResolveExistingAncestor(receiptDir);
-        if (physicalAncestor is null)
-        {
-            return;
-        }
-
-        if (!string.Equals(physicalAncestor, physicalRuns, PathComparison)
-            && !physicalAncestor.StartsWith(physicalRuns + Path.DirectorySeparatorChar, PathComparison))
-        {
-            throw new InvalidDataException("harness receipt path resolves outside the test runs directory.");
-        }
+        EnsurePhysicalUnderDirectory(fullRuns, receiptDir, "harness receipt path");
     }
 
     private static string? ResolveExistingAncestor(string path)
     {
         var current = path;
-        while (!string.IsNullOrEmpty(current) && !Directory.Exists(current))
+        while (!string.IsNullOrEmpty(current)
+               && !Directory.Exists(current)
+               && !File.Exists(current)
+               && !IsSymbolicLink(current))
         {
             var parent = Path.GetDirectoryName(current);
             if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, PathComparison))
@@ -238,5 +237,17 @@ internal static class GpCustomProjectPaths
         }
 
         return string.IsNullOrEmpty(current) ? null : TrimTrailingSeparators(ResolvePhysicalDirectory(current));
+    }
+
+    private static bool IsSymbolicLink(string path)
+    {
+        try
+        {
+            return new FileInfo(path).LinkTarget is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
     }
 }

@@ -123,12 +123,17 @@ internal sealed class GpWorkflowSource(IProcessCatalog? catalog, IReadOnlySet<st
             return null;
         }
 
-        var rootFull = Path.GetFullPath(fixtureRoot)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-        var candidate = Path.GetFullPath(Path.Join(rootFull, id, "workflow.json"));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return candidate.StartsWith(rootFull, comparison) ? candidate : null;
+        try
+        {
+            return GpCustomProjectPaths.ResolveContainedPath(
+                fixtureRoot,
+                Path.Join(id, "workflow.json"),
+                "workflow fixture");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return null;
+        }
     }
 
     internal WorkflowGraph BuildSingleProcessGraph(string processId)

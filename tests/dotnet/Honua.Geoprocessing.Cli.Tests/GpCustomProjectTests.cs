@@ -411,11 +411,15 @@ public sealed class GpCustomProjectTests
             var produced = Directory.CreateDirectory(Path.Join(directory.FullName, "produced")).FullName;
             var expected = Directory.CreateDirectory(Path.Join(directory.FullName, "expected")).FullName;
             File.WriteAllText(Path.Join(directory.FullName, "outside.json"), "{\"x\":1}");
+            var stalePath = Path.Join(expected, "stale.json");
+            File.WriteAllText(stalePath, "{\"keep\":true}");
             File.WriteAllText(Path.Join(expected, "golden.json"), $"{{\"artifact\":\"{artifactName}\",\"sha256\":\"old\"}}");
             File.WriteAllText(Path.Join(produced, "current.json"), "{\"count\":2}");
 
             var act = () => GpCustomProjectTester.ReconcileExpectations(produced, expected, []);
             act.Should().Throw<InvalidDataException>();
+            File.Exists(stalePath).Should().BeTrue("rejected update must not delete stale expected files");
+            File.Exists(Path.Join(expected, "current.json")).Should().BeFalse("rejected update must not copy produced files");
         }
         finally
         {

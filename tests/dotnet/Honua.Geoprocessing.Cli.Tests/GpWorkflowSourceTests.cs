@@ -184,4 +184,23 @@ public sealed class GpWorkflowSourceTests : IDisposable
         Assert.False(result.CanPublish);
         Assert.Equal("unknown", result.Kind);
     }
+
+    [Fact]
+    public void Resolve_FixtureSymlinkEscapingRoot_IsRejected()
+    {
+        var root = Directory.CreateDirectory(Path.Join(_fixtureRoot, "root")).FullName;
+        var outside = Directory.CreateDirectory(Path.Join(_fixtureRoot, "outside")).FullName;
+        File.WriteAllText(
+            Path.Join(outside, "workflow.json"),
+            """{"schemaVersion":"workflow-package.v1","nodes":[{"nodeId":"n1","nodeTypeId":"process:geometry.buffer"}]}""");
+        var link = Path.Join(root, "linked-flow");
+        Directory.CreateSymbolicLink(link, outside);
+
+        var source = CreateSource("geometry.buffer");
+
+        var result = source.Resolve("linked-flow", filePath: null, asProcessNode: false, name: null, root);
+
+        Assert.False(result.CanPublish);
+        Assert.Equal("unknown", result.Kind);
+    }
 }

@@ -128,8 +128,7 @@ internal sealed class SpillableKeySet : IDisposable
             var merged = MergeRuns(left, right);
             _runs.RemoveRange(_runs.Count - 2, 2);
             _runs.Add(merged);
-            left.Dispose();
-            right.Dispose();
+            DisposeRuns(left, right);
         }
     }
 
@@ -141,7 +140,7 @@ internal sealed class SpillableKeySet : IDisposable
             long count;
             using (var output = CreatePrivateStream(path))
             {
-                count = MergeToStream(left.Stream, right.Stream, output);
+                count = MergeToStream(left, right, output);
                 output.Flush();
             }
 
@@ -154,14 +153,14 @@ internal sealed class SpillableKeySet : IDisposable
         }
     }
 
-    private static long MergeToStream(Stream left, Stream right, Stream output)
+    private static long MergeToStream(SortedRun left, SortedRun right, Stream output)
     {
-        left.Seek(0, SeekOrigin.Begin);
-        right.Seek(0, SeekOrigin.Begin);
+        var leftCursor = new RunCursor(left);
+        var rightCursor = new RunCursor(right);
 
         Span<byte> scratch = stackalloc byte[Digest.Size];
-        var leftVal = ReadNextDigest(left, scratch);
-        var rightVal = ReadNextDigest(right, scratch);
+        var leftVal = leftCursor.ReadNext(scratch);
+        var rightVal = rightCursor.ReadNext(scratch);
         long count = 0;
 
         while (leftVal.HasValue && rightVal.HasValue)
@@ -170,12 +169,12 @@ internal sealed class SpillableKeySet : IDisposable
             var next = cmp <= 0 ? leftVal.Value : rightVal.Value;
             if (cmp <= 0)
             {
-                leftVal = ReadNextDigest(left, scratch);
+                leftVal = leftCursor.ReadNext(scratch);
             }
 
             if (cmp >= 0)
             {
-                rightVal = ReadNextDigest(right, scratch);
+                rightVal = rightCursor.ReadNext(scratch);
             }
 
             next.WriteTo(scratch);
@@ -183,16 +182,18 @@ internal sealed class SpillableKeySet : IDisposable
             count++;
         }
 
-        count += DrainRemaining(left, leftVal, output);
-        count += DrainRemaining(right, rightVal, output);
+        count += DrainRemaining(leftCursor, leftVal, output);
+        count += DrainRemaining(rightCursor, rightVal, output);
+        leftCursor.EnsureConsumed();
+        rightCursor.EnsureConsumed();
         return count;
     }
 
-    private static long DrainRemaining(Stream source, Digest? pending, Stream output)
+    private static long DrainRemaining(RunCursor cursor, Digest? pending, Stream output)
     {
         Span<byte> scratch = stackalloc byte[Digest.Size];
         long count = 0;
-        for (var current = pending; current.HasValue; current = ReadNextDigest(source, scratch))
+        for (var current = pending; current.HasValue; current = cursor.ReadNext(scratch))
         {
             current.Value.WriteTo(scratch);
             output.Write(scratch);
@@ -202,8 +203,52 @@ internal sealed class SpillableKeySet : IDisposable
         return count;
     }
 
-    private static Digest? ReadNextDigest(Stream stream, Span<byte> buffer)
-        => ReadFull(stream, buffer) == Digest.Size ? Digest.From(buffer) : null;
+    private sealed class RunCursor
+    {
+        private readonly Stream _stream;
+        private long _remaining;
+
+        public RunCursor(SortedRun run)
+        {
+            _stream = run.Stream;
+            _remaining = run.Count;
+            _stream.Seek(0, SeekOrigin.Begin);
+        }
+
+        public Digest? ReadNext(Span<byte> buffer)
+        {
+            var read = ReadFull(_stream, buffer);
+            if (read == 0)
+            {
+                if (_remaining != 0)
+                {
+                    throw new InvalidDataException("Spilled deduplication run ended before declared record count.");
+                }
+
+                return null;
+            }
+
+            if (read != Digest.Size)
+            {
+                throw new InvalidDataException("Spilled deduplication run contains a truncated record.");
+            }
+
+            if (--_remaining < 0)
+            {
+                throw new InvalidDataException("Spilled deduplication run exceeded declared record count.");
+            }
+
+            return Digest.From(buffer);
+        }
+
+        public void EnsureConsumed()
+        {
+            if (_remaining != 0)
+            {
+                throw new InvalidDataException("Spilled deduplication run record count did not match file contents.");
+            }
+        }
+    }
 
     private static FileStream CreatePrivateStream(string path)
         => new(path, PrivateTempFile.ApplyPrivateCreateNew(new FileStreamOptions
@@ -247,12 +292,36 @@ internal sealed class SpillableKeySet : IDisposable
 
     public void Dispose()
     {
-        foreach (var run in _runs)
+        var runs = _runs.ToArray();
+        _runs.Clear();
+        DisposeRuns(runs);
+    }
+
+    private static void DisposeRuns(params SortedRun[] runs)
+    {
+        List<Exception>? errors = null;
+        foreach (var run in runs)
         {
-            run.Dispose();
+            try
+            {
+                run.Dispose();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                errors ??= [];
+                errors.Add(ex);
+            }
         }
 
-        _runs.Clear();
+        if (errors is { Count: 1 })
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        }
+
+        if (errors is { Count: > 1 })
+        {
+            throw new AggregateException(errors);
+        }
     }
 
     private sealed class SortedRun : IDisposable
@@ -267,13 +336,25 @@ internal sealed class SpillableKeySet : IDisposable
         }
 
         public static SortedRun Open(string path, long count)
-            => new(path, new FileStream(path, new FileStreamOptions
+        {
+            var stream = new FileStream(path, new FileStreamOptions
             {
                 Mode = FileMode.Open,
                 Access = FileAccess.Read,
                 Share = FileShare.None,
                 BufferSize = 16 * 1024,
-            }), count);
+            });
+            var expectedLength = checked(count * Digest.Size);
+            var actualLength = stream.Length;
+            if (actualLength != expectedLength)
+            {
+                stream.Dispose();
+                throw new InvalidDataException(
+                    $"Spilled deduplication run length {actualLength} did not match expected {expectedLength}.");
+            }
+
+            return new SortedRun(path, stream, count);
+        }
 
         public FileStream Stream { get; }
 
@@ -293,7 +374,7 @@ internal sealed class SpillableKeySet : IDisposable
                 Stream.Seek(mid * Digest.Size, SeekOrigin.Begin);
                 if (ReadFull(Stream, buffer) != Digest.Size)
                 {
-                    return (false, comparisons);
+                    throw new InvalidDataException("Spilled deduplication run is truncated.");
                 }
 
                 var cmp = Digest.From(buffer).CompareTo(target);
@@ -317,8 +398,14 @@ internal sealed class SpillableKeySet : IDisposable
 
         public void Dispose()
         {
-            Stream.Dispose();
-            DeleteQuietly(_path);
+            try
+            {
+                Stream.Dispose();
+            }
+            finally
+            {
+                DeleteQuietly(_path);
+            }
         }
     }
 
