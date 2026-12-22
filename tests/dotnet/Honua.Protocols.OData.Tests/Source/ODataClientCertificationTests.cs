@@ -5,6 +5,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Internal;
@@ -49,20 +50,17 @@ public sealed class ODataClientCertificationTests : IClassFixture<ODataClientCer
             var response = await AdminClient.GetAsync("/odata");
             response.StatusCode.Should().Be(HttpStatusCode.OK,
                 "OData service root must be reachable for the CLI lane");
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            doc.RootElement.GetProperty("value").ValueKind.Should().Be(JsonValueKind.Array);
         });
 
-    [IntegrationTest]
+    [IntegrationTest(Skip = "In-process WebAppFixture host does not terminate TLS; TLS termination is exercised by the production deployment lane.")]
     [Trait("CertId", "CERT-CONN-02")]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /odata")]
     public Task CertConn02_TlsHandshake()
     {
-        // The in-process WebAppFixture does not terminate TLS — record skip
-        // with a note matching the PyQGIS / BI precedent so the envelope is
-        // still complete.
-        Evidence.Skip(
-            "CERT-CONN-02",
-            "In-process WebAppFixture host does not terminate TLS; TLS termination is exercised by the production deployment lane.");
         return Task.CompletedTask;
     }
 
@@ -153,12 +151,11 @@ public sealed class ODataClientCertificationTests : IClassFixture<ODataClientCer
         {
             var response = await AdminClient.GetAsync("/odata/$metadata");
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-
-            content.Should().Contain("EntityType Name=\"Layer\"");
-            content.Should().Contain("EntityType Name=\"Feature\"");
-            content.Should().Contain("Property Name=\"ObjectId\"");
-            content.Should().Contain("Property Name=\"LayerId\"");
+            var xml = XDocument.Parse(await response.Content.ReadAsStringAsync());
+            var entityTypes = xml.Descendants().Where(e => e.Name.LocalName == "EntityType").ToList();
+            entityTypes.Select(e => e.Attribute("Name")?.Value).Should().Contain(["Layer", "Feature"]);
+            var properties = entityTypes.SelectMany(e => e.Elements().Where(c => c.Name.LocalName == "Property"));
+            properties.Select(p => p.Attribute("Name")?.Value).Should().Contain(["ObjectId", "LayerId"]);
         });
 
     // ---------- QFLT ----------
@@ -244,15 +241,9 @@ public sealed class ODataClientCertificationTests : IClassFixture<ODataClientCer
     public Task CertErrh01_InvalidEndpointReturnsStructuredError()
         => Evidence.RecordAsync("CERT-ERRH-01", async _ =>
         {
-            // Probe the unrouted path with raw HttpClient — the "structured
-            // error envelope" promise is verified end-to-end by CERT-ERRH-02;
-            // for an unrouted path the bare 4xx from the routing layer is
-            // the canonical response and may carry an empty body. RecordAsync
-            // takes care of attributing failures to server-regression
-            // (XunitException) vs client-incompat (any other exception).
             var response = await AdminClient.GetAsync("/odata/DoesNotExist");
-            ((int)response.StatusCode).Should().BeInRange(400, 499,
-                "an unknown OData entity set must surface a 4xx status");
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound,
+                "an unknown OData entity set must return 404");
         });
 
     [IntegrationTest]
@@ -262,18 +253,16 @@ public sealed class ODataClientCertificationTests : IClassFixture<ODataClientCer
     public Task CertErrh02_MalformedFilterReturnsStructuredError()
         => Evidence.RecordAsync("CERT-ERRH-02", async _ =>
         {
-            // A blatantly malformed $filter clause must be rejected with a
-            // 4xx and an error envelope. Use raw HttpClient so we can verify
-            // the response shape independent of the OData client parser.
             var response = await AdminClient.GetAsync(
                 $"/odata/Features({TestLayerId})?$filter={Uri.EscapeDataString("ObjectId !!= 1")}");
 
-            ((int)response.StatusCode).Should().BeInRange(400, 499,
-                "a malformed $filter clause must be rejected with a 4xx status");
-
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotBeNullOrWhiteSpace(
-                "OData errors must include a structured response body");
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
+                "a malformed $filter clause must be rejected with 400");
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var error = doc.RootElement.GetProperty("error");
+            error.GetProperty("code").GetString().Should().NotBeNullOrWhiteSpace();
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
         });
 
     private const int TestLayerId = 0;
@@ -329,6 +318,9 @@ public sealed class ODataClientCertificationFixture : IAsyncLifetime
 
         // Lane-scoped not-applicable cases — recorded up front so the
         // envelope contains every common-core ID regardless of test outcome.
+        Evidence.Skip(
+            "CERT-CONN-02",
+            "In-process WebAppFixture host does not terminate TLS; TLS termination is exercised by the production deployment lane.");
         Evidence.NotApplicable("CERT-SCHM-02", "OData CLI lane does not exercise geometry-type schema output.");
         Evidence.NotApplicable("CERT-QFLT-02", "OData CLI lane does not exercise spatial bbox/geometry filters.");
         Evidence.NotApplicable("CERT-GEOM-01", "OData CLI lane does not validate geometry coordinate fidelity.");

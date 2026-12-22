@@ -180,6 +180,11 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("pins").GetArrayLength().Should().Be(0);
+
+        var fetched = await _client.GetAsync($"/api/v1/admin/investigations/{id}");
+        fetched.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var fetchedDoc = JsonDocument.Parse(await fetched.Content.ReadAsStringAsync());
+        fetchedDoc.RootElement.GetProperty("pins").GetArrayLength().Should().Be(0);
     }
 
     [IntegrationTest]

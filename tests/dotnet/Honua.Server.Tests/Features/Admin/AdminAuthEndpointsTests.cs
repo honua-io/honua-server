@@ -7,6 +7,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions.Execution;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -240,6 +241,9 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         var response = await client.PostAsJsonAsync("/api/v1/admin/auth/logout", new object());
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("logoutUrl", out _).Should().BeTrue();
     }
 
     [IntegrationTest]

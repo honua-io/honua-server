@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
@@ -50,6 +51,12 @@ public sealed class AdminReplicaManagementDriftBackingTests : IAsyncLifetime
         var response = await _client.GetAsync("/api/v1/admin/services/test/replicas");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
+        var data = doc.RootElement.GetProperty("data");
+        data.GetProperty("serviceId").GetString().Should().Be("test");
+        data.GetProperty("replicas").ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]
