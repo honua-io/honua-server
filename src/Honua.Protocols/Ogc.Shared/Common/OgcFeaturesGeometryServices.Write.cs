@@ -41,7 +41,8 @@ internal sealed partial class OgcFeaturesGeometryServices
         in OgcGeoJsonMemberWriter members)
     {
         if (TryWriteWkbPoint(writer, wkb, members.AxisOrder) ||
-            TryWriteWkbLine(writer, wkb, members.AxisOrder))
+            TryWriteWkbLine(writer, wkb, members.AxisOrder) ||
+            TryWriteWkbPolygon(writer, wkb, members.AxisOrder))
         {
             return;
         }

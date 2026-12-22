@@ -49,6 +49,10 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [InlineData("POLYGON ((-0 0,1.125 -3.375,2.125000005 1.005,0 0))")]
     [InlineData("POLYGON ((0.001 0.001,0.001 0.003,0.003 0.003,0.001 0.001))")]
     [InlineData("POLYGON ((1 1,2 2,3 3,1 1))")]
+    [InlineData("POLYGON ((1 3,2 2,3 1,1 3))")]
+    [InlineData("POLYGON ((0 0,2 2.001,2 2.001,3 2.002,4 0,0 0))")]
+    [InlineData("POLYGON ((0 0,2 3,3 1,4 3,5 0,0 0))")]
+    [InlineData("POLYGON ((0 0,1 0,2 1,3 1.001,3 1,4 1,0 0))")]
     [InlineData("POLYGON EMPTY")]
     [InlineData("LINESTRING (-0 1,1.125 2.125,3 4)")]
     [InlineData("MULTILINESTRING ((1 2,3 4),(5 6,7 8,9 10))")]
@@ -112,17 +116,35 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [UnitTheory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void WriteGeometry_NonFiniteLine_PreservesMaterializedGeoJsonBytes(double ordinate)
+    public void WriteGeometry_NonFinitePosition_PreservesMaterializedGeoJsonBytes(double ordinate)
     {
-        foreach (var line in new[]
+        foreach (var shape in new Geometry[]
         {
             new LineString([new Coordinate(1, 2), new Coordinate(ordinate, 4), new Coordinate(5, 6)]),
-            new LineString([new Coordinate(1, 2), new Coordinate(3, ordinate)])
+            new LineString([new Coordinate(1, 2), new Coordinate(3, ordinate)]),
+            new Polygon(new LinearRing([new Coordinate(1, 1), new Coordinate(1, 2), new Coordinate(ordinate, 2), new Coordinate(1, 1)]))
         })
         {
-            var wkb = new WKBWriter().Write(line);
+            var wkb = new WKBWriter().Write(shape);
             VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
             VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
+        }
+    }
+
+    [UnitTest]
+    public void WriteGeometry_RotatedShellWithRoundedPeak_PreservesMaterializedGeoJsonBytes()
+    {
+        var points = new WKTReader().Read("POLYGON ((0 0,2 0,3 2.001,2 2.002,1 1,0 0))").Coordinates[..^1];
+        for (var i = 0; i < points.Length; i++)
+        {
+            Coordinate[] shell = [.. points[i..], .. points[..i], points[i]];
+            for (var direction = 0; direction < 2; direction++)
+            {
+                var wkb = new WKBWriter().Write(new Polygon(new LinearRing(shell)));
+                VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits { MaxCoordinatePrecision = 2 });
+                VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits { MaxCoordinatePrecision = 8 });
+                Array.Reverse(shell);
+            }
         }
     }
 
@@ -134,11 +156,13 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
     }
 
-    [UnitTest]
-    public void WriteGeometry_PlainLineWithTruncatedPosition_FailsBeforeWriting()
+    [UnitTheory]
+    [InlineData("LINESTRING (1 2,3 4,5 6)")]
+    [InlineData("POLYGON ((0 0,2 0,1 2,0 0))")]
+    public void WriteGeometry_TruncatedPosition_FailsBeforeWriting(string wkt)
     {
         var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
-        var wkb = new WKBWriter().Write(new WKTReader().Read("LINESTRING (1 2,3 4,5 6)"))[..^1];
+        var wkb = new WKBWriter().Write(new WKTReader().Read(wkt))[..^1];
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
 
@@ -242,6 +266,15 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         document.RootElement.GetProperty("coordinates")[0][0].GetDouble().Should().Be(2.75);
     }
 
+    [UnitTest]
+    public void WriteGeometry_AscendingRing_AvoidsAllocatingCoordinatesAtEachNewHighPoint()
+    {
+        var shell = Enumerable.Range(0, 270).Select(i => new Coordinate(i, i * i)).ToList();
+        shell.Add(shell[0].Copy());
+        var bytes = MeasureGeometryAllocations(new Polygon(new LinearRing(shell.ToArray())));
+        bytes.Should().BeLessThan(1_024, "a ring with a unique peak needs only its two neighbours for winding");
+    }
+
     public enum PolygonWinding
     {
         CounterClockwise,
@@ -251,11 +284,11 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [UnitTheory]
     [InlineData(PolygonWinding.CounterClockwise)]
     [InlineData(PolygonWinding.Clockwise)]
-    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies(PolygonWinding winding)
+    public void WriteGeometry_PlainPolygon_AvoidsPerVertexObjects(PolygonWinding winding)
     {
         var shell = CreatePolygonShell(winding);
         var bytes = MeasureGeometryAllocations(new Polygon(new LinearRing(shell)));
-        bytes.Should().BeLessThan(18_000, "writing either winding should require only one coordinate sequence");
+        bytes.Should().BeLessThan(1_024, "ordinary polygon rings should use packed XY coordinates");
     }
 
     [UnitTest]
