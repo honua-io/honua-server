@@ -1,0 +1,14 @@
+{
+  "id": "apply_style_preset.layer_dry_run",
+  "schemaRef": "tools/apply_style_preset.schema.json",
+  "validates": "inputs",
+  "inputs": {
+    "serviceId": "county_parcels",
+    "serviceLayerIndex": 0,
+    "styleId": "style_flood_depth",
+    "dryRun": true
+  },
+  "expected": "tool_result",
+  "canonicalRefs": ["StyleRef"],
+  "notes": "x-honua-reference-shape: dryRun validates the preset application and returns applied=false without changing the layer."
+}
