@@ -115,7 +115,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private string AppendPageSourceStart(SqlBuilder sql, FeatureQuery query, PagedSourceColumns page)
     {
-        sql.Append(" FROM (");
+        sql.Append(CultureInfo.InvariantCulture, " FROM (");
         var projection = string.Join(", ", page.Columns);
         if (!sql.ProjectsMatchedTotal || query.Offset is not >= MinKeySeekOffset)
         {
@@ -123,9 +123,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         // Reuse the same exact count for the page boundary and the response, even on a live-key fallback.
-        sql.Append("WITH honua_exact_total(total_rows) AS MATERIALIZED (");
+        sql.Append(CultureInfo.InvariantCulture, "WITH honua_exact_total(total_rows) AS MATERIALIZED (");
         AppendFilteredCount(sql, query);
-        sql.Append(") ");
+        sql.Append(CultureInfo.InvariantCulture, ") ");
         return $"{projection}, (SELECT total_rows FROM honua_exact_total) AS {MatchedTotalColumn}";
     }
 
