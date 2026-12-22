@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Assemble evidence for an immutable candidate image into the manifest consumed
-# by honua-devops' release-train validator.
+# by honua-release's tools/release_train_validation.py.
 #
 # Inputs are an evidence JSON (the per-gate/lane run results collected by the
 # orchestrator) plus scalar args for the candidate identity.
@@ -194,9 +194,7 @@ manifest="$(
           digest: (if $imageDigest != "" then $imageDigest else null end),
           evidenceState: (if $imageReady then "passed" else "blocked" end),
           blockers: (if $imageReady then [] else
-            [ { repo: "honua-io/honua-devops", number: 41,
-                url: "https://github.com/honua-io/honua-devops/issues/41",
-                reason: "Release-candidate image requires a repository, published tag and valid sha256 digest." } ] end)
+            [ { reason: "Release-candidate image requires a repository, published tag and valid sha256 digest." } ] end)
         }
       },
       sdkCompatibilityManifest: ($ev.meta.sdkCompatibilityManifest // "docs/developer/sdk-compatibility-versions.json"),

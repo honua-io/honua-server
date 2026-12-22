@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -42,6 +43,8 @@ public sealed record MigrationReaderCompatibilityVerdict(bool Accepted, string? 
 
     internal static MigrationReaderCompatibilityVerdict Refuse(string reason) => new(false, reason);
 }
+
+public sealed record MigrationReader(int Schema, IReadOnlySet<string> ShippedScripts);
 
 public static partial class MigrationReaderCompatibility
 {
@@ -87,9 +90,16 @@ public static partial class MigrationReaderCompatibility
         MigrationReaderCompatibilityDeclaration recorded,
         string journalScriptName,
         int readerSchema)
+        => Verify(recorded, journalScriptName, new MigrationReader(readerSchema, FrozenSet<string>.Empty));
+
+    public static MigrationReaderCompatibilityVerdict Verify(
+        MigrationReaderCompatibilityDeclaration recorded,
+        string journalScriptName,
+        MigrationReader reader)
     {
         ArgumentNullException.ThrowIfNull(recorded);
         ArgumentNullException.ThrowIfNull(journalScriptName);
+        ArgumentNullException.ThrowIfNull(reader);
 
         if (!string.Equals(recorded.ScriptName, journalScriptName, StringComparison.Ordinal))
         {
@@ -102,16 +112,17 @@ public static partial class MigrationReaderCompatibility
                 $"declaration format {recorded.DeclarationFormat.ToString(CultureInfo.InvariantCulture)} is not supported by this reader");
         }
 
-        if (!string.Equals(recorded.Classification, MigrationReaderCompatibilityClassification.Expand, StringComparison.Ordinal))
+        if (!string.Equals(recorded.Classification, MigrationReaderCompatibilityClassification.Expand, StringComparison.Ordinal)
+            && !CompletesShippedExpand(recorded, reader))
         {
             return MigrationReaderCompatibilityVerdict.Refuse($"declared {recorded.Classification}, not expand");
         }
 
-        if (recorded.MinReaderSchema > readerSchema)
+        if (recorded.MinReaderSchema > reader.Schema)
         {
             return MigrationReaderCompatibilityVerdict.Refuse(
                 $"declared compatible from reader schema {recorded.MinReaderSchema.ToString(CultureInfo.InvariantCulture)}; " +
-                $"this reader is schema {readerSchema.ToString(CultureInfo.InvariantCulture)}");
+                $"this reader is schema {reader.Schema.ToString(CultureInfo.InvariantCulture)}");
         }
 
         if (recorded.ScriptText is null
@@ -122,7 +133,8 @@ public static partial class MigrationReaderCompatibility
 
         // The reader's own classifier decides. A newer image cannot widen what this reader accepts.
         var own = Declare(journalScriptName, recorded.ScriptText);
-        if (!string.Equals(own.Classification, MigrationReaderCompatibilityClassification.Expand, StringComparison.Ordinal))
+        if (!string.Equals(own.Classification, MigrationReaderCompatibilityClassification.Expand, StringComparison.Ordinal)
+            && !string.Equals(own.Classification, recorded.Classification, StringComparison.Ordinal))
         {
             return MigrationReaderCompatibilityVerdict.Refuse($"this reader classifies the recorded script as {own.Classification}");
         }
@@ -135,6 +147,14 @@ public static partial class MigrationReaderCompatibility
 
         return MigrationReaderCompatibilityVerdict.Accept;
     }
+
+    // A reader that ships the expand step already serves the new shape, so removing the old one leaves it working.
+    private static bool CompletesShippedExpand(
+        MigrationReaderCompatibilityDeclaration recorded, MigrationReader reader)
+        => string.Equals(recorded.Classification, MigrationReaderCompatibilityClassification.Contract, StringComparison.Ordinal)
+            && recorded.ScriptText is { } text
+            && MigrationContractStep.ReadCompletedMigration(text) is { } expand
+            && reader.ShippedScripts.Contains(MigrationContractStep.ResolveSibling(recorded.ScriptName, expand));
 
     public static int ReaderSchemaOf(IEnumerable<string> scriptNames)
     {

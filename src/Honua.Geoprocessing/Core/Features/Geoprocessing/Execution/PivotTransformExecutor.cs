@@ -26,7 +26,7 @@ internal sealed class PivotTransformExecutor(
             : Array.Empty<string>();
         var pivotField = inputs.Require("pivotField");
         var valueField = inputs.Require("valueField");
-        var prefix = inputs.GetOrDefault("prefix", string.Empty);
+        var prefix = inputs.GetRawOrDefault("prefix", string.Empty);
 
         var groups = new Dictionary<string, PivotGroup>(StringComparer.Ordinal);
         var order = new List<string>();

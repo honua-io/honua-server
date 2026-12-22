@@ -11,8 +11,6 @@ using Honua.Core.Features.Reporting.Templates;
 using Honua.Core.Features.Reporting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Tests.Features.Reporting;
@@ -24,12 +22,12 @@ public sealed class AnalysisReportBuilderTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task BuildAsync_DeterministicOnly_StampsContractAndTemplateMetadata()
+    public void Build_DeterministicOnly_StampsContractAndTemplateMetadata()
     {
-        var builder = CreateBuilder(out _, narrativeEnabled: false, llmProvider: null);
+        var builder = CreateBuilder(out _);
         var package = BuildBufferPackage();
 
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
+        var report = builder.Build("job-123", package);
 
         report.ReportContractVersion.Should().Be(ReportingConstants.ContractVersionV1);
         report.JobId.Should().Be("job-123");
@@ -45,122 +43,9 @@ public sealed class AnalysisReportBuilderTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenLlmProviderSucceeds_UsesLlmText()
+    public void Build_UnknownProcess_UsesGenericTemplate()
     {
-        var llm = new StubLlmNarrativeProvider(new Dictionary<string, string>
-        {
-            ["summary"] = "LLM-authored summary paragraph."
-        });
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: llm);
-        var package = BuildBufferPackage();
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.LlmAssisted);
-        var narrative = report.Sections.OfType<NarrativeSection>().Single();
-        narrative.LlmText.Should().Be("LLM-authored summary paragraph.");
-        narrative.DeterministicText.Should().NotBeNullOrEmpty();
-        narrative.Mode.Should().Be(NarrativeMode.LlmAssisted);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenLlmProviderReturnsUnknownSlotKeys_StaysDeterministic()
-    {
-        // Defends the report-level NarrativeMode invariant: claiming
-        // LlmAssisted requires a declared slot to actually be replaced with
-        // distinct LLM prose. An LLM that returns slot keys the template did
-        // not declare must not flip the mode.
-        var llm = new StubLlmNarrativeProvider(new Dictionary<string, string>
-        {
-            ["unknown-slot"] = "Off-template paragraph"
-        });
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: llm);
-        var package = BuildBufferPackage();
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.Deterministic);
-        var narrative = report.Sections.OfType<NarrativeSection>().Single();
-        narrative.LlmText.Should().BeNull();
-        narrative.Mode.Should().Be(NarrativeMode.Deterministic);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenLlmProviderEchoesDeterministicText_StaysDeterministic()
-    {
-        // The merge keeps the deterministic baseline when the LLM echoes
-        // identical text. Report-level mode must not claim LlmAssisted
-        // because no observable replacement happened.
-        var package = BuildBufferPackage();
-        var draft = new AnalyticsBufferAggregateReportTemplate().Build(package);
-        var echo = draft.NarrativeSlots.Single().DeterministicText;
-        var llm = new StubLlmNarrativeProvider(new Dictionary<string, string>
-        {
-            ["summary"] = echo
-        });
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: llm);
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.Deterministic);
-        report.Sections.OfType<NarrativeSection>().Single().LlmText.Should().BeNull();
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenLlmProviderReturnsBlankSlotText_StaysDeterministic()
-    {
-        // MergeFill drops blank LLM values. After merging, no slot carries
-        // distinct LLM prose, so report mode must remain Deterministic.
-        var llm = new StubLlmNarrativeProvider(new Dictionary<string, string>
-        {
-            ["summary"] = "   "
-        });
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: llm);
-        var package = BuildBufferPackage();
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.Deterministic);
-        report.Sections.OfType<NarrativeSection>().Single().LlmText.Should().BeNull();
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenLlmProviderThrows_FallsBackToDeterministic()
-    {
-        var llm = new ThrowingLlmNarrativeProvider(new InvalidOperationException("boom"));
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: llm);
-        var package = BuildBufferPackage();
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.FallbackFromLlmError);
-        var narrative = report.Sections.OfType<NarrativeSection>().Single();
-        narrative.LlmText.Should().BeNull();
-        narrative.DeterministicText.Should().NotBeNullOrEmpty();
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenNarrativeDisabled_SkipsLlmProvider()
-    {
-        var llm = new ThrowingLlmNarrativeProvider(new InvalidOperationException("should not be called"));
-        var builder = CreateBuilder(out _, narrativeEnabled: false, llmProvider: llm);
-        var package = BuildBufferPackage();
-
-        var report = await builder.BuildAsync("job-123", package, CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.Deterministic);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_UnknownProcess_UsesGenericTemplate()
-    {
-        var builder = CreateBuilder(out _, narrativeEnabled: false, llmProvider: null);
+        var builder = CreateBuilder(out _);
         var package = AnalysisResultPackage.CreateCompleted(
             resultPackageId: "pkg-generic",
             summary: new ResultSummary { Title = "Unknown process" },
@@ -172,7 +57,7 @@ public sealed class AnalysisReportBuilderTests
                 ProcessDefinitions = new[] { "tooling.unknown" }
             });
 
-        var report = await builder.BuildAsync("job-unknown", package, CancellationToken.None);
+        var report = builder.Build("job-unknown", package);
 
         report.TemplateId.Should().Be(ReportingConstants.GenericTemplateId);
         report.ProcessId.Should().Be("tooling.unknown");
@@ -181,29 +66,25 @@ public sealed class AnalysisReportBuilderTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task BuildAsync_StableReportId_IsIdempotentForSamePackage()
+    public void Build_StableReportId_IsIdempotentForSamePackage()
     {
-        var builder = CreateBuilder(out _, narrativeEnabled: false, llmProvider: null);
+        var builder = CreateBuilder(out _);
         var package = BuildBufferPackage();
 
-        var first = await builder.BuildAsync("job-123", package, CancellationToken.None);
-        var second = await builder.BuildAsync("job-123", package, CancellationToken.None);
+        var first = builder.Build("job-123", package);
+        var second = builder.Build("job-123", package);
 
         first.ReportId.Should().Be(second.ReportId);
     }
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task BuildAsync_AppliesMaxTableRowsCapAcrossArtifactAssumptionAndErrorTables()
+    public void Build_AppliesMaxTableRowsCapAcrossArtifactAssumptionAndErrorTables()
     {
-        var builder = CreateBuilder(
-            out _,
-            narrativeEnabled: false,
-            llmProvider: null,
-            maxTableRows: 1);
+        var builder = CreateBuilder(out _, maxTableRows: 1);
         var package = BuildFailedGenericPackage();
 
-        var report = await builder.BuildAsync("job-cap", package, CancellationToken.None);
+        var report = builder.Build("job-cap", package);
 
         var tables = report.Sections.OfType<TableSection>().ToList();
         tables.Should().HaveCountGreaterThanOrEqualTo(3,
@@ -218,21 +99,17 @@ public sealed class AnalysisReportBuilderTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task BuildAsync_AllowsMaxTableRowsAboveTwoHundred()
+    public void Build_AllowsMaxTableRowsAboveTwoHundred()
     {
         // Use more than 200 rows and a configured cap of 250: artifact and assumption
         // tables must retain all 250 rows inside the cap and truncate the overflow.
         const int packageRows = 280;
         const int configuredCap = 250;
 
-        var builder = CreateBuilder(
-            out _,
-            narrativeEnabled: false,
-            llmProvider: null,
-            maxTableRows: configuredCap);
+        var builder = CreateBuilder(out _, maxTableRows: configuredCap);
         var package = BuildLargeGenericPackage(packageRows);
 
-        var report = await builder.BuildAsync("job-large", package, CancellationToken.None);
+        var report = builder.Build("job-large", package);
 
         var tables = report.Sections.OfType<TableSection>().ToList();
         tables.Should().NotBeEmpty();
@@ -251,54 +128,9 @@ public sealed class AnalysisReportBuilderTests
         }
     }
 
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenProviderExceptionContainsSensitiveText_LogsOnlyFailureType()
-    {
-        const string canary = "FAKE_PROVIDER_PROMPT_AND_KEY_CANARY";
-        var logger = new RecordingLogger();
-        var provider = new ThrowingLlmNarrativeProvider(new InvalidOperationException(canary));
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: provider, logger: logger);
-
-        var report = await builder.BuildAsync("job-private", BuildBufferPackage(), CancellationToken.None);
-
-        report.NarrativeMode.Should().Be(NarrativeMode.FallbackFromLlmError);
-        logger.Messages.Should().ContainSingle().Which.Should().Contain(nameof(InvalidOperationException));
-        string.Join("\n", logger.Messages).Should().NotContain(canary);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public async Task BuildAsync_WhenCallerCancels_DoesNotFallBackOrLogFailure()
-    {
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-        var logger = new RecordingLogger();
-        var provider = new ThrowingLlmNarrativeProvider(new OperationCanceledException(cancellation.Token));
-        var builder = CreateBuilder(out _, narrativeEnabled: true, llmProvider: provider, logger: logger);
-
-        var act = () => builder.BuildAsync("job-cancelled", BuildBufferPackage(), cancellation.Token);
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        logger.Messages.Should().BeEmpty();
-    }
-
-    private sealed class RecordingLogger : ILogger<AnalysisReportBuilder>
-    {
-        public List<string> Messages { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Messages.Add(formatter(state, exception) + exception);
-    }
-
     private static AnalysisReportBuilder CreateBuilder(
         out AnalysisReportTemplateRegistry registry,
-        bool narrativeEnabled,
-        INarrativeProvider? llmProvider,
-        int? maxTableRows = null,
-        ILogger<AnalysisReportBuilder>? logger = null)
+        int? maxTableRows = null)
     {
         var templates = new IAnalysisReportTemplate[]
         {
@@ -309,11 +141,7 @@ public sealed class AnalysisReportBuilderTests
             new GeneralizationDissolveReportTemplate()
         };
         registry = new AnalysisReportTemplateRegistry(templates);
-        var deterministic = new DeterministicNarrativeProvider();
-        var configuration = new ReportingConfiguration
-        {
-            Narrative = new ReportingNarrativeConfiguration { Enabled = narrativeEnabled }
-        };
+        var configuration = new ReportingConfiguration();
         if (maxTableRows is int cap)
         {
             configuration.MaxTableRows = cap;
@@ -321,11 +149,8 @@ public sealed class AnalysisReportBuilderTests
         var options = Options.Create(configuration);
         return new AnalysisReportBuilder(
             registry,
-            deterministic,
             options,
-            new FixedTimeProvider(_fixedInstant),
-            logger ?? NullLogger<AnalysisReportBuilder>.Instance,
-            llmProvider);
+            new FixedTimeProvider(_fixedInstant));
     }
 
     private static AnalysisResultPackage BuildBufferPackage()
@@ -429,36 +254,6 @@ public sealed class AnalysisReportBuilderTests
             },
             assumptions: assumptions);
         return package;
-    }
-
-    private sealed class StubLlmNarrativeProvider : INarrativeProvider
-    {
-        private readonly Dictionary<string, string> _slots;
-
-        public StubLlmNarrativeProvider(Dictionary<string, string> slots)
-        {
-            _slots = slots;
-        }
-
-        public bool IsDeterministic => false;
-
-        public Task<NarrativeFill> GenerateAsync(AnalysisReportDraft draft, CancellationToken cancellationToken)
-            => Task.FromResult(new NarrativeFill { SlotText = _slots });
-    }
-
-    private sealed class ThrowingLlmNarrativeProvider : INarrativeProvider
-    {
-        private readonly Exception _ex;
-
-        public ThrowingLlmNarrativeProvider(Exception ex)
-        {
-            _ex = ex;
-        }
-
-        public bool IsDeterministic => false;
-
-        public Task<NarrativeFill> GenerateAsync(AnalysisReportDraft draft, CancellationToken cancellationToken)
-            => throw _ex;
     }
 
     private sealed class FixedTimeProvider : TimeProvider

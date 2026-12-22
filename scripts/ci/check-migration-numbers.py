@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Preserve trusted migration hashes and reject colliding new migration numbers."""
+"""Preserve trusted migration hashes, reject colliding new migration numbers, and admit a
+contract step only when the expand migration it completes has been released (ADR-0093)."""
 
 import argparse
+import json
 from pathlib import PurePosixPath
 import re
 import subprocess
 
 DIRECTORIES = ("src/Honua.Server/Migrations", "src/Honua.Db/Postgres/Migrations")
+EXPAND_CONTRACT_BASELINE = "eng/schema/expand-contract-baseline.txt"
+RELEASED_SCHEMAS = "eng/schema/released-schemas.v1.json"
+FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+IMAGE_DIGEST = re.compile(r"ghcr\.io/honua-io/honua-server@sha256:[0-9a-f]{64}")
+CONTRACT_MARKER = re.compile(r"^[ \t]*--[ \t]*honua:contract-completes\b[^\n]*", re.IGNORECASE | re.MULTILINE)
+COMPLETED_MIGRATION = re.compile(r"migration[ \t]*=[ \t]*(\d+_[A-Za-z0-9_-]+\.sql)[ \t]*$", re.IGNORECASE)
 
 
 def git_paths(*arguments):
@@ -54,13 +62,69 @@ def reserved_numbers(trunk):
     return result
 
 
+def file_at(ref, path):
+    """The file's text at a commit, or None when that commit does not carry it."""
+    shown = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True)
+    return shown.stdout.decode("utf-8-sig") if shown.returncode == 0 else None
+
+
+def commit_is_on(commit, trunk):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, trunk], capture_output=True).returncode == 0
+
+
+def released_revisions(ref, trunk):
+    """Return the listed trunk commits, and what is wrong with the entries that are not one."""
+    text = file_at(ref, RELEASED_SCHEMAS)
+    if text is None:
+        return [], []
+    try:
+        entries = [(release["release"], release["serverRevision"], release["serverImage"])
+                   for release in json.loads(text)["releases"]]
+    except (ValueError, LookupError, TypeError):
+        return [], [f"{RELEASED_SCHEMAS}: every release needs release, serverRevision and serverImage"]
+    problems = [f"{RELEASED_SCHEMAS}: {name} must name a full trunk commit and an image digest"
+                for name, revision, image in entries
+                if not (FULL_COMMIT.fullmatch(str(revision)) and IMAGE_DIGEST.fullmatch(str(image)) and commit_is_on(revision, trunk))]
+    return ([], problems) if problems else ([revision for _, revision, _ in entries], [])
+
+
+def unreleased_contract_steps(paths, head, trunk):
+    """Judge steps by trunk's releases, so a pull request cannot declare its own expand step released."""
+    revisions, _ = released_revisions(trunk, trunk)
+    _, failures = released_revisions(head, trunk)
+    for path in paths:
+        markers = CONTRACT_MARKER.findall((file_at(head, path) or "").replace("\r\n", "\n"))
+        if not markers:
+            continue
+        completed = COMPLETED_MIGRATION.search(markers[0]) if len(markers) == 1 else None
+        if completed is None:
+            failures.append(f"{path}: a contract step names exactly one migration: "
+                            "-- honua:contract-completes migration=<file name of the released expand migration>")
+            continue
+        expand = f"{PurePosixPath(path).parent}/{completed[1]}"
+        if not any(file_at(revision, expand) is not None for revision in revisions):
+            failures.append(f"{path}: {expand} is not in any release listed in {RELEASED_SCHEMAS}. "
+                            "Ship the contract step in a release after the one that ships its expand step.")
+    return failures
+
+
+def widened_baseline(head, trunk):
+    trusted, candidate = (file_at(ref, EXPAND_CONTRACT_BASELINE) for ref in (trunk, head))
+    if trusted is None or candidate is None:
+        return []
+    return sorted(set(candidate.splitlines()) - set(trusted.splitlines()))
+
+
 def check(base, head, trunk):
     ancestor = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
     additions = numbered(git_paths("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", ancestor, head, "--", *DIRECTORIES))
     existing = numbered(git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", *DIRECTORIES))
     for key, paths in reserved_numbers(trunk).items():
         existing.setdefault(key, []).extend(paths)
-    failures = []
+    failures = unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)
+    exempted = widened_baseline(head, trunk)
+    if exempted:
+        failures.append(f"{EXPAND_CONTRACT_BASELINE} is frozen; it cannot exempt: " + ", ".join(exempted))
     changed_pins = changed_existing_pins(ancestor, head, trunk)
     if changed_pins:
         failures.append("Existing migration hash pins are immutable: " + ", ".join(changed_pins))

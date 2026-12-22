@@ -11,8 +11,75 @@ using Honua.Core.Features.Tiles;
 namespace Honua.Protocols.GeoServices.ImageServer;
 
 // The tile key includes every input that changes the rendered bytes, including tenant and auth identity, so two different renders cannot collide.
+internal sealed record ImageServerTileCacheKeyRequest
+{
+    public CloudStorageOptions? StorageOptions { get; init; }
+    public required string MetadataEtag { get; init; }
+    public required string PublicationId { get; init; }
+    public required int LayerId { get; init; }
+    public required string TileMatrixSetId { get; init; }
+    public required string StyleId { get; init; }
+    public required string TenantAuthKey { get; init; }
+    public required IReadOnlyList<RasterInfo> SelectedRasters { get; init; }
+    public required RasterMergeStrategy MergeStrategy { get; init; }
+    public DateTimeOffset? Timestamp { get; init; }
+    public DateTimeOffset? TimeStart { get; init; }
+    public required string MosaicRule { get; init; }
+    public required RasterFormat RasterFormat { get; init; }
+    public required int Level { get; init; }
+    public required int Row { get; init; }
+    public required int Col { get; init; }
+    public RasterTileWindow? Window { get; init; }
+    public string? RenderSpecHash { get; init; }
+}
+
 internal static class ImageServerTileCacheKey
 {
+    internal static string Build(ImageServerTileCacheKeyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var rasterKey = string.Join(
+            ',',
+            request.SelectedRasters.Select(static raster => raster.Id.ToString(CultureInfo.InvariantCulture)));
+        var keyPayload = string.Join(
+            '|',
+            request.RasterFormat == RasterFormat.PNG ? "target-centers-nearest-png-opacity-v2" : "target-centers-nearest-v1",
+            request.MetadataEtag,
+            request.PublicationId,
+            request.LayerId.ToString(CultureInfo.InvariantCulture),
+            request.TileMatrixSetId,
+            request.StyleId,
+            request.TenantAuthKey,
+            rasterKey,
+            request.MergeStrategy.ToString(),
+            BuildTimeKey(request.Timestamp, request.TimeStart),
+            request.MosaicRule,
+            request.RasterFormat.ToString(),
+            BuildWindowKey(request.Window));
+        if (!string.IsNullOrWhiteSpace(request.RenderSpecHash))
+        {
+            // Keep default-spec keys byte-identical so existing cached tiles remain valid.
+            keyPayload = $"{keyPayload}|renderSpec={request.RenderSpecHash.Trim().ToLowerInvariant()}";
+        }
+
+        return BuildObjectKeyForHash(request, GeoServicesCloudTileCache.Hash(keyPayload));
+    }
+
+    private static string BuildObjectKeyForHash(ImageServerTileCacheKeyRequest request, string behaviorHash)
+        => GeoServicesCloudTileCache.BuildObjectKey(
+            request.StorageOptions,
+            "imageserver",
+            "tiles",
+            "v2",
+            TileCachePublicationScope.Create(request.PublicationId),
+            request.LayerId.ToString(CultureInfo.InvariantCulture),
+            request.TileMatrixSetId,
+            request.StyleId,
+            behaviorHash,
+            request.Level.ToString(CultureInfo.InvariantCulture),
+            request.Col.ToString(CultureInfo.InvariantCulture),
+            $"{request.Row.ToString(CultureInfo.InvariantCulture)}.{GetTileFileExtension(request.RasterFormat)}");
+
     internal static string Build(
         CloudStorageOptions? storageOptions,
         string metadataEtag,
@@ -31,48 +98,26 @@ internal static class ImageServerTileCacheKey
         int row,
         int col,
         RasterTileWindow? window = null)
-    {
-        var rasterKey = string.Join(
-            ',',
-            selectedRasters.Select(static raster => raster.Id.ToString(CultureInfo.InvariantCulture)));
-
-        // The behavior hash folds every render-affecting dimension into a stable digest. The
-        // matrix set, style, and tenant/auth identity are included alongside the pre-existing
-        // layer/raster/merge/time/format inputs so a change in any of them yields a distinct key.
-        var behaviorHash = GeoServicesCloudTileCache.Hash(string.Join(
-            '|',
-            // Sampling directly from target centers changes edge pixels. Preserve old objects,
-            // but never admit them under the corrected renderer's behavior key.
-            rasterFormat == RasterFormat.PNG ? "target-centers-nearest-png-opacity-v2" : "target-centers-nearest-v1",
-            metadataEtag,
-            publicationId,
-            layerId.ToString(CultureInfo.InvariantCulture),
-            tileMatrixSetId,
-            styleId,
-            tenantAuthKey,
-            rasterKey,
-            mergeStrategy.ToString(),
-            BuildTimeKey(timestamp, timeStart),
-            mosaicRule,
-            rasterFormat.ToString(),
-            BuildWindowKey(window)));
-
-        // Publication scope, matrix set, and style are also explicit path segments (not only
-        // behavior-hashed) so lifecycle operations can target one service publication safely.
-        return GeoServicesCloudTileCache.BuildObjectKey(
-            storageOptions,
-            "imageserver",
-            "tiles",
-            "v2",
-            TileCachePublicationScope.Create(publicationId),
-            layerId.ToString(CultureInfo.InvariantCulture),
-            tileMatrixSetId,
-            styleId,
-            behaviorHash,
-            level.ToString(CultureInfo.InvariantCulture),
-            col.ToString(CultureInfo.InvariantCulture),
-            $"{row.ToString(CultureInfo.InvariantCulture)}.{GetTileFileExtension(rasterFormat)}");
-    }
+        => Build(new ImageServerTileCacheKeyRequest
+        {
+            StorageOptions = storageOptions,
+            MetadataEtag = metadataEtag,
+            PublicationId = publicationId,
+            LayerId = layerId,
+            TileMatrixSetId = tileMatrixSetId,
+            StyleId = styleId,
+            TenantAuthKey = tenantAuthKey,
+            SelectedRasters = selectedRasters,
+            MergeStrategy = mergeStrategy,
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+            MosaicRule = mosaicRule,
+            RasterFormat = rasterFormat,
+            Level = level,
+            Row = row,
+            Col = col,
+            Window = window,
+        });
 
     internal static string GetTileFileExtension(RasterFormat rasterFormat)
         => rasterFormat switch

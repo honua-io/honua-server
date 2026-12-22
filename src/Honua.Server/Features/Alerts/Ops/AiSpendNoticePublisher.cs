@@ -18,7 +18,7 @@ internal static class AiSpendNoticePublisher
         foreach (var notice in batch.Pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (await notifications.TryNotifyAsync(batch.CreateNotification(notice), cancellationToken).ConfigureAwait(false)
+            if (await notifications.TryNotifyOnceAsync(batch.CreateNotification(notice), cancellationToken).ConfigureAwait(false)
                 && await batch.MarkQueued(notice, cancellationToken).ConfigureAwait(false))
             {
                 queued++;
