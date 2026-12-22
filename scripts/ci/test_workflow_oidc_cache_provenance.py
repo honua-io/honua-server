@@ -2,6 +2,8 @@
 """Regression checks for workflow OIDC guards, cache writes, and artifact provenance."""
 
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 import yaml
 
@@ -21,38 +23,114 @@ def step_by_name(job: dict, name: str) -> dict:
     raise AssertionError(f"Step {name!r} not found")
 
 
+def run_policy_script(script: str, extra_env: dict[str, str]) -> dict[str, str]:
+    with tempfile.NamedTemporaryFile("w+", encoding="utf-8") as output:
+        env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": output.name, **extra_env}
+        subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=env, check=True)
+        output.seek(0)
+        values: dict[str, str] = {}
+        for line in output.read().splitlines():
+            key, val = line.split("=", 1)
+            values[key] = val
+        return values
+
+
 class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
     def test_deploy_platform_images_guards_scan_only_cache_to(self) -> None:
         wf = load_workflow("deploy-platform-images.yml")
         job = wf["jobs"]["build-and-push"]
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
-        self.assertIn("refs/heads/trunk", policy["run"])
-        self.assertIn("refs/tags/v*.*.*", policy["run"])
+
+        cases = [
+            ("refs/heads/trunk", True),
+            ("refs/heads/TRUNK", False),
+            ("refs/heads/feature/test", False),
+            ("refs/tags/v2026.1.0", True),
+            ("refs/tags/v2026.1.0/nested", False),
+        ]
+        for ref, expect_export in cases:
+            with self.subTest(ref=ref):
+                out = run_policy_script(
+                    policy["run"],
+                    {"GITHUB_REF": ref, "CACHE_SCOPE": "honua-jit", "ARCH": "amd64"},
+                )
+                if expect_export:
+                    self.assertIn("buildcache:honua-jit-amd64,mode=max", out["cache_to"])
+                else:
+                    self.assertEqual(out["cache_to"], "")
 
         scan_build = step_by_name(job, "Build local image for security scan")
         cache_to = str((scan_build.get("with") or {}).get("cache-to", ""))
         self.assertEqual(cache_to, "${{ steps.cache_policy.outputs.cache_to }}")
 
-    def test_nightly_lambda_aot_guards_cache_to_on_publish(self) -> None:
+    def test_nightly_lambda_aot_guards_cache_to_and_target_repo(self) -> None:
         wf = load_workflow("nightly-container-build.yml")
         job = wf["jobs"]["build-lambda-aot"]
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
         self.assertIn("PUBLISH_MODE", policy.get("env") or {})
-        self.assertIn("refs/heads/trunk", policy["run"])
-        self.assertIn("refs/tags/nightly-candidate-", policy["run"])
+
+        base_env = {
+            "REGISTRY_GHCR": "ghcr.io",
+            "IMAGE_NAME_GHCR": "honua-io/honua-server",
+            "GITHUB_RUN_ID": "999",
+            "ARCH": "amd64",
+        }
+        cases = [
+            ("refs/heads/trunk", "true", True),
+            ("refs/heads/trunk", "false", False),
+            ("refs/heads/TRUNK", "true", False),
+            ("refs/heads/feature/test", "true", False),
+            ("refs/tags/nightly-candidate-abcdef0", "true", True),
+            ("refs/tags/nightly-candidate-abcdef0", "false", False),
+            ("refs/tags/nightly-candidate-abcdef0/nested", "true", False),
+        ]
+        for ref, publish_mode, expect_prod in cases:
+            with self.subTest(ref=ref, publish_mode=publish_mode):
+                out = run_policy_script(
+                    policy["run"],
+                    {**base_env, "GITHUB_REF": ref, "PUBLISH_MODE": publish_mode},
+                )
+                if expect_prod:
+                    self.assertIn("buildcache:honua-lambda-aot-amd64,mode=max", out["cache_to"])
+                    self.assertEqual(out["target_repo"], "ghcr.io/honua-io/honua-server")
+                else:
+                    self.assertEqual(out["cache_to"], "")
+                    self.assertEqual(out["target_repo"], "ghcr.io/honua-io/honua-server/proof-999")
 
         build = step_by_name(job, "Build nightly Lambda AOT candidate by digest")
-        cache_to = str((build.get("with") or {}).get("cache-to", ""))
-        self.assertEqual(cache_to, "${{ steps.cache_policy.outputs.cache_to }}")
+        build_with = build.get("with") or {}
+        self.assertEqual(str(build_with.get("cache-to", "")), "${{ steps.cache_policy.outputs.cache_to }}")
+        self.assertIn("name=${{ steps.cache_policy.outputs.target_repo }}", str(build_with.get("outputs", "")))
+        verify = step_by_name(job, "Verify nightly Lambda AOT candidate before registry publication")
+        self.assertEqual(
+            (verify.get("env") or {}).get("CANDIDATE"),
+            "${{ steps.cache_policy.outputs.target_repo }}@${{ steps.build.outputs.digest }}",
+        )
 
     def test_security_nightly_guards_cache_to_on_trunk(self) -> None:
         wf = load_workflow("security-nightly.yml")
         job = wf["jobs"]["container-security-scan"]
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
-        self.assertIn("refs/heads/trunk", policy["run"])
+
+        cases = [
+            ("refs/heads/trunk", True),
+            ("refs/heads/TRUNK", False),
+            ("refs/heads/feature/test", False),
+            ("refs/tags/v2026.1.0", False),
+        ]
+        for ref, expect_export in cases:
+            with self.subTest(ref=ref):
+                out = run_policy_script(
+                    policy["run"],
+                    {"GITHUB_REF": ref, "CACHE_SCOPE": "honua-jit-amd64"},
+                )
+                if expect_export:
+                    self.assertIn("buildcache:honua-jit-amd64,mode=max", out["cache_to"])
+                else:
+                    self.assertEqual(out["cache_to"], "")
 
         build = step_by_name(job, "Build container image for security testing")
         cache_to = str((build.get("with") or {}).get("cache-to", ""))
@@ -91,7 +169,7 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
             checkout_with.get("ref"),
             "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}",
         )
-        self.assertIs(checkout_with.get("persist-credentials"), False)
+        self.assertTrue(checkout_with.get("persist-credentials") is False)
         self.assertIn("head.repo.full_name == github.repository", str(checkout.get("if") or ""))
 
         wake = step_by_name(job, "Assume the build-host wake role")

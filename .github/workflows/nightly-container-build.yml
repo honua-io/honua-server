@@ -801,19 +801,23 @@ jobs:
         run: |
           set -euo pipefail
           cache_to=""
+          target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}/proof-${GITHUB_RUN_ID}"
           if [[ "${PUBLISH_MODE}" == "true" ]]; then
             case "${GITHUB_REF}" in
               refs/heads/trunk)
                 cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
+                target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
                 ;;
               refs/tags/nightly-candidate-*)
                 if [[ "${GITHUB_REF#refs/tags/}" != */* ]]; then
                   cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
+                  target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
                 fi
                 ;;
             esac
           fi
           echo "cache_to=${cache_to}" >> "$GITHUB_OUTPUT"
+          echo "target_repo=${target_repo}" >> "$GITHUB_OUTPUT"
 
       - name: Build nightly Lambda AOT candidate by digest
         id: build
@@ -828,7 +832,7 @@ jobs:
             VERSION=${{ needs.select-candidate.outputs.version }}
             HONUA_GIT_SHA=${{ needs.select-candidate.outputs.sha }}
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ steps.cache_policy.outputs.target_repo }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           secrets: |
@@ -850,7 +854,7 @@ jobs:
         shell: bash
         working-directory: ${{ runner.temp }}/nightly-tooling
         env:
-          CANDIDATE: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}@${{ steps.build.outputs.digest }}
+          CANDIDATE: ${{ steps.cache_policy.outputs.target_repo }}@${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           sudo apt-get update
