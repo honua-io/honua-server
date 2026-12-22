@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
@@ -242,6 +243,12 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         {
             // Caller-facing selector rejection (e.g. an unsupported where): same refusal as the layer executors.
             return LayerComputationBudget.Refusal($"Invalid {HandledProcessId} inputs: {ex.Message}");
+        }
+        catch (SourceSchemaDriftException ex)
+        {
+            // Written for clients: it names the layer, the lost columns and the remedy. Retrying cannot help.
+            Log.SourceReadFailed(_logger, job.OperationId, dataset.Id, ex);
+            return LayerComputationBudget.Refusal(ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

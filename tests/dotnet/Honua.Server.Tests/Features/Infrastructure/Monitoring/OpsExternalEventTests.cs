@@ -425,8 +425,8 @@ public sealed class OpsExternalEventTests
             return Task.FromResult(Events[externalEvent.Id]);
         }
 
-        public Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(DateTimeOffset since, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<OpsExternalEvent>>(Events.Values.Where(e => e.OccurredAt >= since).ToArray());
+        public Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(OpsExternalEventQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<OpsExternalEvent>>(Events.Values.Where(e => e.OccurredAt >= query.Since).ToArray());
     }
 
     private sealed class FakeQueue : IOpsEventQueueClient
