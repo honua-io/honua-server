@@ -455,15 +455,11 @@ follow [upgrade and rollback](upgrade-and-rollback.md). Keep the Gate migration
 policy; a contract migration needs its specific approval nonce. Never skip
 migrations or erase volumes to bypass a failure.
 
-Schema migrations are forward-only and must be idempotent and verified on an
-installed stack. An upgrade does not promise compatibility with an older image.
-Keep the target image and migrated database together and fix failures forward.
-An image switch never reverses migrations. Recover to a prior image only after
-restoring its matching verified backup, unless that exact image has been
-qualified against the installed schema. Stop all database writers before a
-restore, then verify readiness and retained data before admitting traffic.
-The schema-reader guard and contract-apply approval remain safeguards, not a
-rollback guarantee. See
+Schema changes ship in two steps, so between two releases later than 2026.1-rc.2
+you can return to the previous image without restoring the database. An image
+switch never reverses migrations. For any older image, stop all database writers,
+restore its matching verified backup, then verify readiness and retained data
+before admitting traffic. See
 [Rollback target eligibility](upgrade-and-rollback.md#rollback-target-eligibility).
 
 On a quickstart project, `HONUA_IMAGE` in `.env` does not choose the running

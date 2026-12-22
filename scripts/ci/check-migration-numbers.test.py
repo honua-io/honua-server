@@ -4,6 +4,7 @@
 from pathlib import Path
 import subprocess
 import hashlib
+import json
 import tempfile
 import unittest
 
@@ -214,6 +215,87 @@ class MigrationNumberTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("next free number: 003", result.stdout)
+
+    def land_on_trunk(self):
+        self.base = self.commit()
+        self.git("branch", "-f", "trunk")
+        return self.base
+
+    def write(self, path, content):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+
+    def record_release(self, revision):
+        self.write("eng/schema/released-schemas.v1.json",
+                   json.dumps({"releases": [{"release": "fixture-1", "serverRevision": revision,
+                                              "serverImage": "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64}]}))
+
+    def add_contract(self, marker="migration=002_AddTitle.sql"):
+        self.add(SERVER, "003_DropName.sql",
+                 f"-- honua:contract-completes {marker}\nALTER TABLE layers DROP COLUMN name;")
+        self.commit()
+
+    def test_contract_step_completing_a_released_expand_passes(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.record_release(self.land_on_trunk())
+        self.land_on_trunk()
+        self.add_contract()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_contract_step_completing_an_unreleased_expand_fails(self):
+        self.record_release(self.base)
+        self.add(SERVER, "002_AddTitle.sql")
+        self.land_on_trunk()
+        self.add_contract()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("002_AddTitle.sql is not in any release", result.stdout)
+
+    def test_contract_step_fails_while_nothing_is_released(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.land_on_trunk()
+        self.add_contract()
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_pull_request_cannot_declare_its_own_expand_released(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.record_release(self.commit())
+        self.add_contract()
+        self.assertIn("is not in any release", self.check().stdout)
+
+    def test_malformed_release_entry_fails(self):
+        for content in ("not json", "{}", '{"releases": [{}]}', json.dumps({"releases": [{"release": "x", "serverRevision": self.base, "serverImage": "latest"}]})):
+            with self.subTest(content=content):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write("eng/schema/released-schemas.v1.json", content)
+                self.commit()
+                self.assertIn("released-schemas.v1.json", self.check().stdout)
+
+    def test_bad_release_entry_on_trunk_can_be_repaired(self):
+        self.record_release("0" * 40)
+        self.land_on_trunk()
+        self.assertIn("must name a full trunk commit", self.check().stdout)
+        self.write("eng/schema/released-schemas.v1.json", '{"releases": []}')
+        self.commit()
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_contract_marker_must_name_one_migration(self):
+        for marker in ("", "migration=", "migration=../002_AddTitle.sql"):
+            with self.subTest(marker=marker):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.add_contract(marker)
+                self.assertIn("names exactly one migration", self.check().stdout)
+
+    def test_baseline_cannot_exempt_a_new_migration(self):
+        baseline = "eng/schema/expand-contract-baseline.txt"
+        self.write(baseline, f"{SERVER}/001_Initial.sql\n")
+        self.land_on_trunk()
+        self.assertEqual(self.check().returncode, 0)
+        self.write(baseline, f"{SERVER}/001_Initial.sql\n{SERVER}/002_Drop.sql\n")
+        self.commit()
+        self.assertIn("is frozen", self.check().stdout)
 
 
 if __name__ == "__main__":

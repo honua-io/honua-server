@@ -81,10 +81,11 @@ WARNING:
   (`CI / Trunk full run (stop the line)`) and a rolling issue per failing job (`scheduled-failure`).
   Until a full run is green, merge into the failing jobs' area only fixes or reverts labelled `trunk-fix`;
   auto-merge holds other PRs (`trunk-red-hold`). Org skill `honua-trunk-red` has the procedure.
-- **Scope**: plan in issues; build nothing unscoped. Before committing, delete scratch plans/notes or fold them into canonical docs/ADRs.
+- **Scope**: plan in issues; build nothing unscoped. Delete scratch plans/notes or fold them into docs/ADRs.
 
 ## Release component versions
 Contract/schema version bumps require `eng/release/component-versions.v1.json` updates; migrations do not.
+Migrations are two-step: additive now, removal a release later (`docs/adr/0093-two-step-schema-migrations.md`).
 `ContractVersionsStartupCheck` and the release train reject mismatches.
 
 <!-- fleet:begin v3 sha256=2c5c9896ef56430ddcee7221072ff5685b96d73f4c51561e4862a1a965218242 -->

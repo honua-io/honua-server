@@ -481,9 +481,8 @@ kubectl -n honua get configmap honua-honua-release-info -o yaml
 helm -n honua history honua
 ```
 
-Application rollback without a restore is safe only when the previous image has
-been qualified against the installed database. There is no rollback contract
-across migrations, additive or not; otherwise restore the matching backup.
+You can roll back to the previous release without a restore when both releases
+are later than 2026.1-rc.2. For any older target, restore the matching backup first.
 `honua-2026.1` is not a
 safe rollback target across any migration, and the only safe way back to 2026.1
 is restoring the backup taken before the upgrade. It predates the schema-reader
@@ -500,11 +499,9 @@ helm -n honua test honua
 
 `helm rollback` restores that revision's saved values, including
 `HONUA_SKIP_MIGRATIONS=true` when the revision was installed that way after an
-out-of-band migration Job. With the skip switch the reader still checks the
-journal, but it does not accept forward-compatibility declarations: it must
-ship every applied migration. A newer entry is refused, and `--wait` times out
-instead of serving. A saved skip-migrations revision is a safe rollback only
-when that image ships every applied migration.
+out-of-band migration Job. That revision checks the journal at startup and
+accepts migrations it does not ship on the same terms as one that runs
+migrations itself. If it refuses, `--wait` times out instead of serving.
 
 Helm cannot downgrade the database schema. If the previous image is not
 compatible, stop writes and restore the matching PostGIS backup and file-store

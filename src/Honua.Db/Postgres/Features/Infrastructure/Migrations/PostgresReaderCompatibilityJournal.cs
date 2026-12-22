@@ -22,7 +22,7 @@ internal static class PostgresReaderCompatibilityJournal
     internal static async Task<IReadOnlySet<string>> QualifyAsync(
         DbConnection connection,
         IReadOnlyList<string> unknownMigrations,
-        int readerSchema,
+        MigrationReader migrationReader,
         CancellationToken cancellationToken)
     {
         var accepted = new HashSet<string>(StringComparer.Ordinal);
@@ -40,7 +40,7 @@ internal static class PostgresReaderCompatibilityJournal
                 continue;
             }
 
-            var verdict = MigrationReaderCompatibility.Verify(declaration, name, readerSchema);
+            var verdict = MigrationReaderCompatibility.Verify(declaration, name, migrationReader);
             if (verdict.Accepted)
             {
                 accepted.Add(name);

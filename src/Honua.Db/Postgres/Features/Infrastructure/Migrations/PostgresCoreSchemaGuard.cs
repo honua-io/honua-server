@@ -905,8 +905,8 @@ internal sealed class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
         // check the migration runner applies. This is the HONUA_SKIP_MIGRATIONS=true and
         // degraded-start path: it never applies or records anything. Without the declaration table
         // every unknown entry is refused exactly as before.
-        await PostgresReaderCompatibilityJournal.QualifyAsync(connection, unknown, ReaderSchema(known), cancellationToken)
-            .ConfigureAwait(false);
+        await PostgresReaderCompatibilityJournal.QualifyAsync(
+            connection, unknown, new MigrationReader(ReaderSchema(known), known), cancellationToken).ConfigureAwait(false);
     }
 
     // The reader's own schema is its highest application migration; provider-root numbering is

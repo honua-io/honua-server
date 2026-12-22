@@ -186,7 +186,9 @@ public static class MigrationSafetyClassifier
             }
         }
 
-        return matchedRules;
+        return matchedRules.Union(
+            MigrationNarrowingAnalyzer.Detect(scopedSql.Replace(ExecutionScopeBoundary, ';').Replace(UntrustedDynamicScope, ' ')),
+            StringComparer.Ordinal).ToArray();
     }
 
     public static bool HasCompatibilityReviewMarker(string sql)

@@ -99,9 +99,9 @@ Connection details and service list: [gRPC reference](protocols/grpc.md).
 
 ## Database migrations
 
-Schema migrations are forward-only and additive where possible. Honua does not ship per-migration rollback scripts or a schema downgrade command. Destructive changes are staged across at least two releases (stop writing, then drop); recovery from a destructive migration requires restoring a pre-migration database backup, including the migration journal. Follow [backup and restore](../guides/deploy/backup-and-restore.md) and capture a recoverable backup before applying migrations.
+Schema changes ship in two steps: an additive step, then removal of the old shape at least one release later. Honua does not ship per-migration rollback scripts or a schema downgrade command. Follow [backup and restore](../guides/deploy/backup-and-restore.md) and capture a recoverable backup before applying migrations.
 
-Application rollback and database recovery are separate operations. Reverting the server image does not undo a migration. Use an older image against the migrated database only when that compatibility has been qualified; otherwise restore the matching backup before starting the compatible image. Migrations are forward-only, idempotent and tested on an installed stack; there is no rolling-rollback or N-1 reader compatibility contract. Migrations can be skipped at startup with `HONUA_SKIP_MIGRATIONS=true` (run them out of band instead); skipping does not reverse migrations already applied.
+Application rollback and database recovery are separate operations. Reverting the server image does not undo a migration. Between two releases later than 2026.1-rc.2, the previous release's image runs on the migrated database without a restore. Restore the matching backup, including the migration journal, before starting any older image. Migrations can be skipped at startup with `HONUA_SKIP_MIGRATIONS=true` (run them out of band instead); skipping does not reverse migrations already applied.
 
 ## Related pages
 

@@ -328,9 +328,9 @@ restore last.
 3. Single-node compose upgrades are not zero-downtime. The safe flow is:
    preflight, backup, pull the new image, start it with the same environment,
    verify `/healthz/ready`, then keep the previous tag and the verified
-   pre-upgrade backup. Returning to the previous image means restoring that
-   backup first, unless that image has been qualified against the installed
-   schema; otherwise fix forward.
+   pre-upgrade backup. You can return to the previous release's image without
+   that backup when both releases are later than 2026.1-rc.2; any older image
+   needs it restored first.
 
 4. Serverless or managed deployments may run migrations out of band with
    `HONUA_SKIP_MIGRATIONS=true`; keep the same preflight and contract-gate

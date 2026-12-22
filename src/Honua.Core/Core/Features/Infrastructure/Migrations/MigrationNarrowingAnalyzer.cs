@@ -1,0 +1,296 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.RegularExpressions;
+
+namespace Honua.Core.Features.Infrastructure.Migrations;
+
+// Finds changes that remove nothing but still reject what the previous release writes.
+// Input is executable SQL: comments and inert string literals are already blanked.
+internal sealed partial class MigrationNarrowingAnalyzer
+{
+    private const string ConstrainsExistingColumns = "constrain-existing-columns";
+
+    private readonly string[] _statements;
+    private readonly TableName[] _createdTables;
+    private readonly AlterAction[] _actions;
+    private readonly AddedColumn[] _addedColumns;
+
+    private sealed record TableName(string Schema, string Name)
+    {
+        public bool Matches(TableName other)
+            => Same(Name, other.Name) && (Schema.Length == 0 || other.Schema.Length == 0 || Same(Schema, other.Schema));
+    }
+
+    private sealed record AlterAction(TableName Table, string Text);
+
+    private sealed record AddedColumn(TableName Table, string Name, bool HasValueInExistingRows, bool IsUniquePerRow);
+
+    private MigrationNarrowingAnalyzer(string executableSql)
+    {
+        _statements = executableSql.Split(';', StringSplitOptions.TrimEntries);
+        _createdTables = _statements
+            .SelectMany(statement => CreateTable().Matches(statement))
+            .Select(ReadTable)
+            .ToArray();
+        _actions = _statements
+            .SelectMany(statement => AlterTable().Matches(statement))
+            .SelectMany(match => SplitTopLevel(match.Groups["actions"].Value, Comma())
+                .Select(action => new AlterAction(ReadTable(match), action)))
+            .ToArray();
+        _addedColumns = _actions
+            .Select(action => (action, column: AddColumn().Match(action.Text)))
+            .Where(added => added.column.Success)
+            .Select(added => new AddedColumn(
+                added.action.Table,
+                added.column.Groups["column"].Value.Trim('"'),
+                SuppliedValue().IsMatch(added.action.Text),
+                UniqueValue().IsMatch(added.action.Text)))
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<string> Detect(string executableSql)
+    {
+        var analyzer = new MigrationNarrowingAnalyzer(executableSql);
+        return analyzer._actions
+            .Where(action => !analyzer.IsCreatedHere(action.Table))
+            .Select(analyzer.ClassifyAction)
+            .Concat(analyzer.UniqueIndexesOnExistingColumns())
+            .Concat(analyzer.NarrowedDomains())
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private string? ClassifyAction(AlterAction action)
+    {
+        if (RenameAction().Match(action.Text) is { Success: true } rename)
+        {
+            return rename.Groups["target"].Value.ToUpperInvariant() switch
+            {
+                "TO" => "rename-table",
+                "CONSTRAINT" => "rename-constraint",
+                _ => "rename-column",
+            };
+        }
+
+        if (ColumnTypeAction().IsMatch(action.Text))
+        {
+            return "alter-column-type";
+        }
+
+        if (SetNotNullAction().IsMatch(action.Text))
+        {
+            return "set-not-null";
+        }
+
+        if (AddConstraint().Match(action.Text) is { Success: true } constraint)
+        {
+            return ClassifyConstraint(action.Table, constraint);
+        }
+
+        if (AddColumn().Match(action.Text) is not { Success: true } column)
+        {
+            return null;
+        }
+
+        return RequiredColumn().IsMatch(action.Text) && !SuppliedValue().IsMatch(action.Text)
+            ? "add-required-column-without-default"
+            : ClassifyInlineConstraints(action, column.Groups["column"].Value);
+    }
+
+    private string? ClassifyConstraint(TableName table, Match constraint)
+    {
+        var definition = constraint.Groups["definition"].Value;
+        var accepted = constraint.Groups["kind"].Value[0] switch
+        {
+            'N' or 'n' => false,
+            'C' or 'c' => AcceptsPreviousWrites(table, FirstGroup(definition)),
+            'P' or 'p' => KeyElements(definition).Any(element => KeyColumn(table, element) is { IsUniquePerRow: true }),
+            'F' or 'f' => KeyElements(definition).Any(element => KeyColumn(table, element) is { HasValueInExistingRows: false }),
+            _ => KeyAcceptsExistingRows(table, definition),
+        };
+        return accepted ? null : ConstrainsExistingColumns;
+    }
+
+    private string? ClassifyInlineConstraints(AlterAction action, string column)
+    {
+        var accepted = InlineCheck().Matches(action.Text)
+                .All(check => AcceptsPreviousWrites(action.Table, FirstGroup(check.Groups["definition"].Value)))
+            && (!InlineKey().IsMatch(action.Text) || KeyAcceptsExistingRows(action.Table, $"({column})"));
+        return accepted ? null : ConstrainsExistingColumns;
+    }
+
+    // The previous release leaves an added column at its default, or at NULL, which satisfies a CHECK unless it is tested for.
+    private bool AcceptsPreviousWrites(TableName table, string condition)
+    {
+        while (condition.StartsWith('(') && FirstGroup(condition).Length == condition.Length)
+        {
+            condition = condition[1..^1].Trim();
+        }
+
+        var terms = SplitTopLevel(condition, TopLevelAnd()).ToArray();
+        if (terms.Length > 1)
+        {
+            return terms.All(term => AcceptsPreviousWrites(table, term));
+        }
+
+        if (NullTest().Match(condition) is { Success: true } test
+            && Added(table, test.Groups["column"].Value) is { HasValueInExistingRows: false })
+        {
+            return test.Groups["negated"].Length == 0;
+        }
+
+        return ColumnReference().Matches(TypeName().Replace(condition, " "))
+            .All(reference => Added(table, reference.Value) is not null);
+    }
+
+    // A key column that is NULL in existing rows, or different in each, cannot collide.
+    private bool KeyAcceptsExistingRows(TableName table, string definition)
+        => KeyElements(definition).Any(element => KeyColumn(table, element) is { } column
+            && (column.IsUniquePerRow || (!column.HasValueInExistingRows && !NullsNotDistinct().IsMatch(definition))));
+
+    private static IEnumerable<string> KeyElements(string definition)
+        => FirstGroup(definition) is { Length: > 1 } key ? SplitTopLevel(key[1..^1], Comma()) : [];
+
+    private AddedColumn? KeyColumn(TableName table, string element)
+        => KeyElement().Match(element) is { Success: true } key ? Added(table, key.Groups["column"].Value) : null;
+
+    private AddedColumn? Added(TableName table, string column)
+        => _addedColumns.FirstOrDefault(added => added.Table.Matches(table) && Same(added.Name, column.Trim('"')));
+
+    private bool IsCreatedHere(TableName table) => _createdTables.Any(table.Matches);
+
+    private IEnumerable<string> UniqueIndexesOnExistingColumns()
+        => _statements
+            .SelectMany(statement => CreateUniqueIndex().Matches(statement))
+            .Select(match => (Table: ReadTable(match), Definition: match.Groups["definition"].Value))
+            .Where(index => !IsCreatedHere(index.Table) && !KeyAcceptsExistingRows(index.Table, index.Definition))
+            .Select(_ => ConstrainsExistingColumns);
+
+    private IEnumerable<string> NarrowedDomains()
+        => _statements.Where(statement => NarrowDomain().IsMatch(statement)).Select(_ => "constrain-domain");
+
+    private static IEnumerable<string> SplitTopLevel(string text, Regex separator)
+    {
+        var depth = 0;
+        var scanned = 0;
+        var start = 0;
+        foreach (Match match in separator.Matches(text))
+        {
+            for (; scanned < match.Index; scanned++)
+            {
+                depth += DepthChange(text[scanned]);
+            }
+
+            if (depth == 0)
+            {
+                yield return text[start..match.Index].Trim();
+                start = match.Index + match.Length;
+            }
+        }
+
+        yield return text[start..].Trim();
+    }
+
+    private static string FirstGroup(string definition)
+    {
+        var start = definition.IndexOf('(', StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return string.Empty;
+        }
+
+        var depth = 0;
+        var end = start;
+        do
+        {
+            depth += DepthChange(definition[end++]);
+        }
+        while (depth > 0 && end < definition.Length);
+
+        return definition[start..end];
+    }
+
+    private static int DepthChange(char character) => character switch { '(' => 1, ')' => -1, _ => 0 };
+
+    private static bool Same(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private static TableName ReadTable(Match match)
+    {
+        var parts = match.Groups["table"].Value.Replace("$HonuaSchema$", "honua", StringComparison.Ordinal).Split('.');
+        return new TableName(parts.Length > 1 ? parts[0].Trim('"') : string.Empty, parts[^1].Trim('"'));
+    }
+
+    private const RegexOptions Sql = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline;
+    private const string Name = @"(?:[\w$%]+|""[^""]+"")";
+    private const string Table = "(?<table>" + Name + @"(?:\." + Name + ")?)";
+    private const string AlterColumnPrefix = @"^ALTER\s+(?:COLUMN\s+)?" + Name + @"\s+";
+    private const string ConstraintKind = @"(?:CHECK|UNIQUE|PRIMARY\s+KEY|FOREIGN\s+KEY|EXCLUDE|NOT\s+NULL)\b";
+    private const string Keyword =
+        "AND|OR|NOT|NULL|IS|IN|BETWEEN|LIKE|ILIKE|SIMILAR|TO|TRUE|FALSE|ANY|ALL|SOME|ARRAY|CASE|WHEN|THEN|ELSE|END|" +
+        "DISTINCT|FROM|COLLATE|VALUE|INTERVAL|CURRENT_DATE|CURRENT_TIMESTAMP";
+
+    [GeneratedRegex(@"\bCREATE\s+(?:UNLOGGED\s+|(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?" + Table, Sql)]
+    private static partial Regex CreateTable();
+
+    [GeneratedRegex(@"\bALTER\s+(?:FOREIGN\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?" + Table + @"\s*\*?\s+(?<actions>.+)", Sql)]
+    private static partial Regex AlterTable();
+
+    [GeneratedRegex(@"\bCREATE\s+UNIQUE\s+INDEX\b.*?\bON\s+(?:ONLY\s+)?" + Table + "(?<definition>.*)", Sql)]
+    private static partial Regex CreateUniqueIndex();
+
+    [GeneratedRegex(@"\bALTER\s+DOMAIN\s+" + Name + @"(?:\." + Name + @")?\s+(?:ADD|SET\s+NOT\s+NULL)\b", Sql)]
+    private static partial Regex NarrowDomain();
+
+    [GeneratedRegex(@"^RENAME\s+(?<target>\S+)", Sql)]
+    private static partial Regex RenameAction();
+
+    [GeneratedRegex(AlterColumnPrefix + @"(?:SET\s+DATA\s+)?TYPE\b", Sql)]
+    private static partial Regex ColumnTypeAction();
+
+    [GeneratedRegex(AlterColumnPrefix + @"SET\s+NOT\s+NULL\b", Sql)]
+    private static partial Regex SetNotNullAction();
+
+    [GeneratedRegex(@"^ADD\s+(?:CONSTRAINT\s+" + Name + @"\s+)?(?<kind>" + ConstraintKind + ")(?<definition>.*)", Sql)]
+    private static partial Regex AddConstraint();
+
+    [GeneratedRegex(@"^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?!(?:CONSTRAINT\b|" + ConstraintKind + "))(?<column>" + Name + ")", Sql)]
+    private static partial Regex AddColumn();
+
+    [GeneratedRegex(@"(?<!\bIS\s+)\bNOT\s+NULL\b|\bPRIMARY\s+KEY\b", Sql)]
+    private static partial Regex RequiredColumn();
+
+    [GeneratedRegex(@"\bDEFAULT\b(?!\s+NULL\b)|\bGENERATED\b|\b(?:SMALL|BIG)?SERIAL\b", Sql)]
+    private static partial Regex SuppliedValue();
+
+    [GeneratedRegex(@"\bNULLS\s+NOT\s+DISTINCT\b", Sql)]
+    private static partial Regex NullsNotDistinct();
+
+    [GeneratedRegex(@"\bAS\s+IDENTITY\b|\b(?:SMALL|BIG)?SERIAL\b|\bgen_random_uuid\b|\buuidv[47]\b", Sql)]
+    private static partial Regex UniqueValue();
+
+    [GeneratedRegex(@"\bCHECK\b(?<definition>.*?)(?=\bCHECK\b|$)", Sql)]
+    private static partial Regex InlineCheck();
+
+    [GeneratedRegex(@"\bUNIQUE\b|\bPRIMARY\s+KEY\b", Sql)]
+    private static partial Regex InlineKey();
+
+    [GeneratedRegex(@"^\(*\s*(?<column>" + Name + @")\s+IS\s+(?<negated>NOT\s+)?NULL\b\s*(?:$|OR\b)", Sql)]
+    private static partial Regex NullTest();
+
+    [GeneratedRegex(@"^\(*\s*(?:(?:LOWER|UPPER|BTRIM|MD5)\s*\(\s*)?(?<column>" + Name + @")[\s)]*(?:\s(?!\s*IS\b)[\w.""\s]*)?$", Sql)]
+    private static partial Regex KeyElement();
+
+    [GeneratedRegex(@"(?:::\s*|\bAS\s+)""?[\w.]+""?(?:\s+PRECISION|\s+VARYING|\s+WITH(?:OUT)?\s+TIME\s+ZONE)?", Sql)]
+    private static partial Regex TypeName();
+
+    [GeneratedRegex(",", RegexOptions.CultureInvariant)]
+    private static partial Regex Comma();
+
+    [GeneratedRegex(@"\bAND\b", Sql)]
+    private static partial Regex TopLevelAnd();
+
+    [GeneratedRegex(@"(?:""[^""]+""|(?<![\w$:])(?!(?:" + Keyword + @")\b)[A-Z_][\w$]*\b)(?!\s*[.(])", Sql)]
+    private static partial Regex ColumnReference();
+}

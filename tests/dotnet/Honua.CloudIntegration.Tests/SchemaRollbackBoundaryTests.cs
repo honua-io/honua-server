@@ -145,6 +145,76 @@ public sealed class SchemaRollbackBoundaryTests(LocalSubstratePostgresFixture po
         (await command.ExecuteScalarAsync()).Should().Be(1L);
     }
 
+    [SkippableFact]
+    public async Task OlderReader_AfterContractStepCompletingAnExpandItShips_Starts()
+    {
+        Skip.IfNot(postgres.Available, "Docker/PostgreSQL is required for the rollback boundary proof.");
+        var connectionString = await postgres.CreateFreshDatabaseAsync();
+        var name = $"rollback_contract_{Guid.NewGuid():N}";
+        var older = SyntheticMigrationsCompiler.Compile(
+            name,
+            ("001_fixture.sql", "CREATE TABLE fixture (id integer PRIMARY KEY, legacy_name text);"),
+            ("002_reader_compatibility.sql", ReaderCompatibilityJournalScript()),
+            ("003_add_title.sql", "ALTER TABLE fixture ADD COLUMN title text;"));
+        var runner = new PostgresDatabaseMigrationRunner(
+            new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest), ServerCoreSchemaMigrations.Manifest);
+        (await runner.RunMigrationsAsync(connectionString, older)).Successful.Should().BeTrue();
+
+        var contractStep = $"{name}.004_drop_legacy_name.sql";
+        const string sql = "-- honua:contract-completes migration=003_add_title.sql\nALTER TABLE fixture DROP COLUMN legacy_name;";
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql + "\nINSERT INTO public.schema_versions (scriptname, applied) VALUES (@name, now());";
+        command.Parameters.AddWithValue("name", contractStep);
+        await command.ExecuteNonQueryAsync();
+        await PostgresDatabaseMigrationRunner.RecordReaderCompatibilityDeclarationsAsync(
+            connection, [MigrationReaderCompatibility.Declare(contractStep, sql)], CancellationToken.None);
+
+        var rolledBack = await runner.RunMigrationsAsync(connectionString, older);
+
+        rolledBack.Successful.Should().BeTrue(rolledBack.ErrorMessage);
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Upgrade_ThatWouldExpandAndContractTogether_IsRefusedOnlyOnAnExistingDatabase(bool existingDatabase)
+    {
+        Skip.IfNot(postgres.Available, "Docker/PostgreSQL is required for the rollback boundary proof.");
+        var connectionString = await postgres.CreateFreshDatabaseAsync();
+        var name = $"skipped_release_{Guid.NewGuid():N}";
+        var original = ("001_fixture.sql", "CREATE TABLE fixture (id integer PRIMARY KEY, legacy_name text);");
+        var runner = new PostgresDatabaseMigrationRunner(
+            new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest), ServerCoreSchemaMigrations.Manifest);
+        if (existingDatabase)
+        {
+            (await runner.RunMigrationsAsync(connectionString, SyntheticMigrationsCompiler.Compile(name, original)))
+                .Successful.Should().BeTrue();
+        }
+
+        var skippingRelease = SyntheticMigrationsCompiler.Compile(
+            name,
+            original,
+            ("002_add_title.sql", "ALTER TABLE fixture ADD COLUMN title text;"),
+            ("003_drop_legacy_name.sql",
+                "-- honua:contract-completes migration=002_add_title.sql\n-- honua:compatibility-review reason=unused\n" +
+                "ALTER TABLE fixture DROP COLUMN legacy_name;"));
+        var preflight = await runner.PlanMigrationsAsync(connectionString, skippingRelease);
+        var result = await runner.RunMigrationsAsync(connectionString, skippingRelease);
+
+        preflight.Successful.Should().Be(!existingDatabase, preflight.ErrorMessage);
+        result.Successful.Should().Be(!existingDatabase, result.ErrorMessage);
+        if (existingDatabase)
+        {
+            result.ErrorMessage.Should().Contain("003_drop_legacy_name.sql").And.Contain("Upgrade to the release before this one");
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand("SELECT COUNT(*) FROM public.schema_versions", connection);
+            (await command.ExecuteScalarAsync()).Should().Be(1L, "a refused upgrade applies nothing");
+        }
+    }
+
     [SkippableTheory]
     [InlineData("expand", null)]
     [InlineData("undeclared", null)]

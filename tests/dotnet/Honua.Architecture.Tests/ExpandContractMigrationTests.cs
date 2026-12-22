@@ -1,0 +1,119 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Migrations;
+using Xunit;
+
+namespace Honua.Architecture.Tests;
+
+[Trait("Category", "Architecture")]
+public sealed class ExpandContractMigrationTests
+{
+    private const string BaselineMigration = "src/Honua.Server/Migrations/001_Initial.sql";
+    private const string NewMigration = "src/Honua.Server/Migrations/900_New.sql";
+
+    private static readonly string[] _migrationRoots = ["src/Honua.Server/Migrations", "src/Honua.Db/Postgres/Migrations"];
+    private static readonly ExpandContractMigrationRule _rule = new(new HashSet<string> { BaselineMigration });
+
+    [ArchitectureTest]
+    public void MigrationsAfterTheBaseline_AreExpandStepsOrMarkedContractSteps()
+    {
+        var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
+        var baseline = File.ReadAllLines(Path.Join(root, "eng", "schema", "expand-contract-baseline.txt")).ToHashSet(StringComparer.Ordinal);
+        var migrations = _migrationRoots
+            .SelectMany(directory => Directory.EnumerateFiles(Path.Join(root, directory), "*.sql"))
+            .ToDictionary(file => Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
+        baseline.Should().NotBeEmpty().And.BeSubsetOf(migrations.Keys);
+
+        var rule = new ExpandContractMigrationRule(baseline);
+        var violations = migrations
+            .SelectMany(migration => rule.FindViolations(migration.Key, migration.Value).Select(violation => $"{migration.Key}: {violation}"))
+            .ToArray();
+
+        violations.Should().BeEmpty(
+            "the previous release must keep working on the new schema (docs/adr/0093-two-step-schema-migrations.md). " +
+            $"Ship the additive half now, and the removal in a later release marked '{MigrationContractStep.MarkerConvention}'");
+    }
+
+    [Theory]
+    [InlineData("DROP TABLE honua.layers;", "drop-table")]
+    [InlineData("DROP INDEX honua.ix_layers;", "drop-index")]
+    [InlineData("ALTER TABLE honua.layers DROP COLUMN legacy;", "drop-column")]
+    [InlineData("ALTER TABLE honua.layers DROP legacy;", "drop-other-object")]
+    [InlineData("ALTER TABLE honua.layers DROP CONSTRAINT ck_kind;", "drop-other-object")]
+    [InlineData("ALTER TABLE honua.layers RENAME TO datasets;", "rename-table")]
+    [InlineData("ALTER TABLE honua.layers RENAME COLUMN a TO b;", "rename-column")]
+    [InlineData("ALTER TABLE honua.layers RENAME a TO b;", "rename-column")]
+    [InlineData("ALTER TABLE honua.layers RENAME CONSTRAINT a TO b;", "rename-constraint")]
+    [InlineData("ALTER TABLE honua.layers ALTER COLUMN name TYPE varchar(10);", "alter-column-type")]
+    [InlineData("ALTER TABLE honua.layers ALTER name SET DATA TYPE varchar(10);", "alter-column-type")]
+    [InlineData("ALTER TABLE honua.layers ALTER name SET NOT NULL;", "set-not-null")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN kind text NOT NULL;", "add-required-column-without-default")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN a text, ADD b text DEFAULT NULL NOT NULL;", "add-required-column-without-default")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN a numeric(4, 2) NOT NULL;", "add-required-column-without-default")]
+    [InlineData("ALTER TABLE honua.layers ADD CONSTRAINT ck CHECK (length(name) < 10);", "constrain-existing-columns")]
+    [InlineData("CREATE UNIQUE INDEX ux ON honua.layers (name);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN n text, ADD CONSTRAINT ck CHECK (name <> 'dup' OR n IS NOT NULL);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.maps ADD COLUMN slug text; ALTER TABLE honua.layers ADD UNIQUE (slug);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN n int DEFAULT 0; CREATE UNIQUE INDEX ux ON honua.layers (name, n);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN n int; CREATE UNIQUE INDEX ux ON honua.layers (name) WHERE n IS NULL;", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN a text NOT NULL CHECK (a <> 'default value');", "add-required-column-without-default")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN a text DEFAULT 'http://x--y', ADD COLUMN b text NOT NULL;", "add-required-column-without-default")]
+    [InlineData("ALTER DOMAIN honua.slug ADD CONSTRAINT short CHECK (length(VALUE) < 9);", "constrain-domain")]
+    [InlineData("ALTER TABLE honua.layers ADD CONSTRAINT nn NOT NULL name;", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text, ADD CONSTRAINT ck CHECK (x IS NOT NULL) NOT VALID;", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text CHECK (x IS NOT NULL);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text; CREATE UNIQUE INDEX ux ON honua.layers (name, COALESCE(x, ''));", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text; CREATE UNIQUE INDEX ux ON honua.layers ((x IS NULL));", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN c int NOT NULL DEFAULT 0 UNIQUE;", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN f boolean CHECK (name <> 'dup');", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN k bigint, ADD PRIMARY KEY (k);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text, ADD CHECK ((x IS NULL OR name = x) AND name <> 'dup');", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE archive.layers (id int); ALTER TABLE honua.layers ADD UNIQUE (name);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN note text CHECK (note IS NOT NULL OR id > 0);", "constrain-existing-columns")]
+    [InlineData("ALTER DOMAIN honua.slug SET NOT NULL;", "constrain-domain")]
+    [InlineData("DO $$ BEGIN EXECUTE 'ALTER TABLE honua.layers ' || 'ADD CONSTRAINT ck CHECK (name IS NOT NULL)'; END $$;", "constrain-existing-columns")]
+    [InlineData("DO $$ BEGIN EXECUTE 'DROP TABLE honua.layers'; END $$;", "drop-table")]
+    [InlineData("DO $$ BEGIN ALTER TABLE honua.layers ADD kind text NOT NULL; END $$;", "add-required-column-without-default")]
+    [InlineData("-- honua:compatibility-review reason=reviewed\nDROP TABLE honua.layers;", "drop-table")]
+    [InlineData("-- honua:contract-completes migration=\nDROP TABLE honua.layers;", "drop-table")]
+    [InlineData("-- honua:migration-phase contract\nSELECT 1;", "declared-contract-phase")]
+    public void Rule_UnmarkedDestructiveOrNarrowingChange_IsRejected(string sql, string violation)
+        => _rule.FindViolations(NewMigration, sql).Should().Contain(violation);
+
+    [Theory]
+    [InlineData("CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL); CREATE UNIQUE INDEX ux ON notes (body);")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN IF NOT EXISTS note text;")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN revision bigint NOT NULL DEFAULT 0;")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN revision bigint, ADD CONSTRAINT ck CHECK (revision >= 0);")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN slug text; CREATE UNIQUE INDEX ux ON honua.layers (slug);")]
+    [InlineData("ALTER TABLE honua.layers ALTER COLUMN note DROP NOT NULL;")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN state text NOT NULL DEFAULT 'open'; ALTER TABLE honua.layers ADD CONSTRAINT ck CHECK (lower(state) IN ('open', 'shut'));")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN kind text DEFAULT 'a' NOT NULL;")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN p uuid NOT NULL DEFAULT gen_random_uuid(); CREATE UNIQUE INDEX ux ON honua.layers (p);")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN k bigint GENERATED ALWAYS AS IDENTITY UNIQUE;")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text; CREATE UNIQUE INDEX ux ON $HonuaSchema$.layers (lower(x) DESC NULLS LAST);")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x text CHECK (x::double precision > 0 AND CAST(x AS integer) BETWEEN 1 AND 9 AND honua.is_fine(x));")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN x interval, ADD CHECK (x > interval '0');")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN low int, ADD COLUMN high int CHECK ((low IS NULL) = (high IS NULL) AND (low IS NULL OR (name IS NOT NULL AND low <= high)));")]
+    [InlineData("COMMENT ON TABLE honua.layers IS 'ALTER TABLE honua.layers RENAME a TO b';")]
+    [InlineData("CREATE INDEX ix ON honua.layers (name); -- replaces DROP TABLE honua.layers")]
+    public void Rule_ExpandStep_IsAccepted(string sql)
+        => _rule.FindViolations(NewMigration, sql).Should().BeEmpty();
+
+    [Fact]
+    public void Rule_ContractStepNamingItsExpandMigration_IsAccepted()
+        => _rule.FindViolations(NewMigration,
+            "-- honua:contract-completes migration=800_AddTitle.sql\nALTER TABLE honua.layers DROP COLUMN legacy;").Should().BeEmpty();
+
+    [Theory]
+    [InlineData("-- honua:reader-incompatible reason=older servers misread it\nCREATE TABLE t (id int);")]
+    [InlineData("-- honua:contract-completes migration=800_AddTitle.sql\n-- honua:reader-compatible-from schema=900\nSELECT 1;")]
+    public void Rule_MigrationThatExcludesEarlierServers_IsRejected(string sql)
+        => _rule.FindViolations(NewMigration, sql).Should().ContainSingle().Which.Should().Contain("honua:reader-");
+
+    [Fact]
+    public void Rule_BaselineMigration_IsNotJudged()
+        => _rule.FindViolations(BaselineMigration, "DROP TABLE honua.layers;").Should().BeEmpty();
+}
