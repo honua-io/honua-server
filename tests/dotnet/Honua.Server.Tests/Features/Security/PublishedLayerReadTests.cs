@@ -4,9 +4,6 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
-using Grpc.Core;
-using Grpc.Net.Client;
-using Grpc.Net.Client.Web;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -35,6 +32,18 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.QueryBins)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryBins")]
+    public async Task QueryBins_LayerPublishedTwice_CountsTheRowsOfThePublishedLayer()
+    {
+        var bins = await fixture.GetJsonAsync(
+            $"{FeatureLayer}/queryBins?f=json&bin={Uri.EscapeDataString("""{"classificationBin":{"field":"name"}}""")}");
+
+        bins.GetRawText().Should().Contain(PublishedLayerReadFixture.PublishedRow).And.NotContain(PublishedLayerReadFixture.OtherRow);
     }
 
     [IntegrationTest]
@@ -139,13 +148,9 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords")]
     public async Task GrpcRelatedRecords_LayersPublishedTwice_FiltersOriginsAndRelatedRows()
     {
-        using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
-        {
-            HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, fixture.App.CreateHandler()),
-        });
-        var client = new Proto.FeatureService.FeatureServiceClient(channel);
+        using var client = new FeatureServiceGrpcClient(fixture.App);
 
-        var response = await client.QueryRelatedRecordsAsync(
+        var response = await client.Service.QueryRelatedRecordsAsync(
             new Proto.QueryRelatedRecordsRequest
             {
                 ServiceId = WebAppFixture.TestServiceId,
@@ -154,7 +159,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
                 ObjectIds = { fixture.PublishedId, fixture.OtherId },
                 OutFields = { "name" },
             },
-            new Metadata { { "X-Honua-Test-Schema", fixture.App.CurrentSchema! } });
+            client.Headers);
 
         response.Groups.SelectMany(static group => group.Features.Select(
                 feature => (group.ObjectId, feature.Attributes["name"].StringValue)))

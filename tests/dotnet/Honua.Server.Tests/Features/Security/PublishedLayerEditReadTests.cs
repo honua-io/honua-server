@@ -75,18 +75,21 @@ public sealed class PublishedLayerEditReadTests(PublishedLayerReadFixture fixtur
     [IntegrationTest]
     [Operation(Operations.Append)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
-    public async Task Append_UpsertKeyOfAnotherPublication_LeavesThatRowUnchanged()
+    public async Task Append_UpsertByKey_UpdatesThePublishedRowsOnly()
     {
-        var (_, other) = await InsertPairAsync("append");
+        const string sharedKey = "append-key";
+        var published = await fixture.InsertAsync(0, -122.75, new() { ["name"] = PublishedLayerReadFixture.PublishedRow, ["description"] = "append", ["category"] = sharedKey });
+        var other = await fixture.InsertAsync(0, -122.25, new() { ["name"] = PublishedLayerReadFixture.OtherRow, ["description"] = "append", ["category"] = sharedKey });
 
         await fixture.PostFormAsync($"{FeatureLayer}/append", new()
         {
             ["f"] = "json",
             ["upsert"] = "true",
-            ["upsertMatchingField"] = "name",
-            ["edits"] = """[{"attributes":{"name":"other-row","description":"appended"},"geometry":{"x":-122.5,"y":37.5}}]""",
+            ["upsertMatchingField"] = "category",
+            ["edits"] = """[{"attributes":{"category":"append-key","name":"published-row","description":"appended"},"geometry":{"x":-122.5,"y":37.5}}]""",
         });
 
+        (await fixture.ReadDescriptionAsync(published)).Should().Be("appended");
         (await fixture.ReadDescriptionAsync(other)).Should().Be("append");
     }
 

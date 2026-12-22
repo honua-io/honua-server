@@ -28,6 +28,8 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
     public const string OtherRow = "other-row";
     public const string PublishedChild = "published-child";
     public const string OtherChild = "other-child";
+    public const string OtherServiceName = "other-publication";
+    public const string OtherLayerSuffix = "-other";
     private const string OtherServiceId = "svc-other-publication";
 
     public WebAppFixture App { get; } = new WebAppFixture()
@@ -126,18 +128,15 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         return result;
     }
 
-    public static void ShouldDrawPublishedRowOnly(byte[] png)
+    public static void ShouldDrawPublishedRowOnly(byte[] png) => ShouldDraw(png, west: true, east: false);
+
+    public static void ShouldDraw(byte[] png, bool west, bool east)
     {
         using var image = SKBitmap.Decode(png);
         image.Should().NotBeNull(Encoding.UTF8.GetString(png));
-        DrawnPixels(image!, 0, image!.Width / 2).Should().BeGreaterThan(0, "the published row is drawn");
-        DrawnPixels(image, image.Width / 2, image.Width).Should().Be(0, "only the published rows are drawn");
+        (DrawnPixels.Count(image!, 0, image!.Width / 2) > 0, DrawnPixels.Count(image, image.Width / 2, image.Width) > 0)
+            .Should().Be((west, east), "each half of the image holds the row of one publication");
     }
-
-    private static int DrawnPixels(SKBitmap image, int fromColumn, int toColumn)
-        => Enumerable.Range(0, image.Height)
-            .SelectMany(y => Enumerable.Range(fromColumn, toColumn - fromColumn).Select(x => image.GetPixel(x, y)))
-            .Count(pixel => pixel.Alpha > 0 && (pixel.Red < 250 || pixel.Green < 250 || pixel.Blue < 250));
 
     private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response)
     {
@@ -160,7 +159,7 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         var service = graph.Services.Single(static candidate => candidate.Metadata.Id == "svc-test");
         var others = published.Where(layer => layer.ServiceId == service.Metadata.Id).Select(layer => layer with
         {
-            Metadata = layer.Metadata with { Id = $"{layer.Metadata.Id}-other" },
+            Metadata = layer.Metadata with { Id = layer.Metadata.Id + OtherLayerSuffix },
             ServiceId = OtherServiceId,
             IsPrimary = false,
             PermanentFilter = NameFilter(layer, OtherRow, OtherChild),
@@ -170,7 +169,7 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
             Services =
             [
                 .. graph.Services,
-                service with { Metadata = service.Metadata with { Id = OtherServiceId, Name = "other-publication" } },
+                service with { Metadata = service.Metadata with { Id = OtherServiceId, Name = OtherServiceName } },
             ],
             Publications =
             [

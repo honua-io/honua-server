@@ -4,9 +4,6 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
-using Grpc.Core;
-using Grpc.Net.Client;
-using Grpc.Net.Client.Web;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -90,8 +87,8 @@ public sealed class LayerDisabledProtocolTests : IAsyncLifetime
             Publications = [.. graph.Publications.Select(static layer => layer with { DisabledProtocols = [ServiceProtocols.MapServer] })],
         });
 
-        CountVisiblePixels(before).Should().BeGreaterThan(0);
-        CountVisiblePixels(await _fixture.Client.GetByteArrayAsync(map)).Should().Be(0);
+        DrawnPixels.Count(before).Should().BeGreaterThan(0);
+        DrawnPixels.Count(await _fixture.Client.GetByteArrayAsync(map)).Should().Be(0);
     }
 
     [IntegrationTest]
@@ -100,23 +97,16 @@ public sealed class LayerDisabledProtocolTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeService")]
     public async Task GrpcDisabledOnLayer_ServiceDescriptionOmitsTheLayer()
     {
-        using var channel = CreateGrpcChannel();
-        var client = new Proto.FeatureService.FeatureServiceClient(channel);
+        using var client = new FeatureServiceGrpcClient(_fixture);
         var request = new Proto.DescribeServiceRequest { ServiceId = WebAppFixture.TestServiceId };
-        var headers = new Metadata { { "X-Honua-Test-Schema", _fixture.CurrentSchema! } };
-        var before = await client.DescribeServiceAsync(request, headers);
+        var before = await client.Service.DescribeServiceAsync(request, client.Headers);
 
         WithdrawLayer("Grpc");
 
-        var after = await client.DescribeServiceAsync(request, headers);
+        var after = await client.Service.DescribeServiceAsync(request, client.Headers);
         before.ToString().Should().Contain($"\"{LayerName}\"");
         after.ToString().Should().NotContain($"\"{LayerName}\"").And.Contain(OtherLayerName);
     }
-
-    private GrpcChannel CreateGrpcChannel() => GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
-    {
-        HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, _fixture.CreateHandler()),
-    });
 
     private void WithdrawLayer(string protocol)
         => _fixture.MutateV2Graph(graph => graph with
@@ -139,11 +129,5 @@ public sealed class LayerDisabledProtocolTests : IAsyncLifetime
 
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return !json.RootElement.TryGetProperty("error", out _);
-    }
-
-    private static int CountVisiblePixels(byte[] png)
-    {
-        using var image = SkiaSharp.SKBitmap.Decode(png);
-        return image!.Pixels.Count(static pixel => pixel.Alpha > 0 && (pixel.Red < 250 || pixel.Green < 250 || pixel.Blue < 250));
     }
 }
