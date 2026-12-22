@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Configuration;
@@ -28,7 +30,7 @@ internal static partial class ImportIdempotency
     {
         if (!context.Request.Headers.TryGetValue(HeaderName, out var values))
         {
-            await call.Execute().ConfigureAwait(false);
+            await call.Execute(null).ConfigureAwait(false);
             return;
         }
 
@@ -72,7 +74,7 @@ internal static partial class ImportIdempotency
         byte[] body;
         try
         {
-            body = await CaptureAsync(context, scope.Call).ConfigureAwait(false);
+            body = await CaptureAsync(context, scope).ConfigureAwait(false);
         }
         catch
         {
@@ -120,14 +122,14 @@ internal static partial class ImportIdempotency
 
     // The import writes into a buffer so its answer can be stored before it is sent. A failure
     // restores the real body first, so the endpoint's own error handling still answers.
-    private static async Task<byte[]> CaptureAsync(HttpContext context, ImportIdempotentCall call)
+    private static async Task<byte[]> CaptureAsync(HttpContext context, ImportIdempotencyScope scope)
     {
         var responseBody = context.Response.Body;
         await using var buffer = new MemoryStream();
         context.Response.Body = buffer;
         try
         {
-            await call.Execute().ConfigureAwait(false);
+            await scope.Call.Execute(scope.RequestId).ConfigureAwait(false);
             return buffer.ToArray();
         }
         finally
@@ -135,6 +137,10 @@ internal static partial class ImportIdempotency
             context.Response.Body = responseBody;
         }
     }
+
+    // Call once an import has committed: what remains finishes even when the client has gone, so the stored answer
+    // is complete and a retry replays it instead of importing again.
+    internal static void FinishDespiteDisconnect(HttpContext context) => context.RequestAborted = CancellationToken.None;
 
     private static async Task ReplayAsync(HttpContext context, ImportIdempotencyScope scope, byte[] stored)
     {
@@ -184,6 +190,9 @@ internal static partial class ImportIdempotency
         public required IdempotencyPayloadStore Store { get; init; }
         public required ILogger Logger { get; init; }
 
+        // The same for a retry of the same request under the same key, even after the stored answer was lost.
+        public string RequestId => $"request:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{Key}\n{Fingerprint}")))}";
+
         public void LogUnavailable(Exception exception) => StoreUnavailable(Logger, Call.Operation, exception);
     }
 }
@@ -192,7 +201,8 @@ internal sealed record ImportIdempotentCall
 {
     public required string Operation { get; init; }
     public required Func<Task<string>> ComputeFingerprint { get; init; }
-    public required Func<Task> Execute { get; init; }
+    // Receives the identity a retry of this request shares, or null when the caller sent no key.
+    public required Func<string?, Task> Execute { get; init; }
 }
 
 internal sealed record ImportIdempotencyReceipt

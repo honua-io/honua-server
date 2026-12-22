@@ -193,6 +193,56 @@ public sealed class FileImportJobExecutorCleanupTests
         storage.Deletes.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public async Task EveryAttempt_SharesTheJobsIdentitySoItsRowsAreAppendedOnce()
+    {
+        ImportRequest? imported = null;
+        var importer = new ScriptedImporter((request, _) =>
+        {
+            imported = request;
+            return Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1));
+        });
+
+        await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload });
+
+        imported!.AppendOnceId.Should().Be("job-1");
+    }
+
+    [UnitTest]
+    public async Task StagedUpload_IsDeletedOnlyAfterTheResultIsRecorded()
+    {
+        var progress = new MemoryProgress();
+        ImportStatus? statusAtDelete = null;
+        var storage = new RecordingStorage { OnDelete = () => statusAtDelete = (progress.Last as ImportProgress)?.Status };
+        var importer = new ScriptedImporter((_, _) => Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1)));
+
+        await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, Progress = progress });
+
+        statusAtDelete.Should().Be(ImportStatus.Completed, "a retry can only read the upload while its staged copy exists");
+        storage.Deletes.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task RetryAfterTheResultWasRecorded_CompletesTheJobWithoutImportingAgain()
+    {
+        var progress = new MemoryProgress();
+        var imports = 0;
+        var importer = new ScriptedImporter((_, _) =>
+        {
+            imports++;
+            return Task.FromResult(ImportResult.CreateSuccess(
+                "roads", SupportedFileFormat.GeoPackage, 3, physicalTableName: "imp_roads", schema: "imports"));
+        });
+        await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload, Progress = progress });
+
+        var retried = await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload, Progress = progress });
+
+        imports.Should().Be(1);
+        retried.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        retried.CompletedWithCommittedEffects.Should().BeTrue();
+        ((ImportProgress)progress.Last!).PhysicalTableName.Should().Be("imp_roads");
+    }
+
     private static readonly ImportRequest StagedUpload = new()
     {
         CloudFileId = "upload-copy",
@@ -412,6 +462,8 @@ public sealed class FileImportJobExecutorCleanupTests
 
         public ProbeScope? Scope { get; set; }
 
+        public Action? OnDelete { get; init; }
+
         public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
 
         public Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
@@ -449,6 +501,7 @@ public sealed class FileImportJobExecutorCleanupTests
 
         public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
         {
+            OnDelete?.Invoke();
             Deletes.Add((fileId, cancellationToken));
             DeletedWhileScopeAlive = Scope is { Disposed: false };
             return Task.FromResult(true);

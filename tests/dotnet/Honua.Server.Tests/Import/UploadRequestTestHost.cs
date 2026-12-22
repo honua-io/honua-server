@@ -129,7 +129,7 @@ internal static class UploadRequestTestHost
 
 internal sealed record ImportClient(HttpClient Client, string? IdempotencyKey = null)
 {
-    public async Task<HttpResponseMessage> PostAsync(string path, HttpContent content)
+    public async Task<HttpResponseMessage> PostAsync(string path, HttpContent content, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
         if (IdempotencyKey is not null)
@@ -137,6 +137,6 @@ internal sealed record ImportClient(HttpClient Client, string? IdempotencyKey = 
             request.Headers.Add("Idempotency-Key", IdempotencyKey);
         }
 
-        return await Client.SendAsync(request);
+        return await Client.SendAsync(request, cancellationToken);
     }
 }

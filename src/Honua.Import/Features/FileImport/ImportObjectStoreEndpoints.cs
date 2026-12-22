@@ -22,7 +22,7 @@ internal static partial class ImportEndpoints
     internal const string RawSourceRefusedMessage =
         "sourceUri and assumeRoleArn are not accepted. Import through a connection with connectionId and key.";
 
-    private static async Task HandleImportFileFromObjectStore(HttpContext context)
+    private static async Task HandleImportFileFromObjectStore(HttpContext context, string? appendOnceId)
     {
         if (!HttpMethods.IsPost(context.Request.Method))
         {
@@ -183,7 +183,8 @@ internal static partial class ImportEndpoints
                 return;
             }
 
-            var importResult = await importService.ImportFileAsync(importRequest, cancellationToken).ConfigureAwait(false);
+            var importResult = await importService
+                .ImportFileAsync(importRequest with { AppendOnceId = appendOnceId }, cancellationToken).ConfigureAwait(false);
             importResult = importResult with
             {
                 SourceKind = importRequest.SourceKind,
@@ -191,6 +192,8 @@ internal static partial class ImportEndpoints
             };
             if (importResult.Success)
             {
+                ImportIdempotency.FinishDespiteDisconnect(context);
+                cancellationToken = CancellationToken.None;
                 var snapshotSchema = string.IsNullOrWhiteSpace(importResult.Schema)
                     ? importRequest.TargetSchema
                     : importResult.Schema;

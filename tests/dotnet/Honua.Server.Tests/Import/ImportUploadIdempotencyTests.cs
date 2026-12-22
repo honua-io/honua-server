@@ -143,7 +143,7 @@ public sealed class ImportUploadIdempotencyTests
     }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "MultipartFormDataContent owns and disposes its parts.")]
-    private static MultipartFormDataContent RasterForm(string name)
+    internal static MultipartFormDataContent RasterForm(string name)
     {
         var form = new MultipartFormDataContent();
         var file = new ByteArrayContent(RasterImportEndpointTests.CreateMinimalGeoTiffBytes());

@@ -380,6 +380,8 @@ internal sealed partial class StreamingFileImportService
         internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
         internal required bool IsNewTarget { get; init; }
         internal ImportKeyField? KeyField { get; init; }
+        internal string? AppendOnceId { get; init; }
+        internal string? JobId { get; init; }
 
         internal ImportedDatasetSpatialMetadata.Identity LiveIdentity
             => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
@@ -409,57 +411,97 @@ internal sealed partial class StreamingFileImportService
         await insert.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    private const string RowsAlreadyAppendedWarning =
+        "An earlier attempt of this import had already added these rows, so they were not added again.";
+
     private async Task<IReadOnlyList<string>> AppendStagingIntoTargetAsync(
         NpgsqlConnection connection, StagedAppend append, CancellationToken cancellationToken)
     {
-        var (schemaName, liveTableName, stagingTableName) = append;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
             await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
-            await ValidateDirectImportAsync(connection, transaction, schemaName, liveTableName,
+            await ValidateDirectImportAsync(connection, transaction, append.Schema, append.LiveTable,
                 append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
-            if (append.KeyField is { IsStored: true } key)
-            {
-                await ImportKeyFields.ThrowIfAppendRepeatsKeysAsync(
-                    new(transaction, schemaName, (liveTableName, stagingTableName)), key, cancellationToken);
-            }
-            var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
-                transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
-            var previousType = await ReadImportedGeometryTypeAsync(
-                connection, transaction, schemaName, liveTableName, cancellationToken);
-            await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
-                transaction, AppendContract(append, previousType), cancellationToken);
-            if (previousType is not null)
-            {
-                await ClearImportedGeometryTypeAsync(
-                    connection, transaction, schemaName, liveTableName, cancellationToken);
-            }
-            await InsertStagedRowsAsync(transaction, append, cancellationToken);
 
-            if (append.IsNewTarget || previousType is not null)
-            {
-                await RefreshImportedGeometryTypeAsync(
-                    connection, schemaName, liveTableName, cancellationToken, transaction, previousType);
-            }
+            var alreadyAppended = append.AppendOnceId is { } appendOnceId
+                && await ImportedDatasetSpatialMetadata.JobCommittedAsync(
+                    connection, (new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable), appendOnceId), cancellationToken);
+            var warnings = alreadyAppended
+                ? [RowsAlreadyAppendedWarning]
+                : await AppendStagedRowsAsync(transaction, append, cancellationToken);
 
             await using (var drop = new NpgsqlCommand(DropImportStagingTableSql, connection, transaction))
             {
-                drop.Parameters.AddWithValue("schema_name", schemaName);
-                drop.Parameters.AddWithValue("table_name", liveTableName);
+                drop.Parameters.AddWithValue("schema_name", append.Schema);
+                drop.Parameters.AddWithValue("table_name", append.LiveTable);
                 await drop.ExecuteNonQueryAsync(cancellationToken);
             }
-            await InvokeCommitParticipantAsync(
-                append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
 
             await transaction.CommitSafelyAsync(cancellationToken);
-            return fitWarnings;
+            return warnings;
         }
         catch
         {
             await transaction.RollbackAsync(CancellationToken.None);
             throw;
         }
+    }
+
+    private async Task<IReadOnlyList<string>> AppendStagedRowsAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        var (schemaName, liveTableName, stagingTableName) = append;
+        if (append.KeyField is { IsStored: true } key)
+        {
+            await ImportKeyFields.ThrowIfAppendRepeatsKeysAsync(
+                new(transaction, schemaName, (liveTableName, stagingTableName)), key, cancellationToken);
+        }
+        var fitWarnings = await ImportAppendColumnFit.CheckAndWidenAsync(
+            transaction, new(schemaName, liveTableName, stagingTableName), cancellationToken);
+        var previousType = await ReadImportedGeometryTypeAsync(
+            connection, transaction, schemaName, liveTableName, cancellationToken);
+        await ImportPublishedGeometryGuard.ThrowIfContractChangesAsync(
+            transaction, AppendContract(append, previousType), cancellationToken);
+        if (previousType is not null)
+        {
+            await ClearImportedGeometryTypeAsync(
+                connection, transaction, schemaName, liveTableName, cancellationToken);
+        }
+        await InsertStagedRowsAsync(transaction, append, cancellationToken);
+
+        if (append.IsNewTarget || previousType is not null)
+        {
+            await RefreshImportedGeometryTypeAsync(
+                connection, schemaName, liveTableName, cancellationToken, transaction, previousType);
+        }
+
+        await RecordAppendingJobAsync(transaction, append, cancellationToken);
+        await InvokeCommitParticipantAsync(
+            append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
+        return fitWarnings;
+    }
+
+    private async Task RecordAppendingJobAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        if ((append.AppendOnceId ?? append.JobId) is not { } jobId)
+        {
+            return;
+        }
+
+        var registry = new ImportKeyScope(transaction, new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable));
+        if (await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, jobId, cancellationToken))
+        {
+            return;
+        }
+
+        // A Dataset imported before the registry existed has no row until its first append records one.
+        await ImportedDatasetSpatialMetadata.WriteAsync(
+            transaction.Connection!, transaction, _schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable, "geometry",
+            append.LiveIdentity, append.StorageSrid, append.CoordinateEpoch, cancellationToken);
+        await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, jobId, cancellationToken);
     }
 
     private static async Task InvokeCommitParticipantAsync(

@@ -237,7 +237,7 @@ internal static partial class RasterImportEndpoints
                 ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
                     new ImportFingerprintSource { FilePath = request.FilePath, Options = DescribeRasterOptions(request) },
                     cancellationToken),
-                Execute = () => ImportParsedRasterAsync(context, request, cancellationToken),
+                Execute = _ => ImportParsedRasterAsync(context, request, cancellationToken),
             }, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -284,10 +284,12 @@ internal static partial class RasterImportEndpoints
             return;
         }
 
+        ImportIdempotency.FinishDespiteDisconnect(context);
+
         var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
         if (cacheInvalidator != null)
         {
-            await cacheInvalidator.InvalidateStorageLayerAsync(request.LayerId, cancellationToken);
+            await cacheInvalidator.InvalidateStorageLayerAsync(request.LayerId, CancellationToken.None);
         }
 
         await Results.Json(result, RasterImportJsonContext.Default.RasterImportResult).ExecuteAsync(context);

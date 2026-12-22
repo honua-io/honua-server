@@ -158,7 +158,7 @@ internal static class TileCachePackageEndpoints
                 ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
                     new ImportFingerprintSource { FilePath = tempPath, Options = DescribeOptions(importRequest) },
                     cancellationToken),
-                Execute = async () => await (queueInBackground
+                Execute = async _ => await (queueInBackground
                         ? await QueueImportAsync(context, importRequest).ConfigureAwait(false)
                         : await ExecuteImportAsync(context, importService, importRequest).ConfigureAwait(false))
                     .ExecuteAsync(context).ConfigureAwait(false),
@@ -244,6 +244,7 @@ internal static class TileCachePackageEndpoints
         try
         {
             var result = await importService.ImportAsync(request, TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false);
+            ImportIdempotency.FinishDespiteDisconnect(context);
             return Results.Json(ToApiResult(result), TileCachePackageJsonContext.Default.TileCachePackageImportApiResult);
         }
         catch (Exception ex) when (DescribeImportFailure(ex) is not null)

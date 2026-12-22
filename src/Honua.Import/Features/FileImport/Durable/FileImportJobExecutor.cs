@@ -46,7 +46,7 @@ internal sealed partial class FileImportJobExecutor(
             return JobExecutionResult.Failed($"Invalid file-import job spec: {parseError}");
         }
 
-        var request = parsed! with { ReportId = jobId };
+        var request = parsed! with { ReportId = jobId, AppendOnceId = jobId };
         var runner = job.Spec.Parameters.TryGetValue(FileImportJobParameters.Runner, out var declaredRunner)
             && !string.IsNullOrWhiteSpace(declaredRunner)
                 ? declaredRunner
@@ -54,6 +54,12 @@ internal sealed partial class FileImportJobExecutor(
         var instanceId = ResolveInstanceId(runner);
 
         var existing = await progressStore.GetProgressAsync<ImportProgress>(jobId, cancellationToken).ConfigureAwait(false);
+        if (existing is { Status: ImportStatus.Completed })
+        {
+            // An earlier attempt finished the import and stopped before its job was marked complete.
+            return Completed(existing.Warnings);
+        }
+
         var processing = (existing ?? CreateInitialProgress(jobId, request, fileSize)) with
         {
             Status = ImportStatus.Processing,
@@ -103,163 +109,180 @@ internal sealed partial class FileImportJobExecutor(
         ICloudFileStorage? stagedCloud = null;
         string? stagedCloudFileId = null;
         var stagedCopyIsReproducible = false;
+        var outcomeRecorded = false;
+        await using var scope = scopeFactory.CreateAsyncScope();
         try
         {
-            await using var scope = scopeFactory.CreateAsyncScope();
             try
             {
-                var active = request;
-                if (active.UsesObjectStore)
+                try
                 {
-                    var cloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
-                    var validatingReader = new ValidatingObjectStoreReader(
-                        scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
-                        active.FileName,
-                        fileSize);
-                    var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
-                        new ImportObjectStoreMaterializer.Source
-                        {
-                            Request = active,
-                            Reader = validatingReader,
-                            Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
-                            CloudStorage = cloud,
-                            ContentLength = fileSize > 0 ? fileSize : null,
-                        },
-                        cancellationToken).ConfigureAwait(false);
-                    active = materialized.Request;
-                    if (materialized.DisposeStream)
+                    var active = request;
+                    if (active.UsesObjectStore)
                     {
-                        materializedStream = active.FileStream;
-                    }
-
-                    if (materialized.DeleteLocalFile)
-                    {
-                        materializedTemp = active.LocalFilePath;
-                    }
-
-                    if (materialized.DeleteCloudFile && cloud is not null)
-                    {
-                        stagedCloud = cloud;
-                        stagedCloudFileId = active.CloudFileId;
-                        stagedCopyIsReproducible = true;
-                    }
-
-                    if (validatingReader.NeedsFullTextScan)
-                    {
-                        (active, materializedStream, materializedTemp, var contentError) = await ValidateMaterializedTextContentAsync(
-                            active,
-                            materializedStream,
-                            materializedTemp,
-                            fileSize,
+                        var cloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
+                        var validatingReader = new ValidatingObjectStoreReader(
+                            scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
+                            active.FileName,
+                            fileSize);
+                        var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
+                            new ImportObjectStoreMaterializer.Source
+                            {
+                                Request = active,
+                                Reader = validatingReader,
+                                Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
+                                CloudStorage = cloud,
+                                ContentLength = fileSize > 0 ? fileSize : null,
+                            },
                             cancellationToken).ConfigureAwait(false);
-                        if (contentError is not null)
+                        active = materialized.Request;
+                        if (materialized.DisposeStream)
                         {
-                            result = ImportResult.CreateFailure(
-                                request.TableName,
-                                SupportedFileFormat.GeoJson,
-                                contentError);
-                            goto AfterImport;
+                            materializedStream = active.FileStream;
+                        }
+
+                        if (materialized.DeleteLocalFile)
+                        {
+                            materializedTemp = active.LocalFilePath;
+                        }
+
+                        if (materialized.DeleteCloudFile && cloud is not null)
+                        {
+                            stagedCloud = cloud;
+                            stagedCloudFileId = active.CloudFileId;
+                            stagedCopyIsReproducible = true;
+                        }
+
+                        if (validatingReader.NeedsFullTextScan)
+                        {
+                            (active, materializedStream, materializedTemp, var contentError) = await ValidateMaterializedTextContentAsync(
+                                active,
+                                materializedStream,
+                                materializedTemp,
+                                fileSize,
+                                cancellationToken).ConfigureAwait(false);
+                            if (contentError is not null)
+                            {
+                                result = ImportResult.CreateFailure(
+                                    request.TableName,
+                                    SupportedFileFormat.GeoJson,
+                                    contentError);
+                                goto AfterImport;
+                            }
+                        }
+                    }
+                    else if (IsStagedUpload(active))
+                    {
+                        stagedCloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
+                        stagedCloudFileId = active.CloudFileId;
+                    }
+
+                    var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
+                    result = await importService.ImportFileAsync(active, progress, cancellationToken).ConfigureAwait(false);
+
+                AfterImport:
+                    if (result.Success)
+                    {
+                        // None, not the job token: a committed import still refreshes its snapshot when
+                        // the worker token is already cancelled.
+                        result = await ImportedSnapshotRefresher.RefreshAsync(
+                            new(scope.ServiceProvider, ex => Log.SnapshotRefreshFailed(logger, jobId, ex)),
+                            result,
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    if (materializedStream is not null)
+                    {
+                        await materializedStream.DisposeAsync().ConfigureAwait(false);
+                    }
+
+                    if (materializedTemp is not null)
+                    {
+                        try
+                        {
+                            File.Delete(materializedTemp);
+                        }
+                        catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+                        {
+                            Log.ImportFaulted(logger, jobId, cleanupEx);
                         }
                     }
                 }
-                else if (IsStagedUpload(active))
-                {
-                    stagedCloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
-                    stagedCloudFileId = active.CloudFileId;
-                }
-
-                var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
-                result = await importService.ImportFileAsync(active, progress, cancellationToken).ConfigureAwait(false);
-
-            AfterImport:
-                if (result.Success)
-                {
-                    // None, not the job token: a committed import still refreshes its snapshot when
-                    // the worker token is already cancelled.
-                    result = await ImportedSnapshotRefresher.RefreshAsync(
-                        new(scope.ServiceProvider, ex => Log.SnapshotRefreshFailed(logger, jobId, ex)),
-                        result,
-                        CancellationToken.None).ConfigureAwait(false);
-                }
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                if (materializedStream is not null)
+                // Operator cancel, timeout or worker shutdown: JobExecutionService owns the durable
+                // outcome (cancelled, failed or handed back for retry), and the job-status read
+                // projects a terminal execution record onto this document.
+                await writer.CloseAndDrainAsync().ConfigureAwait(false);
+                if (licenseCancellation.IsCancellationRequested)
                 {
-                    await materializedStream.DisposeAsync().ConfigureAwait(false);
+                    // Parity with the in-process runner: a partial import stopped by licence expiry is a
+                    // terminal failure, never a retry.
+                    await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, null, LicenseExpiredMessage).ConfigureAwait(false);
+                    return NonRetryableFailure(LicenseExpiredMessage);
                 }
 
-                if (materializedTemp is not null)
-                {
-                    try
-                    {
-                        File.Delete(materializedTemp);
-                    }
-                    catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
-                    {
-                        Log.ImportFaulted(logger, jobId, cleanupEx);
-                    }
-                }
-
-                // A cancelled job may be handed back for retry, and only the upload's staged copy holds its bytes.
-                if (stagedCloud is not null && !string.IsNullOrWhiteSpace(stagedCloudFileId)
-                    && (stagedCopyIsReproducible || !cancellationToken.IsCancellationRequested))
-                {
-                    try
-                    {
-                        // None so a cancelled import still deletes the staged copy.
-                        await stagedCloud.DeleteAsync(stagedCloudFileId, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception cleanupEx) when (cleanupEx is not OutOfMemoryException)
-                    {
-                        Log.ImportFaulted(logger, jobId, cleanupEx);
-                    }
-                }
+                throw;
             }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // Operator cancel, timeout or worker shutdown: JobExecutionService owns the durable
-            // outcome (cancelled, failed or handed back for retry), and the job-status read
-            // projects a terminal execution record onto this document.
-            await writer.CloseAndDrainAsync().ConfigureAwait(false);
-            if (licenseCancellation.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Parity with the in-process runner: a partial import stopped by licence expiry is a
-                // terminal failure, never a retry.
-                await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, null, LicenseExpiredMessage).ConfigureAwait(false);
-                return NonRetryableFailure(LicenseExpiredMessage);
+                // Deliberately broad: any importer fault is a failed import. The detail is logged;
+                // the job document carries the same safe message the in-process runner reports.
+                Log.ImportFaulted(logger, jobId, ex);
+                await writer.CloseAndDrainAsync().ConfigureAwait(false);
+                var failure = BackgroundImportFailure.From(ex);
+                var failed = ImportResult.CreateFailure(
+                    request.TableName, SupportedFileFormat.GeoJson, failure.Message, errorCode: failure.Code);
+                await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, failed, failure.Message).ConfigureAwait(false);
+                outcomeRecorded = true;
+                return NonRetryableFailure(failure.Message);
             }
 
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Deliberately broad: any importer fault is a failed import. The detail is logged;
-            // the job document carries the same safe message the in-process runner reports.
-            Log.ImportFaulted(logger, jobId, ex);
             await writer.CloseAndDrainAsync().ConfigureAwait(false);
-            var failure = BackgroundImportFailure.From(ex);
-            var failed = ImportResult.CreateFailure(
-                request.TableName, SupportedFileFormat.GeoJson, failure.Message, errorCode: failure.Code);
-            await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, failed, failure.Message).ConfigureAwait(false);
-            return NonRetryableFailure(failure.Message);
-        }
+            if (!result.Success)
+            {
+                Log.ImportFailed(logger, jobId, result.ErrorMessage ?? "unknown");
+                var errorMessage = BackgroundImportFailure.From(result).Message;
+                await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, result, errorMessage).ConfigureAwait(false);
+                outcomeRecorded = true;
+                return NonRetryableFailure(errorMessage, result.Warnings);
+            }
 
-        await writer.CloseAndDrainAsync().ConfigureAwait(false);
-        if (!result.Success)
+            await RecordCommittedImportAsync(context).ConfigureAwait(false);
+            await WriteTerminalAsync(jobId, processing, ImportStatus.Completed, result, result.ErrorMessage).ConfigureAwait(false);
+            outcomeRecorded = true;
+            await context.ReportProgressAsync(100, "Import completed", CancellationToken.None).ConfigureAwait(false);
+            Log.ImportCompleted(logger, jobId, request.TableName, result.FeatureCount);
+            return Completed(result.Warnings);
+        }
+        finally
         {
-            Log.ImportFailed(logger, jobId, result.ErrorMessage ?? "unknown");
-            var errorMessage = BackgroundImportFailure.From(result).Message;
-            await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, result, errorMessage).ConfigureAwait(false);
-            return NonRetryableFailure(errorMessage, result.Warnings);
+            // Until the outcome is recorded the job may be tried again, and only the upload's staged copy holds its bytes.
+            if (stagedCloud is not null && !string.IsNullOrWhiteSpace(stagedCloudFileId)
+                && (stagedCopyIsReproducible || outcomeRecorded))
+            {
+                await DeleteStagedCopyAsync(jobId, stagedCloud, stagedCloudFileId).ConfigureAwait(false);
+            }
         }
+    }
 
-        await RecordCommittedImportAsync(context).ConfigureAwait(false);
-        await WriteTerminalAsync(jobId, processing, ImportStatus.Completed, result, result.ErrorMessage).ConfigureAwait(false);
-        await context.ReportProgressAsync(100, "Import completed", CancellationToken.None).ConfigureAwait(false);
-        Log.ImportCompleted(logger, jobId, request.TableName, result.FeatureCount);
-        return JobExecutionResult.Succeeded(result.Warnings) with { CompletedWithCommittedEffects = true };
+    private static JobExecutionResult Completed(IReadOnlyList<string>? warnings)
+        => JobExecutionResult.Succeeded(warnings) with { CompletedWithCommittedEffects = true };
+
+    private async Task DeleteStagedCopyAsync(string jobId, ICloudFileStorage storage, string fileId)
+    {
+        try
+        {
+            // None so a cancelled import still deletes the staged copy.
+            await storage.DeleteAsync(fileId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception cleanupEx) when (cleanupEx is not OutOfMemoryException)
+        {
+            Log.ImportFaulted(logger, jobId, cleanupEx);
+        }
     }
 
     // The rows are committed: a cancel that lands from here on cannot undo them, so the job keeps its success.

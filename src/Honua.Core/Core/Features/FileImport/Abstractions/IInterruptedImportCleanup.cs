@@ -17,7 +17,7 @@ public interface IInterruptedImportCleanup
 // Held until disposed, so no import can start on the target while the stopped job is reported.
 public interface IInterruptedImportTarget : IAsyncDisposable
 {
-    // True when the stopped job's replace or create committed before its server stopped.
+    // True when the stopped job's replace, create or staged append committed before its server stopped.
     bool DataCommitted { get; }
 
     Task DiscardStagingAsync(CancellationToken cancellationToken);

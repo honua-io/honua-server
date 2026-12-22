@@ -379,7 +379,9 @@ internal sealed partial class StreamingFileImportService
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
                                 IsNewTarget = !hadExistingTarget,
-                                KeyField = keyScreen?.Key
+                                KeyField = keyScreen?.Key,
+                                AppendOnceId = request.AppendOnceId,
+                                JobId = request.ReportId
                             },
                             CancellationToken.None);
                         dataCommitted = true;

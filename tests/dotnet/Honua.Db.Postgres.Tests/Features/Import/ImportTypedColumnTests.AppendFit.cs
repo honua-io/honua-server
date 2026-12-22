@@ -141,10 +141,10 @@ public sealed partial class ImportTypedColumnTests
     {
         public string PhysicalTable { get; set; } = string.Empty;
 
-        public Task<ImportResult> AppendAsync(string fileName, string content)
-            => LoadAsync(ImportLoadMode.Append, fileName, content);
+        public Task<ImportResult> AppendAsync(string fileName, string content, string? appendOnceId = null)
+            => LoadAsync(ImportLoadMode.Append, fileName, content, appendOnceId);
 
-        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
+        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content, string? appendOnceId = null)
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
             return await Service.ImportFileAsync(new ImportRequest
@@ -156,6 +156,7 @@ public sealed partial class ImportTypedColumnTests
                 SourceSrid = 4326,
                 TargetSrid = 4326,
                 LoadMode = mode,
+                AppendOnceId = appendOnceId,
                 KeyColumns = mode == ImportLoadMode.Upsert ? ["name"] : []
             });
         }

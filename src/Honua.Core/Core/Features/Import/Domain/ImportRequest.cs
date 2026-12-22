@@ -113,6 +113,10 @@ public sealed record ImportRequest
     // Identifies the saved import report; background jobs use their job id so the job status can link to it.
     public string? ReportId { get; init; }
 
+    // The same for every attempt at one append: an attempt whose rows are already committed does not add them again.
+    // Null when nothing repeats the import on its own, so each request adds its rows.
+    public string? AppendOnceId { get; init; }
+
     public string? RequestedBy { get; init; }
 
     // The credential the requester signed in with, so import audit records match the request-level ones.
