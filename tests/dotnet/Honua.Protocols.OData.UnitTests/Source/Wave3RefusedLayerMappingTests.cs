@@ -115,6 +115,60 @@ public sealed class Wave3RefusedLayerMappingTests
         sub.GetProperty("body").GetProperty("LayerId").GetInt32().Should().Be(1);
     }
 
+    [UnitTheory]
+    [InlineData("null")]
+    [InlineData("cancelled")]
+    [InlineData("error")]
+    [Operation(Operations.ODataBatch)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Batch")]
+    [Endpoint("POST /odata/$batch")]
+    public async Task ODataBatchAtomicGroup_CreateWithUnavailableReadback_ReturnsIdentityOnlyAcknowledgement(string mode)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(1, 99, Arg.Any<CancellationToken>())
+            .Returns<Feature?>(_ => mode switch
+            {
+                "null" => (Feature?)null,
+                "cancelled" => throw new OperationCanceledException(),
+                _ => throw new InvalidOperationException("readback failed")
+            });
+        var writer = new StubFeatureWriter(new FeatureEditResult
+        {
+            CreatedCount = 1,
+            UpdatedCount = 0,
+            DeletedCount = 0,
+            CreateResults = [EditOperationResult.Success(99)],
+            UpdateResults = [],
+            DeleteResults = []
+        });
+
+        var sub = await ExecuteAtomicBatchAsync(reader, writer, """
+        {
+          "requests": [
+            {
+              "id": "1",
+              "atomicityGroup": "g1",
+              "method": "POST",
+              "url": "Layers(1)/Features",
+              "headers": { "content-type": "application/json" },
+              "body": { "name": "created" }
+            }
+          ]
+        }
+        """);
+
+        sub.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status201Created);
+        var body = sub.GetProperty("body");
+        body.GetProperty("ObjectId").GetInt64().Should().Be(99);
+        body.GetProperty("LayerId").GetInt32().Should().Be(1);
+        body.TryGetProperty("name", out _).Should().BeFalse("unavailable readback must not echo submitted attributes");
+        body.TryGetProperty("@odata.etag", out _).Should().BeFalse();
+        if (sub.TryGetProperty("headers", out var headers))
+        {
+            headers.TryGetProperty("ETag", out _).Should().BeFalse();
+        }
+    }
+
     [UnitTest]
     [Operation(Operations.ODataBatch)]
     [InterfaceOperation(TestProtocols.ODataV4, "Batch")]

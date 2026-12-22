@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Exceptions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -15,7 +14,6 @@ internal sealed partial class ODataBatchHandler
     {
         public required string RequestId { get; init; }
         public required long ObjectId { get; init; }
-        public required Feature SubmittedFeature { get; init; }
         public required ODataBatchLayerContext Layer { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required string BaseUrl { get; init; }
@@ -55,7 +53,9 @@ internal sealed partial class ODataBatchHandler
         AtomicCreateOutcome outcome,
         CancellationToken cancellationToken)
     {
-        var (reloaded, readbackDenied) = await TryReloadCreatedFeatureAsync(outcome, cancellationToken).ConfigureAwait(false);
+        var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
+            null).ConfigureAwait(false);
         var location = $"{outcome.BaseUrl}/odata/Features(LayerId={outcome.Layer.PublicLayerId},ObjectId={outcome.ObjectId})";
         var headers = new Dictionary<string, string>
         {
@@ -64,30 +64,21 @@ internal sealed partial class ODataBatchHandler
             ["EntityId"] = location
         };
 
-        if (readbackDenied)
+        if (reloaded is not { } createdFeature)
         {
-            return CreateDeniedCreateAcknowledgement(outcome, headers);
+            return CreateCreateAcknowledgement(outcome, headers);
         }
 
-        var createdFeature = reloaded ?? (outcome.SubmittedFeature with { Id = outcome.ObjectId });
         var payload = FeatureToBody(createdFeature, outcome.Layer, outcome.AxisOrder, outcome.BaseUrl, out var etag);
-        if (reloaded is null)
-        {
-            payload.Remove("@odata.etag");
-        }
-        else
-        {
-            headers["ETag"] = etag;
-        }
+        headers["ETag"] = etag;
 
         return CreateSuccessResponse(
             outcome.RequestId, StatusCodes.Status201Created, payload, headers, storageLayerId: outcome.Layer.StorageLayerId);
     }
 
-    // The insert already committed. Acknowledge the new identity only
-    // when readback is denied so masked or refused attributes are never
-    // echoed from the submitted payload.
-    private static ODataBatchResponseItem CreateDeniedCreateAcknowledgement(
+    // The insert already committed. Acknowledge the new identity only whenever
+    // readback is unavailable so submitted attributes are never echoed.
+    private static ODataBatchResponseItem CreateCreateAcknowledgement(
         AtomicCreateOutcome outcome,
         Dictionary<string, string> headers)
     {
@@ -98,27 +89,6 @@ internal sealed partial class ODataBatchHandler
         };
         return CreateSuccessResponse(
             outcome.RequestId, StatusCodes.Status201Created, acknowledgement, headers, storageLayerId: outcome.Layer.StorageLayerId);
-    }
-
-    private static async Task<(Feature? Feature, bool Denied)> TryReloadCreatedFeatureAsync(
-        AtomicCreateOutcome outcome,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var feature = await outcome.Layer.Reader
-                .GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken)
-                .ConfigureAwait(false);
-            return (feature, false);
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return (null, true);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return (null, false);
-        }
     }
 
     private async Task<ODataBatchResponseItem> BuildAtomicUpdateResponseAsync(

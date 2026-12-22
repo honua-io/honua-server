@@ -660,7 +660,7 @@ internal sealed partial class ODataBatchHandler
                     for (var i = 0; i < result.CreateResults.Length && i < layerCreates.Count; i++)
                     {
                         var createResult = result.CreateResults[i];
-                        var (requestId, submittedFeature, _) = layerCreates[i];
+                        var (requestId, _, _) = layerCreates[i];
 
                         if (createResult.IsSuccess && createResult.ObjectId.HasValue)
                         {
@@ -669,7 +669,6 @@ internal sealed partial class ODataBatchHandler
                                 {
                                     RequestId = requestId,
                                     ObjectId = createResult.ObjectId.Value,
-                                    SubmittedFeature = submittedFeature,
                                     Layer = layer,
                                     AxisOrder = axisOrder,
                                     BaseUrl = baseUrl
