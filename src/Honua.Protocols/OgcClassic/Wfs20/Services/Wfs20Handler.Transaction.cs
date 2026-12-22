@@ -2437,7 +2437,7 @@ internal sealed partial class Wfs20Handler
                     ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
                     PublicLayerId = descriptor.Publication.LayerIndex,
                     StoredRows = BuildDeleteStoredRows(prepared.Operations),
-                    PublicationsByRow = PublicationsByRow(prepared.Operations)
+                    Addressed = Addressing(prepared.Operations)
                 },
                 cancellationToken).ConfigureAwait(false);
             return singleResult;
@@ -2513,7 +2513,7 @@ internal sealed partial class Wfs20Handler
                         ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
                         PublicLayerId = descriptor.Publication.LayerIndex,
                         StoredRows = BuildDeleteStoredRows(operations),
-                        PublicationsByRow = PublicationsByRow(operations)
+                        Addressed = Addressing(operations)
                     },
                     cancellationToken).ConfigureAwait(false);
                 layerResult = executedResult;
