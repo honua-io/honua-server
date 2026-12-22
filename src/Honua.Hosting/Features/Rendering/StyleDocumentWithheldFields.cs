@@ -78,24 +78,21 @@ internal static partial class StyleDocumentWithheldFields
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var resource = ResolveStyledResource(snapshot, styleId);
-        if (resource is not null)
+        var styledResources = ResolveStyledResources(snapshot, styleId);
+        if (styledResources.Length == 0)
         {
-            var withheld = await ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false);
-            return StripStylesheet(stylesheet, withheld);
+            styledResources = await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId).ConfigureAwait(false);
         }
 
-        var boundResources = await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId)
-            .ConfigureAwait(false);
-        if (boundResources.Count == 0)
+        if (styledResources.Length == 0)
         {
             return stylesheet.Content;
         }
 
         var combined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var bound in boundResources)
+        foreach (var styled in styledResources)
         {
-            combined.UnionWith(await ResolveAsync(context, bound, cancellationToken).ConfigureAwait(false));
+            combined.UnionWith(await ResolveAsync(context, styled, cancellationToken).ConfigureAwait(false));
         }
 
         return StripStylesheet(stylesheet, combined);
@@ -119,7 +116,7 @@ internal static partial class StyleDocumentWithheldFields
             _ => WithoutWithheldSld(stylesheet.Content, withheld),
         };
 
-    private static async Task<IReadOnlyList<MetadataV2Object>> ResolveBoundCatalogResourcesAsync(
+    private static async Task<MetadataV2Object[]> ResolveBoundCatalogResourcesAsync(
         HttpContext context, MetadataV2GraphSnapshot snapshot, string styleId)
     {
         if (context.RequestServices.GetService<IStyleCatalog>() is not { } catalog)
@@ -128,38 +125,36 @@ internal static partial class StyleDocumentWithheldFields
         }
 
         var associations = await catalog.ListAssociationsAsync(context.RequestAborted).ConfigureAwait(false);
-        if (associations.Count == 0)
-        {
-            return [];
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var resources = new List<MetadataV2Object>();
-        foreach (var association in associations)
-        {
-            if (string.Equals(association.StyleId, styleId, StringComparison.Ordinal)
-                && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(association.LayerId, out var bound)
-                && seen.Add(bound.Metadata.Id))
-            {
-                resources.Add(bound);
-            }
-        }
-
-        return resources;
+        return [.. associations
+            .Where(association => string.Equals(association.StyleId, styleId, StringComparison.Ordinal))
+            .SelectMany(association => snapshot.ResourcesForStorageLayer(association.LayerId))
+            .DistinctBy(static resource => resource.Metadata.Id)];
     }
 
     // A layer's own style is catalogued under its catalog id, or mirrored as "style-layer-{storage layer id}".
     internal static MetadataV2Object? ResolveStyledResource(MetadataV2GraphSnapshot snapshot, string styleId)
+        => TryParseMirroredLayerId(styleId, out var layerId)
+            && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var mirrored)
+                ? mirrored
+                : LayerStyleIds.Resolve(snapshot, styleId);
+
+    private static MetadataV2Object[] ResolveStyledResources(MetadataV2GraphSnapshot snapshot, string styleId)
     {
-        if (styleId.StartsWith(MirroredLayerStylePrefix, StringComparison.Ordinal)
-            && int.TryParse(styleId.AsSpan(MirroredLayerStylePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var layerId)
-            && string.Equals(styleId, MirroredLayerStylePrefix + layerId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var mirrored))
+        if (TryParseMirroredLayerId(styleId, out var layerId)
+            && snapshot.ResourcesForStorageLayer(layerId).ToArray() is { Length: > 0 } mirrored)
         {
             return mirrored;
         }
 
-        return LayerStyleIds.Resolve(snapshot, styleId);
+        return LayerStyleIds.Resolve(snapshot, styleId) is { } styled ? [styled] : [];
+    }
+
+    private static bool TryParseMirroredLayerId(string styleId, out int layerId)
+    {
+        layerId = 0;
+        return styleId.StartsWith(MirroredLayerStylePrefix, StringComparison.Ordinal)
+            && int.TryParse(styleId.AsSpan(MirroredLayerStylePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out layerId)
+            && string.Equals(styleId, MirroredLayerStylePrefix + layerId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A style layer filtered on a withheld field is dropped (its features carry no such attribute for this caller);

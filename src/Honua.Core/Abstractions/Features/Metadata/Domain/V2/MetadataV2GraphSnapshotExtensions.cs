@@ -258,6 +258,19 @@ public static class MetadataV2GraphSnapshotExtensions
             : EmptyPublications;
     }
 
+    // Storage layer ids are not unique to a dataset: a feature table and a raster, or two datasets, can carry the same one.
+    public static IEnumerable<MetadataV2Object> ResourcesForStorageLayer(
+        this MetadataV2GraphSnapshot snapshot,
+        int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == storageLayerId)
+            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId))
+            .OfType<MetadataV2Object>()
+            .DistinctBy(static resource => resource.Metadata.Id);
+    }
+
     public static MetadataV2StorageResourceResolution ResolveStorageResource(
         this MetadataV2GraphSnapshot snapshot,
         int storageLayerId,

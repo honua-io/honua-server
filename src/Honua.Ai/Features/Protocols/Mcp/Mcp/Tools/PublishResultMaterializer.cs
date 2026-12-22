@@ -13,6 +13,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
@@ -124,9 +125,8 @@ internal static class PublishResultMaterializer
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var names = snapshot.Graph.StorageBindings
-            .Where(binding => binding.StorageLayerId == layerId)
-            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId)?.Metadata.Name)
+        var names = snapshot.ResourcesForStorageLayer(layerId)
+            .Select(static resource => resource.Metadata.Name)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
         foreach (var name in names)
