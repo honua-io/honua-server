@@ -22,9 +22,7 @@ the aggregation is a CI-job relocation, not a redesign.
 generator-resolved tier; it does not by itself certify that a capability meets
 the bar for being advertised GA. See
 [`capability-keys-schema.md#ga-criteria-2946`](capability-keys-schema.md#ga-criteria-2946)
-for that bar and
-[`capability-ga-regrade-2026-07.md`](capability-ga-regrade-2026-07.md) for the
-2026-07 re-grade decisions applied against it. A capability that ships but is
+for that bar. A capability that ships but is
 deliberately not advertised GA for the current release carries a demoted tier here
 because of a reviewed row in
 [`capability-maturity-overrides.v1.json`](data/capability-maturity-overrides.v1.json)

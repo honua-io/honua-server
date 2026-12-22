@@ -97,7 +97,7 @@ public sealed partial class ReplicaSyncService
             var preconditionTokens = new Dictionary<long, string>();
             var storageObjectIdsByPublicId = uploadedObjectIds.ToDictionary(id => id, id => id);
             var canCaptureUploadedIdentities = serverStateCapturer is not null && uploadedObjectIds.Count > 0;
-            var bindManualReviewEdits = !request.LastWriteWins && canCaptureUploadedIdentities;
+            var bindManualReviewEdits = !applyConflicting && canCaptureUploadedIdentities;
             if (canCaptureUploadedIdentities)
             {
                 var tokenTargets = uploadedObjectIds
@@ -127,7 +127,12 @@ public sealed partial class ReplicaSyncService
                     .ToDictionary(group => group.Key, group => group.Select(entry => entry.Key).ToArray());
                 var storageObjectIds = publicObjectIdsByStorageObjectId.Keys.ToHashSet();
                 var serverChanges = await _changeTracker
-                    .GetChangesSinceAsync(request.BaseGeneration, [layer.StorageLayerId], storageObjectIds, cancellationToken)
+                    .GetChangesSinceAsync(
+                        request.BaseGeneration,
+                        [layer.StorageLayerId],
+                        storageObjectIds,
+                        request.ReplicaId,
+                        cancellationToken)
                     .ConfigureAwait(false);
                 foreach (var change in serverChanges)
                 {
@@ -276,7 +281,7 @@ public sealed partial class ReplicaSyncService
                 var captured = await serverStateCapturer.CaptureAsync(targets, cancellationToken)
                     .ConfigureAwait(false);
                 var capturedTokens = new Dictionary<long, string>();
-                if (request.LastWriteWins)
+                if (applyConflicting)
                 {
                     foreach (var target in targets)
                     {
@@ -292,7 +297,7 @@ public sealed partial class ReplicaSyncService
                 {
                     serverStates[entry.Key] = entry.Value.StateJson;
                     capturedTokens[entry.Key.ObjectId] = entry.Value.StateToken;
-                    if (request.LastWriteWins)
+                    if (applyConflicting)
                     {
                         lastWriteWinsConflictPreconditions[entry.Key.ObjectId] = new FeatureEditPrecondition
                         {
@@ -391,7 +396,7 @@ public sealed partial class ReplicaSyncService
                     })
                     .ToImmutableArray();
             }
-            else if (request.LastWriteWins && lastWriteWinsConflictPreconditions.Count > 0 && editsToApply.Count > 0)
+            else if (applyConflicting && lastWriteWinsConflictPreconditions.Count > 0 && editsToApply.Count > 0)
             {
                 // One token cannot guard several sequential mutations of the same object: the first
                 // successful mutation necessarily invalidates it for the second. Fail this layer

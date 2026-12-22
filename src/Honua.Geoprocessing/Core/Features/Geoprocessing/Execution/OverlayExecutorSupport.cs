@@ -187,27 +187,22 @@ internal static class OverlayExecutorSupport
         return table;
     }
 
-    public static void MergeAttributes(AttributesTable target, IFeature other, string prefix)
-    {
-        if (other.Attributes is null)
-        {
-            return;
-        }
-
-        foreach (var name in other.Attributes.GetNames())
-        {
-            var key = name;
-            while (target.Exists(key))
-            {
-                key = prefix + key;
-            }
-
-            target.Add(key, other.Attributes.GetOptionalValue(name));
-        }
-    }
+    // One overlay field name per source field for the whole operation, prefixing only fields
+    // that collide with any input field or an earlier output name so every row shares one schema.
+    public static Dictionary<string, string> CollisionPrefixedOverlayNames(
+        FeatureCollection overlay,
+        FeatureCollection input,
+        string prefix)
+        => BuildOverlayFieldNames(overlay, input, (prefix, static (name, _) => name));
 
     // One overlay field name per source field for the whole operation, prefixed and unique across input and overlay fields.
     public static Dictionary<string, string> PrefixedOverlayNames(FeatureCollection overlay, FeatureCollection input, string prefix)
+        => BuildOverlayFieldNames(overlay, input, (prefix, static (name, p) => p + name));
+
+    private static Dictionary<string, string> BuildOverlayFieldNames(
+        FeatureCollection overlay,
+        FeatureCollection input,
+        (string Prefix, Func<string, string, string> InitialName) naming)
     {
         var reservedNames = input
             .Where(feature => feature.Attributes is not null)
@@ -221,10 +216,10 @@ internal static class OverlayExecutorSupport
                 continue;
             }
 
-            var key = prefix + name;
+            var key = naming.InitialName(name, naming.Prefix);
             while (!reservedNames.Add(key))
             {
-                key = prefix + key;
+                key = naming.Prefix + key;
             }
 
             names[name] = key;

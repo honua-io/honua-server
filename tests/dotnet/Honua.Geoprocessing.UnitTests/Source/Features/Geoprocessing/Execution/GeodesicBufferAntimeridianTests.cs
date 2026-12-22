@@ -123,4 +123,62 @@ public sealed class GeodesicBufferAntimeridianTests
         buffered.EnvelopeInternal.MinX.Should().BeGreaterThanOrEqualTo(-180.0);
         buffered.EnvelopeInternal.MaxX.Should().BeLessThanOrEqualTo(180.0);
     }
+
+    // 0..10N all the way around WGS 84 is ~4.409e13 m^2, a cap beyond 80 degrees ~3.91e12 m^2.
+    [UnitTheory]
+    [InlineData("POLYGON((-180 0, 180 0, 180 10, -180 10, -180 0))", 4.4089e13)]
+    [InlineData("POLYGON((-180 0, 0 0, 180 0, 180 10, -180 10, -180 0))", 4.4089e13)]
+    [InlineData("POLYGON((-180 0, 180 0, 180 10, -180 10, -170 5, -180 0))", 4.3477e13)]
+    [InlineData("POLYGON((-179.99999999 0, 179.99999999 0, 179.99999999 10, -179.99999999 10, -179.99999999 0))", 4.4089e13)]
+    [InlineData("POLYGON((-179 0, 0 0, 179 0, 179 10, 0 10, -179 10, -179 0))", 4.3844e13)]
+    [InlineData("POLYGON((0 80, 120 80, -120 80, 0 80))", 3.91e12)]
+    [InlineData("POLYGON((0 80, -120 80, 120 80, 0 80))", 3.91e12)]
+    [InlineData("POLYGON((0 80, 120 80, 180 80, -180 80, -120 80, 0 80))", 3.91e12)]
+    [InlineData("POLYGON((-180 80, -60 80, 60 80, 180 80, -180 80))", 3.91e12)]
+    [InlineData("POLYGON((0 -80, -120 -80, 120 -80, 0 -80))", 3.91e12)]
+    [InlineData("POLYGON((-180 -90, 180 -90, 180 -80, 60 -80, -60 -80, -180 -80, -180 -90))", 3.91e12)]
+    public void ComputeGeodesicAreaSquareMeters_WorldWideAndPolarRings_ReturnPhysicalAreas(string wkt, double expected)
+        => AreaOf(wkt).Should().BeApproximately(expected, expected * 0.01);
+
+    [UnitTheory]
+    [InlineData("POLYGON((170 0, -170 0, -170 10, 170 10, 170 0))")]
+    [InlineData("POLYGON((170 0, 170 10, -170 10, -170 0, 170 0))")]
+    [InlineData("POLYGON((170 0, 180 0, -180 0, -170 0, -170 10, -180 10, 180 10, 170 10, 170 0))")]
+    [InlineData("POLYGON((170 0, 180 0, 180 5, -180 5, -180 0, -170 0, -170 10, -180 10, 180 10, 170 10, 170 0))")]
+    public void ComputeGeodesicAreaSquareMeters_RingCrossingTheAntimeridian_MatchesTheSameRingElsewhere(string wkt)
+    {
+        var elsewhere = AreaOf("POLYGON((0 0, 20 0, 20 10, 0 10, 0 0))");
+
+        AreaOf(wkt).Should().BeApproximately(elsewhere, elsewhere * 1e-9);
+    }
+
+    [UnitTest]
+    public void ComputeGeodesicAreaSquareMeters_RingFollowingTheAntimeridianBeforeCrossingIt_MatchesTheSameRingElsewhere()
+    {
+        var elsewhere = AreaOf("POLYGON((10 10, 10 20, 20 25, 0 25, 10 10))");
+
+        AreaOf("POLYGON((180 10, -180 10, -180 20, -170 25, 170 25, 180 10))")
+            .Should().BeApproximately(elsewhere, elsewhere * 1e-9);
+    }
+
+    [UnitTest]
+    public void ComputeGeodesicAreaSquareMeters_RingWoundTwiceAroundThePole_IsRejected()
+    {
+        var measure = () => AreaOf("POLYGON((0 80, 120 80, -120 80, 0 80, 120 80, -120 80, 0 80))");
+
+        measure.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTest]
+    public void ComputeGeodesicAreaSquareMeters_WorldBandWithHole_SubtractsTheHole()
+    {
+        const string shell = "(-180 0, 180 0, 180 10, -180 10, -180 0)";
+        const string hole = "(0 2, 0 8, 10 8, 10 2, 0 2)";
+        var expected = AreaOf($"POLYGON({shell})") - AreaOf($"POLYGON({hole})");
+
+        AreaOf($"POLYGON({shell}, {hole})").Should().BeApproximately(expected, expected * 1e-9);
+    }
+
+    private static double AreaOf(string wkt)
+        => GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(new NetTopologySuite.IO.WKTReader().Read(wkt));
 }

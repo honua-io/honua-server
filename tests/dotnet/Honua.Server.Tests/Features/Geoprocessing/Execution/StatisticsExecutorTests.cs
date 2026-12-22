@@ -233,4 +233,60 @@ public sealed class StatisticsExecutorTests
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().HaveCount(4, "neither the field separator nor a literal null sentinel may collapse distinct groups");
     }
+
+    [UnitTest]
+    public async Task Calculate_DuplicateFields_DeduplicatesWithoutDoubleAccumulating()
+    {
+        var input = Uri(
+            Feature(Point(0, 0), ("v", 2)),
+            Feature(Point(1, 1), ("v", 4)),
+            Feature(Point(2, 2), ("v", 4)));
+
+        var (status, uri) = await RunAsync(
+            new StatisticsCalculateExecutor(Options()),
+            StatisticsCalculateExecutor.HandledProcessId,
+            ("input", input),
+            ("fields", "v,v"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var row = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        L(row, "COUNT").Should().Be(3);
+        D(row, "SUM").Should().BeApproximately(10, 1e-6);
+    }
+
+    [UnitTest]
+    public async Task Frequency_DuplicateSummaryFields_SumsEachValueOnce()
+    {
+        var input = Uri(
+            Feature(Point(0, 0), ("cls", "k"), ("amt", 10)),
+            Feature(Point(1, 1), ("cls", "k"), ("amt", 15)));
+
+        var (status, uri) = await RunAsync(
+            new StatisticsFrequencyExecutor(Options()),
+            StatisticsFrequencyExecutor.HandledProcessId,
+            ("input", input),
+            ("frequencyFields", "cls"),
+            ("summaryFields", "amt,amt"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var row = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        D(row, "SUM_amt").Should().BeApproximately(25, 1e-6);
+    }
+
+    [UnitTheory]
+    [InlineData("FREQUENCY", "")]
+    [InlineData("SUM_amt", "amt")]
+    public async Task Frequency_CollidingOutputColumnNames_FailsCleanly(string frequencyFields, string summaryFields)
+    {
+        var input = Uri(Feature(Point(0, 0), ("FREQUENCY", "x"), ("SUM_amt", 1), ("amt", 10)));
+
+        var (status, _) = await RunAsync(
+            new StatisticsFrequencyExecutor(Options()),
+            StatisticsFrequencyExecutor.HandledProcessId,
+            ("input", input),
+            ("frequencyFields", frequencyFields),
+            ("summaryFields", summaryFields));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
 }
