@@ -176,4 +176,52 @@ public sealed class AzureMapsGeocodeProviderTests
         Assert.Contains("GeocodeProviderException", health.ErrorMessage, StringComparison.Ordinal);
         Assert.Contains("timed out", health.ErrorMessage, StringComparison.Ordinal);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, GeocodeErrorCodes.RateLimitExceeded)]
+    [InlineData(HttpStatusCode.BadGateway, GeocodeErrorCodes.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, GeocodeErrorCodes.ServiceUnavailable)]
+    public async Task ForwardGeocodeAsync_WhenUpstreamReturnsErrorStatus_MapsErrorCodeWithoutBodyLeak(
+        HttpStatusCode statusCode,
+        string expectedErrorCode)
+    {
+        const string secretBody = "upstream-secret-token=do-not-leak";
+        using var httpClient = new HttpClient(new ErrorStatusHandler(statusCode, secretBody))
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(expectedErrorCode, exception.ErrorCode);
+        Assert.DoesNotContain(secretBody, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenRequestTimesOut_ThrowsNetworkTimeout()
+    {
+        using var httpClient = new HttpClient(new TimeoutHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(GeocodeErrorCodes.NetworkTimeout, exception.ErrorCode);
+    }
+
+    private sealed class ErrorStatusHandler(HttpStatusCode statusCode, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "text/plain")
+            });
+    }
 }

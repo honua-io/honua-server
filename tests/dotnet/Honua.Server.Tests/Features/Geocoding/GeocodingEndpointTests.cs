@@ -16,6 +16,8 @@ using CoreBatchGeocodeRequest = Honua.Geocoding.Features.Geocoding.Domain.BatchG
 using CoreGeocodeSuggestion = Honua.Geocoding.Features.Geocoding.Domain.GeocodeSuggestion;
 using CoreGeocodePoint = Honua.Geocoding.Features.Geocoding.Domain.GeocodePoint;
 using CoreGeocodeProviderException = Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderException;
+using CoreGeocodeRateLimitException = Honua.Geocoding.Features.Geocoding.Domain.GeocodeRateLimitException;
+using CoreGeocodeErrorCodes = Honua.Geocoding.Features.Geocoding.Domain.GeocodeErrorCodes;
 using GeocodeQueryLimits = Honua.Geocoding.Features.Geocoding.Domain.GeocodeQueryLimits;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
@@ -1093,6 +1095,73 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]
+    public async Task ForwardGeocode_WhenProviderIsRateLimited_Returns429WithoutUpstreamDetail()
+    {
+        const string secretDetail = "upstream-secret-token=do-not-leak";
+        var provider = new ThrowingGeocodeProvider(
+            "rate-limited-provider",
+            () => new CoreGeocodeRateLimitException($"Rate limit exceeded: {secretDetail}"));
+        using var factory = CreateSingleProviderFactory(provider);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(
+            "/rest/services/World/GeocodeServer/findAddressCandidates?singleLine=test&provider=rate-limited-provider&f=json");
+
+        await response.AssertGeoServicesErrorAsync(429);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Geocoding rate limit exceeded", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(secretDetail, body, StringComparison.Ordinal);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]
+    [InlineData(CoreGeocodeErrorCodes.ServiceUnavailable)]
+    [InlineData(CoreGeocodeErrorCodes.NetworkTimeout)]
+    public async Task ForwardGeocode_WhenProviderFailsWithUpstreamError_ReturnsSanitized500(string errorCode)
+    {
+        const string secretDetail = "upstream-secret-body=do-not-leak";
+        var provider = new ThrowingGeocodeProvider(
+            "upstream-fault-provider",
+            () => new CoreGeocodeProviderException($"Upstream failed: {secretDetail}") { ErrorCode = errorCode });
+        using var factory = CreateSingleProviderFactory(provider);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(
+            "/rest/services/World/GeocodeServer/findAddressCandidates?singleLine=test&provider=upstream-fault-provider&f=json");
+
+        await response.AssertGeoServicesErrorAsync(500);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Geocoding service error", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretDetail, body, StringComparison.Ordinal);
+    }
+
+    private static WebApplicationFactory<Program> CreateSingleProviderFactory(ThrowingGeocodeProvider provider)
+        => ConfiguredWebApplicationFactory.Create(builder =>
+        {
+            TestWebApplicationFactory.ConfigureForTests(builder);
+            builder.ConfigureAppConfiguration((_, configBuilder) =>
+            {
+                configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Geocoding:Enabled"] = "true",
+                    ["Geocoding:DefaultProvider"] = provider.Name,
+                    ["Geocoding:LocatorName"] = "World",
+                    ["Geocoding:DefaultSpatialReferenceWkid"] = "4326",
+                    ["Geocoding:EnableFailover"] = "false"
+                });
+            });
+            builder.ConfigureServices(services =>
+            {
+                services.AddGeocodeProvider(provider.Name, _ => provider, ServiceLifetime.Singleton);
+                services.RemoveAll<ICoordinateTransformService>();
+                services.AddSingleton<ICoordinateTransformService, WebMercatorCoordinateTransformService>();
+            });
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]
     public async Task FindAddressCandidates_WithSearchExtent_PassesSearchBoundsToProvider()
     {
@@ -1907,6 +1976,34 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
 
         public Task<CoreGeocodeProviderHealth> CheckHealthAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new CoreGeocodeProviderHealth(Name, true));
+    }
+
+    private sealed class ThrowingGeocodeProvider(string name, Func<Exception> exceptionFactory) : CoreGeocodeProvider
+    {
+        private static readonly CoreGeocodeProviderCapabilities FaultCapabilities = new(
+            SupportsSuggest: true,
+            SupportsBatch: true,
+            SupportsStructuredInput: false,
+            SupportsBiasing: true);
+
+        public string Name => name;
+
+        public CoreGeocodeProviderCapabilities Capabilities => FaultCapabilities;
+
+        public Task<IReadOnlyList<CoreGeocodeCandidate>> ForwardGeocodeAsync(CoreForwardGeocodeRequest request, CancellationToken cancellationToken)
+            => throw exceptionFactory();
+
+        public Task<CoreReverseGeocodeMatch?> ReverseGeocodeAsync(CoreReverseGeocodeRequest request, CancellationToken cancellationToken)
+            => throw exceptionFactory();
+
+        public Task<IReadOnlyList<CoreGeocodeSuggestion>> SuggestAsync(CoreSuggestGeocodeRequest request, CancellationToken cancellationToken)
+            => throw exceptionFactory();
+
+        public Task<IReadOnlyList<CoreGeocodeCandidate>> BatchGeocodeAsync(CoreBatchGeocodeRequest request, CancellationToken cancellationToken)
+            => throw exceptionFactory();
+
+        public Task<CoreGeocodeProviderHealth> CheckHealthAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new CoreGeocodeProviderHealth(Name, false));
     }
 
     private sealed class FailingGeocodeProvider(string name) : CoreGeocodeProvider
