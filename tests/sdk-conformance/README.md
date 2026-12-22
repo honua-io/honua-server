@@ -78,6 +78,35 @@ does, so use a database that holds test data only.
 The first five layers refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.
 
+`reset` restores the `editable` and `replica` rows, deletes attachment records and removes every replica registered on
+the service. Run it before each scenario that writes. It does not clear stored idempotency keys, so use new keys on
+every run. `server-edit` applies `faults/server_edit.sql`; `layers.replica.afterServerEdit` holds the rows it leaves.
+
+```bash
+python3 tests/sdk-conformance/seed.py reset --dsn "$DSN"
+python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
+```
+
+## Server settings
+
+| Environment variable | Value | Needed for |
+|---|---|---|
+| `Capabilities__Experimental__sync.offline__Enabled` | `true` | Offline sync: R02, W05 to W08 |
+| `Licensing__DevGrantEdition` | `Pro` | The offline sync entitlement `fieldops.offline-sync`. A Production host refuses this setting |
+| `ASPNETCORE_ENVIRONMENT` | `Development` | Accepting the edition grant, and the page cap of 2,000 rows that R02 goes above |
+| `HONUA_ADMIN_PASSWORD` | any test value | The API key for calls that need an identity |
+| `Public__BaseUrl` | the address clients use | Links in responses. For R14 it ends in `/gis` and a proxy removes that prefix |
+| `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
+| `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
+| `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
+
+Two details of offline sync:
+
+- The capability manifest reports `sync.offline` as available only to a caller that may edit and names a workspace:
+  `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
+  without `workspaceId`, reports `available: false` with a reason code.
+- Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+
 ## Tests
 
 ```bash
@@ -85,4 +114,5 @@ python3 -m pytest tests/sdk-conformance
 SDK_CONFORMANCE_DSN="$DSN" python3 -m pytest tests/sdk-conformance
 ```
 
-The first form needs no database. The second also seeds the database twice, compares the answer keys.
+The first form needs no database. The second also seeds the database twice, compares the answer keys and checks
+`reset`.

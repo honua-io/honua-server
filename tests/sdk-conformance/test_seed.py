@@ -56,6 +56,11 @@ class SeededDatabaseTests(unittest.TestCase):
     def fetch(self, query):
         return self.connection.execute(query).fetchone()[0]
 
+    def layer_fingerprint(self, layer_id):
+        return self.fetch(
+            "SELECT md5(string_agg(concat_ws('|', objectid, attributes, ST_AsEWKT(geometry)), ',' ORDER BY objectid)) "
+            f"FROM honua.features WHERE layer_id = {layer_id}")
+
     def test_answer_key_matches_the_scenario_list(self):
         seed.verify_against_scenarios(self.answer_key, SCENARIOS)
 
@@ -79,6 +84,19 @@ class SeededDatabaseTests(unittest.TestCase):
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
+
+    def test_reset_restores_rows_after_a_server_edit(self):
+        before = {layer_id: self.layer_fingerprint(layer_id) for layer_id in (72006, 72007)}
+        self.connection.execute("DELETE FROM honua.features WHERE objectid = 726000001")
+        seed.server_edit(self.connection)
+        self.assertNotEqual(before[72007], self.layer_fingerprint(72007))
+        self.assertEqual(
+            self.answer_key["layers"]["replica"]["afterServerEdit"]["deletedIds"],
+            self.fetch(
+                "SELECT jsonb_agg(id ORDER BY id) FROM generate_series(727000001, 727002500) AS id "
+                "WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE objectid = id)"))
+        seed.reset(self.connection)
+        self.assertEqual(before, {layer_id: self.layer_fingerprint(layer_id) for layer_id in before})
 
 
 if __name__ == "__main__":

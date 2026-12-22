@@ -5,7 +5,9 @@
 """Seed the cross-SDK conformance dataset into a migrated Honua database.
 
 Commands:
-  seed  create the sdk_conformance service and its rows, and write the answer key
+  seed         create the sdk_conformance service and its rows, and write the answer key
+  server-edit  change the replica layer on the server, between a client's pull and push
+  reset        restore the editable and replica layers and remove registered replicas
 
 The server owns the schema, so it must have started against the database once before this runs.
 The answer key is computed in SQL and never through the Honua API.
@@ -73,6 +75,17 @@ def compute_answer_key(connection, cursor) -> dict[str, Any]:
     return answer_key
 
 
+def reset(connection) -> None:
+    with connection.transaction(), connection.cursor() as cursor:
+        run_script(cursor, "seed/editable.sql")
+        run_script(cursor, "seed/replica.sql")
+
+
+def server_edit(connection) -> None:
+    with connection.transaction(), connection.cursor() as cursor:
+        run_script(cursor, "faults/server_edit.sql")
+
+
 def resolve_key(answer_key: dict[str, Any], dotted_key: str) -> Any:
     value: Any = answer_key
     for segment in dotted_key.split("."):
@@ -120,7 +133,7 @@ def render(answer_key: dict[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("seed",))
+    parser.add_argument("command", choices=("seed", "server-edit", "reset"))
     parser.add_argument("--dsn", required=True, help="libpq connection string for the migrated database")
     parser.add_argument("--expected-out", type=Path, default=DEFAULT_EXPECTED_PATH, help="where seed writes the answer key")
     args = parser.parse_args()
@@ -129,14 +142,19 @@ def main() -> int:
 
     started = time.monotonic()
     with psycopg.connect(args.dsn, autocommit=True) as connection:
-        answer_key = seed(connection)
-        try:
-            verify_against_scenarios(answer_key, json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")))
-        except SeedError as error:
-            print(f"seed refused: {error}", file=sys.stderr)
-            return 1
-        args.expected_out.parent.mkdir(parents=True, exist_ok=True)
-        args.expected_out.write_text(render(answer_key), encoding="utf-8")
+        if args.command == "seed":
+            answer_key = seed(connection)
+            try:
+                verify_against_scenarios(answer_key, json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")))
+            except SeedError as error:
+                print(f"seed refused: {error}", file=sys.stderr)
+                return 1
+            args.expected_out.parent.mkdir(parents=True, exist_ok=True)
+            args.expected_out.write_text(render(answer_key), encoding="utf-8")
+        elif args.command == "server-edit":
+            server_edit(connection)
+        else:
+            reset(connection)
     print(f"{args.command} finished in {time.monotonic() - started:.1f} s")
     return 0
 
