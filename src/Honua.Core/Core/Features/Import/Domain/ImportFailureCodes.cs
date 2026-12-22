@@ -11,6 +11,8 @@ public static class ImportFailureCodes
 
     public const string TargetIdsExhausted = "import.target_ids_exhausted";
 
+    public const string SourceUnreadable = "import.source_unreadable";
+
     public const string PublishedLayerNotRefreshed = "import.published_layer_not_refreshed";
 
     public static ImportResult WithPublishedLayerNotRefreshed(ImportResult result)

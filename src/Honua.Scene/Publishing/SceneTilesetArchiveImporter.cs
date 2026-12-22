@@ -649,39 +649,16 @@ internal sealed partial class SceneTilesetArchiveImporter
 
     private static string ResolveContentPath(string documentPath, string uri)
     {
-        ValidationException InvalidPath() => new(
-            $"{SceneGenerationErrorCodes.OptionsInvalid}: Tileset content URI '{uri}' must be a safe archive-relative path.");
-
-        var decoded = Uri.UnescapeDataString(uri.Split('?', '#')[0]);
-        if (decoded.Length == 0 || decoded.StartsWith('/') || decoded.Contains('\\') || decoded.Contains(':'))
+        var baseDirectory = string.Join('/', documentPath.Split('/').SkipLast(1));
+        var request = new SceneContentPathRequest
         {
-            throw InvalidPath();
-        }
-
-        var segments = documentPath.Split('/').SkipLast(1).ToList();
-        foreach (var segment in decoded.Split('/'))
-        {
-            if (segment is "" or ".")
-            {
-                continue;
-            }
-
-            if (segment == "..")
-            {
-                if (segments.Count == 0)
-                {
-                    throw InvalidPath();
-                }
-
-                segments.RemoveAt(segments.Count - 1);
-            }
-            else
-            {
-                segments.Add(segment);
-            }
-        }
-
-        return string.Join('/', segments);
+            BaseDirectory = baseDirectory,
+            Uri = uri,
+            Mode = SceneContentPathMode.ArchiveImport,
+        };
+        return SceneContentPath.NormalizeRelativePath(request)
+            ?? throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Tileset content URI '{uri}' must be a safe archive-relative path.");
     }
 
     private static SceneExtent? TryExtractExtent(

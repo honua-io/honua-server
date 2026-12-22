@@ -15,7 +15,7 @@ public class SceneSnippetGeneratorTests
 
         var snippet = SceneSnippetGenerator.BuildCesiumJs(url);
 
-        Assert.Equal($"new Cesium.Cesium3DTileset({{ url: \"{url}\" }})", snippet);
+        Assert.Equal($"await Cesium.Cesium3DTileset.fromUrl(\"{url}\")", snippet);
     }
 
     [UnitTest]

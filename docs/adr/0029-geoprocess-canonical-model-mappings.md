@@ -14,7 +14,7 @@ subset described below. Document mode remains the default and the canonical
 multi-step plan surface remains asynchronous.
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk` (`src/Honua.Protocols/GeoServices/GPServer/`, `src/Honua.Protocols/OgcApi/Processes/`, `src/Honua.Geoprocessing/Core/Features/Geoprocessing/BuiltInProcessCatalog.cs`). Updates vs the original text below:
-> - ADR-0026 was superseded by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md); `map/app outputs` references are retired.
+> - [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) retired the app-building tools that ADR-0026 described, so `map/app outputs` references are retired. ADR-0026 is not restored.
 > - ADR-0073 (`dedicated-photogrammetry-worker`) is obsolete and is not restored.
 > - ECS Fargate through the CloudFormation install is the only certified deployment target (the AWS Batch placement note below describes backend configuration, not a certified standalone deployment).
 > - `BuiltInProcessCatalog.cs` now defines 98 `ProcessDefinition` entries (vs the historical 34-process snapshot below).
@@ -36,7 +36,7 @@ database-budget decision.
 
 Honua needs to support both GeoServices GPServer and OGC API Processes as
 compatibility adapters projected from a single canonical process model (originally
-framed in ADR-0026, superseded by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)).
+framed in ADR-0026, which is not restored).
 
 The existing canonical model — `AnalysisPlan`, `ExecutionJobRecord`,
 `AnalysisResultPackage`, `Workspace`, `Artifact`, and supporting types — was
