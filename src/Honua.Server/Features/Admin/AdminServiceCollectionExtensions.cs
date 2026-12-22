@@ -39,7 +39,7 @@ public static class AdminServiceCollectionExtensions
         // Register enhanced configuration discovery service
         services.TryAddScoped<ConfigurationDiscoveryService>();
 
-        services.TryAddScoped<LayerValidationService>();
+        services.AddLayerValidation();
         services.TryAddScoped<Honua.Core.Features.Admin.Abstractions.IImportedDataConnection, ImportedDataConnection>();
 
         // Secure-connection governance: host allowlist enforcement + connection
@@ -51,6 +51,12 @@ public static class AdminServiceCollectionExtensions
         services.TryAddScoped<ReplicaConflictResolutionService>();
 
         return services;
+    }
+
+    private static void AddLayerValidation(this IServiceCollection services)
+    {
+        services.TryAddScoped<LayerValidationDependencies>();
+        services.TryAddScoped<LayerValidationService>();
     }
 
     private static void AddBasemapTileProxyClient(this IServiceCollection services)

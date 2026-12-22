@@ -159,14 +159,43 @@ spec:
 EOF
 }
 
-# Probe inside the server image, which ships bash but no HTTP client.
+# Probe readiness using the binary shipped in the chiseled server image (no shell/bash),
+# and additionally probe GET /api/v1/metrics/health via port-forward when ADMIN_API_KEY is set.
 server_metrics_status() {
-    kubectl exec -n "$NAMESPACE" "deployment/$1" -- bash -c '
-        exec 3<>/dev/tcp/127.0.0.1/8080 &&
-        printf "GET /api/metrics/health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3 &&
-        IFS=" " read -r protocol status reason <&3 &&
-        [[ "$protocol" == HTTP/* && "$status" == 200 ]] && printf 200
-    ' || printf 000
+    local deployment="$1"
+    if ! kubectl exec -n "$NAMESPACE" "deployment/$deployment" -- /app/honua-healthcheck --ready >/dev/null 2>&1; then
+        printf 000
+        return 0
+    fi
+    if [[ -n "${ADMIN_API_KEY:-}" ]]; then
+        local local_port="${CANARY_PROBE_LOCAL_PORT:-}"
+        local pf_pid=""
+        local code="000"
+        local managed_port_forward=false
+        if [[ -z "$local_port" ]]; then
+            local_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()' 2>/dev/null || echo "")
+        fi
+        if [[ -n "$local_port" ]]; then
+            kubectl port-forward -n "$NAMESPACE" "deployment/$deployment" "${local_port}:8080" >/dev/null 2>&1 &
+            pf_pid=$!
+            managed_port_forward=true
+            for _ in 1 2 3 4 5; do
+                code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-API-Key: ${ADMIN_API_KEY}" --max-time 5 "http://127.0.0.1:${local_port}/api/v1/metrics/health" 2>/dev/null) || true
+                code="${code:-000}"
+                if [[ "$code" != "000" ]]; then
+                    break
+                fi
+                sleep 0.2
+            done
+            if [[ "$managed_port_forward" == "true" ]]; then
+                kill "$pf_pid" >/dev/null 2>&1 || true
+                wait "$pf_pid" >/dev/null 2>&1 || true
+            fi
+        fi
+        printf '%s' "$code"
+        return 0
+    fi
+    printf 200
 }
 
 # Function to monitor canary metrics
@@ -179,16 +208,18 @@ monitor_canary_metrics() {
     while [[ $(date +%s) -lt $end_time ]]; do
         echo "🔍 Checking canary health and metrics..."
 
-        # Check metrics health endpoint (replace with actual metrics query)
-        local canary_metrics_status=$(server_metrics_status "$APP_NAME-canary")
+        local canary_metrics_status
+        canary_metrics_status=$(server_metrics_status "$APP_NAME-canary")
 
-        local stable_metrics_status=$(server_metrics_status "$APP_NAME-stable")
+        local stable_metrics_status
+        stable_metrics_status=$(server_metrics_status "$APP_NAME-stable")
 
         echo "📈 Canary metrics status: $canary_metrics_status"
         echo "📈 Stable metrics status: $stable_metrics_status"
 
         if [[ "$canary_metrics_status" != "200" ]]; then
-            echo "⚠️  Canary metrics endpoint unhealthy"
+            echo "❌ Canary metrics endpoint unhealthy (status: $canary_metrics_status)"
+            return 1
         fi
 
         sleep $check_interval

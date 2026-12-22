@@ -139,6 +139,13 @@ public static partial class EndpointRegistry
         // v1 admin import endpoints (legacy OGC WCS)
         new("POST", "/api/v1/admin/import/ogc-wcs/import"),
 
+        // v1 admin resumable upload sessions
+        new("POST", "/api/v1/admin/upload-sessions"),
+        new("GET", "/api/v1/admin/upload-sessions/{sessionId}"),
+        new("PUT", "/api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}"),
+        new("POST", "/api/v1/admin/upload-sessions/{sessionId}/complete"),
+        new("DELETE", "/api/v1/admin/upload-sessions/{sessionId}"),
+
         // v1 admin GeoServer migration run orchestration endpoints
         new("GET", "/api/v1/admin/migration/runs"),
         new("POST", "/api/v1/admin/migration/runs"),

@@ -62,7 +62,8 @@ internal sealed partial class CoordinatedReleaseReconciler(
                 ? await UnwindAsync(operation, token).ConfigureAwait(false)
                 : await AdvanceForwardAsync(operation, token).ConfigureAwait(false);
 
-            if (!ReferenceEquals(updated, operation) && !Equals(updated, operation))
+            updated = updated with { TransientFailureSince = null };
+            if (!Equals(updated, operation))
             {
                 await PersistProgressAsync(operation, updated, token).ConfigureAwait(false);
             }
@@ -70,9 +71,27 @@ internal sealed partial class CoordinatedReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
+            var deferred = await TryDeferOrFailAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
+            if (deferred) Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
             throw;
         }
+    }
+
+    private async Task<bool> TryDeferOrFailAsync(
+        WorkflowOperationRecord? operation,
+        Exception ex,
+        CancellationTokenSource reconciliationCancellation)
+    {
+        if (ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
+        {
+            await ReleaseReconciliationTransientErrors
+                .RecordDeferralAsync(workflowStore, operation, reconciliationCancellation.Token)
+                .ConfigureAwait(false);
+            return true;
+        }
+
+        await MarkFailedAsync(operation, ex, reconciliationCancellation).ConfigureAwait(false);
+        return false;
     }
 
     private async Task<WorkflowOperationRecord> AdvanceForwardAsync(
@@ -353,9 +372,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
 
             var observed = await containerStep.ObserveAsync(context.ContainerOperationId!, cancellationToken).ConfigureAwait(false);
             var expectedPriorRevision = context.Container.CurrentImage ?? observed.ExpectedRevision;
-            if (observed.Outcome == CoordinatedStepOutcome.RolledBack &&
-                !string.IsNullOrWhiteSpace(expectedPriorRevision) &&
-                string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal))
+            if (observed.Outcome == CoordinatedStepOutcome.RolledBack && RunsPriorRevision(observed, expectedPriorRevision))
             {
                 return WithStepRolledBack(operation, CoordinatedReleaseStep.ContainerRollout,
                     observed.Detail ?? "Reversed container rollout: exact prior image observed.",
@@ -392,8 +409,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
     {
         var context = operation.CoordinatedRelease!;
         var expectedPriorRevision = context.Container.CurrentImage ?? observed.ExpectedRevision;
-        if (!string.IsNullOrWhiteSpace(expectedPriorRevision) &&
-            string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal))
+        if (RunsPriorRevision(observed, expectedPriorRevision))
         {
             return WithStepRolledBack(operation, CoordinatedReleaseStep.ContainerRollout,
                 observed.Detail ?? "Container rollout already rolled back to the exact prior image.",
@@ -405,6 +421,11 @@ internal sealed partial class CoordinatedReleaseReconciler(
                 ? "Container child reported RolledBack without a captured prior image."
                 : $"Container child reported RolledBack without the expected prior image '{expectedPriorRevision}'.");
     }
+
+    private static bool RunsPriorRevision(CoordinatedStepResult observed, string? expectedPriorRevision)
+        => observed.WithdrawnBeforeSubmission ||
+            (!string.IsNullOrWhiteSpace(expectedPriorRevision) &&
+             string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal));
 
     private static bool NeedsUnwind(CoordinatedReleaseStepState? state)
         => state is { IsReversible: true } &&
@@ -669,6 +690,9 @@ internal sealed partial class CoordinatedReleaseReconciler(
 
         [LoggerMessage(9143, LogLevel.Debug, "Coordinated release reconciliation lease was lost for operation {OperationId}.")]
         public static partial void CoordinatedReleaseLeaseLost(ILogger logger, string operationId);
+
+        [LoggerMessage(9145, LogLevel.Warning, "Coordinated release reconciliation for operation {OperationId} hit a transient failure ({ExceptionType}); deferring to the next cycle.")]
+        public static partial void CoordinatedReleaseDeferred(ILogger logger, string operationId, string exceptionType);
     }
 
     internal static partial class BackgroundLog

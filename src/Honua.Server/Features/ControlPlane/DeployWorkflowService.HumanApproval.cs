@@ -7,6 +7,8 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.ControlPlane;
 
+internal sealed record DeployApproval(string? ApprovedBy, string ProposalId);
+
 internal sealed partial class DeployWorkflowService
 {
     internal async Task<WorkflowOperationRecord?> CreateApprovedWithBackupAsync(
@@ -24,7 +26,7 @@ internal sealed partial class DeployWorkflowService
             request.RequestedBy, request.Reason, request.IdempotencyKey, request.CorrelationId, payload.Priority,
             submitImmediately: true, payload.ParameterOverrides, principal: null,
             preMigrationBackupId: payload.Rollback ? payload.BackupId : null, restoreOwnerId,
-            request.ApprovedBy, cancellationToken).ConfigureAwait(false);
+            new DeployApproval(request.ApprovedBy, proposal.ProposalId), cancellationToken).ConfigureAwait(false);
         if (operation is not null && operation.BlockingReasons.Count == 0
             && operation.Status is WorkflowOperationStatus.AwaitingApproval or WorkflowOperationStatus.Planned)
         {

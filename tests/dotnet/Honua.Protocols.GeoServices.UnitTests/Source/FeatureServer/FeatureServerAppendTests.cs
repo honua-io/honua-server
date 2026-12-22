@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -11,6 +12,8 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
 
@@ -175,6 +178,87 @@ public sealed class FeatureServerAppendTests
         error.Should().BeNull();
         matches.Should().NotBeNull();
         matches!["a"].Should().Be(7L);
+    }
+
+    [UnitTest]
+    public async Task ResolveAppendUpsertMatches_KeyStoredOutsideTheLayer_IsRefused()
+    {
+        var (matches, error) = await ResolveKeyOutsideTheViewAsync(rowSecurity: null);
+
+        matches.Should().BeNull();
+        error.Should().Contain("outside this layer");
+    }
+
+    [UnitTest]
+    public async Task ResolveAppendUpsertMatches_KeyWithheldByRowSecurity_IsNotDisclosed()
+    {
+        var (matches, error) = await ResolveKeyOutsideTheViewAsync(new SqlFragment("owner = @p", ["alice"]));
+
+        matches.Should().BeEmpty();
+        error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ResolveAppendUpsertMatches_ResourceFilterAndRowSecurity_BothLimitTheSecondLookup()
+    {
+        var limits = new List<SqlFragment?>();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(4, Arg.Do<FeatureQuery>(query => limits.Add(query.EnforcedSqlFilter)), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(0, []));
+        var filters = Substitute.For<IFilterExpressionService>();
+        filters.ParseAndNormalize(Arg.Any<FilterLanguage>(), Arg.Any<string?>(), Arg.Any<MetadataV2Object>())
+            .Returns(FilterParseResult.Success(new PropertyReference("status")));
+        filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
+            .Returns(call => FilterTranslationResult.Success(null, call.Arg<FilterExpression?>() is PropertyReference
+                ? new SqlFragment("status = @p0", ["open"])
+                : new SqlFragment("code = @p0", ["a"])));
+        var security = Substitute.For<IRowLevelSecurityFilterSource>();
+        security.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(new SqlFragment("owner = @p0", ["alice"]));
+        await using var services = new ServiceCollection()
+            .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
+        var unmasked = MatchResource() with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "status = 'open'" } };
+
+        await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
+            new DefaultHttpContext { RequestServices = services },
+            new FeatureServerEndpoints.AppendUpsertTarget(unmasked with { SchemaFields = [.. unmasked.SchemaFields] }, 4, null)
+            {
+                Features = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
+                MatchingField = "code",
+                UnmaskedResource = unmasked,
+            },
+            CancellationToken.None);
+
+        limits[^1]!.Sql.Should().Be("(status = @p0) AND (owner = @p1)");
+        limits[^1]!.Parameters.Should().Equal("open", "alice");
+        filters.Received(1).ParseAndNormalize(
+            Arg.Any<FilterLanguage>(), Arg.Any<string?>(), Arg.Is<MetadataV2Object>(resource => ReferenceEquals(resource, unmasked)));
+    }
+
+    private static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
+    {
+        var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(4, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().EnforcedSqlFilter is { Sql: "1 = 1" }
+                ? QueryResult<Feature>.Create(1, [stored])
+                : QueryResult<Feature>.Create(0, []));
+        var filters = Substitute.For<IFilterExpressionService>();
+        filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
+            .Returns(FilterTranslationResult.Success(null, new SqlFragment("code = @p", new object?[] { "a" })));
+        var security = Substitute.For<IRowLevelSecurityFilterSource>();
+        security.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(rowSecurity);
+        await using var services = new ServiceCollection()
+            .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
+
+        return await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
+            new DefaultHttpContext { RequestServices = services },
+            new FeatureServerEndpoints.AppendUpsertTarget(MatchResource(), 4, null)
+            {
+                Features = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
+                MatchingField = "code",
+                UnmaskedResource = MatchResource(),
+            },
+            CancellationToken.None);
     }
 
     [UnitTest]
@@ -398,8 +482,106 @@ public sealed class FeatureServerAppendTests
         updates.Should().ContainSingle();
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Double, 0.1d, "0.1")]
+    [InlineData(MetadataV2FieldType.Double, 0.1d, "0.10000000000000001")]
+    [InlineData(MetadataV2FieldType.Double, 5d, "5.0")]
+    [InlineData(MetadataV2FieldType.Double, 1500d, "1.5e3")]
+    [InlineData(MetadataV2FieldType.Double, 0d, "-0.0")]
+    [InlineData(MetadataV2FieldType.Double, 0.1d, "\"0.1\"")]
+    [InlineData(MetadataV2FieldType.Float, 0.1f, "0.1")]
+    [InlineData(MetadataV2FieldType.Integer, 5L, "5.0")]
+    [InlineData(MetadataV2FieldType.Integer, 5L, "5.000000000000000000000000000000")]
+    [InlineData(MetadataV2FieldType.Integer, 5L, "5e0")]
+    [InlineData(MetadataV2FieldType.Integer, 5L, "5.000000000000000000000000000000e0")]
+    [InlineData(MetadataV2FieldType.Integer, -50L, "-0.5e2")]
+    [InlineData(MetadataV2FieldType.Integer, 0L, "0.0e5")]
+    [InlineData(MetadataV2FieldType.BigInteger, long.MinValue, "-9223372036854775808.0")]
+    [InlineData(MetadataV2FieldType.BigInteger, 9007199254740993L, "9007199254740993.0")]
+    public async Task LoadAppendUpsertMatches_NumericKeyInAnotherSpelling_UpdatesTheStoredRow(
+        MetadataV2FieldType fieldType, object storedValue, string incomingJson)
+    {
+        using var incoming = JsonDocument.Parse(incomingJson);
+
+        var updates = await UpsertUpdatesAsync(fieldType, storedValue, incoming.RootElement.Clone());
+
+        updates.Should().ContainSingle();
+        updates[0].Attributes["gid"].Should().Be(15L);
+    }
+
+    [UnitTest]
+    public async Task LoadAppendUpsertMatches_LargeIntegerKeyWithAFraction_IsWrittenWithoutRounding()
+    {
+        using var incoming = JsonDocument.Parse("9007199254740993.0");
+
+        var updates = await UpsertUpdatesAsync(MetadataV2FieldType.BigInteger, 9007199254740993L, incoming.RootElement.Clone());
+
+        updates.Should().ContainSingle().Which.Attributes.Values.Should().Contain(9007199254740993L);
+    }
+
+    [UnitTest]
+    public void PartitionAppendFeatures_NewLargeIntegerKeyWithAFraction_IsAddedWithoutRounding()
+    {
+        using var incoming = JsonDocument.Parse("9007199254740993.0");
+        var feature = new GeoServicesFeature
+        {
+            Attributes = new Dictionary<string, object?> { ["asset_id"] = incoming.RootElement.Clone() }
+        };
+
+        var partition = FeatureServerEndpoints.PartitionAppendFeatures(
+            [feature],
+            new Dictionary<string, long>(),
+            new AppendMatchField("asset_id", MetadataV2FieldType.BigInteger) { ObjectIdFieldName = "objectid" });
+
+        partition.Adds.Should().ContainSingle().Which.Attributes["asset_id"].Should().Be(9007199254740993L);
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Double, 0.1d, "0.11")]
+    [InlineData(MetadataV2FieldType.BigInteger, 9007199254740992L, "9007199254740993")]
+    [InlineData(MetadataV2FieldType.Integer, 0L, "1e-30")]
+    [InlineData(MetadataV2FieldType.Integer, 0L, "1e400")]
+    public async Task LoadAppendUpsertMatches_NearbyNumericKey_IsNotTheStoredRow(
+        MetadataV2FieldType fieldType, object storedValue, string incomingJson)
+    {
+        using var incoming = JsonDocument.Parse(incomingJson);
+
+        (await UpsertUpdatesAsync(fieldType, storedValue, incoming.RootElement.Clone())).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.BigInteger, 9007199254740992L, "9007199254740992.5")]
+    [InlineData(MetadataV2FieldType.Integer, 5L, "5.00000000000000000000000000000001")]
+    [InlineData(MetadataV2FieldType.Integer, 0L, "1e-400")]
+    [InlineData(MetadataV2FieldType.BigInteger, long.MinValue, "-9223372036854775807.5")]
+    [InlineData(MetadataV2FieldType.BigInteger, long.MinValue, "-9223372036854775809")]
+    public async Task LoadAppendUpsertMatches_FractionThatADoubleRoundsToAWholeKey_IsRefused(
+        MetadataV2FieldType fieldType, object storedValue, string incomingJson)
+    {
+        using var incoming = JsonDocument.Parse(incomingJson);
+
+        var (matches, error) = await LoadUpsertMatchesAsync(fieldType, storedValue, UpsertFeature(incoming.RootElement.Clone()));
+
+        matches.Should().BeNull();
+        error.Should().Contain("not a whole number");
+    }
+
     private static async Task<IReadOnlyList<GeoServicesFeature>> UpsertUpdatesAsync(
         MetadataV2FieldType fieldType, object storedValue, object incomingValue)
+    {
+        var incomingFeature = UpsertFeature(incomingValue);
+
+        var (matches, error) = await LoadUpsertMatchesAsync(fieldType, storedValue, incomingFeature);
+
+        error.Should().BeNull();
+        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, new AppendMatchField("observed", fieldType) { ObjectIdFieldName = "gid" }).Updates;
+    }
+
+    private static GeoServicesFeature UpsertFeature(object key)
+        => new() { Attributes = new Dictionary<string, object?> { ["observed"] = key } };
+
+    private static async Task<(IReadOnlyDictionary<string, long>? Matches, string? Error)> LoadUpsertMatchesAsync(
+        MetadataV2FieldType fieldType, object storedValue, GeoServicesFeature incomingFeature)
     {
         var resource = TemporalResource(fieldType);
         var stored = Feature.Create(
@@ -409,16 +591,8 @@ public sealed class FeatureServerAppendTests
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(4, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(QueryResult<Feature>.Create(1, ImmutableArray.Create(stored))));
-        var incomingFeature = new GeoServicesFeature
-        {
-            Attributes = new Dictionary<string, object?> { ["observed"] = incomingValue }
-        };
-
-        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
+        return await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
             reader, AcceptingFilter(resource), resource, 4, [incomingFeature], "observed", CancellationToken.None);
-
-        error.Should().BeNull();
-        return FeatureServerEndpoints.PartitionAppendFeatures([incomingFeature], matches!, new AppendMatchField("observed", fieldType) { ObjectIdFieldName = "gid" }).Updates;
     }
 
     [UnitTest]

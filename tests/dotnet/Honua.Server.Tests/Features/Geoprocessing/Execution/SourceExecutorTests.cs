@@ -133,6 +133,97 @@ public sealed class SourceExecutorTests
         features[3].Geometry.Should().BeOfType<Point>();
     }
 
+    [UnitTest]
+    public async Task CsvSource_TabDelimiter_ParsesColumns()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "name\tlon\tlat\nalpha\t10\t20\n";
+
+        var (status, uri) = await RunAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline), ("delimiter", "\t"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        features[0].Attributes.GetOptionalValue("name").Should().Be("alpha");
+        var point = features[0].Geometry.Should().BeOfType<Point>().Subject;
+        point.X.Should().BeApproximately(10, 1e-9);
+        point.Y.Should().BeApproximately(20, 1e-9);
+    }
+
+    [UnitTest]
+    public async Task CsvSource_MultiCharacterDelimiter_FailsAsInvalidInput()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "name,lon,lat\nalpha,10,20\n";
+
+        var result = await ExecuteAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline), ("delimiter", "||"));
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.IsRetryable.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("delimiter");
+    }
+
+    [UnitTest]
+    public async Task CsvSource_WktWithExplicitSrid_SetsFeatureSrid()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "id,wkt\n1,\"POINT (500000 4500000)\"\n";
+
+        var result = await ExecuteAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline), ("srid", "32633"));
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        FeatureCollectionArtifact.TryParseDataUri(result.Uri, out var parsed, out var error).Should().BeTrue(error);
+        parsed.Should().ContainSingle();
+        parsed[0].Geometry!.SRID.Should().Be(32633);
+    }
+
+    [UnitTest]
+    public async Task CsvSource_EwktWithSridPrefix_SetsFeatureSrid()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "id,wkt\n1,\"SRID=3857;POINT (1000 2000)\"\n";
+
+        var result = await ExecuteAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        FeatureCollectionArtifact.TryParseDataUri(result.Uri, out var parsed, out var error).Should().BeTrue(error);
+        parsed.Should().ContainSingle();
+        parsed[0].Geometry!.SRID.Should().Be(3857);
+    }
+
+    [UnitTest]
+    public async Task CsvSource_QuotedMultilineField_RemainsSingleFeature()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "name,note,lon,lat\nalpha,\"line1\nline2\",10,20\nbeta,\"ok\",30,40\n";
+
+        var (status, uri) = await RunAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().HaveCount(2);
+        features[0].Attributes.GetOptionalValue("note").Should().Be("line1\nline2");
+        features[1].Attributes.GetOptionalValue("name").Should().Be("beta");
+    }
+
+    [UnitTest]
+    public async Task CsvSource_InvalidWkt_EmitsWarning()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "id,wkt\n1,\"NOT A GEOMETRY\"\n2,\"POINT (1 2)\"\n";
+
+        var result = await ExecuteAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline), ("srid", "4326"));
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        result.Warnings.Should().ContainSingle(w => w.Contains("1 CSV row(s) had invalid WKT", StringComparison.Ordinal));
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -157,6 +248,15 @@ public sealed class SourceExecutorTests
     }
 
     private static async Task<(ExecutionJobStatus Status, string? Uri)> RunAsync(
+        IJobExecutor executor,
+        string processId,
+        params (string Name, string Value)[] inputs)
+    {
+        var (status, uri, _, _, _) = await ExecuteAsync(executor, processId, inputs);
+        return (status, uri);
+    }
+
+    private static async Task<(ExecutionJobStatus Status, string? Uri, bool IsRetryable, string? ErrorMessage, IReadOnlyList<string> Warnings)> ExecuteAsync(
         IJobExecutor executor,
         string processId,
         params (string Name, string Value)[] inputs)
@@ -197,6 +297,6 @@ public sealed class SourceExecutorTests
         };
 
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
-        return (result.Status, publishedUri);
+        return (result.Status, publishedUri, result.IsRetryable, result.ErrorMessage, result.Warnings ?? []);
     }
 }

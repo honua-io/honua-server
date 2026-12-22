@@ -79,7 +79,9 @@ internal static class I3sSceneServiceBuilder
             Id = scene.Id,
             Profile = storeProfile,
             Version = I3sVersion,
-            NormalReferenceFrame = "east-north-up",
+            NormalReferenceFrame = "earth-centered",
+            IndexCrs = "http://www.opengis.net/def/crs/EPSG/0/4326",
+            VertexCrs = "http://www.opengis.net/def/crs/EPSG/0/4978",
         };
 
         // Once the layer's tileset projects to fetchable node pages, the

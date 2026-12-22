@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Claims;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Geoprocessing;
@@ -86,8 +85,17 @@ internal sealed class TemporaryFileResource : IMcpResource
             ?? throw new GeoprocessingStoreUnavailableException("Temporary artifact storage is unavailable.");
         McpLog.ResourceRead(_logger, Family, uri);
         var fileName = GetFileName(uri).ToString();
-        var file = await store.GetOwnedTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false)
-            ?? await ReadAsOperatorAsync(store, fileName, principal, cancellationToken).ConfigureAwait(false)
+        var ownedFile = await store.GetOwnedTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false);
+        if (ownedFile is null)
+        {
+            // Whatever is not proven to be the caller's own, such as an anonymous export, needs the operator grant.
+            await _jobService.EnsureCallerAuthorizedAsync(
+                    principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var file = ownedFile
+            ?? await store.GetTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false)
             ?? throw new GeoprocessingNotFoundException("Temporary artifact not found or expired.");
         // Refuse before allocating base64 if the artifact cannot fit even an
         // explicit maximum-size read. Smaller request budgets are checked by
@@ -101,15 +109,5 @@ internal sealed class TemporaryFileResource : IMcpResource
         {
             Contents = [new McpResourceContent { Uri = uri, MimeType = file.contentType, Blob = Convert.ToBase64String(file.data) }]
         };
-    }
-
-    // Whatever is not proven to be the caller's own, such as an anonymous export, needs the operator grant.
-    private async Task<(byte[] data, string contentType)?> ReadAsOperatorAsync(
-        ITemporaryFileService store, string fileName, ClaimsPrincipal principal, CancellationToken cancellationToken)
-    {
-        await _jobService.EnsureCallerAuthorizedAsync(
-                principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
-        return await store.GetTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false);
     }
 }

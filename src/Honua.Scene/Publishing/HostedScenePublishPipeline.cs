@@ -27,7 +27,7 @@ internal sealed record SceneRegistrationRequest
 
     public required SceneContentKind ContentKind { get; init; }
 
-    public required double[] Bounds { get; init; }
+    public required SceneExtent Extent { get; init; }
 
     public required int CacheMaxAgeSeconds { get; init; }
 
@@ -58,7 +58,7 @@ internal sealed record HostedScenePublishRequest
 
     public required IReadOnlyDictionary<string, byte[]> Tiles { get; init; }
 
-    public required double[] BoundsDegrees { get; init; }
+    public required SceneExtent Extent { get; init; }
 
     public required int CacheMaxAgeSeconds { get; init; }
 
@@ -71,6 +71,8 @@ internal sealed record HostedScenePublishRequest
     public ISceneRegistrationService? Registration { get; init; }
 
     public ICloudFileStorage? Storage { get; init; }
+
+    public required SceneJobLease Job { get; init; }
 
     public Activity? Activity { get; init; }
 
@@ -97,6 +99,9 @@ internal static class HostedScenePublishPipeline
             SceneTilesetStaging.ResolveOutputDirectory(request.ContentRootPath, request.OutputRoot, request.SceneId));
         try
         {
+            request.Job.EnsureOutputFits(new SceneOutputSize(
+                request.TilesetJsonBytes.LongLength + request.Tiles.Values.Sum(tile => tile.LongLength),
+                request.Tiles.Count + 1));
             await WriteStagedTilesAsync(request, paths.StagingDirectory, cancellationToken).ConfigureAwait(false);
             var registeredDatasetId = await UploadAndRegisterAsync(request, paths, cancellationToken).ConfigureAwait(false);
             await PromoteWithCompensationAsync(request, paths, registeredDatasetId).ConfigureAwait(false);
@@ -161,14 +166,15 @@ internal static class HostedScenePublishPipeline
         CancellationToken cancellationToken)
     {
         // Replicate staged tileset to object store before registering so any node can hydrate it (ADR-0060).
-        var newDatasetId = Guid.NewGuid();
         var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            request.Storage, paths.StagingDirectory, request.SceneId, cancellationToken, publicationId: newDatasetId).ConfigureAwait(false);
+            new SceneAssetUpload { Storage = request.Storage, StagingDirectory = paths.StagingDirectory, OutputDirectory = paths.OutputDirectory, SceneId = request.SceneId },
+            request.Job,
+            cancellationToken).ConfigureAwait(false);
         if (storagePrefix is not null)
         {
             await SceneAssetHydration.WriteMarkerAsync(
                 paths.StagingDirectory,
-                SceneAssetHydration.BuildToken(newDatasetId, storagePrefix),
+                SceneAssetHydration.BuildToken(request.Job.DatasetId, storagePrefix),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -176,14 +182,14 @@ internal static class HostedScenePublishPipeline
             request.Registration,
             new SceneRegistrationRequest
             {
-                DatasetId = newDatasetId,
+                DatasetId = request.Job.DatasetId,
                 SceneId = request.SceneId,
                 DisplayName = request.DisplayName,
                 Description = request.Description,
                 OutputDirectory = paths.OutputDirectory,
                 AssetStoragePrefix = storagePrefix,
                 ContentKind = request.ContentKind,
-                Bounds = request.BoundsDegrees,
+                Extent = request.Extent,
                 CacheMaxAgeSeconds = request.CacheMaxAgeSeconds,
                 EditionGate = request.EditionGate,
                 RequiresAuth = request.RequiresAuth,
@@ -229,7 +235,7 @@ internal static class HostedScenePublishPipeline
             DatasetType = SceneDatasetType.HostedTiles,
             ServingFormat = SceneServingFormat.ThreeDTiles,
             ContentKind = request.ContentKind,
-            Extent = new SceneExtent(request.Bounds[0], request.Bounds[1], request.Bounds[2], request.Bounds[3]),
+            Extent = request.Extent,
             // Coordinates are placed on the WGS-84 ellipsoid with ellipsoidal height in meters (EPSG:4979).
             Crs = "EPSG:4979",
             CachePolicy = new SceneCachePolicy(request.CacheMaxAgeSeconds, NoStore: false),
