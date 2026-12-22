@@ -37,11 +37,20 @@ public sealed class ApprovedDeployOperationExecutorTests
         using var host = new OperationHumanApprovalTestHost();
         var proposal = await DeployHumanApprovalReplayTests.CreateApprovedProposalAsync(host, false);
         var (executor, backend, read) = Create(proposal);
-        await executor.ExecuteAsync(new OperationGatewayRequest { Kind = OperationClass.Deploy, RequestedBy = "requester" },
-            proposal.Plan.ExecutionPayload);
-        Assert.Null(read()!.Audit.ProposalId);
+        var approved = DeployHumanApprovalReplayTests.CreateExecutionRequest(proposal) with { IdempotencyKey = "caller-key" };
+        await executor.ExecuteAsync(new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "requester",
+            IdempotencyKey = approved.IdempotencyKey,
+        }, proposal.Plan.ExecutionPayload);
+        var waiting = read()!;
+        Assert.Equal(WorkflowOperationStatus.AwaitingApproval, waiting.Status);
+        Assert.Null(waiting.Audit.ProposalId);
 
-        await executor.ExecuteAsync(DeployHumanApprovalReplayTests.CreateExecutionRequest(proposal), proposal.Plan.ExecutionPayload);
+        var startedId = await executor.ExecuteAsync(approved, proposal.Plan.ExecutionPayload);
+
+        Assert.Equal(waiting.OperationId, startedId);
 
         await backend.Received(1).StartAsync(
             Arg.Is<WorkflowOperationRecord>(started => started.Audit.ProposalId == proposal.ProposalId), Arg.Any<CancellationToken>());
@@ -140,7 +149,8 @@ public sealed class ApprovedDeployOperationExecutorTests
         store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
         store.TryCreateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(call => { saved = call.Arg<WorkflowOperationRecord>(); return true; });
-        store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => saved);
+        store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => saved?.OperationId == call.Arg<string>() ? saved : null);
         store.TrySetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(call => { saved = call.Arg<WorkflowOperationRecord>(); return true; });
         store.SetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
