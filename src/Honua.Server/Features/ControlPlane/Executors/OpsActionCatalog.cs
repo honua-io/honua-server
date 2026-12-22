@@ -77,6 +77,17 @@ internal static class OpsActionCatalog
                 Idempotent = true,
                 RateLimited = true,
             },
+            [OpsActionNames.RequeueStuckJob] = new()
+            {
+                Reversibility = OpsReversibility.None,
+                BlastRadius = OpsBlastRadius.TaskOrJob,
+                DataRisk = OpsDataRisk.None,
+                CostRisk = OpsCostRisk.None,
+                SecurityRisk = OpsSecurityRisk.None,
+                Diagnosis = OpsDiagnosis.Deterministic,
+                Idempotent = true,
+                RateLimited = true,
+            },
             [OpsActionNames.PauseChannel] = HumanAction with
             {
                 BlastRadius = OpsBlastRadius.LayerOrService,

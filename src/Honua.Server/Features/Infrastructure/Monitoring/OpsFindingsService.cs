@@ -130,7 +130,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateDbBoundedAdmissionPressure(now, options, findings);
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
+        var activeJobs = await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
+        EvaluateStuckJobs(now, options, activeJobs, findings);
         await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
@@ -803,19 +804,24 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
 
     // Rule (d): GP queue depth sustained above threshold. Informational — surfaces a scale hint; there
     // is no safe automatic scale action to route in this slice.
-    private async Task EvaluateGpQueueDepthAsync(DateTimeOffset now, OpsFindingsOptions options, List<OpsFinding> findings, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ExecutionJobRecord>> EvaluateGpQueueDepthAsync(DateTimeOffset now, OpsFindingsOptions options, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
         if (_jobStore is null)
         {
-            return;
+            return [];
         }
 
         var activeJobs = await _jobStore.ListActiveAsync(kind: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (activeJobs is null)
+        {
+            return [];
+        }
+
         var queueDepth = ControlPlaneTelemetry.ComputeQueueDepth(activeJobs);
         var totalActive = queueDepth.Sum(entry => entry.Count);
         if (totalActive < options.GpQueueDepthThreshold)
         {
-            return;
+            return activeJobs;
         }
 
         var subject = new OpsFindingSubject();
@@ -833,6 +839,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             EvidenceRefs = ["metric:honua.execution.queue.depth"],
             RecommendedAction = null,
         });
+        return activeJobs;
     }
 
     // Rule (e): deploy operation stuck in ManualInterventionRequired. Critical. Offers a rollback

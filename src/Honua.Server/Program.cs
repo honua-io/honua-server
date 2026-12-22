@@ -625,6 +625,8 @@ builder.Services.TryAddSingleton<Honua.Core.Features.Guardrails.Abstractions.IOp
 // dispatch state across an observation window before the gateway records Succeeded.
 builder.Services.AddScoped<Honua.ControlPlane.IAutonomousOperationConvergence,
     Honua.ControlPlane.Executors.AlertDispatchAutonomousOperationConvergence>();
+builder.Services.AddScoped<Honua.ControlPlane.IAutonomousOperationConvergence,
+    Honua.ControlPlane.Executors.StuckJobAutonomousOperationConvergence>();
 
 // Configure tile options
 InfrastructureCompositionRoot.ConfigureTileOptions(builder.Services, builder.Configuration);

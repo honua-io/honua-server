@@ -15,6 +15,10 @@ public sealed class OpsActionCatalogTests
     {
         var redrive = OpsActionCatalog.Actions[OpsActionNames.RedriveDeadLetters];
         redrive.Tier.Should().Be(OpsRemediationTier.Human);
+        var requeue = OpsActionCatalog.Actions[OpsActionNames.RequeueStuckJob];
+        requeue.Tier.Should().Be(OpsRemediationTier.Human);
+        requeue.GuardrailTier.Should().Be(GuardrailTier.RequiresApproval);
+        requeue.IsAutoSafe.Should().BeFalse();
         var safe = redrive with { Reversibility = OpsReversibility.Automatic };
         safe.Tier.Should().Be(OpsRemediationTier.Deterministic);
         OpsActionCatalog.Actions.Where(action => action.Value.IsAutoSafe).Select(action => action.Key)

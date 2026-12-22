@@ -73,6 +73,54 @@ public sealed class AlertDispatchAutonomousOperationConvergenceTests
         result.Message.Should().Contain("cannot be safely compensated");
     }
 
+    [Fact]
+    public async Task VerifyAsync_FirstObservationFails_StopsImmediately()
+    {
+        var health = new SequenceDispatchHealth(
+            new AlertDispatchBacklog { PendingCount = 2, DeadLetteredCount = 1 },
+            new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
+        var sut = CreateSut(health);
+
+        var result = await sut.VerifyAsync(Request(), "opsaction-test");
+
+        result.State.Should().Be(AutonomousVerificationState.Failed);
+        result.Message.Should().Contain("observation 1 of 2");
+        health.RefreshCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_PendingBacklogAboveThreshold_ReturnsFailed()
+    {
+        var health = new SequenceDispatchHealth(
+            new AlertDispatchBacklog { PendingCount = 250, DeadLetteredCount = 0 });
+        var sut = CreateSut(health);
+
+        var result = await sut.VerifyAsync(Request(), "opsaction-test");
+
+        result.State.Should().Be(AutonomousVerificationState.Failed);
+        result.Message.Should().Contain("pending=250");
+    }
+
+    [Fact]
+    public async Task VerifyAsync_NonRedriveAction_IsRejectedWithoutPolling()
+    {
+        var health = new SequenceDispatchHealth(
+            new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 });
+        var sut = CreateSut(health);
+        var other = new OperationGatewayRequest
+        {
+            Kind = OperationClass.AdminConfigChange,
+            ActionDiscriminator = OpsActionNames.RequeueStuckJob,
+            ExecutionPayload = OpsActionExecutionPayloads.RequeueStuckJob("job-1"),
+        };
+
+        sut.CanHandle(other).Should().BeFalse();
+        var result = await sut.VerifyAsync(other, "opsaction-test");
+
+        result.State.Should().Be(AutonomousVerificationState.Indeterminate);
+        health.RefreshCount.Should().Be(0);
+    }
+
     private static AlertDispatchAutonomousOperationConvergence CreateSut(IAlertDispatchHealth health)
     {
         var options = Substitute.For<IOptionsMonitor<OpsFindingsOptions>>();

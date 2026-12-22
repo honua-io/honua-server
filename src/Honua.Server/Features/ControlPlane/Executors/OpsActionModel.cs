@@ -14,6 +14,8 @@ internal static class OpsActionNames
 {
     public const string RedriveDeadLetters = "alerts.redrive_dead_letters";
 
+    public const string RequeueStuckJob = "jobs.requeue_stuck";
+
     public const string PauseChannel = "alerts.pause_channel";
 
     public const string ResumeChannel = "alerts.resume_channel";
@@ -72,6 +74,8 @@ internal sealed record OpsActionRequest
 
     public string? Service { get; init; }
 
+    public string? OperationId { get; init; }
+
     public int? MaxCount { get; init; }
 
     public string? Channel { get; init; }
@@ -126,6 +130,7 @@ internal sealed record OpsActionRequest
             int? limit = null;
             string? channel = null;
             string? service = null;
+            string? operationId = null;
             var hasParameters = false;
             string? configField = null;
             int? configValue = null;
@@ -143,6 +148,7 @@ internal sealed record OpsActionRequest
                     limit = ReadInt(paramsElement, "limit");
                     channel = ReadString(paramsElement, "channel");
                     service = ReadString(paramsElement, "service");
+                    operationId = ReadString(paramsElement, "operationId");
                     configField = ReadString(paramsElement, "field");
                     configValue = ReadInt(paramsElement, "value");
                 }
@@ -156,6 +162,7 @@ internal sealed record OpsActionRequest
             {
                 Name = name,
                 Service = service,
+                OperationId = string.IsNullOrWhiteSpace(operationId) ? null : operationId.Trim(),
                 Target = string.IsNullOrWhiteSpace(target) ? null : target,
                 MaxCount = maxCount,
                 Limit = limit,
@@ -202,6 +209,16 @@ internal static class OpsActionExecutionPayloads
     public static string RedriveDeadLetters(int? maxCount = null)
         => Build(OpsActionNames.RedriveDeadLetters, target: null, maxCount: maxCount, limit: null, channel: null);
 
+    public static string RequeueStuckJob(string operationId)
+        => JsonSerializer.Serialize(
+            new OpsActionExecutionPayload
+            {
+                Action = OpsActionNames.RequeueStuckJob,
+                Target = operationId,
+                Params = new OpsActionExecutionParams { OperationId = operationId },
+            },
+            OpsActionExecutionPayloadJsonContext.Default.OpsActionExecutionPayload);
+
     public static string PauseChannel(string channel)
         => Build(OpsActionNames.PauseChannel, target: channel, maxCount: null, limit: null, channel: channel);
 
@@ -240,6 +257,8 @@ internal sealed record OpsActionExecutionPayload
 internal sealed record OpsActionExecutionParams
 {
     public string? Service { get; init; }
+
+    public string? OperationId { get; init; }
 
     public int? MaxCount { get; init; }
 
