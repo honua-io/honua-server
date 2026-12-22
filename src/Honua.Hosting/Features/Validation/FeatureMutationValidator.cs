@@ -29,7 +29,9 @@ internal sealed class FeatureMutationValidator
         ValidationExtensions.AttributeValidationMode mode,
         bool isUpdate = false)
     {
-        return resource.ValidateAttributesV2(attributes, mode, isUpdate);
+        return isUpdate
+            ? resource.ValidateUpdateAttributesV2(attributes, mode)
+            : resource.ValidateAttributesV2(attributes, mode);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Kept as an instance method for the validator service API.")]
@@ -282,12 +284,20 @@ internal static class MetadataV2AttributeValidation
     public static ValidationResult<ImmutableDictionary<string, object?>> ValidateAttributesV2(
         this MetadataV2Object resource,
         IReadOnlyDictionary<string, object?>? attributes,
-        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict,
-        bool isUpdate = false)
+        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict)
         => FeatureAttributeValidator.Validate(
             resource,
             attributes,
-            CreateOptions(mode, isUpdate ? AttributeMutationOperation.Update : AttributeMutationOperation.Insert));
+            CreateOptions(mode, AttributeMutationOperation.Insert));
+
+    public static ValidationResult<ImmutableDictionary<string, object?>> ValidateUpdateAttributesV2(
+        this MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?>? attributes,
+        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict)
+        => FeatureAttributeValidator.Validate(
+            resource,
+            attributes,
+            CreateOptions(mode, AttributeMutationOperation.Update));
 
     public static ValidationResult<ImmutableDictionary<string, object?>> ValidateUpdateV2(
         this MetadataV2Object resource,

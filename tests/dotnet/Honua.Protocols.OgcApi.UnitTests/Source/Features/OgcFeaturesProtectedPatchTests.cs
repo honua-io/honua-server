@@ -116,7 +116,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         {
             SchemaFields =
             [
-                .. resource.SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Codes("X") } : field),
+                .. resource.SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("X") } : field),
                 new() { Name = "kind", Type = MetadataV2FieldType.Integer, Nullable = true, Editable = true }
             ],
             Subtypes = new MetadataV2Subtypes
@@ -130,18 +130,11 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
                         Name = "Service",
                         FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
                         {
-                            ["name"] = new() { Domain = Codes("Y") }
+                            ["name"] = new() { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("Y") }
                         }
                     }
                 ]
             }
-        };
-
-    private static MetadataV2FieldDomain Codes(string code)
-        => new()
-        {
-            Type = "codedValue",
-            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code }]
         };
 
     [UnitTheory]

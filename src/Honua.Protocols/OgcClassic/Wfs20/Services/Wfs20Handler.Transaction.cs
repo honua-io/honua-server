@@ -836,9 +836,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId: 0,
-            payload.Geometry,
-            sanitizedAttributes,
+            (0L, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -862,9 +860,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId,
-            payload.Geometry,
-            sanitizedAttributes,
+            (objectId, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -915,19 +911,17 @@ internal sealed partial class Wfs20Handler
 
     private async Task<Feature> CreateTransactionFeatureAsync(
         MetadataV2Object resource,
-        long objectId,
-        byte[]? geometry,
-        ImmutableDictionary<string, object?> attributes,
+        (long ObjectId, byte[]? Geometry, ImmutableDictionary<string, object?> Attributes) feature,
         CancellationToken cancellationToken)
     {
         var validatedGeometry = RequireValidGeometry(
-            await Edits.MutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken).ConfigureAwait(false));
+            await Edits.MutationValidator.ValidateGeometryAsync(resource, feature.Geometry, cancellationToken).ConfigureAwait(false));
         var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
             resource,
-            attributes,
+            feature.Attributes,
             ValidationExtensions.AttributeValidationMode.Strict));
 
-        return Feature.Create(objectId, validatedGeometry, validatedAttributes);
+        return Feature.Create(feature.ObjectId, validatedGeometry, validatedAttributes);
     }
 
     private static byte[]? RequireValidGeometry(GeometryMutationResult geometryValidation)

@@ -124,17 +124,55 @@ public sealed class FeatureServerEditGateParityTests
         context.AddResults![0]!.Error!.Description.Should().Contain("Subtype 'Red'");
     }
 
+    public sealed record PartialUpdateSubtypeCase(string? StoredColor, string Size, bool ColorIsMasked, bool Accepted);
+
+    public static TheoryData<PartialUpdateSubtypeCase> PartialUpdateSubtypeCases => new()
+    {
+        new("red", "S", false, true),
+        new("red", "S", true, true),
+        new("red", "L", false, false),
+        new("red", "L", true, false),
+        new("red", "M", true, false),
+        new("blue", "S", false, false),
+        new(null, "S", false, false),
+        new("blue", "L", false, true),
+    };
+
     [UnitTheory]
-    [InlineData("red", "S", false, true)]
-    [InlineData("red", "S", true, true)]
-    [InlineData("red", "L", false, false)]
-    [InlineData("red", "L", true, false)]
-    [InlineData("red", "M", true, false)]
-    [InlineData("blue", "S", false, false)]
-    [InlineData(null, "S", false, false)]
-    [InlineData("blue", "L", false, true)]
-    public async Task ProcessEditOperations_PartialUpdate_UsesTheStoredRowsSubtypeDomain(
-        string? storedColor, string size, bool colorIsMasked, bool accepted)
+    [MemberData(nameof(PartialUpdateSubtypeCases))]
+    public async Task ProcessEditOperations_PartialUpdate_UsesTheStoredRowsSubtypeDomain(PartialUpdateSubtypeCase scenario)
+    {
+        var resource = CreatePartialUpdateSubtypeResource();
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", scenario.StoredColor));
+        if (scenario.ColorIsMasked)
+        {
+            stored = stored with { Attributes = stored.Attributes.Remove("color"), EditValidationAttributes = stored.Attributes };
+        }
+
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates =
+                [
+                    new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = scenario.Size } }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().Be(!scenario.Accepted);
+        context.UpdateFeatures.Should().HaveCount(scenario.Accepted ? 1 : 0);
+        if (scenario.ColorIsMasked && !scenario.Accepted)
+        {
+            context.UpdateResults![0]!.Error!.Description.Should().NotContainEquivalentOf("red");
+        }
+    }
+
+    private static MetadataV2Object CreatePartialUpdateSubtypeResource()
     {
         var governed = GovernedResource();
         var largeOnly = new MetadataV2FieldDomain
@@ -143,7 +181,7 @@ public sealed class FeatureServerEditGateParityTests
             CodedValues = [new MetadataV2CodedValue { Code = JsonElement.Parse("\"L\""), Name = "Large" }]
         };
         var subtypes = RedSmallOnlySubtypes();
-        var resource = governed with
+        return governed with
         {
             SchemaFields = [.. governed.SchemaFields.Select(field => field.Name == "size" ? field with { Domain = largeOnly } : field)],
             Subtypes = subtypes with
@@ -151,34 +189,6 @@ public sealed class FeatureServerEditGateParityTests
                 Subtypes = [.. subtypes.Subtypes, new MetadataV2Subtype { Code = JsonElement.Parse("\"blue\""), Name = "Blue" }]
             }
         };
-        var stored = Feature.Create(
-            11,
-            null,
-            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", storedColor));
-        if (colorIsMasked)
-        {
-            stored = stored with { Attributes = stored.Attributes.Remove("color"), EditValidationAttributes = stored.Attributes };
-        }
-
-        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
-
-        var context = await handler.ProcessEditOperationsAsync(
-            new ApplyEditsRequest
-            {
-                Updates =
-                [
-                    new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = size } }
-                ]
-            },
-            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
-            CancellationToken.None);
-
-        context.HasValidationErrors.Should().Be(!accepted);
-        context.UpdateFeatures.Should().HaveCount(accepted ? 1 : 0);
-        if (colorIsMasked && !accepted)
-        {
-            context.UpdateResults![0]!.Error!.Description.Should().NotContainEquivalentOf("red");
-        }
     }
 
     [UnitTheory]

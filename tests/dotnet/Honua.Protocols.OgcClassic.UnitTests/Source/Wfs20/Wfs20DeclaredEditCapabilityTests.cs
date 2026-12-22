@@ -176,7 +176,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         {
             SchemaFields =
             [
-                .. Resource().SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Codes("X") } : field),
+                .. Resource().SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("X") } : field),
                 new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true }
             ],
             Subtypes = new MetadataV2Subtypes
@@ -190,18 +190,11 @@ public sealed class Wfs20DeclaredEditCapabilityTests
                         Name = "Service",
                         FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
                         {
-                            ["name"] = new() { Domain = Codes("Y") }
+                            ["name"] = new() { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("Y") }
                         }
                     }
                 ]
             }
-        };
-
-    private static MetadataV2FieldDomain Codes(string code)
-        => new()
-        {
-            Type = "codedValue",
-            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code }]
         };
 
     [UnitTest]

@@ -158,26 +158,36 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
         options.MaxPageSize.Should().Be(200);
     }
 
+    public sealed record PageSizeResolutionCase(
+        string MaxPageSize,
+        string? DefaultPageSize,
+        int ExpectedDefault,
+        int ExpectedMax);
+
+    public static TheoryData<PageSizeResolutionCase> PageSizeResolutionCases => new()
+    {
+        new("50", null, 50, 50),
+        new("50", "80", 50, 50),
+        new("0", null, 100, 1000),
+        new("200", "-1", 100, 200),
+    };
+
     [UnitTheory]
-    [InlineData("50", null, 50, 50)]
-    [InlineData("50", "80", 50, 50)]
-    [InlineData("0", null, 100, 1000)]
-    [InlineData("200", "-1", 100, 200)]
-    public void ResolveOptions_PageSizesThatDisagree_YieldAUsableFeed(
-        string maxPageSize, string? defaultPageSize, int expectedDefault, int expectedMax)
+    [MemberData(nameof(PageSizeResolutionCases))]
+    public void ResolveOptions_PageSizesThatDisagree_YieldAUsableFeed(PageSizeResolutionCase scenario)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["FieldCollection:ChangeFeed:MaxPageSize"] = maxPageSize,
-                ["FieldCollection:ChangeFeed:DefaultPageSize"] = defaultPageSize
+                ["FieldCollection:ChangeFeed:MaxPageSize"] = scenario.MaxPageSize,
+                ["FieldCollection:ChangeFeed:DefaultPageSize"] = scenario.DefaultPageSize
             })
             .Build();
 
         var options = ScopedChangeFeedEndpoints.ResolveOptions(config);
 
-        options.DefaultPageSize.Should().Be(expectedDefault);
-        options.MaxPageSize.Should().Be(expectedMax);
+        options.DefaultPageSize.Should().Be(scenario.ExpectedDefault);
+        options.MaxPageSize.Should().Be(scenario.ExpectedMax);
     }
 
     [IntegrationTest]

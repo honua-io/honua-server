@@ -30,12 +30,12 @@ public sealed class GlobalIdMutationValidationTests
         var attributes = new Dictionary<string, object?> { ["stable_ID"] = Guid.NewGuid().ToString() };
         resource.ValidateAttributesV2(attributes, mode).IsValid.Should().BeTrue();
 
-        var update = resource.ValidateAttributesV2(attributes, mode, isUpdate: true);
+        var update = resource.ValidateUpdateAttributesV2(attributes, mode);
         update.IsValid.Should().BeFalse();
         update.ErrorMessage.Should().Contain("stable_id").And.Contain("not editable");
 
-        resource.ValidateAttributesV2(
+        resource.ValidateUpdateAttributesV2(
             new Dictionary<string, object?> { ["ordinary_uuid"] = Guid.NewGuid().ToString() },
-            mode, isUpdate: true).IsValid.Should().BeTrue();
+            mode).IsValid.Should().BeTrue();
     }
 }

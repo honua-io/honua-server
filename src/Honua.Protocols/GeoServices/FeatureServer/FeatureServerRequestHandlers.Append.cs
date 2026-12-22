@@ -443,6 +443,11 @@ internal static partial class FeatureServerEndpoints
                 : null;
         }
 
+        return NormalizeUntypedAppendMatchKey(value);
+    }
+
+    private static string? NormalizeUntypedAppendMatchKey(object value)
+    {
         if (value is JsonElement element)
         {
             return element.ValueKind switch

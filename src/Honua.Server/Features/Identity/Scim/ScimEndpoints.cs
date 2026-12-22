@@ -779,40 +779,44 @@ internal static partial class ScimEndpoints
 
         foreach (var op in patch.Operations!)
         {
-            var verb = op.Op?.Trim().ToLowerInvariant();
-            if (!string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase) || op.Value is null)
+            if (!TryReadMemberOperation(op, out var operation))
             {
-                return Fail(out change);
+                change = new ScimGroupMemberChange();
+                return false;
             }
 
-            if (ReadMemberValues(op.Value.Value) is not { } ids)
+            if (operation.Verb == "add")
             {
-                return Fail(out change);
+                add.AddRange(operation.Ids);
+            }
+            else
+            {
+                remove.AddRange(operation.Ids);
             }
 
-            switch (verb)
-            {
-                case "add":
-                    add.AddRange(ids);
-                    resolved = true;
-                    break;
-                case "remove":
-                    remove.AddRange(ids);
-                    resolved = true;
-                    break;
-                default:
-                    return Fail(out change);
-            }
+            resolved = true;
         }
 
         change = new ScimGroupMemberChange { Add = add, Remove = remove };
         return resolved;
+    }
 
-        static bool Fail(out ScimGroupMemberChange c)
+    private static bool TryReadMemberOperation(
+        ScimPatchOperation op,
+        out (string Verb, List<string> Ids) operation)
+    {
+        var verb = op.Op?.Trim().ToLowerInvariant();
+        if (verb is not ("add" or "remove")
+            || !string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase)
+            || op.Value is null
+            || ReadMemberValues(op.Value.Value) is not { } ids)
         {
-            c = new ScimGroupMemberChange();
+            operation = default;
             return false;
         }
+
+        operation = (verb, ids);
+        return true;
     }
 
     private static List<string>? ReadMemberValues(JsonElement value)
