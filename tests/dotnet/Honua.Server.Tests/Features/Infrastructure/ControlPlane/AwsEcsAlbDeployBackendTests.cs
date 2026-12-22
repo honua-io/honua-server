@@ -767,7 +767,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         submission.Message.Should().NotContain("xyz");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ObserveAsync_AmazonClientException_DefersWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient
@@ -783,7 +783,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         deferral.Message.Should().NotContain("169.254");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task PromoteAsync_AmazonClientException_DefersWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient
@@ -798,7 +798,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
             .Which.Message.Should().NotContain("secret-role-arn");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task RollbackAsync_AmazonClientException_ReportsATransientFailureWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient

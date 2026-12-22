@@ -27,13 +27,40 @@ internal sealed partial class AwsEcsAlbDeployBackend
     {
         var spec = operation.Deploy!;
         var target = ResolveTarget(spec);
-        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) || DistinctStableService(spec) is not null)
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision))
         {
             await RestoreStableServiceWhenReadyAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        await SetCanaryShareAsync(target, 0, cancellationToken).ConfigureAwait(false);
+        if (DistinctStableService(spec) is null || await CanStableServiceTakeTrafficAsync(operation, cancellationToken).ConfigureAwait(false))
+        {
+            await SetCanaryShareAsync(target, 0, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Any revision other than the candidate is a better place for traffic than a failed candidate. Whether it is
+    // the prior revision is decided when the rollback completes.
+    private async Task<bool> CanStableServiceTakeTrafficAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
+    {
+        var spec = operation.Deploy!;
+        var target = ResolveTarget(spec);
+        var stableName = DistinctStableService(spec)!;
+        var stable = await EcsClient.DescribeServiceAsync(target.Cluster!, stableName, target.Region, cancellationToken).ConfigureAwait(false);
+        var runsCandidate = string.Equals(stable.TaskDefinitionArn, CandidateTaskDefinition(operation), StringComparison.Ordinal);
+        if (runsCandidate && spec.CurrentRevision is { Length: > 0 } prior && !string.Equals(prior, stable.TaskDefinitionArn, StringComparison.Ordinal))
+        {
+            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, prior, target.Region, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        if (IsStillRollingTo(stable, spec.CurrentRevision))
+        {
+            return false;
+        }
+
+        var health = await AlbClient.DescribeTargetHealthAsync(target.StableTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
+        return health.HealthyCount > 0;
     }
 
     private static bool IsStillRollingTo(AwsEcsServiceState service, string? revision)
