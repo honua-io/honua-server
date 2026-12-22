@@ -72,6 +72,19 @@ def assert_geoservices_error(
         assert error.get("code") in body_codes, error
 
 
+def assert_geoservices_feature_set(response: httpx.Response) -> dict:
+    """Assert a successful GeoServices REST FeatureSet response."""
+    assert response.status_code == 200, (
+        f"expected 200, got {response.status_code}: {response.text[:300]}"
+    )
+    data = response.json()
+    assert isinstance(data, dict), f"expected JSON object, got: {str(data)[:300]}"
+    assert "error" not in data, data
+    features = data.get("features")
+    assert isinstance(features, list), f"expected features list, got: {str(data)[:300]}"
+    return data
+
+
 # The durable job queue may claim, run or finish a GP job before submitJob returns, so an
 # accepted submission reports any of these states, not only esriJobSubmitted.
 ACCEPTED_SUBMIT_JOB_STATUSES = frozenset(

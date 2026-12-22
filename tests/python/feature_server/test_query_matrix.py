@@ -12,7 +12,7 @@ import httpx
 from pyproj import Transformer
 
 from shared.geometry import GeometryGenerator
-from shared.geoservices import assert_geoservices_error
+from shared.geoservices import assert_geoservices_error, assert_geoservices_feature_set
 
 
 NON_DISTANCE_SPATIAL_RELS = [
@@ -83,7 +83,16 @@ class TestSpatialRelMatrix:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        if spatial_rel in {
+            "esriSpatialRelIntersects",
+            "esriSpatialRelContains",
+            "esriSpatialRelEnvelopeIntersects",
+        }:
+            assert len(features) == 9, (spatial_rel, data)
+        else:
+            assert len(features) == 0, (spatial_rel, data)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -112,7 +121,12 @@ class TestSpatialRelMatrix:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        if spatial_rel == "withinDistance":
+            assert len(features) == 9, (unit, data)
+        else:
+            assert len(features) == 0, (unit, data)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -166,7 +180,8 @@ class TestGeometryTypeMatrix:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) == 9, (geometry_method, geometry_type, data)
 
 
 class TestNearestCount:
@@ -189,7 +204,8 @@ class TestNearestCount:
     @pytest.mark.featureserver
     @pytest.mark.geometry
     def test_query_nearest_count_with_distance(self, http_client: httpx.Client, test_service_id: str, test_layer_id: int):
-        point = GeometryGenerator().point()
+        # Query northeast of all seeded geometries so distances are positive and distinct.
+        point = GeometryGenerator().point(lon=-122.37, lat=37.8149)
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
@@ -201,12 +217,19 @@ class TestNearestCount:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-        data = response.json()
-        features = data.get("features", [])
-        if features:
-            attrs = features[0].get("attributes", {})
-            assert "distance" in attrs
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 3, data
+        distances = []
+        for feature in features:
+            attrs = feature.get("attributes", {})
+            assert "distance" in attrs, feature
+            distance = attrs["distance"]
+            assert isinstance(distance, (int, float)) and not isinstance(distance, bool), attrs
+            assert distance > 0, attrs
+            distances.append(distance)
+        assert distances == sorted(distances), distances
+        assert distances[-1] > distances[0], distances
 
 
 class TestInputOutputSpatialReference:
@@ -230,7 +253,8 @@ class TestInputOutputSpatialReference:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) > 0, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver

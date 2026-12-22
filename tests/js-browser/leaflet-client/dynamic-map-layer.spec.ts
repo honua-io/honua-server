@@ -99,8 +99,11 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
     const r = result as any;
     expect(r.error, 'MapServer identify error').toBeFalsy();
 
-    // Identify must return a GeoJSON FeatureCollection
+    // Identify must return a GeoJSON FeatureCollection with at least one feature and attributes
     expect(r).toHaveProperty('type', 'FeatureCollection');
+    expect(r.featureCount, 'MapServer identify should return at least one feature').toBeGreaterThan(0);
+    expect(r.firstFeatureProperties, 'Identified feature must include attributes').toBeTruthy();
+    expect(Object.keys(r.firstFeatureProperties).length).toBeGreaterThan(0);
   });
 
   test('[CERT-RNDR-02] Data refresh preserves map state', async ({ page, staticUrl, config }) => {
