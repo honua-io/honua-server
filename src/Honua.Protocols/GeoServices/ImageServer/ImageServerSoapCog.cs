@@ -67,11 +67,14 @@ internal static partial class ImageServerSoapEndpoints
             : ([], []);
     }
 
+    private static ImageServerCogStatisticsRequest CogStatisticsOf(ImageServerCogLayer layer, int[]? bands)
+        => new(layer, bands, CogServiceHistogramBins);
+
     private static async Task<(RasterStatistics[] Statistics, ServiceInfoExtras Extras)> ReadCogServiceInfoAsync(
         SoapRasterRequestContext request, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
         var computed = await ReadCogStatisticsAsync(
-            request, new ImageServerCogStatisticsRequest(layer, null, CogServiceHistogramBins), cancellationToken).ConfigureAwait(false);
+            request, CogStatisticsOf(layer, bands: null), cancellationToken).ConfigureAwait(false);
         XNamespace xsi = XmlSchemaInstanceNamespace;
         var histograms = new XElement(
             "Histograms",

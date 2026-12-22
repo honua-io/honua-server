@@ -93,10 +93,7 @@ internal static partial class ImageServerSoapEndpoints
         else if (cogLayer is not null)
         {
             var computed = await ReadCogStatisticsAsync(
-                request,
-                new ImageServerCogStatisticsRequest(
-                    cogLayer, selectedBands?.Distinct().Order().ToArray(), CogServiceHistogramBins),
-                cancellationToken).ConfigureAwait(false);
+                request, CogStatisticsOf(cogLayer, selectedBands?.Distinct().Order().ToArray()), cancellationToken).ConfigureAwait(false);
             statistics = computed.Statistics;
             histograms = (computed.Histograms, null);
         }
