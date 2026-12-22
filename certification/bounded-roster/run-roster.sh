@@ -112,7 +112,10 @@ docker run --rm --network "${PROJECT}_compat" -e KEY="$ROSTER_FIXTURE_ADMIN_KEY"
   sh -c 'curl -s -m 30 -H "X-API-Key: $KEY" http://honua:5000/api/v1/admin/version' > "$ROSTER_RUN_DIR/server-version.json" || true
 
 log "seeding the client-compat fixture"
-"${COMPOSE[@]}" run --rm seed >"$ROSTER_RUN_DIR/seed.log" 2>&1
+seeded=true
+"${COMPOSE[@]}" up -d --wait --wait-timeout 900 seed || seeded=false
+"${COMPOSE[@]}" logs --no-color --no-log-prefix seed >"$ROSTER_RUN_DIR/seed.log" 2>&1
+[[ "$seeded" == true ]] || { echo "seeding failed (see $ROSTER_RUN_DIR/seed.log)" >&2; exit 1; }
 PSQL=(docker exec -i "${PROJECT}-postgres-1" psql -U postgres -d honua_compat -v ON_ERROR_STOP=1 -q)
 log "applying docker/cng/seed.sql and the roster raster fixture"
 "${PSQL[@]}" < docker/cng/seed.sql >>"$ROSTER_RUN_DIR/seed.log" 2>&1
