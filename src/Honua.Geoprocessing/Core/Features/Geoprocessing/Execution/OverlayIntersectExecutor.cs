@@ -28,6 +28,7 @@ internal sealed class OverlayIntersectExecutor(
         var overlayLayer = await OverlayExecutorSupport.ReadLayerAsync(
             inputs, "overlay", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
         OverlayExecutorSupport.AlignToInputSrid(overlayLayer, source);
+        var overlayNames = OverlayExecutorSupport.CollisionPrefixedOverlayNames(overlayLayer, source, OverlayPrefix);
         var index = BuildIndex(overlayLayer, cancellationToken);
 
         var output = new List<IFeature>();
@@ -55,7 +56,7 @@ internal sealed class OverlayIntersectExecutor(
                 }
 
                 var attributes = OverlayExecutorSupport.CopyAttributes(feature);
-                OverlayExecutorSupport.MergeAttributes(attributes, candidate, OverlayPrefix);
+                OverlayExecutorSupport.AddRenamedAttributes(attributes, candidate, overlayNames);
                 output.Add(new Feature(piece, attributes));
             }
         }
