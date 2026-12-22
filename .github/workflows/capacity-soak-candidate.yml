@@ -272,6 +272,10 @@ jobs:
           CANDIDATE_IMAGE: ${{ inputs.candidate_image }}
         run: |
           set -euo pipefail
+          [[ "$LOCK_REF" =~ ^(trunk|[0-9a-f]{40})$ ]] || {
+            echo "::error::lock_ref must be 'trunk' or a 40-character lowercase commit SHA" >&2
+            exit 1
+          }
           # Resolve once: lock, manifest and verifier always come from the same commit.
           release_sha="$(gh api "repos/honua-io/honua-release/commits/$LOCK_REF" --jq .sha)"
           [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]

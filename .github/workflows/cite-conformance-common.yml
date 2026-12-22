@@ -51,8 +51,8 @@ on:
         required: false
         type: string
         default: ''
-      validation-command:
-        description: 'Optional shell command to run after the suite completes and before result parsing'
+      validation-mode:
+        description: 'Optional allowlisted post-run validator (ogc-conformance or ogcapi-processes-release-gate)'
         required: false
         type: string
         default: ''
@@ -248,8 +248,32 @@ jobs:
           upload-release-assets: false
 
       - name: Run suite validation command
-        if: always() && inputs.validation-command != ''
-        run: ${{ inputs.validation-command }}
+        if: always() && inputs.validation-mode != ''
+        env:
+          VALIDATION_MODE: ${{ inputs.validation-mode }}
+          RESULTS_DIR: ${{ inputs.results-dir }}
+          EXPECTED_IMAGE: ${{ inputs.honua-image }}
+          EXPECTED_SOURCE: ${{ inputs.tested-honua-git-sha }}
+        run: |
+          set -euo pipefail
+          case "$VALIDATION_MODE" in
+            ogc-conformance)
+              bash ./scripts/conformance/ogc/validate-ogc-conformance.sh --results "$RESULTS_DIR"
+              ;;
+            ogcapi-processes-release-gate)
+              python3 scripts/conformance/cite/enforce_ogcapi_processes_release_gate.py \
+                --input "${RESULTS_DIR}/cite-ogcapi-processes-diagnostic.json" \
+                --baseline scripts/conformance/cite/ogcapi-processes-release-baseline.json \
+                --expected-image "$EXPECTED_IMAGE" \
+                --expected-source "$EXPECTED_SOURCE" \
+                --json "${RESULTS_DIR}/release-gate-verdict.json" \
+                --summary "${RESULTS_DIR}/release-gate-verdict.md"
+              ;;
+            *)
+              echo "::error::Unsupported validation-mode: ${VALIDATION_MODE}" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Parse CITE results
         id: parse-results

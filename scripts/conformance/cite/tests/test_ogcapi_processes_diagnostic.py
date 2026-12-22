@@ -431,8 +431,10 @@ class OgcApiProcessesDiagnosticTests(unittest.TestCase):
             "SERVER_IMAGE: ${{ inputs.server_image }}",
             workflow,
         )
-        self.assertIn("enforce_ogcapi_processes_release_gate.py", workflow)
-        self.assertIn("ogcapi-processes-release-baseline.json", workflow)
+        self.assertIn("validation-mode: ogcapi-processes-release-gate", workflow)
+        self.assertIn("enforce_ogcapi_processes_release_gate.py", common)
+        self.assertNotIn("validation-command", common)
+        self.assertIn("ogcapi-processes-release-baseline.json", common)
         self.assertIn(
             "@sha256:[0-9a-f]{64}$",
             workflow,

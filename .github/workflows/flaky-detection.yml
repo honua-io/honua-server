@@ -96,6 +96,17 @@ jobs:
           IN_ADHOC_TIMEOUT: ${{ inputs.adhoc_timeout_minutes }}
         run: |
           set -euo pipefail
+          reject_multiline() {
+            local name="$1"
+            local value="$2"
+            if [[ "${value}" == *$'\n'* || "${value}" == *$'\r'* ]]; then
+              echo "::error::${name} must not contain newline characters." >&2
+              exit 1
+            fi
+          }
+          reject_multiline "shards" "${IN_SHARDS}"
+          reject_multiline "project" "${IN_PROJECT}"
+          reject_multiline "filter" "${IN_FILTER}"
           iterations="${IN_ITERATIONS}"
           [[ "${iterations}" =~ ^[0-9]+$ && "${iterations}" -ge 2 ]] || iterations=2
           count="${IN_SHARD_COUNT}"
@@ -138,6 +149,15 @@ jobs:
             offset=$(( index * count ))
 
             if [[ -n "${IN_SHARDS}" ]]; then
+              unknown_shards="$(jq -r --arg names "${IN_SHARDS}" '
+                (.shards | map(.name)) as $known
+                | ($names | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)))
+                | map(select(. as $n | $known | index($n) | not))
+                | join(", ")' .github/ci-shards.json)"
+              if [[ -n "${unknown_shards}" ]]; then
+                echo "::error::Unknown shard name(s): ${unknown_shards}" >&2
+                exit 1
+              fi
               selected="$(jq -c --arg names "${IN_SHARDS}" '
                 ($names | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $want
                 | [ .shards[] | select(.name as $n | $want | index($n)) ]' .github/ci-shards.json)"
@@ -186,9 +206,10 @@ jobs:
             exit 1
           fi
 
+          delimiter="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           {
-            echo "matrix=${matrix}"
-            echo "window=${window}"
+            printf 'matrix<<%s\n%s\n%s\n' "${delimiter}" "${matrix}" "${delimiter}"
+            printf 'window<<%s\n%s\n%s\n' "${delimiter}" "${window}" "${delimiter}"
             echo "iterations=${iterations}"
             echo "expect_shards=$(jq '.include | length' <<<"${matrix}")"
           } >> "${GITHUB_OUTPUT}"

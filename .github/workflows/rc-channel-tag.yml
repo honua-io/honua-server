@@ -50,6 +50,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: read
     outputs:
       digest: ${{ steps.image.outputs.digest }}
     steps:
@@ -102,17 +103,31 @@ jobs:
             digests="$(jq -r --arg image "$IMAGE" \
               '[.components["honua-server"].artifacts[] | select(.kind == "image" and .coordinate == $image) | .digest] | unique | .[]' "$lock")"
           else
-            # Only rc-release.yml creates these: a pre-release on honua-release, published by Actions.
+            # Only rc-release.yml creates these: a pre-release on honua-release, published by Actions,
+            # carrying a platform-manifest.yaml attested by trunk release-train.yml and naming a
+            # server digest attested by trunk nightly-container-build.yml.
             release="$(gh api "repos/${LOCK_REPOSITORY}/releases/tags/${LABEL}")"
             [ "$(jq -r '.prerelease' <<<"$release")" = true ] || { echo "::error::${LABEL} is not a pre-release"; exit 1; }
             [ "$(jq -r '.author.login' <<<"$release")" = "github-actions[bot]" ] || { echo "::error::${LABEL} was not published by rc-release.yml"; exit 1; }
             gh release download "$LABEL" -R "$LOCK_REPOSITORY" -p platform-manifest.yaml -D lock
+            gh attestation verify lock/platform-manifest.yaml \
+              --repo "$LOCK_REPOSITORY" \
+              --signer-workflow "${LOCK_REPOSITORY}/.github/workflows/release-train.yml" \
+              --source-ref refs/heads/trunk \
+              --predicate-type https://slsa.dev/provenance/v1
             digests="$(yq -r '.components["honua-server"].digest // ""' lock/platform-manifest.yaml)"
             [ -n "$digests" ] && jq -r '.body' <<<"$release" | grep -qF "$digests" \
               || { echo "::error::the ${LABEL} notes do not name the manifest server digest ${digests:-none}"; exit 1; }
           fi
           [ "$(printf '%s\n' "$digests" | grep -c .)" = 1 ] || { echo "::error::${LABEL} must pin exactly one ${IMAGE} digest; found: ${digests:-none}"; exit 1; }
           [[ "$digests" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::pinned digest is malformed: $digests"; exit 1; }
+          if [ "$SOURCE" = rc-release ]; then
+            gh attestation verify "oci://${IMAGE}@${digests}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/nightly-container-build.yml" \
+              --source-ref refs/heads/trunk \
+              --predicate-type https://slsa.dev/provenance/v1
+          fi
           echo "digest=${digests}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx

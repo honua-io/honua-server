@@ -246,9 +246,21 @@ jobs:
       - name: Run load/soak tests
         env:
           HONUA_API_KEY: ${{ env.HONUA_ADMIN_PASSWORD }}
+          PROFILE: ${{ github.event.inputs.profile || 'nightly' }}
+          DURATION: ${{ github.event.inputs.duration || '' }}
         run: |
-          PROFILE="${{ github.event.inputs.profile || 'nightly' }}"
-          DURATION="${{ github.event.inputs.duration || '' }}"
+          set -euo pipefail
+          case "$PROFILE" in
+            quick|nightly|soak) ;;
+            *)
+              echo "::error::profile must be quick, nightly, or soak" >&2
+              exit 1
+              ;;
+          esac
+          if [[ -n "$DURATION" && ! "$DURATION" =~ ^([0-9]+([smhd])?|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$ ]]; then
+            echo "::error::duration must be a positive timespan such as 30m, 1800, or 00:30:00" >&2
+            exit 1
+          fi
           export HONUA_PROCESS_PID=$(cat artifacts/load-soak/server.pid)
           ARGS=(--base-url "$BASE_URL" --profile "$PROFILE" --report-dir artifacts/load-test-reports)
           if [[ -n "$DURATION" ]]; then

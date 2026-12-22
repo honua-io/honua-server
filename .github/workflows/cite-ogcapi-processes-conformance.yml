@@ -63,12 +63,5 @@ jobs:
       tested-honua-git-sha: ${{ inputs.source_sha }}
       honua-image: ${{ inputs.server_image }}
       extra-artifact-paths: docker/cite/ogc-api-processes/config/
-      validation-command: >-
-        python3 scripts/conformance/cite/enforce_ogcapi_processes_release_gate.py
-        --input cite-ogcapi-processes-results/cite-ogcapi-processes-diagnostic.json
-        --baseline scripts/conformance/cite/ogcapi-processes-release-baseline.json
-        --expected-image '${{ inputs.server_image }}'
-        --expected-source '${{ inputs.source_sha }}'
-        --json cite-ogcapi-processes-results/release-gate-verdict.json
-        --summary cite-ogcapi-processes-results/release-gate-verdict.md
+      validation-mode: ogcapi-processes-release-gate
       diagnostic-only: false
