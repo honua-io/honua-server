@@ -152,4 +152,51 @@ public sealed class GpRunnabilityTests
         descriptor.Select(static p => p.Key).Should().Equal("executionMode", "prerequisites", "runnableHere", "blockedBy", "supportedTargets");
         descriptor["prerequisites"]![0]!["status"]!.GetValue<string>().Should().Be("satisfied");
     }
+
+    [Fact]
+    public void TryRunAndReadStdout_LargeStderrAndStdout_DoesNotDeadlock()
+    {
+        var startInfo = OperatingSystem.IsWindows()
+            ? CreateProcessStartInfo("powershell", "-NoProfile", "-Command", "[Console]::Error.Write('e' * 200000); [Console]::Out.Write('ok')")
+            : CreateProcessStartInfo("/bin/sh", "-c", "dd if=/dev/zero bs=1000 count=200 2>/dev/null | tr '\\0' e >&2; printf ok");
+
+        var completed = GpEnvironmentProbe.TryRunAndReadStdout(startInfo, 5_000, out var stdout);
+
+        completed.Should().BeTrue();
+        stdout.Should().Be("ok");
+    }
+
+    [Fact]
+    public void TryRunAndReadStdout_TimedOutProcess_ReturnsFalseWithinBound()
+    {
+        var startInfo = OperatingSystem.IsWindows()
+            ? CreateProcessStartInfo("powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 10")
+            : CreateProcessStartInfo("/bin/sh", "-c", "sleep 10");
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var completed = GpEnvironmentProbe.TryRunAndReadStdout(startInfo, 250, out var stdout);
+
+        completed.Should().BeFalse();
+        stdout.Should().BeEmpty();
+        started.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(200));
+        started.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    private static System.Diagnostics.ProcessStartInfo CreateProcessStartInfo(string fileName, params string[] arguments)
+    {
+        var startInfo = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = fileName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in arguments)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        return startInfo;
+    }
 }

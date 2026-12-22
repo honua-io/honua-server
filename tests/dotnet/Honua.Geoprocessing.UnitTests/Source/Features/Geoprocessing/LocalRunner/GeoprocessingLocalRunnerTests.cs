@@ -195,6 +195,26 @@ public sealed class GeoprocessingLocalRunnerTests
         result.ErrorMessage.Should().NotContain("Parameter");
     }
 
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [InlineData("data:text/plain;BASE64,aGVsbG8=", "text/plain", 5, "hello")]
+    [InlineData("DATA:application/json;charset=utf-8;BASE64,eyJvayI6dHJ1ZX0=", "application/json", 11, "{\"ok\":true}")]
+    [InlineData("data:text/plain;charset=base64-foo,hello%20world", "text/plain", 11, "hello world")]
+    [InlineData("data:text/plain;base64,!!!invalid!!!", "text/plain", 36, "data:text/plain;base64,!!!invalid!!!")]
+    public void ArtifactPreview_FromArtifact_HandlesCaseAndMalformedDataUris(
+        string artifact,
+        string expectedMediaType,
+        long expectedSize,
+        string expectedSummary)
+    {
+        var preview = ArtifactPreview.FromArtifact(artifact);
+
+        preview.MediaType.Should().Be(expectedMediaType);
+        preview.SizeBytes.Should().Be(expectedSize);
+        preview.Summary.Should().Be(expectedSummary);
+    }
+
     private static GeometryBufferJobExecutor CreateBufferExecutor()
     {
         var monitor = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();

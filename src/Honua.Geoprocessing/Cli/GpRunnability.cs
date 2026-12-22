@@ -170,36 +170,20 @@ public sealed class GpEnvironmentProbe
         return false;
     }
 
-    private static bool HasDotnet11Sdk()
+    internal static bool TryRunAndReadStdout(ProcessStartInfo startInfo, int timeoutMs, out string stdout)
     {
-        if (!OnPath("dotnet"))
-        {
-            return false;
-        }
-
+        stdout = string.Empty;
         try
         {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "dotnet",
-                    Arguments = "--list-sdks",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                },
-            };
+            using var process = new Process { StartInfo = startInfo };
             if (!process.Start())
             {
                 return false;
             }
 
-            // Drain both pipes before waiting so a chatty stderr cannot fill the buffer and stall.
-            var stdout = process.StandardOutput.ReadToEnd();
-            _ = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(10_000))
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(timeoutMs))
             {
                 try
                 {
@@ -213,12 +197,37 @@ public sealed class GpEnvironmentProbe
                 return false;
             }
 
-            return SdkListIncludesNet11(stdout);
+            if (!Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(2)))
+            {
+                return false;
+            }
+
+            stdout = stdoutTask.Result;
+            return true;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or AggregateException)
         {
             return false;
         }
+    }
+
+    private static bool HasDotnet11Sdk()
+    {
+        if (!OnPath("dotnet"))
+        {
+            return false;
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            Arguments = "--list-sdks",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        return TryRunAndReadStdout(startInfo, 10_000, out var stdout) && SdkListIncludesNet11(stdout);
     }
 }
 

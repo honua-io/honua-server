@@ -4,13 +4,13 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Geoprocessing.Execution;
+using Honua.Geoprocessing.LocalRunner;
 using NetTopologySuite.Features;
 
 namespace Honua.Geoprocessing.Cli;
 
 internal static class GpRunArtifactWriter
 {
-    private const string DataUriScheme = "data:";
     private const int FlushThresholdBytes = 64 * 1024;
 
     internal readonly record struct WriteOutcome(long BytesWritten, string? Error);
@@ -34,17 +34,9 @@ internal static class GpRunArtifactWriter
 
     internal static byte[] DecodeInlineArtifact(string artifact)
     {
-        var comma = artifact.IndexOf(',', StringComparison.Ordinal);
-        if (artifact.StartsWith(DataUriScheme, StringComparison.Ordinal) && comma > 0)
+        if (ArtifactPreview.TryDecodeDataUri(artifact, out _, out var bytes))
         {
-            try
-            {
-                return Convert.FromBase64String(artifact[(comma + 1)..]);
-            }
-            catch (FormatException)
-            {
-                return Encoding.UTF8.GetBytes(artifact);
-            }
+            return bytes;
         }
 
         return Encoding.UTF8.GetBytes(artifact);

@@ -138,4 +138,64 @@ public sealed class GpDescribeRendererTests
         properties["geometries"]!["type"]!.GetValue<string>().Should().Be("array");
         properties["geometries"]!["items"]!["type"]!.GetValue<string>().Should().Be("string");
     }
+
+    [Fact]
+    public void RenderJson_TypedDefaultsAndEnums_UseMatchingJsonTypes()
+    {
+        var definition = SampleDefinition() with
+        {
+            Parameters =
+            [
+                new ProcessParameterSpec
+                {
+                    Name = "geodesic",
+                    DisplayName = "Geodesic",
+                    Description = "Use geodesic math.",
+                    ValueType = ProcessParameterValueType.Flag,
+                    DefaultValue = "false",
+                    AllowedValues = ["true", "false"],
+                },
+                new ProcessParameterSpec
+                {
+                    Name = "maxInputFeatures",
+                    DisplayName = "Max input features",
+                    Description = "Maximum feature count.",
+                    ValueType = ProcessParameterValueType.WholeNumber,
+                    DefaultValue = "250000",
+                    AllowedValues = ["100", "250000"],
+                },
+                new ProcessParameterSpec
+                {
+                    Name = "srid",
+                    DisplayName = "SRID",
+                    Description = "Spatial reference ID.",
+                    ValueType = ProcessParameterValueType.Srid,
+                    DefaultValue = "4326",
+                },
+                new ProcessParameterSpec
+                {
+                    Name = "tolerance",
+                    DisplayName = "Tolerance",
+                    Description = "Numeric tolerance.",
+                    ValueType = ProcessParameterValueType.FloatingPoint,
+                    DefaultValue = "0.5",
+                    AllowedValues = ["0.25", "0.5", "1.0"],
+                },
+            ],
+        };
+
+        var json = GpDescribeRenderer.RenderJson(definition);
+        var properties = JsonNode.Parse(json)!["inputs"]!["properties"]!.AsObject();
+
+        properties["geodesic"]!["default"]!.GetValue<bool>().Should().BeFalse();
+        properties["geodesic"]!["enum"]!.AsArray().Select(static n => n!.GetValue<bool>()).Should().Equal(true, false);
+
+        properties["maxInputFeatures"]!["default"]!.GetValue<long>().Should().Be(250000);
+        properties["maxInputFeatures"]!["enum"]!.AsArray().Select(static n => n!.GetValue<long>()).Should().Equal(100, 250000);
+
+        properties["srid"]!["default"]!.GetValue<long>().Should().Be(4326);
+
+        properties["tolerance"]!["default"]!.GetValue<double>().Should().Be(0.5);
+        properties["tolerance"]!["enum"]!.AsArray().Select(static n => n!.GetValue<double>()).Should().Equal(0.25, 0.5, 1.0);
+    }
 }

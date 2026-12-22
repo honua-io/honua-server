@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -157,7 +158,7 @@ internal static class GpDescribeRenderer
 
             if (parameter.DefaultValue is { } @default)
             {
-                property["default"] = @default;
+                property["default"] = ToSchemaValue(parameter.ValueType, @default);
             }
 
             if (parameter.AllowedValues is { Count: > 0 } allowed)
@@ -165,7 +166,7 @@ internal static class GpDescribeRenderer
                 var enumValues = new JsonArray();
                 foreach (var value in allowed)
                 {
-                    enumValues.Add(value);
+                    enumValues.Add(ToSchemaValue(parameter.ValueType, value));
                 }
 
                 property["enum"] = enumValues;
@@ -235,6 +236,16 @@ internal static class GpDescribeRenderer
             _ => "<" + parameter.Name + ">",
         };
     }
+
+    private static JsonValue ToSchemaValue(ProcessParameterValueType valueType, string raw) => valueType switch
+    {
+        ProcessParameterValueType.Flag when bool.TryParse(raw, out var flag) => JsonValue.Create(flag),
+        ProcessParameterValueType.WholeNumber or ProcessParameterValueType.Srid
+            when long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) => JsonValue.Create(integer),
+        ProcessParameterValueType.FloatingPoint
+            when double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) => JsonValue.Create(number),
+        _ => JsonValue.Create(raw),
+    };
 
     private static string MapSchemaType(ProcessParameterValueType valueType) => valueType switch
     {
