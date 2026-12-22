@@ -390,7 +390,7 @@ internal sealed partial class ExecutionJobReconciler(
         }
 
         var now = DateTimeOffset.UtcNow;
-        return job with
+        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
         {
             Status = observation.Status,
             AttemptCount = newAttemptCount,
@@ -401,7 +401,7 @@ internal sealed partial class ExecutionJobReconciler(
             CurrentPhase = newPhase,
             ErrorMessage = newError,
             NextRetryAt = null
-        };
+        });
     }
 
     private async Task<ExecutionJobRecord?> TryRequeueFailedRemoteJobAsync(

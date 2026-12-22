@@ -88,7 +88,7 @@ internal static class ExecutionJobCancellationHelper
 
     internal static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
     {
-        if (settled.Status != ExecutionJobStatus.Cancelled || job.CommittedEffectReferences.Count > 0 || !WasCancelledByPolicy(job))
+        if (settled.Status is not (ExecutionJobStatus.Cancelled or ExecutionJobStatus.Failed) || job.CommittedEffectReferences.Count > 0 || !WasCancelledByPolicy(job))
         {
             return settled;
         }
@@ -342,7 +342,7 @@ internal static class ExecutionJobCancellationHelper
             return job;
         }
 
-        return job with
+        return KeepPolicyFailure(job, job with
         {
             Status = status,
             UpdatedAt = now,
@@ -352,7 +352,7 @@ internal static class ExecutionJobCancellationHelper
             CurrentPhase = phase,
             ErrorMessage = errorMessage,
             CancellationRequestedAt = newCancellationRequestedAt
-        };
+        });
     }
 
     public static async Task<BackendCancelApplyResult> TryApplyBackendCancelAsync(

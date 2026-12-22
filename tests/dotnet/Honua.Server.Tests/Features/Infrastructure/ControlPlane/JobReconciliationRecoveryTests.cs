@@ -254,6 +254,24 @@ public sealed class JobReconciliationRecoveryTests
         merged.ErrorMessage.Should().Be(error);
     }
 
+    [UnitTest]
+    public void MergeBackendCancelObservation_LicenseExpired_DropsArtifactsAndProgress()
+    {
+        var job = CreateJob("job-license-expired", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = ExecutionJobCancellationHelper.LicenseExpiredError,
+            ArtifactReferences = ["artifact-1"]
+        };
+
+        var merged = ExecutionJobCancellationHelper.MergeBackendCancelObservation(
+            job, new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled, PercentComplete = 100 }, DateTimeOffset.UtcNow);
+
+        merged.Status.Should().Be(ExecutionJobStatus.Failed);
+        merged.ArtifactReferences.Should().BeEmpty();
+        merged.PercentComplete.Should().BeNull();
+    }
+
     private static ExecutionJobRecord CreateTimedOutJob(string operationId)
     {
         var now = DateTimeOffset.UtcNow;
