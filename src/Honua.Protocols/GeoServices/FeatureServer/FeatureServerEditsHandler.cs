@@ -121,7 +121,7 @@ internal sealed partial class FeatureServerEditsHandler(
         //
         // The bias is deliberate: retaining a reservation costs one spurious 409 until the window
         // expires, releasing one wrongly costs duplicate rows.
-        var writeOutcome = new EditWriteOutcome();
+        var writeOutcome = idempotencyOverride?.WriteOutcome ?? new EditWriteOutcome();
 
         try
         {
@@ -1640,12 +1640,6 @@ internal sealed partial class FeatureServerEditsHandler(
         {
             context.DeleteFeatures.RemoveAt(k);
         }
-    }
-
-    // A mutable holder, not a return value, records that rows may already be committed when rollbackOnFailure=false throws, and that signal decides whether the idempotency reservation is released.
-    private sealed class EditWriteOutcome
-    {
-        public bool MayHaveCommitted { get; set; }
     }
 
     internal sealed class EditOperationContext

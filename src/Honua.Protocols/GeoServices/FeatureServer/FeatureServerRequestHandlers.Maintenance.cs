@@ -389,7 +389,7 @@ internal static partial class FeatureServerEndpoints
                     }
                     else if (!HasCommitOutcomeUnknown(jsonResult.Value))
                     {
-                        writer.MayHaveCommitted = false;
+                        writer.Outcome.MayHaveCommitted = false;
                     }
                 }
 
@@ -401,7 +401,7 @@ internal static partial class FeatureServerEndpoints
 
             if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
             {
-                writer.MayHaveCommitted = false;
+                writer.Outcome.MayHaveCommitted = false;
             }
 
             // If the edit handler returned a non-JSON error response, pass it through
@@ -412,7 +412,7 @@ internal static partial class FeatureServerEndpoints
             if (idempotencyStore is not null &&
                 heldReservation is { } releaseScope &&
                 heldReservationToken is { } releaseToken &&
-                !writer.MayHaveCommitted)
+                !writer.Outcome.MayHaveCommitted)
             {
                 await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }

@@ -41,7 +41,7 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
 
     private IDisposable? _turn;
 
-    public bool MayHaveCommitted { get; set; }
+    public EditWriteOutcome Outcome { get; } = new();
 
     public void Dispose() => _turn?.Dispose();
 
@@ -57,7 +57,6 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
             }
             catch (ExpectedAbsenceException ex)
             {
-                MayHaveCommitted = false;
                 if (!ex.LookAgain || attempt == MaxAttempts)
                 {
                     return new AppendWriteResult(
@@ -87,13 +86,12 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
         var edits = FeatureServerEndpoints.CreateAppendApplyEditsRequest(
             partition.Adds, partition.Updates, request.RollbackOnFailure, request.GdbVersion);
         edits.ExpectedAbsences = partition.ExpectedAbsences;
-        MayHaveCommitted = true;
         var result = await context.RequestServices.GetRequiredService<FeatureServerEditsHandler>().HandleApplyEditsAsync(
             request.ServiceId,
             request.LayerId,
             edits,
             context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Edits,
-            new ApplyEditsIdempotencyChoice(null),
+            new ApplyEditsIdempotencyChoice(null) { WriteOutcome = Outcome },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return new AppendWriteResult(result, partition);
     }
