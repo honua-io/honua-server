@@ -202,11 +202,15 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
     public async Task ListMappings_ExistingProfile_ReturnsMappings()
     {
         var profileId = await CreateProfileAndReadIdAsync();
+        var mappingId = await CreateMappingAndReadIdAsync(profileId);
 
         var response = await _client.GetAsync(
             $"/api/v1/admin/security/client-certificates/profiles/{profileId}/mappings");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = await ReadDataAsync(response);
+        Assert.Equal(JsonValueKind.Array, data.ValueKind);
+        Assert.Contains(data.EnumerateArray(), m => m.GetProperty("mappingId").GetString() == mappingId);
     }
 
     [IntegrationTest]
@@ -260,11 +264,15 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
     public async Task ListRevocations_ExistingProfile_ReturnsRevocations()
     {
         var profileId = await CreateProfileAndReadIdAsync();
+        var revocationId = await AddRevocationAndReadIdAsync(profileId);
 
         var response = await _client.GetAsync(
             $"/api/v1/admin/security/client-certificates/profiles/{profileId}/revocations");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = await ReadDataAsync(response);
+        Assert.Equal(JsonValueKind.Array, data.ValueKind);
+        Assert.Contains(data.EnumerateArray(), r => r.GetProperty("revocationId").GetString() == revocationId);
     }
 
     [IntegrationTest]
@@ -291,6 +299,12 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
             $"/api/v1/admin/security/client-certificates/profiles/{profileId}/revocations/{revocationId}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var listResponse = await _client.GetAsync(
+            $"/api/v1/admin/security/client-certificates/profiles/{profileId}/revocations");
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        var revocations = await ReadDataAsync(listResponse);
+        Assert.DoesNotContain(revocations.EnumerateArray(), r => r.GetProperty("revocationId").GetString() == revocationId);
     }
 
     [IntegrationTest]
