@@ -127,8 +127,10 @@ public sealed partial class GrpcApplyEditsGateTests
     [UnitTheory]
     [InlineData("S")]
     [InlineData("XL")]
+    [InlineData("S", "S")]
+    [InlineData("S", "XL")]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
-    public async Task PartialUpdate_OfAnotherOwnersRow_IsDeniedWhateverItsSubtypeAllows(string size)
+    public async Task PartialUpdate_OfAnotherOwnersRow_IsDeniedWhateverItsSubtypeAllows(params string[] sizes)
     {
         var reader = StoredRowReader();
         var stored = (await reader.GetAsync(1, StoredId, CancellationToken.None))!.Value;
@@ -144,9 +146,35 @@ public sealed partial class GrpcApplyEditsGateTests
             GrpcFeatureServiceTests.CreateAuthenticatedUser("editor"),
             new PermissionGrant { Service = "test", Layer = "*", Operation = "update" });
 
-        var edit = () => harness.Service.ApplyEdits(PartialRequest(updates: [Update(size)]), editor);
+        var edit = () => harness.Service.ApplyEdits(PartialRequest(updates: [.. sizes.Select(Update)]), editor);
 
-        (await edit.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        var denied = (await edit.Should().ThrowAsync<RpcException>()).Which.Status;
+        denied.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        denied.Detail.Should().Contain("owned by another principal");
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_OneOfTwoForTheSameRowRefusedByItsSubtype_WritesTheOther()
+    {
+        var harness = Harness(resource: SubtypedShirtResource("blue"));
+
+        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update("S"), Update("XL")]), Context(harness));
+
+        response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false);
+        _written.Should().ContainSingle().Which.Updates.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_TwoAcceptedForTheSameRow_IsRefused()
+    {
+        var harness = Harness(resource: SubtypedShirtResource("blue"));
+
+        var refused = await CallAsync(harness, PartialRequest(updates: [Update("S"), Update("S")]));
+
+        refused!.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        _written.Should().BeEmpty();
     }
 
     [UnitTest]

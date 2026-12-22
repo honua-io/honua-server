@@ -82,7 +82,6 @@ internal sealed partial class HonuaFeatureService
         // the RLS-enforced reader and fails closed when hidden.
         var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
-        ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
         var invalidRows = edit.InvalidRows.Concat(StoredSubtypeViolations(edit, visible.Batch, visible.Stored)).ToList();
         var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), invalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
@@ -93,6 +92,7 @@ internal sealed partial class HonuaFeatureService
         };
         // Rows the stored subtype refuses are still checked for ownership, so a caller who may not edit a row learns nothing about it.
         var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
+        ValidateUniqueUpdateTargets(owned, RejectedRows(invalidRows, FeatureEditOperationKind.Update));
         // Change events carry the stamped tracking values, as GeoServices events do.
         var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);
         var gate = await CheckEditGateAsync(call, rules with { Batch = stamped }, visible.Stored).ConfigureAwait(false);
