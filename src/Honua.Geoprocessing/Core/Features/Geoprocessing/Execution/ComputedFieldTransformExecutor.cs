@@ -179,7 +179,7 @@ internal sealed class ComputedFieldTransformExecutor(
             default:
                 throw new TransformInputException(
                     $"computed-field operation '{op}' is not supported. " +
-                    "Supported: concat, add, subtract, multiply, divide, const.");
+                    "Supported: concat, add, subtract, multiply, divide, const, expression.");
         }
 
         value = result;
