@@ -198,7 +198,7 @@ public sealed class FeatureServerAppendTests
         error.Should().BeNull();
     }
 
-    private static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
+    private static async Task<(IReadOnlyDictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
     {
         var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
         var reader = Substitute.For<IFeatureReader>();
@@ -214,7 +214,7 @@ public sealed class FeatureServerAppendTests
         await using var services = new ServiceCollection()
             .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
 
-        return await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
+        var (found, error) = await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
             new DefaultHttpContext { RequestServices = services },
             new FeatureServerEndpoints.AppendUpsertTarget(MatchResource(), 4, null)
             {
@@ -222,6 +222,7 @@ public sealed class FeatureServerAppendTests
                 MatchingField = "code",
             },
             CancellationToken.None);
+        return (found?.ObjectIdByKey, error);
     }
 
     [UnitTest]

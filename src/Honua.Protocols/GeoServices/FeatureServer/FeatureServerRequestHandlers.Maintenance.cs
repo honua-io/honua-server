@@ -354,51 +354,24 @@ internal static partial class FeatureServerEndpoints
             heldReservationToken = reservationToken;
         }
 
-        var mayHaveCommitted = false;
+        var writer = new AppendWriter(context, new AppendWriteRequest(serviceId, layerId, features)
+        {
+            RollbackOnFailure = appendOptions.RollbackOnFailure,
+            GdbVersion = gdbVersion,
+            Upsert = appendOptions.Upsert
+                ? new AppendUpsert(publication, new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
+                {
+                    Features = features,
+                    MatchingField = appendOptions.UpsertMatchingField!,
+                })
+                {
+                    MatchField = MatchFieldOf(resource, appendOptions.UpsertMatchingField!),
+                }
+                : null,
+        });
         try
         {
-            var partition = AppendPartition.AddsOnly(features);
-            if (appendOptions.Upsert)
-            {
-                using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
-                var (matches, matchError) = await ResolveAppendUpsertMatchesAsync(
-                    context,
-                    new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
-                    {
-                        Features = features,
-                        MatchingField = appendOptions.UpsertMatchingField!,
-                    },
-                    cancellationToken).ConfigureAwait(false);
-                if (matchError is not null)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid upsertMatchingField",
-                        [matchError]);
-                }
-
-                var matchingField = resource.SchemaFields.FirstOrDefault(field =>
-                    field.Name.Equals(appendOptions.UpsertMatchingField, StringComparison.OrdinalIgnoreCase));
-                partition = PartitionAppendFeatures(
-                    features,
-                    matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
-                    new AppendMatchField(appendOptions.UpsertMatchingField!, matchingField?.Type ?? MetadataV2FieldType.String)
-                    {
-                        ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-                    });
-            }
-
-            var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
-
-            var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
-            mayHaveCommitted = true;
-            var result = await editsHandler.HandleApplyEditsAsync(
-                serviceId,
-                layerId,
-                request,
-                limitsOptions.Value.Edits,
-                new ApplyEditsIdempotencyChoice(null),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            var (result, partition) = await writer.WriteAsync(cancellationToken).ConfigureAwait(false);
 
             if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
                 jsonResult.Value != null)
@@ -415,7 +388,7 @@ internal static partial class FeatureServerEndpoints
                     }
                     else if (!HasCommitOutcomeUnknown(jsonResult.Value))
                     {
-                        mayHaveCommitted = false;
+                        writer.MayHaveCommitted = false;
                     }
                 }
 
@@ -427,7 +400,7 @@ internal static partial class FeatureServerEndpoints
 
             if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
             {
-                mayHaveCommitted = false;
+                writer.MayHaveCommitted = false;
             }
 
             // If the edit handler returned a non-JSON error response, pass it through
@@ -438,7 +411,7 @@ internal static partial class FeatureServerEndpoints
             if (idempotencyStore is not null &&
                 heldReservation is { } releaseScope &&
                 heldReservationToken is { } releaseToken &&
-                !mayHaveCommitted)
+                !writer.MayHaveCommitted)
             {
                 await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }

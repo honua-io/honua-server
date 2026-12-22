@@ -184,6 +184,13 @@ internal static partial class FeatureServerEndpoints
         return (matches, null);
     }
 
+    private static AppendMatchField MatchFieldOf(MetadataV2Object resource, string name)
+        => new(name, resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Type ?? MetadataV2FieldType.String)
+        {
+            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+        };
+
     internal sealed record AppendUpsertTarget(MetadataV2Object Resource, int StorageLayerId, VersionContext? VersionContext)
     {
         internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
@@ -191,7 +198,7 @@ internal static partial class FeatureServerEndpoints
         internal required string MatchingField { get; init; }
     }
 
-    internal static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveAppendUpsertMatchesAsync(
+    internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
         HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
     {
         var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
@@ -222,9 +229,9 @@ internal static partial class FeatureServerEndpoints
         var rowSecurity = context.RequestServices.GetService<IRowLevelSecurityFilterSource>() is { } source && unmatched.Length > 0
             ? await source.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false)
             : null;
-        return await lookup.IsStoredOutsideTheLayerAsync(unmatched, rowSecurity, cancellationToken).ConfigureAwait(false)
-            ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.")
-            : (matches, null);
+        return await lookup.FindAbsencesAsync(unmatched, rowSecurity, cancellationToken).ConfigureAwait(false) is { } absences
+            ? (new AppendUpsertMatches(matches) { ExpectedAbsences = absences }, null)
+            : (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.");
     }
 
     private sealed record AppendKeyLookup(IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Field Field)
@@ -289,20 +296,29 @@ internal static partial class FeatureServerEndpoints
 
         // A layer filter decides which rows can be updated, but a key is unique among all rows of the resource.
         // Row security still applies, so the answer never tells a caller about a row withheld from that caller.
-        internal async Task<bool> IsStoredOutsideTheLayerAsync(
+        // Null when a row outside the layer already holds one of the keys.
+        internal async Task<ImmutableArray<ExpectedAbsence>?> FindAbsencesAsync(
             string[] unmatchedKeys, SqlFragment? rowSecurity, CancellationToken cancellationToken)
         {
+            var absences = ImmutableArray.CreateBuilder<ExpectedAbsence>();
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {
-                if (QueryFor(batch).Query is { } query &&
-                    (await ReadRowsAsync(query with { EnforcedSqlFilter = rowSecurity ?? EveryRow }, cancellationToken).ConfigureAwait(false))
-                        .Exists(stored => batch.Contains(stored.Key)))
+                if (QueryFor(batch).Query is not { } query)
                 {
-                    return true;
+                    continue;
                 }
+
+                var everyRow = query with { EnforcedSqlFilter = rowSecurity ?? EveryRow };
+                var stored = await ReadRowsAsync(everyRow, cancellationToken).ConfigureAwait(false);
+                if (stored.Exists(row => batch.Contains(row.Key)))
+                {
+                    return null;
+                }
+
+                absences.Add(new ExpectedAbsence(everyRow) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
             }
 
-            return false;
+            return absences.ToImmutable();
         }
     }
 

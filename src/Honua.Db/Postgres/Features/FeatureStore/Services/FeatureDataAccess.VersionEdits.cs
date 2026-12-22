@@ -56,12 +56,9 @@ internal sealed partial class FeatureDataAccess
         var versionId = version.VersionId
             ?? throw new InvalidOperationException("Versioned edit batch is missing a version id.");
         var isolationLevel = ResolveVersionedIsolationLevel(editBatch);
-        var (txConnection, dbTransaction) = await _connectionProvider
-            .OpenTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
-        await using var _ = txConnection;
-        var connection = txConnection.RequireNpgsqlConnection();
-        var transaction = (NpgsqlTransaction)dbTransaction;
-        await using var __ = transaction;
+        await using var editSession = await OpenEditSessionAsync((layerId, editBatch), isolationLevel, cancellationToken).ConfigureAwait(false);
+        var connection = editSession.Connection;
+        var transaction = editSession.Transaction!;
 
         try
         {

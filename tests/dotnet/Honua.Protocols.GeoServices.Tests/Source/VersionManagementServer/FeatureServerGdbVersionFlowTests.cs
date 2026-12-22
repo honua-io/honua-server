@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -193,6 +194,35 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
             "append with gdbVersion must not write the upserted row into DEFAULT");
         (await QueryCountAsync(added, gdbVersion: null)).Should().Be(0,
             "append with gdbVersion must not write the added row into DEFAULT");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_TwoUpsertsOfOneNewKeyAtOnceInAVersion_AddItOnce()
+    {
+        var marker = "vrace_" + Guid.NewGuid().ToString("N")[..8];
+        var versionGuid = await CreateVersionAsync("admin." + marker);
+        var edits = JsonSerializer.Serialize(new[] { new { attributes = new Dictionary<string, object?> { ["name"] = marker } } });
+
+        await using (var heldInserts = await HeldInserts.OnAsync(_fixture, "honua.version_edits"))
+        {
+            var appends = Enumerable.Range(0, 2)
+                .Select(_ => PostFormAsync($"{LayerBase}/append",
+                    ("edits", edits), ("upsert", "true"), ("upsertMatchingField", "name"), ("gdbVersion", versionGuid), ("f", "json")))
+                .ToArray();
+            await heldInserts.ReleaseOnceBothWaitAsync();
+
+            foreach (var response in await Task.WhenAll(appends))
+            {
+                var body = await response.Content.ReadAsStringAsync();
+                using var document = JsonDocument.Parse(body);
+                document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+                document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+            }
+        }
+
+        (await QueryCountAsync(marker, versionGuid)).Should().Be(1);
     }
 
     [IntegrationTest]
