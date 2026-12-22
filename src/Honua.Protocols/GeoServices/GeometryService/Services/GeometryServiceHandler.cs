@@ -3740,14 +3740,7 @@ internal sealed partial class GeometryServiceHandler(
                     wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, bufferSrid, ct).ConfigureAwait(false);
                 }
 
-                if (parameters.Geodesic)
-                {
-                    parameters.OverlayBudget.Check(wkb);
-                }
-                else
-                {
-                    parameters.OverlayBudget.CheckBuffer(wkb, distance, parameters.BufferCrs);
-                }
+                parameters.OverlayBudget.CheckBuffer(wkb, distance, parameters.BufferCrs);
                 var result = await _operationService.BufferAsync(
                     wkb,
                     parameters.Geodesic ? 4326 : bufferSrid,

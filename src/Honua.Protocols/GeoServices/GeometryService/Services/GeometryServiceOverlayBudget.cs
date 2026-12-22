@@ -18,7 +18,7 @@ internal enum BufferBudgetCrsKind
     Geographic
 }
 
-internal readonly record struct BufferBudgetContext(BufferBudgetCrsKind Kind, double MetersPerNativeUnit)
+internal sealed record BufferBudgetContext(BufferBudgetCrsKind Kind, double MetersPerNativeUnit)
 {
     private const double MeanEarthRadiusMeters = 6_371_000d;
 
