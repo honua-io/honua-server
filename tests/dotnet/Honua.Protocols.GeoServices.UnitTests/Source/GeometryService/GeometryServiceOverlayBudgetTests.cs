@@ -200,6 +200,72 @@ public sealed class GeometryServiceOverlayBudgetTests
             .Which.Should().BeAssignableTo<ArgumentException>("handlers answer it as a 400");
     }
 
+    [UnitTest]
+    [Operation(Operations.Buffer)]
+    public void CheckBuffer_ProjectedFeetCrs_ConvertsMetersToNativeUnits()
+    {
+        var writer = new WKBWriter();
+        var combWkb = writer.Write(Comb(1_000));
+        var budget = new GeometryServiceOverlayBudget(500_000);
+        const double usSurveyFootMeters = 1200d / 3937d;
+
+        // 10 units as meters passes; 10 meters in US survey feet (~32.8 ft) crosses too often.
+        budget.CheckBuffer(combWkb, 10d, BufferBudgetContext.Projected(1.0));
+        var act = () => budget.CheckBuffer(combWkb, 10d, BufferBudgetContext.Projected(usSurveyFootMeters));
+
+        act.Should().Throw<GeometryServiceLimitException>().WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Buffer)]
+    public void CheckBuffer_WebMercatorAt60N_ScalesMetersBySecantLatitude()
+    {
+        var writer = new WKBWriter();
+        var combAt60N = CombAtY(1_000, 8_399_738d);
+        var combAtEquator = Comb(1_000);
+        var budget = new GeometryServiceOverlayBudget(500_000);
+
+        // At the equator 10 m fits; at 60N (sec ~ 2.0) 10 m becomes ~20 Mercator units and exceeds the budget.
+        budget.CheckBuffer(writer.Write(combAtEquator), 10d, BufferBudgetContext.WebMercator());
+        var act = () => budget.CheckBuffer(writer.Write(combAt60N), 10d, BufferBudgetContext.WebMercator());
+
+        act.Should().Throw<GeometryServiceLimitException>().WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Buffer)]
+    public void CheckBuffer_WebMercatorWithEquatorAnchor_UsesMaxLatitude()
+    {
+        var writer = new WKBWriter();
+        var comb = CombAtY(1_000, 8_399_738d);
+        var anchor = _factory.CreatePoint(new Coordinate(0d, 0d));
+        var combined = _factory.CreateGeometryCollection([comb, anchor]);
+        var budget = new GeometryServiceOverlayBudget(500_000);
+
+        var act = () => budget.CheckBuffer(writer.Write(combined), 10d, BufferBudgetContext.WebMercator());
+
+        act.Should().Throw<GeometryServiceLimitException>().WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Buffer)]
+    public void CheckBuffer_GeographicCrs_EvaluatesDistanceInGroundMeters()
+    {
+        var writer = new WKBWriter();
+        var budget = new GeometryServiceOverlayBudget(500_000);
+        var geographic = BufferBudgetContext.GeographicDegrees();
+
+        // 1,000 teeth spaced ~2.2 km apart buffered by 100 m stays well under the budget.
+        var wellSpaced = ScaledComb(1_000, 0.01d, 1.0d);
+        budget.CheckBuffer(writer.Write(wellSpaced), 100d, geographic);
+
+        // 1,000 teeth spaced ~2 m apart at 60N (~0.000036 deg pitch) buffered by 25 m exceeds the budget.
+        var tightAt60N = ScaledCombAtY(1_000, 0.000018d, 0.001d, 60d);
+        var act = () => budget.CheckBuffer(writer.Write(tightAt60N), 25d, geographic);
+
+        act.Should().Throw<GeometryServiceLimitException>().WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
+    }
+
     private static MultiLineString Rows(int count)
         => _factory.CreateMultiLineString(Enumerable.Range(0, count)
             .Select(i => _factory.CreateLineString([new Coordinate(-1, i), new Coordinate(count, i)]))
@@ -211,15 +277,27 @@ public sealed class GeometryServiceOverlayBudgetTests
             .ToArray());
 
     // A base strip with thin teeth one unit wide, two units apart and 100 high.
-    private static Polygon Comb(int teeth)
+    private static Polygon Comb(int teeth) => CombAtY(teeth, 0d);
+
+    private static Polygon CombAtY(int teeth, double yOffset) => ScaledCombAtY(teeth, 1d, 100d, yOffset);
+
+    private static Polygon ScaledComb(int teeth, double step, double height) => ScaledCombAtY(teeth, step, height, 0d);
+
+    private static Polygon ScaledCombAtY(int teeth, double step, double height, double yOffset)
     {
-        var points = new List<Coordinate> { new(0, -10), new(2 * teeth, -10), new(2 * teeth, 0) };
+        var yBase = yOffset - (height * 0.1d);
+        var yTop = yOffset + height;
+        var points = new List<Coordinate> { new(0, yBase), new(2 * teeth * step, yBase), new(2 * teeth * step, yOffset) };
         for (var i = teeth - 1; i >= 0; i--)
         {
-            points.AddRange([new((2 * i) + 1, 0), new((2 * i) + 1, 100), new(2 * i, 100), new(2 * i, 0)]);
+            points.AddRange([
+                new(((2 * i) + 1) * step, yOffset),
+                new(((2 * i) + 1) * step, yTop),
+                new(2 * i * step, yTop),
+                new(2 * i * step, yOffset)]);
         }
 
-        points.Add(new Coordinate(0, -10));
+        points.Add(new Coordinate(0, yBase));
         return _factory.CreatePolygon([.. points]);
     }
 

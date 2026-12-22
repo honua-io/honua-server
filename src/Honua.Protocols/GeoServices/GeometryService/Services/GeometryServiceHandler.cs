@@ -164,6 +164,12 @@ internal sealed partial class GeometryServiceHandler(
                 bufferSr ?? inSr!.Value,
                 unit,
                 ct).ConfigureAwait(false);
+            var bufferCrs = geodesic
+                ? BufferBudgetContext.GeographicDegrees()
+                : await ResolveBufferBudgetContextAsync(
+                    context.RequestServices,
+                    bufferSr ?? outSr ?? inSr!.Value,
+                    ct).ConfigureAwait(false);
 
             var parameters = new BufferParameters
             {
@@ -177,6 +183,7 @@ internal sealed partial class GeometryServiceHandler(
                 DistanceUnitToMetersFactor = distanceUnitToMetersFactor,
                 UnionResults = unionResults,
                 Geodesic = geodesic,
+                BufferCrs = bufferCrs,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -3739,7 +3746,7 @@ internal sealed partial class GeometryServiceHandler(
                 }
                 else
                 {
-                    parameters.OverlayBudget.CheckBuffer(wkb, distance);
+                    parameters.OverlayBudget.CheckBuffer(wkb, distance, parameters.BufferCrs);
                 }
                 var result = await _operationService.BufferAsync(
                     wkb,
@@ -4066,6 +4073,38 @@ internal sealed partial class GeometryServiceHandler(
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "length", values.Length);
         scope.SetSuccess(values.Length);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceLengthResponse, contentType: "application/json");
+    }
+
+    private static async Task<BufferBudgetContext> ResolveBufferBudgetContextAsync(
+        IServiceProvider serviceProvider,
+        int srid,
+        CancellationToken ct)
+    {
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(srid))
+        {
+            return BufferBudgetContext.WebMercator();
+        }
+
+        var crsRegistry = serviceProvider.GetService<ICrsRegistry>();
+        var crsDefinition = crsRegistry is null
+            ? null
+            : await crsRegistry.ResolveBySridAsync(srid, ct).ConfigureAwait(false);
+        var isGeographic = crsDefinition?.IsGeographic ?? SpatialReference.Create(srid).IsGeographic;
+        var wkt = crsDefinition?.Wkt;
+        if (isGeographic)
+        {
+            var angularUnit = crsDefinition?.LinearUnitFactor is > 0d and var factor && double.IsFinite(factor)
+                ? factor
+                : CrsLinearUnitFactor.Resolve(proj4Text: null, wkt, isGeographic: true);
+            return BufferBudgetContext.Geographic(MeanEarthRadiusMeters * angularUnit);
+        }
+
+        var metersPerNativeUnit = crsDefinition?.LinearUnitFactor is > 0d and var linearFactor && double.IsFinite(linearFactor)
+            ? linearFactor
+            : !string.IsNullOrWhiteSpace(wkt)
+                ? CrsLinearUnitFactor.Resolve(proj4Text: null, wkt, isGeographic: false)
+                : CrsLinearUnitFactor.LinearUnitToMeters(srid);
+        return BufferBudgetContext.Projected(metersPerNativeUnit);
     }
 
     private static async Task<MeasurementSpatialContext> ResolveMeasurementSpatialContextAsync(

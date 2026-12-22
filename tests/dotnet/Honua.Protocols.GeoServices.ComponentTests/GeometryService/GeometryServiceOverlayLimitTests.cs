@@ -132,6 +132,65 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
     }
 
     [IntegrationTest]
+    [Operation(Operations.Buffer)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/buffer")]
+    public async Task Buffer_NonGeodesicFeetCrsConvertsMetersBeforeBudgetCheck_Returns400()
+    {
+        // In EPSG:2227 (US survey feet), 10 meters is ~32.8 feet (exceeds the budget) while raw 10 stays below it.
+        var body = $$"""
+        {
+            "geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{Comb()}}]},
+            "inSR": "2227",
+            "distances": "10",
+            "unit": "esriMeters",
+            "geodesic": "false"
+        }
+        """;
+
+        await AssertRefusedAsync(await PostAsync("buffer", body));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Buffer)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/buffer")]
+    public async Task Buffer_NonGeodesicWebMercatorAt60NScalesMetersBeforeBudgetCheck_Returns400()
+    {
+        // At 60N (y ~ 8,399,738), 10 ground meters is ~20 Mercator units (exceeds the budget) while raw 10 stays below it.
+        var body = $$"""
+        {
+            "geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{CombAtY(8_399_738)}}]},
+            "inSR": "3857",
+            "distances": "10",
+            "unit": "esriMeters",
+            "geodesic": "false"
+        }
+        """;
+
+        await AssertRefusedAsync(await PostAsync("buffer", body));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Buffer)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/buffer")]
+    public async Task Buffer_NonGeodesicGeographicWellSpacedTeeth_Returns200()
+    {
+        // 1,000 teeth spaced 0.02 degrees apart (~2.2 km at the equator) buffered by 100 m (~0.0009 deg).
+        // Checking 100 as degrees would falsely refuse; checking in meters accepts.
+        var body = $$"""
+        {
+            "geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{ScaledComb(teeth: 1_000, step: 0.01, height: 1.0)}}]},
+            "inSR": "4326",
+            "distances": "100",
+            "unit": "esriMeters",
+            "geodesic": "false"
+        }
+        """;
+
+        using var response = await PostAsync("buffer", body);
+        response.Be200Ok();
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Intersect)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/intersect")]
     public async Task Intersect_OverlappingDetailedPolygons_ReturnsTheOverlay()
@@ -174,17 +233,40 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
     }
 
     // A base strip with 1,000 teeth one unit wide, two apart and 100 high, as a clockwise ring.
-    private static string Comb()
+    private static string Comb() => CombAtY(0);
+
+    private static string CombAtY(double yOffset)
     {
         const int teeth = 1_000;
-        var points = new List<string> { "[0,-10]", "[0,0]" };
+        var yBase = (yOffset - 10).ToString(CultureInfo.InvariantCulture);
+        var yZero = yOffset.ToString(CultureInfo.InvariantCulture);
+        var yTop = (yOffset + 100).ToString(CultureInfo.InvariantCulture);
+        var points = new List<string> { $"[0,{yBase}]", $"[0,{yZero}]" };
         for (var i = 0; i < teeth; i++)
         {
             var x = 2 * i;
-            points.AddRange([$"[{x},100]", $"[{x + 1},100]", $"[{x + 1},0]", $"[{x + 2},0]"]);
+            points.AddRange([$"[{x},{yTop}]", $"[{x + 1},{yTop}]", $"[{x + 1},{yZero}]", $"[{x + 2},{yZero}]"]);
         }
 
-        points.AddRange([$"[{2 * teeth},-10]", "[0,-10]"]);
+        points.AddRange([$"[{2 * teeth},{yBase}]", $"[0,{yBase}]"]);
+        return $$"""{"rings": [[{{string.Join(',', points)}}]]}""";
+    }
+
+    private static string ScaledComb(int teeth, double step, double height)
+    {
+        var yBase = (-height * 0.1).ToString(CultureInfo.InvariantCulture);
+        var yTop = height.ToString(CultureInfo.InvariantCulture);
+        var points = new List<string> { $"[0,{yBase}]", "[0,0]" };
+        for (var i = 0; i < teeth; i++)
+        {
+            var x0 = (2 * i * step).ToString(CultureInfo.InvariantCulture);
+            var x1 = (((2 * i) + 1) * step).ToString(CultureInfo.InvariantCulture);
+            var x2 = (((2 * i) + 2) * step).ToString(CultureInfo.InvariantCulture);
+            points.AddRange([$"[{x0},{yTop}]", $"[{x1},{yTop}]", $"[{x1},0]", $"[{x2},0]"]);
+        }
+
+        var xEnd = (2 * teeth * step).ToString(CultureInfo.InvariantCulture);
+        points.AddRange([$"[{xEnd},{yBase}]", $"[0,{yBase}]"]);
         return $$"""{"rings": [[{{string.Join(',', points)}}]]}""";
     }
 
