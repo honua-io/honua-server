@@ -7,7 +7,7 @@ using FluentAssertions;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
-// Minimal strict decoder for the Esri FeatureCollectionPBuffer wire format emitted by PbfQueryFormatter.
+// Minimal strict decoder for the GeoServices FeatureCollectionPBuffer wire format emitted by PbfQueryFormatter.
 internal static class FeatureCollectionPBufferAssertions
 {
     internal sealed record DecodedCollection(string Version, DecodedQueryResult QueryResult);
@@ -223,7 +223,7 @@ internal static class FeatureCollectionPBufferAssertions
             case 2:
                 var (lengthValue, start) = ReadVarint(payload, offset);
                 var length = checked((int)lengthValue);
-                (length >= 0 && start + length <= payload.Length).Should().BeTrue("truncated length-delimited protobuf field");
+                (length >= 0 && length <= payload.Length - start).Should().BeTrue("truncated length-delimited protobuf field");
                 return new DecodedField { Start = start, Length = length, NextOffset = start + length };
             case 5:
                 return ReadFixedField(payload, offset, 4);
