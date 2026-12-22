@@ -380,9 +380,10 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
     }
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(bool failedSelfCheck)
+    [InlineData(EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations)]
+    [InlineData(ManagedComposeObserver.SourceId)]
+    [InlineData("self-checks")]
+    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(string unreadableSource)
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
         var clock = new ReminderClock(DateTimeOffset.UtcNow);
@@ -391,10 +392,14 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var original = (await store.ListDueAsync(clock.Now, 100)).Single();
         var findings = CreateFindings();
         findings.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<OpsFinding>());
-        var posture = failedSelfCheck ? await FailedSelfCheckPostureAsync(clock) : EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
-            EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-            EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
-            EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+        var posture = unreadableSource == "self-checks" ? await FailedSelfCheckPostureAsync(clock) : EvidencePostureFactory.Build(clock.Now, [
+            EvidencePostureFactory.Complete(EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "job-store", clock.Now, TimeSpan.FromDays(1)),
+            EvidencePostureFactory.Unavailable(unreadableSource,
+                unreadableSource == ManagedComposeObserver.SourceId
+                    ? EvidencePostureVocabulary.BackendKinds.Composite
+                    : EvidencePostureVocabulary.BackendKinds.DurableStore,
+                "unreadable", EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
         findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
         {
             EvaluatedAt = clock.Now,
