@@ -171,11 +171,14 @@ describe('ApplyEdits - Add Operations', () => {
           ],
         });
 
-        // May fail depending on layer's geometry type configuration
+        expect([200, 400]).toContain(response.status);
         if (response.status === 200) {
           const result = response.data.addResults?.[0];
+          expect(result !== undefined || response.data.error !== undefined).toBe(true);
           if (result?.success && result?.objectId) {
             createdObjectIds.push(result.objectId);
+          } else if (result) {
+            expect(result.success).toBe(false);
           }
         }
       });
@@ -414,10 +417,9 @@ describe('ApplyEdits - Delete Operations', () => {
         deletes: [999999999],
       });
 
-      // May return 200 with failure or handle gracefully
-      if (response.status === 200 && response.data.deleteResults?.length) {
-        // Result may indicate failure
-      }
+      expect(response.status).toBe(200);
+      expect(response.data.deleteResults).toHaveLength(1);
+      expect(response.data.deleteResults?.[0]?.success).toBe(false);
     });
   });
 });
@@ -565,9 +567,10 @@ describe('ApplyEdits - Error Handling', () => {
         ],
       });
 
-      // Should either reject or report error
+      expect([200, 400]).toContain(response.status);
       if (response.status === 200) {
-        expect(response.data.addResults?.[0].success).toBe(false);
+        const failedAdd = response.data.addResults?.[0]?.success === false;
+        expect(failedAdd || response.data.error !== undefined).toBe(true);
       }
     });
   });
@@ -611,9 +614,13 @@ describe('ApplyEdits - Edge Cases', () => {
       ],
     });
 
-    // May succeed or fail depending on schema
-    if (response.status === 200 && response.data.addResults?.[0]?.objectId) {
-      createdObjectIds.push(response.data.addResults[0].objectId);
+    expect([200, 400]).toContain(response.status);
+    if (response.status === 200) {
+      const result = response.data.addResults?.[0];
+      expect(result !== undefined || response.data.error !== undefined).toBe(true);
+      if (result?.objectId) {
+        createdObjectIds.push(result.objectId);
+      }
     }
   });
 
@@ -632,8 +639,10 @@ describe('ApplyEdits - Edge Cases', () => {
       ],
     });
 
-    if (response.status === 200 && response.data.addResults?.[0]?.objectId) {
-      createdObjectIds.push(response.data.addResults[0].objectId);
-    }
+    expect(response.status).toBe(200);
+    const result = response.data.addResults?.[0];
+    expect(result?.success).toBe(true);
+    expect(result?.objectId).toBeDefined();
+    createdObjectIds.push(result!.objectId!);
   });
 });
