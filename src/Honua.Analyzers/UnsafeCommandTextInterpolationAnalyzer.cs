@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -87,17 +88,21 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterSyntaxNodeAction(
-            AnalyzeAssignment,
-            SyntaxKind.SimpleAssignmentExpression,
-            SyntaxKind.AddAssignmentExpression);
-        context.RegisterSyntaxNodeAction(
-            AnalyzeObjectCreation,
-            SyntaxKind.ObjectCreationExpression,
-            SyntaxKind.ImplicitObjectCreationExpression);
+        context.RegisterCompilationStartAction(compilationContext =>
+        {
+            var reportedLocations = new ConcurrentDictionary<Location, byte>();
+            compilationContext.RegisterSyntaxNodeAction(
+                nodeContext => AnalyzeAssignment(nodeContext, reportedLocations),
+                SyntaxKind.SimpleAssignmentExpression,
+                SyntaxKind.AddAssignmentExpression);
+            compilationContext.RegisterSyntaxNodeAction(
+                nodeContext => AnalyzeObjectCreation(nodeContext, reportedLocations),
+                SyntaxKind.ObjectCreationExpression,
+                SyntaxKind.ImplicitObjectCreationExpression);
+        });
     }
 
-    private static void AnalyzeAssignment(SyntaxNodeAnalysisContext context)
+    private static void AnalyzeAssignment(SyntaxNodeAnalysisContext context, ConcurrentDictionary<Location, byte> reportedLocations)
     {
         var assignment = (AssignmentExpressionSyntax)context.Node;
         if (!IsCommandTextTarget(assignment.Left))
@@ -113,11 +118,12 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         InspectSqlExpression(
             assignment.Right,
             context,
+            reportedLocations,
             flagNonConstantOperand: assignment.IsKind(SyntaxKind.AddAssignmentExpression),
             visitedLocals: new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
     }
 
-    private static void AnalyzeObjectCreation(SyntaxNodeAnalysisContext context)
+    private static void AnalyzeObjectCreation(SyntaxNodeAnalysisContext context, ConcurrentDictionary<Location, byte> reportedLocations)
     {
         var creation = (BaseObjectCreationExpressionSyntax)context.Node;
         if (creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0)
@@ -144,6 +150,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         InspectSqlExpression(
             commandTextArgument,
             context,
+            reportedLocations,
             flagNonConstantOperand: false,
             visitedLocals: new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
     }
@@ -183,6 +190,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     private static void InspectSqlExpression(
         ExpressionSyntax expression,
         SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations,
         bool flagNonConstantOperand,
         HashSet<ILocalSymbol> visitedLocals)
     {
@@ -190,33 +198,33 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         switch (expression)
         {
             case InterpolatedStringExpressionSyntax interpolated:
-                InspectInterpolatedSql(interpolated, context);
+                InspectInterpolatedSql(interpolated, context, reportedLocations);
                 break;
             case ConditionalExpressionSyntax conditional:
-                InspectSqlExpression(conditional.WhenTrue, context, flagNonConstantOperand, visitedLocals);
-                InspectSqlExpression(conditional.WhenFalse, context, flagNonConstantOperand, visitedLocals);
+                InspectSqlExpression(conditional.WhenTrue, context, reportedLocations, flagNonConstantOperand, visitedLocals);
+                InspectSqlExpression(conditional.WhenFalse, context, reportedLocations, flagNonConstantOperand, visitedLocals);
                 break;
             case SwitchExpressionSyntax switchExpression:
                 foreach (var arm in switchExpression.Arms)
                 {
-                    InspectSqlExpression(arm.Expression, context, flagNonConstantOperand, visitedLocals);
+                    InspectSqlExpression(arm.Expression, context, reportedLocations, flagNonConstantOperand, visitedLocals);
                 }
                 break;
             case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression):
-                InspectSqlExpression(binary.Left, context, flagNonConstantOperand: true, visitedLocals);
-                InspectSqlExpression(binary.Right, context, flagNonConstantOperand: true, visitedLocals);
+                InspectSqlExpression(binary.Left, context, reportedLocations, flagNonConstantOperand: true, visitedLocals);
+                InspectSqlExpression(binary.Right, context, reportedLocations, flagNonConstantOperand: true, visitedLocals);
                 break;
             case InvocationExpressionSyntax invocation:
-                InspectInvocationSql(invocation, context, flagNonConstantOperand, visitedLocals);
+                InspectInvocationSql(invocation, context, reportedLocations, flagNonConstantOperand, visitedLocals);
                 break;
             case IdentifierNameSyntax identifier:
-                InspectIdentifierSql(identifier, context, flagNonConstantOperand, visitedLocals);
+                InspectIdentifierSql(identifier, context, reportedLocations, flagNonConstantOperand, visitedLocals);
                 break;
             default:
                 if (flagNonConstantOperand
                     && !IsSafeHole(expression, context.SemanticModel, context.CancellationToken))
                 {
-                    ReportUnsafe(expression, context);
+                    ReportUnsafe(expression, context, reportedLocations);
                 }
                 break;
         }
@@ -225,24 +233,22 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     private static void InspectInvocationSql(
         InvocationExpressionSyntax invocation,
         SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations,
         bool flagNonConstantOperand,
         HashSet<ILocalSymbol> visitedLocals)
     {
         if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is IMethodSymbol method
-            && method.ContainingType?.SpecialType == SpecialType.System_String
-            && (string.Equals(method.Name, "Format", StringComparison.Ordinal)
-                || string.Equals(method.Name, "Concat", StringComparison.Ordinal)))
+            && IsFormattingInvocation(method, out var skipFormatProvider))
         {
-            var isFormat = string.Equals(method.Name, "Format", StringComparison.Ordinal);
             for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
             {
                 var arg = invocation.ArgumentList.Arguments[i];
-                if (isFormat && i == 0 && IsFormatProvider(arg.Expression, context))
+                if (skipFormatProvider && i == 0 && IsFormatProvider(arg.Expression, context))
                 {
                     continue;
                 }
 
-                InspectSqlExpression(arg.Expression, context, flagNonConstantOperand: true, visitedLocals);
+                InspectSqlExpression(arg.Expression, context, reportedLocations, flagNonConstantOperand: true, visitedLocals);
             }
 
             return;
@@ -251,8 +257,28 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         if (flagNonConstantOperand
             && !IsSafeHole(invocation, context.SemanticModel, context.CancellationToken))
         {
-            ReportUnsafe(invocation, context);
+            ReportUnsafe(invocation, context, reportedLocations);
         }
+    }
+
+    private static bool IsFormattingInvocation(IMethodSymbol method, out bool skipFormatProvider)
+    {
+        skipFormatProvider = false;
+        if (method.ContainingType?.SpecialType == SpecialType.System_String)
+        {
+            if (string.Equals(method.Name, "Format", StringComparison.Ordinal)
+                || string.Equals(method.Name, "Create", StringComparison.Ordinal))
+            {
+                skipFormatProvider = true;
+                return true;
+            }
+
+            return string.Equals(method.Name, "Concat", StringComparison.Ordinal);
+        }
+
+        return string.Equals(GetFullTypeName(method.ContainingType), "System.FormattableString", StringComparison.Ordinal)
+            && (string.Equals(method.Name, "Invariant", StringComparison.Ordinal)
+                || string.Equals(method.Name, "CurrentCulture", StringComparison.Ordinal));
     }
 
     private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
@@ -275,6 +301,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     private static void InspectIdentifierSql(
         IdentifierNameSyntax identifier,
         SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations,
         bool flagNonConstantOperand,
         HashSet<ILocalSymbol> visitedLocals)
     {
@@ -296,7 +323,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            if (InspectLocalFlow(local, identifier, context, flagNonConstantOperand, visitedLocals))
+            if (InspectLocalFlow(local, identifier, context, reportedLocations, flagNonConstantOperand, visitedLocals))
             {
                 return;
             }
@@ -304,7 +331,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 
         if (flagNonConstantOperand)
         {
-            ReportUnsafe(identifier, context);
+            ReportUnsafe(identifier, context, reportedLocations);
         }
     }
 
@@ -312,6 +339,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         ILocalSymbol local,
         IdentifierNameSyntax usage,
         SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations,
         bool flagNonConstantOperand,
         HashSet<ILocalSymbol> visitedLocals)
     {
@@ -331,7 +359,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             {
                 if (IsTraceableSqlExpression(initializer))
                 {
-                    InspectSqlExpression(initializer, context, flagNonConstantOperand, visitedLocals);
+                    InspectSqlExpression(initializer, context, reportedLocations, flagNonConstantOperand, visitedLocals);
                     traced = true;
                 }
                 else if (IsSafeHole(initializer, context.SemanticModel, context.CancellationToken))
@@ -364,6 +392,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 InspectSqlExpression(
                     assignment.Right,
                     context,
+                    reportedLocations,
                     flagNonConstantOperand: assignment.IsKind(SyntaxKind.AddAssignmentExpression) || flagNonConstantOperand,
                     visitedLocals);
             }
@@ -410,7 +439,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 
     private static void InspectInterpolatedSql(
         InterpolatedStringExpressionSyntax interpolated,
-        SyntaxNodeAnalysisContext context)
+        SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations)
     {
         foreach (var content in interpolated.Contents)
         {
@@ -420,13 +450,21 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            ReportUnsafe(interpolation.Expression, context);
+            ReportUnsafe(interpolation.Expression, context, reportedLocations);
         }
     }
 
-    private static void ReportUnsafe(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
-        => context.ReportDiagnostic(
-            Diagnostic.Create(Rule, expression.GetLocation(), expression.ToString()));
+    private static void ReportUnsafe(
+        ExpressionSyntax expression,
+        SyntaxNodeAnalysisContext context,
+        ConcurrentDictionary<Location, byte> reportedLocations)
+    {
+        var location = expression.GetLocation();
+        if (reportedLocations.TryAdd(location, 0))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rule, location, expression.ToString()));
+        }
+    }
 
     private static bool IsCommandTextTarget(ExpressionSyntax left)
         => left switch

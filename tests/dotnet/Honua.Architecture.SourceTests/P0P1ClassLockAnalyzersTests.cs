@@ -114,9 +114,15 @@ public sealed class P0P1ClassLockAnalyzersTests
                     cmd.CommandText += userInput;
                     cmd.CommandText = string.Format("SELECT * FROM {0}", userInput);
                     cmd.CommandText = string.Concat("SELECT * FROM ", userInput);
+                    cmd.CommandText = System.FormattableString.Invariant($"SELECT * FROM {userInput}");
+                    cmd.CommandText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
 
                     var deferred = $"SELECT * FROM {userInput}";
                     cmd.CommandText = deferred;
+                    _ = new FakeCommand(deferred, null);
+
+                    var formatted = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
+                    cmd.CommandText = formatted;
 
                     var built = "SELECT * FROM ";
                     built += userInput;
@@ -262,13 +268,13 @@ public sealed class P0P1ClassLockAnalyzersTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(18, hn0002.Length);
+        Assert.Equal(21, hn0002.Length);
         Assert.All(hn0002, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0002.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Equal(5, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'limit'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'rawWhere'", StringComparison.Ordinal));
-        Assert.Equal(7, messages.Count(m => m.Contains("'userInput'", StringComparison.Ordinal)));
+        Assert.Equal(10, messages.Count(m => m.Contains("'userInput'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'_qualifiedTable'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'target.QualifiedTable'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'Sample.SqlIdentifier.QuoteIdentifier(userInput)'", StringComparison.Ordinal));
