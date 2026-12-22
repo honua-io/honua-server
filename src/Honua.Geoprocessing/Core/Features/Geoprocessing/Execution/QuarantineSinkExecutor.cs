@@ -103,7 +103,7 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
     }
 
-    private static IFeature WriteTaggedOrPlaceholder(
+    private static Feature WriteTaggedOrPlaceholder(
         NetTopologySuite.IO.GeoJsonWriter geoJsonWriter,
         JsonTextWriter jsonWriter,
         IFeature feature,
