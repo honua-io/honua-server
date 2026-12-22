@@ -302,7 +302,8 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };
         await SetCanaryShareAsync(albClient, 0);
         var ecsClient = StableServiceRunning(PreviousTaskDefArn);
-        ecsClient.ServicesByName[StableService] = ServiceWithRollouts(("PRIMARY", PreviousTaskDefArn, "IN_PROGRESS"));
+        ecsClient.ServicesByName[StableService] = ServiceWithRollouts(
+            ("PRIMARY", PreviousTaskDefArn, "IN_PROGRESS"), ("ACTIVE", TaskDefArn, "COMPLETED"));
 
         var observation = await CreateBackend(albClient, ecsClient).ObserveAsync(CreateOperation(
             status: WorkflowOperationStatus.RollbackRequested,
