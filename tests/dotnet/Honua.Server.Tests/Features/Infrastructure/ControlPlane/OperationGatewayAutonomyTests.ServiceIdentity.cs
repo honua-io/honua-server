@@ -151,7 +151,7 @@ public sealed partial class OperationGatewayAutonomyTests
     {
         executor.LastRequest!.RequestedBy.Should().Be("service:ops-findings");
         executor.LastRequest.RequestedByAgent.Should().BeNull();
-        executor.LastRequest.IdempotencyKey.Should().Be(proposal.Audit.IdempotencyKey);
+        executor.LastRequest.IdempotencyKey.Should().Be(proposal.ProposalId);
         proposal.Audit.IdempotencyKey.Should().StartWith($"{FindingId}:batch:");
         executor.LastRequest.TenantId.Should().Be(proposal.TenantId);
         var repeatedApproval = () => gateway.ApplyApprovedProposalAsync(proposal.ProposalId,
