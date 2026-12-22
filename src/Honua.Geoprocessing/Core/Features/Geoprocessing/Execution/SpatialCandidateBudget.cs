@@ -25,7 +25,7 @@ internal sealed class SpatialCandidateBudget
         {
             throw new TransformInputException(
                 $"{_operation} exceeded the cumulative candidate budget of {_limit} spatial comparisons; "
-                + "narrow the selection (where/bbox) or reduce the search radius.");
+                + "narrow the selection (where/bbox) or reduce the dataset size.");
         }
     }
 
@@ -41,7 +41,7 @@ internal sealed class SpatialCandidateBudget
             _evaluated = _limit + 1;
             throw new TransformInputException(
                 $"{_operation} exceeded the cumulative candidate budget of {_limit} spatial comparisons; "
-                + "narrow the selection (where/bbox) or reduce the search radius.");
+                + "narrow the selection (where/bbox) or reduce the dataset size.");
         }
 
         _evaluated += count;

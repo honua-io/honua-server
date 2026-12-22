@@ -268,6 +268,83 @@ public sealed class GpExportBundleCommandTests : IDisposable
         (await File.ReadAllTextAsync(output)).Should().Be(BundleJson);
     }
 
+    [Fact]
+    public async Task RunAsync_BodyReadExceedsClientTimeout_RefusesWithTimeoutError()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StallingHttpContent(),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler)
+        {
+            BaseAddress = new Uri(options.Server),
+            Timeout = TimeSpan.FromMilliseconds(100),
+        };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(1);
+        errorWriter.ToString().Should().Contain("timed out");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    private sealed class StallingHttpContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => Task.Delay(Timeout.InfiniteTimeSpan);
+
+        protected override Task<Stream> CreateContentReadStreamAsync()
+            => Task.FromResult<Stream>(new StallingStream());
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class DelegateHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> respond)
         : HttpMessageHandler
     {

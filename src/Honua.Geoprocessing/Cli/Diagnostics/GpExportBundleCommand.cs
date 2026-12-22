@@ -92,57 +92,72 @@ internal static class GpExportBundleCommand
     {
         using var http = context.CreateHttpClient(options);
         using var request = BuildRequest(options);
-        using var response = await http
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (http.Timeout != Timeout.InfiniteTimeSpan && http.Timeout > TimeSpan.Zero)
         {
-            await using var errorStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var (errorBytes, truncated) = await GpDiagnosticBundleDocument
-                .ReadBoundedAsync(errorStream, MaxErrorResponseBytes, cancellationToken)
+            timeoutCts.CancelAfter(http.Timeout);
+        }
+
+        try
+        {
+            var token = timeoutCts.Token;
+            using var response = await http
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
-            var errorBody = GpDiagnosticBundleDocument.DecodeUtf8(errorBytes);
-            var detail = DescribeProblem(errorBody);
-            if (truncated && !detail.EndsWith("...", StringComparison.Ordinal))
+            if (!response.IsSuccessStatusCode)
             {
-                detail += "...";
+                await using var errorStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                var (errorBytes, truncated) = await GpDiagnosticBundleDocument
+                    .ReadBoundedAsync(errorStream, MaxErrorResponseBytes, token)
+                    .ConfigureAwait(false);
+                var errorBody = GpDiagnosticBundleDocument.DecodeUtf8(errorBytes);
+                var detail = DescribeProblem(errorBody);
+                if (truncated && !detail.EndsWith("...", StringComparison.Ordinal))
+                {
+                    detail += "...";
+                }
+
+                context.Error.WriteLine(
+                    $"error   : export failed: {(int)response.StatusCode} {response.StatusCode}. {detail}");
+                return null;
             }
 
-            context.Error.WriteLine(
-                $"error   : export failed: {(int)response.StatusCode} {response.StatusCode}. {detail}");
+            if (response.Content.Headers.ContentLength is { } contentLength && contentLength > MaxBundleBytes)
+            {
+                context.Error.WriteLine(
+                    $"error   : export failed: response exceeded the {MaxBundleBytes}-byte size limit.");
+                return null;
+            }
+
+            byte[] bytes;
+            bool bodyTruncated;
+            await using (var responseStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+            {
+                (bytes, bodyTruncated) = await GpDiagnosticBundleDocument
+                    .ReadBoundedAsync(responseStream, MaxBundleBytes, token)
+                    .ConfigureAwait(false);
+            }
+
+            if (bodyTruncated)
+            {
+                context.Error.WriteLine(
+                    $"error   : export failed: response exceeded the {MaxBundleBytes}-byte size limit.");
+                return null;
+            }
+
+            var body = GpDiagnosticBundleDocument.DecodeUtf8(bytes);
+
+            var document = ParseBundle(body, context.Error);
+            var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? string.Join(",", values) : null;
+            return document is null
+                ? null
+                : new ExportedBundle { Options = options, Document = document, Body = body, CorrelationId = correlationId };
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            context.Error.WriteLine("error   : export failed: timed out reading the response.");
             return null;
         }
-
-        if (response.Content.Headers.ContentLength is { } contentLength && contentLength > MaxBundleBytes)
-        {
-            context.Error.WriteLine(
-                $"error   : export failed: response exceeded the {MaxBundleBytes}-byte size limit.");
-            return null;
-        }
-
-        byte[] bytes;
-        bool bodyTruncated;
-        await using (var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-        {
-            (bytes, bodyTruncated) = await GpDiagnosticBundleDocument
-                .ReadBoundedAsync(responseStream, MaxBundleBytes, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (bodyTruncated)
-        {
-            context.Error.WriteLine(
-                $"error   : export failed: response exceeded the {MaxBundleBytes}-byte size limit.");
-            return null;
-        }
-
-        var body = GpDiagnosticBundleDocument.DecodeUtf8(bytes);
-
-        var document = ParseBundle(body, context.Error);
-        var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? string.Join(",", values) : null;
-        return document is null
-            ? null
-            : new ExportedBundle { Options = options, Document = document, Body = body, CorrelationId = correlationId };
     }
 
     internal static GpExportBundleOptions ParseOptions(string[] args)
