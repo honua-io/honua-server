@@ -101,6 +101,29 @@ public sealed partial class McpStyleToolTests
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_get_style")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GetStyle_LabelsStoredWithoutGlyphs_InlinesTheGlyphRoute()
+    {
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset() with
+        {
+            MapLibreStyleJson = """{"version":8,"layers":[{"id":"labels","type":"symbol","layout":{"text-field":["get","name"]}}]}"""
+        });
+
+        var response = await DispatchAsync(
+            GetStyleTool.ToolName,
+            $$"""{ "styleId": "{{PresetStyleId}}", "includeStylesheet": true }""",
+            new() { Catalog = catalog });
+
+        var glStyle = response!.Result!.Value.GetProperty("structuredContent").GetProperty("encodings").EnumerateArray()
+            .Single(encoding => encoding.GetProperty("encoding").GetString() == "mapbox-style");
+        using var stylesheet = JsonDocument.Parse(glStyle.GetProperty("inlineBody").GetString()!);
+        stylesheet.RootElement.GetProperty("glyphs").GetString().Should().Be("/api/styles/glyphs/{fontstack}/{range}.pbf");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_style")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_GetStyle_ByLayer_ResolvesLayerPrimaryStyle()
     {
         var catalog = Substitute.For<IStyleCatalog>();

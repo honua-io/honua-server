@@ -3,13 +3,13 @@
 
 using System.Text;
 using FluentAssertions;
-using Honua.Protocols.GeoServices.VectorTileServer.Services;
+using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Xunit;
 
-namespace Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer;
+namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 
-public sealed class VectorTileEmbeddedAssetsTests
+public sealed class BundledGlyphsTests
 {
     [UnitTheory]
     [InlineData("Arial Regular")]
@@ -21,7 +21,7 @@ public sealed class VectorTileEmbeddedAssetsTests
     [InlineData("sans-serif")]
     [InlineData("Unknown Face Regular, Roboto Medium")]
     public void Issue5535_SansSerifFontstack_IsServed(string fontstack)
-        => VectorTileEmbeddedAssets.IsServedFontStack(fontstack).Should().BeTrue();
+        => BundledGlyphs.IsServedFontStack(fontstack).Should().BeTrue();
 
     [UnitTheory]
     [InlineData("")]
@@ -31,8 +31,8 @@ public sealed class VectorTileEmbeddedAssetsTests
     [InlineData("Times New Roman Regular")]
     public void Issue5535_UnknownFontstack_IsNotServed(string fontstack)
     {
-        VectorTileEmbeddedAssets.IsServedFontStack(fontstack).Should().BeFalse();
-        VectorTileEmbeddedAssets.TryGetGlyphPbf(fontstack, "0-255", out var glyphPbf).Should().BeFalse();
+        BundledGlyphs.IsServedFontStack(fontstack).Should().BeFalse();
+        BundledGlyphs.TryGetGlyphPbf(fontstack, "0-255", out var glyphPbf).Should().BeFalse();
         glyphPbf.Should().BeNull();
     }
 
@@ -41,12 +41,42 @@ public sealed class VectorTileEmbeddedAssetsTests
     [InlineData("99-1234")]
     [InlineData("0-255.pbf")]
     public void Issue5535_UnbundledRange_IsNotServed(string range)
-        => VectorTileEmbeddedAssets.TryGetGlyphPbf("Arial Regular", range, out _).Should().BeFalse();
+        => BundledGlyphs.TryGetGlyphPbf("Arial Regular", range, out _).Should().BeFalse();
+
+    [UnitTheory]
+    [InlineData("Times New Roman", "0-255")]
+    [InlineData("Arial Regular", "1024-1279")]
+    [InlineData("Avenir Next LT Pro Demi", "65280-65535")]
+    public void SubstituteGlyphs_AnyFontstackAndRange_NameTheRequestedStack(string fontstack, string range)
+    {
+        BundledGlyphs.TryGetSubstituteGlyphPbf(fontstack, range, out var glyphPbf).Should().BeTrue();
+
+        Encoding.UTF8.GetString(glyphPbf!).Should().Contain(fontstack).And.Contain(range);
+    }
+
+    [UnitTest]
+    public void SubstituteGlyphs_UnknownFontstack_CarriesTheBundledGlyphs()
+    {
+        BundledGlyphs.TryGetSubstituteGlyphPbf("Times New Roman", "0-255", out var glyphPbf).Should().BeTrue();
+
+        ReadGlyphMetrics(glyphPbf!, 'H').Width.Should().BePositive();
+    }
+
+    [UnitTheory]
+    [InlineData("Arial", "0-256")]
+    [InlineData("Arial", "1-256")]
+    [InlineData("Arial", "00-255")]
+    [InlineData("Arial", "65536-65791")]
+    [InlineData("Arial", "-255")]
+    [InlineData("Arial", "latin")]
+    [InlineData(" ", "0-255")]
+    public void SubstituteGlyphs_MalformedRequest_IsNotServed(string fontstack, string range)
+        => BundledGlyphs.TryGetSubstituteGlyphPbf(fontstack, range, out _).Should().BeFalse();
 
     [UnitTest]
     public void Issue5535_GlyphPbf_CarriesTheRequestedFontstackAndEveryPrintableLatin1Glyph()
     {
-        VectorTileEmbeddedAssets.TryGetGlyphPbf("Arial Regular", "0-255", out var glyphPbf).Should().BeTrue();
+        BundledGlyphs.TryGetGlyphPbf("Arial Regular", "0-255", out var glyphPbf).Should().BeTrue();
 
         var payload = glyphPbf!;
         var offset = 0;
@@ -101,7 +131,7 @@ public sealed class VectorTileEmbeddedAssetsTests
     [InlineData("8192-8447", 0x20AC)]
     public void ExtendedRange_IsServedWithInkedGlyphs(string range, int codepoint)
     {
-        VectorTileEmbeddedAssets.TryGetGlyphPbf("Open Sans Regular", range, out var glyphPbf).Should().BeTrue();
+        BundledGlyphs.TryGetGlyphPbf("Open Sans Regular", range, out var glyphPbf).Should().BeTrue();
 
         ReadGlyphMetrics(glyphPbf!, codepoint).Width.Should().BePositive();
     }
@@ -110,7 +140,7 @@ public sealed class VectorTileEmbeddedAssetsTests
     public void ExtendedRange_LeavesOutCodepointsTheFaceDoesNotMap()
     {
         // U+2065 is unassigned: a glyph for it would be the face's missing-glyph box.
-        VectorTileEmbeddedAssets.TryGetGlyphPbf("Arial Regular", "8192-8447", out var glyphPbf).Should().BeTrue();
+        BundledGlyphs.TryGetGlyphPbf("Arial Regular", "8192-8447", out var glyphPbf).Should().BeTrue();
 
         var read = () => ReadGlyphMetrics(glyphPbf!, 0x2065);
 
@@ -122,7 +152,7 @@ public sealed class VectorTileEmbeddedAssetsTests
     {
         // Renderers shape against a fixed 25 px baseline at a 24 px em, whatever the font's
         // ascender; a glyph that sits on the baseline ("H", "x") therefore has top = height - 25.
-        VectorTileEmbeddedAssets.TryGetGlyphPbf("Arial Regular", "0-255", out var glyphPbf).Should().BeTrue();
+        BundledGlyphs.TryGetGlyphPbf("Arial Regular", "0-255", out var glyphPbf).Should().BeTrue();
 
         foreach (var codepoint in "Hx")
         {
