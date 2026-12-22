@@ -272,6 +272,12 @@ public sealed class WmsCqlAndHtmlTests
     internal static ServiceProvider BuildWmsServices(MetadataV2Object resource, IFeatureReader reader, ISqlFilterTranslator sql)
     {
         var (service, snapshot) = CreateMetadataSnapshot(resource);
+        return BuildWmsServices(service, snapshot, reader, sql);
+    }
+
+    internal static ServiceProvider BuildWmsServices(
+        MetadataV2Service service, MetadataV2GraphSnapshot snapshot, IFeatureReader reader, ISqlFilterTranslator sql)
+    {
         var resourceValidator = Substitute.For<IResourceValidator>();
         resourceValidator.ValidateServiceV2Async("test-service", Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(ResourceValidationResult.Success(service, snapshot)));
