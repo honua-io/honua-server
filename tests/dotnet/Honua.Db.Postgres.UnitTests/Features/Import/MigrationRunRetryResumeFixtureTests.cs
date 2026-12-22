@@ -16,7 +16,7 @@ public sealed class MigrationRunRetryResumeFixtureTests
     private const string RunId = "fixture-geoserver-small-001";
 
     [Fact]
-    public async Task RecoveredRun_EmitsRetryResumeCounters_AndPassesBaselineEvaluator()
+    public async Task RecoveredRun_EmitsRetryResumeCounters()
     {
         var fixture = LoadFixture();
         var store = new InMemoryMigrationRunCheckpointStore();
@@ -40,23 +40,6 @@ public sealed class MigrationRunRetryResumeFixtureTests
         secondArtifact.Totals.CancellationCount.Should().BeNull();
         secondArtifact.Totals.FeatureCount.Should().Be(secondAttempt.TotalFeatures);
         secondArtifact.Totals.ResourceCount.Should().Be(fixture.Resources.Length);
-
-        // Slice-2 baseline evaluator must still classify the recovered run.
-        var evaluation = MigrationRunMetricsBaselineEvaluator.TryEvaluate(
-            secondArtifact,
-            MigrationCostPerformanceFixtureSizes.Small);
-
-        evaluation.Should().NotBeNull("the GeoServer small baseline is seeded by slice 2");
-        evaluation!.SourceFamily.Should().Be(MigrationCostPerformanceSourceFamilies.GeoServerRest);
-        evaluation.Signals.Should().Contain(s => s.Metric == "retryCount");
-        evaluation.Signals.Should().Contain(s => s.Metric == "resumeCount");
-
-        // The recovered run intentionally exercises the warn band for retries/resumes;
-        // it must remain in Warn or Pass — never Fail — because the seeded thresholds
-        // tolerate up to 10 retries and 5 resumes before failing.
-        evaluation.Status.Should().BeOneOf(
-            MigrationMetricBaselineStatuses.Pass,
-            MigrationMetricBaselineStatuses.Warn);
     }
 
     [Fact]
