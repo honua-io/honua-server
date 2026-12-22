@@ -13,6 +13,10 @@ namespace Honua.Server.Features.Protocols.Cog;
 
 internal sealed partial class CogWarpedTileReader : ICogWarpedReader
 {
+    internal const int MaxConcurrentRangeReads = 4;
+    internal const string MissingOverviewBudgetMessage =
+        "Source has no overview at this zoom; build overviews or request a higher zoom.";
+
     private readonly IEnumerable<ICloudRangeReader> _rangeReaders;
     private readonly ITileMatrixSetRegistry _tileMatrixSets;
     private readonly CogControlGridTransformer _gridTransformer;
@@ -105,7 +109,12 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         var plan = RasterWarpPlanner.PlanSourceTiles(window, sourceGrid, prepared.Request.Resampling);
-        if (plan.ExceededBudget || plan.Tiles.Count == 0)
+        if (plan.ExceededBudget)
+        {
+            return new WarpedTileReadResult { BudgetExceededMessage = MissingOverviewBudgetMessage };
+        }
+
+        if (plan.Tiles.Count == 0)
         {
             return new WarpedTileReadResult();
         }
@@ -293,18 +302,53 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         (ByteRange[] Ranges, IReadOnlyList<ByteRange> Coalesced) plan,
         CancellationToken cancellationToken)
     {
-        var chunks = new byte[plan.Coalesced.Count][];
-        for (var i = 0; i < plan.Coalesced.Count; i++)
+        var count = plan.Coalesced.Count;
+        var chunks = new byte[count][];
+        if (count == 1)
         {
-            chunks[i] = await source.Reader.ReadRangeAsync(
+            chunks[0] = await source.Reader.ReadRangeAsync(
                 source.Context.Registration.Bucket,
                 source.Context.Registration.ObjectKey,
-                plan.Coalesced[i].Offset,
-                (int)plan.Coalesced[i].Length,
+                plan.Coalesced[0].Offset,
+                (int)plan.Coalesced[0].Length,
                 cancellationToken).ConfigureAwait(false);
+        }
+        else if (count > 1)
+        {
+            using var gate = new SemaphoreSlim(MaxConcurrentRangeReads, MaxConcurrentRangeReads);
+            var tasks = new Task[count];
+            for (var i = 0; i < count; i++)
+            {
+                var index = i;
+                var range = plan.Coalesced[index];
+                tasks[index] = ReadOneRangeAsync(source, (gate, range, chunks, index), cancellationToken);
+            }
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
         return SliceRanges(plan.Ranges, plan.Coalesced, chunks);
+    }
+
+    private static async Task ReadOneRangeAsync(
+        (CogPinnedRangeReader Reader, WarpReadContext Context) source,
+        (SemaphoreSlim Gate, ByteRange Range, byte[][] Chunks, int Index) slot,
+        CancellationToken cancellationToken)
+    {
+        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            slot.Chunks[slot.Index] = await source.Reader.ReadRangeAsync(
+                source.Context.Registration.Bucket,
+                source.Context.Registration.ObjectKey,
+                slot.Range.Offset,
+                (int)slot.Range.Length,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            slot.Gate.Release();
+        }
     }
 
     private static ByteRange[]? BuildTileByteRanges(CogOverviewLevel overview, IReadOnlyList<SourceTileCoord> tiles, int tilesPerRow)

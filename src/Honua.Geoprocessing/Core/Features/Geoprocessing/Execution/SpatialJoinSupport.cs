@@ -56,9 +56,12 @@ internal static class SpatialJoinSupport
         CancellationToken cancellationToken = default)
     {
         var attributes = OverlayExecutorSupport.CopyAttributes(target);
+        var uniqueCarryFields = carryFields
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
         var carried = new Dictionary<string, List<object?>>(StringComparer.Ordinal);
-        foreach (var field in carryFields)
+        foreach (var field in uniqueCarryFields)
         {
             carried[field] = [];
         }
@@ -93,9 +96,9 @@ internal static class SpatialJoinSupport
                 // overlapping layers buffer targets x matches x fields values before the
                 // artifact-size check ever runs. Charge each one against the shared
                 // budget so the job fails fast instead of exhausting the worker.
-                budget?.Charge(carryFields.Count);
+                budget?.Charge(uniqueCarryFields.Count);
 
-                foreach (var field in carryFields)
+                foreach (var field in uniqueCarryFields)
                 {
                     carried[field].Add(ReadValue(candidate, field));
                 }
@@ -109,7 +112,7 @@ internal static class SpatialJoinSupport
         // count with the carried array, so the result silently violated the contract every
         // consumer reads. The computed field is the one this process
         // promises, so it wins the collision.
-        foreach (var field in carryFields)
+        foreach (var field in uniqueCarryFields)
         {
             OverlayExecutorSupport.Upsert(attributes, field, carried[field].ToArray());
         }

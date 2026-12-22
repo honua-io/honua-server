@@ -40,6 +40,11 @@ CUT_AT = "2026-09-16T20:00:00Z"
 
 
 def observation(status: str = "pass", **overrides) -> dict:
+    exercised = overrides.get(
+        "exercised_capabilities",
+        ["positive", "negative", "auth", "pagination", "limit", "media-schema"],
+    )
+    default_checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in exercised]
     value = {
         "schema": "honua.bounded-roster-observation/v1", "test_case_id": TEST_ID,
         "canonical_client": "PySTAC-Client", "client_lane": "py-pystac",
@@ -47,8 +52,8 @@ def observation(status: str = "pass", **overrides) -> dict:
         "surface": "stac", "operation": "serve.stac", "protocol_version": "STAC API 1.0.0",
         "protocol_profile": "core", "started_at": "2026-09-16T21:00:00.000000Z",
         "finished_at": "2026-09-16T21:00:10.000000Z", "duration_ms": 10000, "status": status,
-        "exercised_capabilities": ["positive", "negative", "auth", "pagination", "limit", "media-schema"],
-        "summary": "all checks passed", "primary_request_url": "http://honua:5000/stac/search", "checks": [],
+        "exercised_capabilities": exercised,
+        "summary": "all checks passed", "primary_request_url": "http://honua:5000/stac/search", "checks": default_checks,
     }
     value.update(overrides)
     return value
@@ -282,6 +287,96 @@ class EmitterTests(unittest.TestCase):
                 [observation(started_at="2026-09-16T21:00:10.000000Z", finished_at="2026-09-16T21:00:00.000000Z")],
                 [],
             )
+
+    def test_status_is_recomputed_from_checks_and_governed_facets(self):
+        base_wire = [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search")]
+        # Claimed pass with empty checks must fail.
+        receipts, _ = self.build([observation("pass", checks=[])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Claimed pass with a failed check must fail.
+        facets = ["positive", "negative", "auth", "pagination", "limit", "media-schema"]
+        checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in facets]
+        checks[0]["outcome"] = "fail"
+        receipts, _ = self.build([observation("pass", checks=checks)], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Claimed pass missing a required facet must fail.
+        receipts, _ = self.build([observation("pass", checks=checks[1:])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Non-object check entries (e.g. null) must fail cleanly instead of raising AttributeError.
+        receipts, _ = self.build([observation("pass", checks=[None])], base_wire)
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertIn("invalid-check:NoneType", result["notes"])
+
+    def test_wire_join_rejects_unrelated_endpoint_error_only_and_missing_user_agent(self):
+        facets = ["positive", "negative", "auth", "pagination", "limit", "media-schema"]
+        passing_checks = [{"facet": f, "name": f, "outcome": "pass", "detail": ""} for f in facets]
+        # Unrelated endpoint in window cannot substantiate /stac/search.
+        receipts, _ = self.build(
+            [observation("pass", checks=passing_checks)],
+            [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/healthz/ready", 200)],
+        )
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertIn("no publishable request URL for the claimed resource", result["notes"])
+
+        # Only 404/401 error exchanges cannot substantiate a pass.
+        receipts, _ = self.build(
+            [observation("pass", checks=passing_checks)],
+            [
+                wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search", 404),
+                wire_line("2026-09-16T21:00:02+00:00", "http://honua:5000/stac/search", 401),
+            ],
+        )
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+
+        # Missing user_agent cannot substantiate a pass.
+        no_ua = wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search", 200)
+        no_ua["user_agent"] = ""
+        receipts, joins = self.build([observation("pass", checks=passing_checks)], [no_ua])
+        _, result = self.only_result(receipts)
+        self.assertEqual("fail", result["status"])
+        self.assertEqual(0, joins[TEST_ID]["exchanges"])
+
+    def test_wire_join_rejects_successful_requests_sent_by_another_client(self):
+        probe = wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search")
+        for user_agent in ("Python-urllib/3.12", "curl/8.10.1", "GDAL/3.13.3"):
+            with self.subTest(user_agent=user_agent):
+                receipts, joins = self.build([observation()], [{**probe, "user_agent": user_agent}])
+                _, result = self.only_result(receipts)
+                self.assertEqual("fail", result["status"])
+                self.assertEqual(0, joins[TEST_ID]["exchanges"])
+
+    def test_request_url_must_lie_below_the_claimed_collection_or_service(self):
+        tiles = "http://honua:5000/ogc/tiles/collections/2000/tiles/WebMercatorQuad/14/"
+        service = "http://honua:5000/rest/services/roads/MapServer/WMTS/"
+        terrain = "http://honua:5000/terrain/5100/"
+        cases = (
+            (tiles + "6331/2621", tiles + "6332/2622", True),
+            (tiles + "6331/2621", tiles.replace("2000", "2001") + "6331/2621", False),
+            (tiles + "6331/2621", "http://honua:5000/ogc/tiles/collections", False),
+            (service + "1.0.0/roads/14/1/2", service + "1.0.0/WMTSCapabilities.xml", True),
+            (service + "1.0.0/roads/14/1/2", service.replace("roads", "parcels") + "1.0.0/WMTSCapabilities.xml", False),
+            (terrain + "tile.json", terrain + "14/1/2.png", True),
+            (terrain + "tile.json", terrain.replace("5100", "5101") + "tile.json", False),
+        )
+        for claimed, requested, accepted in cases:
+            with self.subTest(claimed=claimed, requested=requested):
+                chosen = emit.choose_request_url({"primary_request_url": claimed}, [{"url": requested, "status": 200}])
+                self.assertEqual(requested if accepted else None, chosen)
+
+    def test_every_governed_roster_client_has_a_user_agent_identity(self):
+        requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
+        roster_clients = {row["canonical_client"] for row in requirements["requirements"]
+                          if any(test_id.startswith("client-cert/") for test_id in row.get("test_ids") or ())}
+        self.assertEqual(set(), roster_clients - set(emit.CLIENT_USER_AGENTS))
 
 
 class CellKitTests(unittest.TestCase):
