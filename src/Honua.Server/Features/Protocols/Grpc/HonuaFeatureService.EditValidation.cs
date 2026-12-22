@@ -80,7 +80,8 @@ internal sealed partial class HonuaFeatureService
         var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
         ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
-        var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), edit.InvalidRows);
+        var invalidRows = edit.InvalidRows.Concat(StoredSubtypeViolations(edit, visible.Batch, visible.Stored)).ToList();
+        var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), invalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
         var globalIds = edit.GlobalIds with
         {
@@ -205,12 +206,48 @@ internal sealed partial class HonuaFeatureService
         {
             return ValidationResult<Feature>.Failure(readBack.ErrorMessage!);
         }
-        var attributes = validation.Validator.ValidateAttributes(resource, readBack.Value!,
-            ValidationExtensions.AttributeValidationMode.Strict, validation.Kind == FeatureEditOperationKind.Update);
+        var attributes = validation.Kind == FeatureEditOperationKind.Update
+            ? FeatureAttributeValidator.Validate(resource, readBack.Value!, UpdateOptions(
+            [
+                .. SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, readBack.Value!),
+                .. SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, readBack.Value!),
+            ]))
+            : validation.Validator.ValidateAttributes(resource, readBack.Value!, ValidationExtensions.AttributeValidationMode.Strict);
         return attributes.IsValid
             ? ValidationResult<Feature>.Success(feature with { Geometry = geometry.Geometry, Attributes = attributes.Value ?? readBack.Value! })
             : ValidationResult<Feature>.Failure(attributes.ErrorMessage ?? "Invalid attributes.");
     }
+
+    // The stored row can use a subtype without its own domain for a field, so the field's own domain applies.
+    private static IEnumerable<FeatureEditHookRejection> StoredSubtypeViolations(
+        PreparedGrpcEdit edit, FeatureEditBatch batch, IReadOnlyDictionary<long, Feature> storedRows)
+    {
+        var resource = edit.Call.Layer.Resource;
+        for (var index = 0; index < batch.Updates.Length; index++)
+        {
+            var row = batch.Updates[index];
+            var awaiting = SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, row.Attributes);
+            if (awaiting.Count == 0 || edit.InvalidUpdates.Contains(index) || !storedRows.TryGetValue(row.Id, out var stored))
+            {
+                continue;
+            }
+
+            var submitted = row.Attributes.Where(pair => awaiting.Contains(pair.Key)).ToImmutableDictionary();
+            var result = FeatureAttributeValidator.Validate(resource, submitted, UpdateOptions(
+                SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, FeatureEditGate.ValidationSnapshot(stored).Attributes)));
+            if (!result.IsValid)
+            {
+                yield return new(FeatureEditOperationKind.Update, index,
+                    BoundEditValidationMessage(result.ErrorMessage, "Invalid feature data."));
+            }
+        }
+    }
+
+    private static AttributeValidationOptions UpdateOptions(IEnumerable<string> subtypeDomainFields)
+        => new(Operation: AttributeMutationOperation.Update)
+        {
+            SubtypeDomainFields = subtypeDomainFields.ToHashSet(StringComparer.OrdinalIgnoreCase),
+        };
 
     private static RpcException RejectedRowException(FeatureEditHookRejection rejection)
         => new(new Status(StatusCode.InvalidArgument, $"{RowLocation(rejection)}: {rejection.Message}"));
@@ -227,7 +264,7 @@ internal sealed partial class HonuaFeatureService
     }
 
     // Rows that failed input validation join the rule rejections, so the gate reports or rolls them back.
-    private static FeatureEditPreparation WithInvalidRows(FeatureEditPreparation rules, IReadOnlyList<FeatureEditHookRejection> invalidRows)
+    private static FeatureEditPreparation WithInvalidRows(FeatureEditPreparation rules, List<FeatureEditHookRejection> invalidRows)
         => invalidRows.Count == 0
             ? rules
             : rules with
