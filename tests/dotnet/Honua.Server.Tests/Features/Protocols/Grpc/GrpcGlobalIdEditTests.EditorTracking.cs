@@ -61,6 +61,45 @@ public sealed partial class GrpcGlobalIdEditTests
         AssertStampedSince(update.Attributes["last_edited_date"], before);
     }
 
+    // The stored subtype replaces the domain of "name", but the stamp changes the subtype to one that does not.
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task ApplyEdits_UpdateWhoseSubtypeIsStamped_IsJudgedByTheFieldsOwnDomain()
+    {
+        var resource = TrackedResource(MetadataV2FieldType.DateTime);
+        UseLayer(resource with
+        {
+            SchemaFields = [.. resource.SchemaFields.Select(static field =>
+                field.Name == "name" ? field with { Domain = MetadataV2FieldDomainFixtures.CodedValue("own") } : field)],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "last_edited_user",
+                Subtypes =
+                [
+                    new MetadataV2Subtype { Code = JsonSerializer.SerializeToElement(Caller), Name = "caller" },
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonSerializer.SerializeToElement("someone-else"),
+                        Name = "someone-else",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = MetadataV2FieldDomainFixtures.CodedValue("kept") },
+                        },
+                    },
+                ],
+            },
+        }, capabilities: null);
+        _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("name", "kept").Add("last_edited_user", "someone-else")));
+        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        request.Updates.Add(ForgedTrackingFeature(ResolvedObjectId));
+
+        var response = await _sut.ApplyEdits(request, CallContext("update"));
+
+        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeFalse();
+        AssertNothingWritten();
+    }
+
     // The stored editor is outside the subtype's domain, but the stamp replaces it with the caller, which is inside.
     [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]

@@ -72,9 +72,11 @@ public static class SubtypeDomainValidator
             : FieldsWithSubtypeDomain(resource, update.Submitted);
 
     // The fields whose domain cannot be judged yet, because an update omits the subtype field and its row is not loaded.
+    // An editor-tracking subtype field is stamped later, so the stored subtype would not be the written one.
     public static IReadOnlySet<string> FieldsAwaitingStoredSubtype(MetadataV2Object resource, IReadOnlyDictionary<string, object?> submitted)
         => resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
-           submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
+           submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase) ||
+           EditorTrackingFields.Names(resource.Editing).Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
             ? FrozenSet<string>.Empty
             : subtypes.Subtypes
                 .SelectMany(static subtype => subtype.FieldOverrides)
