@@ -160,7 +160,7 @@ internal sealed class GeometryServiceOverlayBudget
             Math.PI / 2d);
         var cosLat = Math.Max(Math.Cos(maxAbsLatRadians), 1e-3d);
         var copy = geometry.Copy();
-        copy.Apply(new LocalMetricFilter(new LocalMetricFrame(envelope.Centre.X, envelope.Centre.Y, unitMeters * cosLat, unitMeters)));
+        copy.Apply(new LocalMetricFilter(new LocalMetricFrame(envelope.Centre, unitMeters * cosLat, unitMeters)));
         copy.GeometryChanged();
         return copy;
     }
@@ -173,8 +173,8 @@ internal sealed class GeometryServiceOverlayBudget
 
         public void Filter(CoordinateSequence seq, int i)
         {
-            var x = (seq.GetX(i) - frame.OriginX) * frame.MetersPerX;
-            var y = (seq.GetY(i) - frame.OriginY) * frame.MetersPerY;
+            var x = (seq.GetX(i) - frame.Origin.X) * frame.MetersPerX;
+            var y = (seq.GetY(i) - frame.Origin.Y) * frame.MetersPerY;
             if (!double.IsFinite(x) || !double.IsFinite(y))
             {
                 throw new ArgumentException("Buffer geometry overflows during unit conversion.");
@@ -185,7 +185,7 @@ internal sealed class GeometryServiceOverlayBudget
         }
     }
 
-    private readonly record struct LocalMetricFrame(double OriginX, double OriginY, double MetersPerX, double MetersPerY);
+    private readonly record struct LocalMetricFrame(Coordinate Origin, double MetersPerX, double MetersPerY);
 
     // A buffer nodes the offset curves it draws around its input, not the input, and those curves
     // can cross each other far more often than the input does. The same curves the buffer engine

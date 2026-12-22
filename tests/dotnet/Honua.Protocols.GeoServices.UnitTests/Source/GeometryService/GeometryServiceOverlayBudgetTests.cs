@@ -279,27 +279,32 @@ public sealed class GeometryServiceOverlayBudgetTests
     // A base strip with thin teeth one unit wide, two units apart and 100 high.
     private static Polygon Comb(int teeth) => CombAtY(teeth, 0d);
 
-    private static Polygon CombAtY(int teeth, double yOffset) => ScaledCombAtY(teeth, 1d, 100d, yOffset);
+    private static Polygon CombAtY(int teeth, double yOffset) => BuildComb(new CombSpec(teeth, 1d, 100d), yOffset);
 
-    private static Polygon ScaledComb(int teeth, double step, double height) => ScaledCombAtY(teeth, step, height, 0d);
+    private static Polygon ScaledComb(int teeth, double step, double height) => BuildComb(new CombSpec(teeth, step, height), 0d);
 
     private static Polygon ScaledCombAtY(int teeth, double step, double height, double yOffset)
+        => BuildComb(new CombSpec(teeth, step, height), yOffset);
+
+    private static Polygon BuildComb(CombSpec spec, double yOffset)
     {
-        var yBase = yOffset - (height * 0.1d);
-        var yTop = yOffset + height;
-        var points = new List<Coordinate> { new(0, yBase), new(2 * teeth * step, yBase), new(2 * teeth * step, yOffset) };
-        for (var i = teeth - 1; i >= 0; i--)
+        var yBase = yOffset - (spec.Height * 0.1d);
+        var yTop = yOffset + spec.Height;
+        var points = new List<Coordinate> { new(0, yBase), new(2 * spec.Teeth * spec.Step, yBase), new(2 * spec.Teeth * spec.Step, yOffset) };
+        for (var i = spec.Teeth - 1; i >= 0; i--)
         {
             points.AddRange([
-                new(((2 * i) + 1) * step, yOffset),
-                new(((2 * i) + 1) * step, yTop),
-                new(2 * i * step, yTop),
-                new(2 * i * step, yOffset)]);
+                new(((2 * i) + 1) * spec.Step, yOffset),
+                new(((2 * i) + 1) * spec.Step, yTop),
+                new(2 * i * spec.Step, yTop),
+                new(2 * i * spec.Step, yOffset)]);
         }
 
         points.Add(new Coordinate(0, yBase));
         return _factory.CreatePolygon([.. points]);
     }
+
+    private readonly record struct CombSpec(int Teeth, double Step, double Height);
 
     private static Geometry[] Buffers(double spacing)
         => [.. Enumerable.Range(0, 100)
