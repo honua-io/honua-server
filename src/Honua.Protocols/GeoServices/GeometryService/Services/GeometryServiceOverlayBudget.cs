@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
-using Honua.Core.Features.Infrastructure.Crs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -10,30 +9,6 @@ using NetTopologySuite.IO;
 using NetTopologySuite.Operation.Buffer;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
-
-internal enum BufferBudgetCrsKind
-{
-    Projected,
-    WebMercator,
-    Geographic
-}
-
-internal sealed record BufferBudgetContext(BufferBudgetCrsKind Kind, double MetersPerNativeUnit)
-{
-    private const double MeanEarthRadiusMeters = 6_371_000d;
-
-    public static BufferBudgetContext Projected(double metersPerNativeUnit)
-        => new(BufferBudgetCrsKind.Projected, metersPerNativeUnit);
-
-    public static BufferBudgetContext WebMercator()
-        => new(BufferBudgetCrsKind.WebMercator, 1.0);
-
-    public static BufferBudgetContext Geographic(double metersPerNativeUnit)
-        => new(BufferBudgetCrsKind.Geographic, metersPerNativeUnit);
-
-    public static BufferBudgetContext GeographicDegrees()
-        => Geographic(MeanEarthRadiusMeters * Math.PI / 180d);
-}
 
 // Overlay, union, cut, repair and relation node their inputs: every place where two segments
 // cross becomes a vertex, and the engine holds all of them at once. Inputs within the vertex
@@ -52,12 +27,6 @@ internal sealed class GeometryServiceOverlayBudget
 
     internal const string RefusalMessage =
         "The geometries cross each other in more places than this service computes in one operation. Send simpler or fewer geometries.";
-
-    private const double MeanEarthRadiusMeters = 6_371_000d;
-    private const double Wgs84SemiMajorMeters = 6_378_137d;
-    private const double WebMercatorMaxAbsoluteLatitudeDegrees = 85.0511287798066d;
-    private static readonly double _webMercatorMaxAbsoluteY =
-        Wgs84SemiMajorMeters * Math.Log(Math.Tan((Math.PI / 4d) + (WebMercatorMaxAbsoluteLatitudeDegrees * Math.PI / 360d)));
 
     private static readonly long _defaultPerOperation = new GeometryLimits().MaxOverlayCandidatePairs;
 
@@ -99,86 +68,21 @@ internal sealed class GeometryServiceOverlayBudget
         Check(Array.ConvertAll(inputWkbs, reader.Read));
     }
 
-    public void CheckBuffer(byte[] inputWkb, double distanceMeters, BufferBudgetContext crs)
+    public void CheckBuffer(byte[] inputWkb, double distance)
     {
         ArgumentNullException.ThrowIfNull(inputWkb);
         var geometry = new WKBReader().Read(inputWkb);
         Check(geometry);
-        if (!double.IsFinite(distanceMeters))
+        if (!double.IsFinite(distance))
         {
             throw new ArgumentException("Buffer distance must be finite.");
         }
 
-        if (distanceMeters == 0d || geometry.IsEmpty || geometry.EnvelopeInternal.IsNull)
+        if (distance != 0d)
         {
-            return;
-        }
-
-        if (crs.Kind == BufferBudgetCrsKind.Geographic)
-        {
-            var localMetric = ToGeographicLocalMetricCopy(geometry, crs.MetersPerNativeUnit);
-            CheckBufferCurves(localMetric, distanceMeters, new BufferParameters());
-            return;
-        }
-
-        var preflightDistance = crs.Kind == BufferBudgetCrsKind.WebMercator
-            ? ScaleMetersForWebMercator(geometry.EnvelopeInternal, distanceMeters)
-            : CrsLinearUnitFactor.ConvertMetersToNativeUnits(distanceMeters, crs.MetersPerNativeUnit);
-        if (!double.IsFinite(preflightDistance))
-        {
-            throw new ArgumentException("Buffer distance overflows after unit conversion.");
-        }
-
-        CheckBufferCurves(geometry, preflightDistance, new BufferParameters());
-    }
-
-    private static double ScaleMetersForWebMercator(Envelope envelope, double distanceMeters)
-    {
-        // PostGIS buffers Web Mercator inputs on the spheroid; use max |y| so a vertex
-        // near the equator cannot lower the conservative sec(lat) = cosh(y / R) factor.
-        var maxAbsY = Math.Max(Math.Abs(envelope.MinY), Math.Abs(envelope.MaxY));
-        var clampedY = Math.Min(maxAbsY, _webMercatorMaxAbsoluteY);
-        return distanceMeters * Math.Cosh(clampedY / Wgs84SemiMajorMeters);
-    }
-
-    private static Geometry ToGeographicLocalMetricCopy(Geometry geometry, double metersPerNativeUnit)
-    {
-        var envelope = geometry.EnvelopeInternal;
-        var unitMeters = double.IsFinite(metersPerNativeUnit) && metersPerNativeUnit > 0d
-            ? metersPerNativeUnit
-            : MeanEarthRadiusMeters * Math.PI / 180d;
-        var angularUnitRadians = unitMeters / MeanEarthRadiusMeters;
-        var maxAbsLatRadians = Math.Min(
-            Math.Max(Math.Abs(envelope.MinY), Math.Abs(envelope.MaxY)) * angularUnitRadians,
-            Math.PI / 2d);
-        var cosLat = Math.Max(Math.Cos(maxAbsLatRadians), 1e-3d);
-        var copy = geometry.Copy();
-        copy.Apply(new LocalMetricFilter(new LocalMetricFrame(envelope.Centre, unitMeters * cosLat, unitMeters)));
-        copy.GeometryChanged();
-        return copy;
-    }
-
-    private sealed class LocalMetricFilter(LocalMetricFrame frame)
-        : ICoordinateSequenceFilter
-    {
-        public bool Done => false;
-        public bool GeometryChanged => true;
-
-        public void Filter(CoordinateSequence seq, int i)
-        {
-            var x = (seq.GetX(i) - frame.Origin.X) * frame.MetersPerX;
-            var y = (seq.GetY(i) - frame.Origin.Y) * frame.MetersPerY;
-            if (!double.IsFinite(x) || !double.IsFinite(y))
-            {
-                throw new ArgumentException("Buffer geometry overflows during unit conversion.");
-            }
-
-            seq.SetX(i, x);
-            seq.SetY(i, y);
+            CheckBufferCurves(geometry, distance, new BufferParameters());
         }
     }
-
-    private readonly record struct LocalMetricFrame(Coordinate Origin, double MetersPerX, double MetersPerY);
 
     // A buffer nodes the offset curves it draws around its input, not the input, and those curves
     // can cross each other far more often than the input does. The same curves the buffer engine

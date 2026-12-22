@@ -110,6 +110,41 @@ public sealed class PostgresGeometryCrsMetricsTests : IAsyncLifetime
             .Should().OnlyContain(radius => Math.Abs(radius - 152.4) <= 1.524, "500 ft is 152.4 m on the ground at 45N, not 152.4 Mercator metres");
     }
 
+    [Theory]
+    [InlineData(4326, false)]
+    [InlineData(4326, true)]
+    public async Task ProjectToBufferPlaneAsync_PointsOnBothSidesOfTheAntimeridian_AreAsCloseAsOnTheGround(int srid, bool geodesic)
+    {
+        var points = new MultiPoint([new Point(179.999, 0), new Point(-179.999, 0)]);
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(new WKBWriter().Write(points), srid, geodesic);
+
+        plane.MetersPerUnit.Should().Be(1);
+        new WKBReader().Read(plane.Wkb).EnvelopeInternal.Width.Should().BeApproximately(222.6, 1);
+    }
+
+    [Fact]
+    public async Task ProjectToBufferPlaneAsync_PlanarOnWebMercator_MeasuresGroundMetres()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 60);
+        var line = new LineString([new Coordinate(center.X, center.Y), new Coordinate(center.X + 200, center.Y)]);
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(new WKBWriter().Write(line), 3857, geodesic: false);
+
+        new WKBReader().Read(plane.Wkb).Length.Should().BeApproximately(100, 1);
+    }
+
+    [Fact]
+    public async Task ProjectToBufferPlaneAsync_ProjectedInFeet_KeepsTheInputAndReportsItsUnit()
+    {
+        var wkb = new WKBWriter().Write(new Point(6_000_000, 2_000_000));
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(wkb, 2227, geodesic: false);
+
+        plane.Wkb.Should().Equal(wkb);
+        plane.MetersPerUnit.Should().BeApproximately(1200d / 3937d, 1e-9);
+    }
+
     [Fact]
     public async Task AreaAsync_WebMercatorSquareOfOneGroundKilometre_IsOneMillionSquareMetres()
     {

@@ -5,9 +5,16 @@ using Honua.Core.Features.Infrastructure.Crs;
 
 namespace Honua.Core.Features.GeometryService.Abstractions;
 
+public sealed record BufferPlane(byte[] Wkb, double MetersPerUnit);
+
 public interface IGeometryOperationService
 {
     Task<byte[]> BufferAsync(byte[] wkb, int srid, double distance, bool geodesic, CancellationToken ct = default);
+
+    // The input in the plane where BufferAsync draws its offset curves, so that a caller can
+    // measure those curves before asking for them.
+    Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, bool geodesic, CancellationToken ct = default)
+        => throw new NotSupportedException();
 
     Task<byte[]> SimplifyAsync(byte[] wkb, double tolerance, bool preserveTopology, CancellationToken ct = default);
 

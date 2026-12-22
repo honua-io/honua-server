@@ -172,6 +172,24 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
     [IntegrationTest]
     [Operation(Operations.Buffer)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/buffer")]
+    public async Task Buffer_GeodesicCurvesThatCrossTooOften_Returns400()
+    {
+        var body = $$"""
+        {
+            "geometries": {"geometryType": "esriGeometryPolygon", "geometries": [{{Comb()}}]},
+            "inSR": "3857",
+            "distances": "60",
+            "unit": "esriMeters",
+            "geodesic": "true"
+        }
+        """;
+
+        await AssertRefusedAsync(await PostAsync("buffer", body));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Buffer)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/buffer")]
     public async Task Buffer_NonGeodesicGeographicWellSpacedTeeth_Returns200()
     {
         // 1,000 teeth spaced 0.02 degrees apart (~2.2 km at the equator) buffered by 100 m (~0.0009 deg).

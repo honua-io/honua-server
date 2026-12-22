@@ -164,12 +164,6 @@ internal sealed partial class GeometryServiceHandler(
                 bufferSr ?? inSr!.Value,
                 unit,
                 ct).ConfigureAwait(false);
-            var bufferCrs = geodesic
-                ? BufferBudgetContext.GeographicDegrees()
-                : await ResolveBufferBudgetContextAsync(
-                    context.RequestServices,
-                    bufferSr ?? outSr ?? inSr!.Value,
-                    ct).ConfigureAwait(false);
 
             var parameters = new BufferParameters
             {
@@ -183,7 +177,6 @@ internal sealed partial class GeometryServiceHandler(
                 DistanceUnitToMetersFactor = distanceUnitToMetersFactor,
                 UnionResults = unionResults,
                 Geodesic = geodesic,
-                BufferCrs = bufferCrs,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -3717,6 +3710,9 @@ internal sealed partial class GeometryServiceHandler(
             throw new GeometryServiceLimitException(GeometryServiceResultBudget.RefusalMessage);
         }
 
+        var executionSrid = parameters.Geodesic ? 4326 : bufferSrid;
+        var bufferPlanes = new BufferPlane?[inputWkbs.Length];
+
         foreach (var requestedDistance in parameters.Distances)
         {
             var distance = requestedDistance * parameters.DistanceUnitToMetersFactor;
@@ -3727,32 +3723,29 @@ internal sealed partial class GeometryServiceHandler(
 
             var bufferedAtDistance = new List<byte[]>(inputWkbs.Length);
 
-            foreach (var inputWkb in inputWkbs)
+            for (var i = 0; i < inputWkbs.Length; i++)
             {
-                var wkb = inputWkb;
-
-                if (parameters.Geodesic && parameters.InSR != 4326)
+                var wkb = inputWkbs[i];
+                if (executionSrid != parameters.InSR)
                 {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, 4326, ct).ConfigureAwait(false);
-                }
-                else if (!parameters.Geodesic && bufferSrid != parameters.InSR)
-                {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, bufferSrid, ct).ConfigureAwait(false);
+                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, executionSrid, ct).ConfigureAwait(false);
                 }
 
-                parameters.OverlayBudget.CheckBuffer(wkb, distance, parameters.BufferCrs);
+                var plane = bufferPlanes[i] ??= await _operationService
+                    .ProjectToBufferPlaneAsync(wkb, executionSrid, parameters.Geodesic, ct)
+                    .ConfigureAwait(false);
+                parameters.OverlayBudget.CheckBuffer(plane.Wkb, distance / plane.MetersPerUnit);
+
                 var result = await _operationService.BufferAsync(
                     wkb,
-                    parameters.Geodesic ? 4326 : bufferSrid,
+                    executionSrid,
                     distance,
                     parameters.Geodesic,
                     ct).ConfigureAwait(false);
 
-                // Project to output SR. For geodesic, the result is in SRID 4326.
-                var resultSrid = parameters.Geodesic ? 4326 : bufferSrid;
-                if (resultSrid != outputSrid)
+                if (executionSrid != outputSrid)
                 {
-                    result = await _operationService.ProjectAsync(result, resultSrid, outputSrid, ct).ConfigureAwait(false);
+                    result = await _operationService.ProjectAsync(result, executionSrid, outputSrid, ct).ConfigureAwait(false);
                 }
 
                 bufferedAtDistance.Add(parameters.ResultBudget.Add(result));
@@ -4066,38 +4059,6 @@ internal sealed partial class GeometryServiceHandler(
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "length", values.Length);
         scope.SetSuccess(values.Length);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceLengthResponse, contentType: "application/json");
-    }
-
-    private static async Task<BufferBudgetContext> ResolveBufferBudgetContextAsync(
-        IServiceProvider serviceProvider,
-        int srid,
-        CancellationToken ct)
-    {
-        if (SpatialReferenceExtensions.IsWebMercatorSrid(srid))
-        {
-            return BufferBudgetContext.WebMercator();
-        }
-
-        var crsRegistry = serviceProvider.GetService<ICrsRegistry>();
-        var crsDefinition = crsRegistry is null
-            ? null
-            : await crsRegistry.ResolveBySridAsync(srid, ct).ConfigureAwait(false);
-        var isGeographic = crsDefinition?.IsGeographic ?? SpatialReference.Create(srid).IsGeographic;
-        var wkt = crsDefinition?.Wkt;
-        if (isGeographic)
-        {
-            var angularUnit = crsDefinition?.LinearUnitFactor is > 0d and var factor && double.IsFinite(factor)
-                ? factor
-                : CrsLinearUnitFactor.Resolve(proj4Text: null, wkt, isGeographic: true);
-            return BufferBudgetContext.Geographic(MeanEarthRadiusMeters * angularUnit);
-        }
-
-        var metersPerNativeUnit = crsDefinition?.LinearUnitFactor is > 0d and var linearFactor && double.IsFinite(linearFactor)
-            ? linearFactor
-            : !string.IsNullOrWhiteSpace(wkt)
-                ? CrsLinearUnitFactor.Resolve(proj4Text: null, wkt, isGeographic: false)
-                : CrsLinearUnitFactor.LinearUnitToMeters(srid);
-        return BufferBudgetContext.Projected(metersPerNativeUnit);
     }
 
     private static async Task<MeasurementSpatialContext> ResolveMeasurementSpatialContextAsync(

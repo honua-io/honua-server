@@ -117,6 +117,35 @@ internal sealed class PostgresGeometryOperationService(
         }
     }
 
+    public async Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, bool geodesic, CancellationToken ct = default)
+    {
+        await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
+        if (!geodesic && !crsMetrics.MeasuresOnSpheroid)
+        {
+            return new BufferPlane(wkb, crsMetrics.MetersPerUnit);
+        }
+
+        // ST_Buffer(geography) buffers in the plane _ST_BestSRID picks, with the distance in that plane's meters.
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText =
+            "WITH input AS (SELECT ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography AS g) " +
+            "SELECT ST_AsBinary(ST_Transform(g::geometry, _ST_BestSRID(g))) FROM input";
+        cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
+
+        try
+        {
+            var projected = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as byte[]
+                ?? throw new InvalidOperationException("PostGIS buffer projection returned null.");
+            return new BufferPlane(projected, MetersPerUnit: 1.0);
+        }
+        catch (PostgresException ex) when (IsProjectionDomainError(ex))
+        {
+            throw new ArgumentException("The geometry lies outside the projection domain.", nameof(wkb), ex);
+        }
+    }
+
     private static string WrapBufferSql(string geometryExpression)
         // PostGIS 3.6 rejects out-of-domain spheroid buffer distances with XX000, whereas
         // PostGIS 3.4 silently returns NaN coordinates (for example for distance 1e308).
@@ -155,7 +184,7 @@ internal sealed class PostgresGeometryOperationService(
 
         return (
             "ST_Buffer(ST_SetSRID($1::geometry, $2), $3)",
-            CrsLinearUnitFactor.ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit));
+            ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit));
     }
 
     private static bool IsProjectionDomainError(PostgresException exception)
@@ -612,6 +641,19 @@ internal sealed class PostgresGeometryOperationService(
         $fn$;
         """;
 
+    private static double ConvertMetersToNativeUnits(double distanceMeters, double metersPerUnit)
+    {
+        var normalizedMetersPerUnit = NormalizeMetersPerUnit(metersPerUnit);
+        return distanceMeters / normalizedMetersPerUnit;
+    }
+
+    private static double NormalizeMetersPerUnit(double metersPerUnit)
+    {
+        return double.IsFinite(metersPerUnit) && metersPerUnit > 0
+            ? metersPerUnit
+            : 1.0;
+    }
+
     private static async Task<CrsMetrics> GetCrsMetricsAsync(DbConnection connection, int srid, CancellationToken ct)
     {
         if (IsWebMercatorSrid(srid))
@@ -645,7 +687,7 @@ internal sealed class PostgresGeometryOperationService(
 
         var isGeographic = !reader.IsDBNull(0) && reader.GetBoolean(0);
         var metersPerUnit = reader.IsDBNull(1) ? 1.0 : reader.GetDouble(1);
-        var metrics = new CrsMetrics(isGeographic, CrsLinearUnitFactor.NormalizeMetersPerUnit(metersPerUnit));
+        var metrics = new CrsMetrics(isGeographic, NormalizeMetersPerUnit(metersPerUnit));
         _crsMetricsCache.TryAdd(srid, metrics);
         return metrics;
     }

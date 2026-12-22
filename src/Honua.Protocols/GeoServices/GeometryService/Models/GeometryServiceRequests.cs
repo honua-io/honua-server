@@ -17,7 +17,6 @@ internal sealed class BufferParameters
     public double DistanceUnitToMetersFactor { get; init; } = 1.0;
     public bool UnionResults { get; init; }
     public bool Geodesic { get; init; }
-    public BufferBudgetContext BufferCrs { get; init; } = BufferBudgetContext.Projected(1.0);
     public required GeometryServiceResultBudget ResultBudget { get; init; }
     public required GeometryServiceOverlayBudget OverlayBudget { get; init; }
 }
