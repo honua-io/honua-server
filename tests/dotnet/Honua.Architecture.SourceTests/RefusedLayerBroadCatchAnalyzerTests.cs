@@ -307,6 +307,41 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 }
             }
 
+            public async Task BreakSkipsExecuteAsync(HttpContext ctx, bool flag)
+            {
+                foreach (var _ in Array.Empty<int>())
+                {
+                    try { await _mask.ResolveAsync(); }
+                    catch (Exception ex)
+                    {
+                        var result = StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q");
+                        if (flag)
+                        {
+                            break;
+                        }
+
+                        await result.ExecuteAsync(ctx);
+                    }
+                }
+            }
+
+            public async System.Collections.Generic.IAsyncEnumerable<int> YieldBreakSkipsExecuteAsync(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q");
+                    if (flag)
+                    {
+                        yield break;
+                    }
+
+                    await result.ExecuteAsync(ctx);
+                }
+
+                yield return 1;
+            }
+
             public async Task BypassStatusCodeWriteBeforeExecuteAsync(HttpContext ctx, bool flag)
             {
                 try { await _mask.ResolveAsync(); }
@@ -563,6 +598,23 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 }
             }
 
+            public async Task UsesNestedBareReturnAndCatchLocalBreakAfterExecuteAsync(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q");
+                    await result.ExecuteAsync(ctx);
+                    switch (flag)
+                    {
+                        case true:
+                            break;
+                        default:
+                            return;
+                    }
+                }
+            }
+
             public async Task<IResult> UsesMappedStatusCodeInBodyAndStatusCode(HttpContext ctx)
             {
                 try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
@@ -644,7 +696,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
-        Assert.Equal(46, hn0006a.Length);
+        Assert.Equal(48, hn0006a.Length);
         Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
@@ -682,6 +734,8 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Contains(messages, m => m.Contains("'OkWithMappedStatusCodeInBody'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'RpcExceptionStatusInMessageOnly'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'ContinueSkipsExecuteAsync'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'BreakSkipsExecuteAsync'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'YieldBreakSkipsExecuteAsync'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'StatusCodeReadIntoBodyWithHardcoded500'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'FakeExecuteAsyncExtensionDoesNotPropagate'", StringComparison.Ordinal));
     }
@@ -751,6 +805,6 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
-        Assert.Equal(46, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Equal(48, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }

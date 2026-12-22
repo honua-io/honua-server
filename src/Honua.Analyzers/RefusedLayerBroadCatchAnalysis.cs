@@ -253,6 +253,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         => RefusedLayerSyntaxHelpers.IsUnconditionalCatchNode(node)
             && node is not ForStatementSyntax
             and not ForEachStatementSyntax
+            and not ForEachVariableStatementSyntax
             and not WhileStatementSyntax
             and not DoStatementSyntax
             and not TryStatementSyntax
@@ -560,7 +561,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         var statusCtor = context.SemanticModel.GetSymbolInfo(statusCreation, context.CancellationToken).Symbol as IMethodSymbol;
         var statusCodeArgExpr = FindArgumentByOrdinalOrName(statusArgs, statusCtor, ordinal: 0, name: "statusCode");
         return statusCodeArgExpr is not null
-            && statusCodeArgExpr.DescendantNodesAndSelf(IsStrictUnconditionalNode).Contains(statusAccess);
+            && UnwrapTransparentWrappers(statusCodeArgExpr) == statusAccess;
     }
 
     private static ExpressionSyntax? FindArgumentByOrdinalOrName(
@@ -811,13 +812,24 @@ internal static class RefusedLayerBroadCatchAnalysis
 
     private static bool IsPrecededByAllowedConsumer(ReturnStatementSyntax bareReturn, StatementSyntax allowedConsumer)
     {
-        if (bareReturn.Parent is not BlockSyntax block || allowedConsumer.Parent != block)
+        if (allowedConsumer.Parent is not BlockSyntax block)
+        {
+            return false;
+        }
+
+        SyntaxNode? current = bareReturn;
+        while (current is not null && current.Parent != block)
+        {
+            current = current.Parent;
+        }
+
+        if (current is not StatementSyntax ancestorStatement)
         {
             return false;
         }
 
         var consumerIndex = block.Statements.IndexOf(allowedConsumer);
-        var returnIndex = block.Statements.IndexOf(bareReturn);
+        var returnIndex = block.Statements.IndexOf(ancestorStatement);
         return consumerIndex >= 0 && returnIndex > consumerIndex;
     }
 
@@ -826,7 +838,11 @@ internal static class RefusedLayerBroadCatchAnalysis
         var current = node.Parent;
         while (current is not null && current != catchBlock)
         {
-            if (current is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax)
+            if (current is ForStatementSyntax
+                or ForEachStatementSyntax
+                or ForEachVariableStatementSyntax
+                or WhileStatementSyntax
+                or DoStatementSyntax)
             {
                 return true;
             }
@@ -844,6 +860,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         {
             if (current is ForStatementSyntax
                 or ForEachStatementSyntax
+                or ForEachVariableStatementSyntax
                 or WhileStatementSyntax
                 or DoStatementSyntax
                 or SwitchStatementSyntax)
