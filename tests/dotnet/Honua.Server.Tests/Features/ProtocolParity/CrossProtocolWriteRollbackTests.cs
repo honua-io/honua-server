@@ -104,10 +104,20 @@ public sealed class CrossProtocolWriteRollbackTests(ProtocolParityFixture fixtur
     private async Task AssertFeatureServerRollbackAsync(ProbeLayer layer, long targetId, string namePrefix)
     {
         var request = $"/rest/services/{layer.ServiceName}/FeatureServer/{layer.ServiceLayerIndex}/applyEdits";
-        await _client.SendFeatureServerBatchAsync(request, (layer.IdField, targetId), ($"{namePrefix}-rb", "true"));
+        var rbBody = await _client.SendFeatureServerBatchAsync(request, (layer.IdField, targetId), ($"{namePrefix}-rb", "true"));
+        using (var rbDoc = JsonDocument.Parse(rbBody))
+        {
+            rbDoc.RootElement.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeFalse(rbBody);
+            rbDoc.RootElement.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeFalse(rbBody);
+        }
         (await _harness.CountByNameAsync(layer, $"{namePrefix}-rb")).Should().Be(0, "FeatureServer rollbackOnFailure=true must roll back");
 
-        await _client.SendFeatureServerBatchAsync(request, (layer.IdField, targetId), ($"{namePrefix}-no", "false"));
+        var partialBody = await _client.SendFeatureServerBatchAsync(request, (layer.IdField, targetId), ($"{namePrefix}-no", "false"));
+        using (var partialDoc = JsonDocument.Parse(partialBody))
+        {
+            partialDoc.RootElement.GetProperty("addResults")[0].GetProperty("success").GetBoolean().Should().BeTrue(partialBody);
+            partialDoc.RootElement.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeFalse(partialBody);
+        }
         (await _harness.CountByNameAsync(layer, $"{namePrefix}-no")).Should().Be(1, "FeatureServer rollbackOnFailure=false must commit valid add");
     }
 

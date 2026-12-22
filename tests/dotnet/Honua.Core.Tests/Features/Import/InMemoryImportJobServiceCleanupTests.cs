@@ -78,20 +78,27 @@ public sealed class InMemoryImportJobServiceCleanupTests
         using var jobService = new InMemoryImportJobService(importService, performanceMonitor, logger);
 
         var tempFilePath = Path.Join(Path.GetTempPath(), $"honua-local-import-{Guid.NewGuid():N}.geojson");
-        await File.WriteAllTextAsync(tempFilePath, "{\"type\":\"FeatureCollection\",\"features\":[]}");
-
-        var request = new ImportRequest
+        try
         {
-            LocalFilePath = tempFilePath,
-            FileName = "local-file.geojson",
-            TableName = "import_local",
-            TargetSrid = 4326
-        };
+            await File.WriteAllTextAsync(tempFilePath, "{\"type\":\"FeatureCollection\",\"features\":[]}");
 
-        _ = await jobService.QueueImportAsync(request, fileSize: new FileInfo(tempFilePath).Length);
-        await WaitForCompletionAsync(jobService, TimeSpan.FromSeconds(30));
+            var request = new ImportRequest
+            {
+                LocalFilePath = tempFilePath,
+                FileName = "local-file.geojson",
+                TableName = "import_local",
+                TargetSrid = 4326
+            };
 
-        File.Exists(tempFilePath).Should().BeFalse();
+            _ = await jobService.QueueImportAsync(request, fileSize: new FileInfo(tempFilePath).Length);
+            await WaitForCompletionAsync(jobService, TimeSpan.FromSeconds(30));
+
+            File.Exists(tempFilePath).Should().BeFalse();
+        }
+        finally
+        {
+            File.Delete(tempFilePath);
+        }
     }
 
     [Trait("Tier", "Fast")]

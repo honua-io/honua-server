@@ -38,6 +38,24 @@ public sealed class SpecEndpointsTests : IClassFixture<SpecEndpointsTests.Fixtur
     }
 
     [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /v1/spec/apply")]
+    public async Task Apply_WithDevAuthDisabled_AnonymousReturns401()
+    {
+        using var factory = new TestWebApplicationFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        });
+        using var client = factory.CreateClient();
+        using var response = await SendApplyAsync(client, new { version = "1.0", nodes = Array.Empty<object>() });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /v1/spec/validate")]
     public async Task Validate_TextSpec_ReturnsDiagnosticsAndCanonicalJson()

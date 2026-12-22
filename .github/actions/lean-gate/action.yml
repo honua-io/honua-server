@@ -1,16 +1,13 @@
 name: Lean Gate
 description: >
   Shared LEAN gate: warnings-as-errors Release build + optional shared format
-  check + the Fast/architecture/MCP-governance unit smoke. Single source of
-  truth for BOTH the per-PR verification job (.github/workflows/pr-gate.yml)
-  and the `Merge Queue Gate` job (.github/workflows/ci.yml).
+  check + the Fast/architecture/MCP-governance unit smoke. Used by the per-PR
+  verification job (.github/workflows/pr-gate.yml).
 
   PR verification runs this action in parallel jobs: a producer build and one
   job per `test-group`, each compiling only what it needs with analyzers off.
   The workflow's format matrix runs the shared format action and the analyzer,
   code-style and documentation diagnostics build in parallel jobs of their own.
-  `Merge Queue Gate` keeps both scopes full and runs format and analyzers
-  inline. Every test step and timeout remains identical for both callers.
 
   Callers must run actions/checkout and ./.github/actions/setup-dotnet-ci first
   (and may reclaim runner disk); this action owns only the gate itself.
@@ -168,14 +165,10 @@ runs:
       shell: bash
       run: python3 scripts/ci/openapi-drift-check.py
 
-    # Warnings-as-errors build scope. This used to be unconditionally
-    # full-solution for BOTH callers. The reasoning split when `PR Gate` became
-    # the dominant cost of landing anything (epic #3213):
+    # Warnings-as-errors build scope.
     #
-    #   * merge_group / `Merge Queue Gate` keeps `full`. A batched commit's diff
-    #     base is the queue base rather than a single PR, so an affected-projects
-    #     computation there is not trustworthy — and the batch build is the
-    #     full-solution backstop that the per-PR narrowing below leans on.
+    #   * `full`: full-solution compile backstop (available for callers that want
+    #     solution-wide verification).
     #   * pull_request / `PR Gate` passes `affected`. The gate still compiles
     #     everything the diff can reach plus every project its own --no-build
     #     test steps need; it stops compiling the ~30 solution projects (mostly
