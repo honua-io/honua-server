@@ -78,7 +78,7 @@ public sealed class ReleaseReconciliationRecoveryTests
     [UnitTest]
     public async Task MetadataReleaseReconciler_SloWatchHitsPermanentDatabaseError_RequestsRollback()
     {
-        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: false), transientFailureSince: null);
+        var stored = await RunFailingSloWatchAsync(new PermanentDatabaseException(), transientFailureSince: null);
 
         stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
     }
@@ -86,7 +86,7 @@ public sealed class ReleaseReconciliationRecoveryTests
     [UnitTest]
     public async Task MetadataReleaseReconciler_SloWatchKeepsFailingTransientlyPastTheRetryLimit_RequestsRollback()
     {
-        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: true), PastRetryLimit());
+        var stored = await RunFailingSloWatchAsync(new TransientDatabaseException(), PastRetryLimit());
 
         stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         stored.TransientFailureSince.Should().BeNull();
@@ -95,7 +95,7 @@ public sealed class ReleaseReconciliationRecoveryTests
     [UnitTest]
     public async Task MetadataReleaseReconciler_SloWatchFailsTransiently_StartsTheRetryWindowAndKeepsTheRevision()
     {
-        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: true), transientFailureSince: null);
+        var stored = await RunFailingSloWatchAsync(new TransientDatabaseException(), transientFailureSince: null);
 
         stored.Status.Should().Be(WorkflowOperationStatus.Reconciling);
         stored.TransientFailureSince.Should().NotBeNull();
@@ -338,7 +338,7 @@ public sealed class ReleaseReconciliationRecoveryTests
             await CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Smoke = smoke })
                 .ReconcileMetadataReleaseAsync(op.OperationId);
         }
-        catch (ProviderDatabaseException deferred)
+        catch (TransientDatabaseException deferred)
         {
             deferred.Should().BeSameAs(smokeFailure);
         }
@@ -346,9 +346,14 @@ public sealed class ReleaseReconciliationRecoveryTests
         return (await harness.Store.GetAsync(op.OperationId))!;
     }
 
-    private sealed class ProviderDatabaseException(bool isTransient) : System.Data.Common.DbException("provider error")
+    private sealed class PermanentDatabaseException() : System.Data.Common.DbException("column does not exist")
     {
-        public override bool IsTransient { get; } = isTransient;
+        public override bool IsTransient => false;
+    }
+
+    private sealed class TransientDatabaseException() : System.Data.Common.DbException("connection lost")
+    {
+        public override bool IsTransient => true;
     }
 
     private static void InstallConcurrentMetadataAdvance(RecordingWorkflowHarness harness, string childId)
