@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Routing.Features.Routing.Abstractions;
+using Honua.Routing.Features.Routing.Providers;
 using Honua.Server.Features.Admin.Routing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -59,17 +60,17 @@ public class NetworkTopologyRebuildAdminEndpointsTests
     private static string NewId(string suffix) =>
         $"ntr-{suffix}-{Guid.NewGuid():N}".Substring(0, 24).ToLowerInvariant();
 
-    private async Task<string> RegisterDatasetAsync(string suffix)
+    private async Task<string> RegisterDatasetAsync(string suffix, int srid = 4326)
     {
         var id = NewId(suffix);
-        var tables = await RoutableNetworkTables.CreateAsync(_fixture, id);
+        var tables = await RoutableNetworkTables.CreateAsync(_fixture, id, srid);
         var request = new
         {
             Id = id,
             Name = $"Rebuild test {id}",
             tables.EdgeTable,
             tables.VertexTable,
-            Srid = 4326,
+            Srid = srid,
             Status = "active",
         };
         var response = await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", request, _jsonOptions);
@@ -85,19 +86,19 @@ public class NetworkTopologyRebuildAdminEndpointsTests
         return (doc.RootElement.GetProperty("generation").GetInt64(), doc.RootElement.GetProperty("rowVersion").GetInt64());
     }
 
-    private static object EdgeDto(string edgeId, string sourceVertex = "v1", string targetVertex = "v2") => new
+    private static object EdgeDto(string edgeId, string sourceVertex = "v1", string targetVertex = "v2", int srid = 4326) => new
     {
         EdgeId = edgeId,
         SourceVertexId = sourceVertex,
         TargetVertexId = targetVertex,
         GeometryGeoJson = """{"type":"LineString","coordinates":[[0,0],[1,1]]}""",
-        Srid = 4326,
+        Srid = srid,
         Attributes = new Dictionary<string, string?> { ["cost"] = "1.5" },
     };
 
-    private async Task<long> MakeGenerationDirtyAsync(string datasetId, long generation, long rowVersion)
+    private async Task<long> MakeGenerationDirtyAsync(string datasetId, long generation, long rowVersion, int srid = 4326)
     {
-        var body = new { AddEdges = new[] { EdgeDto($"e-{Guid.NewGuid():N}") } };
+        var body = new { AddEdges = new[] { EdgeDto($"e-{Guid.NewGuid():N}", srid: srid) } };
         using var message = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/edits")
         {
             Content = JsonContent.Create(body, options: _jsonOptions),
@@ -195,6 +196,33 @@ public class NetworkTopologyRebuildAdminEndpointsTests
 
         var response = await _client.GetAsync($"/api/v1/admin/network-datasets/{datasetId}/generations/{generation}/rebuild/1");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [IntegrationTheory]
+    [InlineData(4326, 2)]
+    [InlineData(3857, 0)]
+    public async Task Rebuild_NetworkCoordinateSystem_DecidesWhetherGeographyIndexesAreBuilt(int srid, int expectedGeographyIndexes)
+    {
+        var datasetId = await RegisterDatasetAsync("srid", srid);
+        var (generation, rowVersion) = await AllocateDraftAsync(datasetId);
+        await MakeGenerationDirtyAsync(datasetId, generation, rowVersion, srid);
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var builder = scope.ServiceProvider.GetRequiredService<NetworkTopologyShadowTopologyBuilder>();
+
+        var topology = await builder.BuildAsync(datasetId, generation, attempt: 1);
+
+        Assert.Equal(1, topology.EdgeCount);
+        Assert.Equal(2, topology.VertexCount);
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM pg_index
+            WHERE indrelid IN (@edges::regclass, @vertices::regclass)
+              AND pg_get_indexdef(indexrelid) LIKE '%geography%';
+            """;
+        command.Parameters.AddWithValue("edges", topology.EdgeTable);
+        command.Parameters.AddWithValue("vertices", topology.VertexTable);
+        Assert.Equal((long)expectedGeographyIndexes, await command.ExecuteScalarAsync());
     }
 
     [IntegrationTest]

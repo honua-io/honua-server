@@ -167,17 +167,21 @@ public sealed class PgRoutingSameVertexTests
         Assert.Contains("SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented", mergeSql, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task ShadowTopologyBuilder_CreatesGeographyGistIndexes()
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 0)]
+    public async Task ShadowTopologyBuilder_CreatesGeographyGistIndexesOnlyForGeographicNetworks(
+        bool hasGeographicCoordinates,
+        int expectedIndexCount)
     {
-        await using var session = new ShadowBuilderSqlSession();
+        await using var session = new ShadowBuilderSqlSession(hasGeographicCoordinates);
         var builder = new NetworkTopologyShadowTopologyBuilder(new SingleSessionFactory(session));
 
         var result = await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
 
         Assert.Equal(2, result.EdgeCount);
         Assert.Equal(
-            2,
+            expectedIndexCount,
             session.Sql.Count(sql => sql.Contains("USING GIST ((the_geom::geography))", StringComparison.Ordinal)));
     }
 
@@ -195,7 +199,7 @@ public sealed class PgRoutingSameVertexTests
             => throw new NotSupportedException();
     }
 
-    private sealed class ShadowBuilderSqlSession : ScriptedRoutingSqlSession
+    private sealed class ShadowBuilderSqlSession(bool hasGeographicCoordinates) : ScriptedRoutingSqlSession
     {
         public override Task<IDatabaseSession> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
@@ -210,6 +214,11 @@ public sealed class PgRoutingSameVertexTests
 
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
+            if (sql.Contains("spatial_ref_sys", StringComparison.Ordinal))
+            {
+                return [[hasGeographicCoordinates]];
+            }
+
             if (sql.Contains("FROM honua.network_topology_generations", StringComparison.Ordinal))
             {
                 return [["public.ways", "public.ways_vertices_pgr"]];
