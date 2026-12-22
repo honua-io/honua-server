@@ -222,9 +222,10 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         if (datum.StartsWith("WGS_1984", StringComparison.OrdinalIgnoreCase))
             return (north ? 32600 : 32700) + zone;
 
-        if (datum.StartsWith("NAD_1983", StringComparison.OrdinalIgnoreCase) && north)
+        if (datum.StartsWith("NAD_1983", StringComparison.OrdinalIgnoreCase) && north && zone <= 23)
         {
-            // NAD83 UTM (northern hemisphere): EPSG 26901..26923 for zones 1..23.
+            // NAD83 UTM (northern hemisphere): EPSG 26901..26923 for zones 1..23. The next codes belong to state
+            // plane systems, so other zones are matched by name.
             return 26900 + zone;
         }
 
