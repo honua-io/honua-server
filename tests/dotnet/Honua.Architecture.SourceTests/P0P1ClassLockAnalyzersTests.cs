@@ -119,7 +119,7 @@ public sealed class P0P1ClassLockAnalyzersTests
 
                     var deferred = $"SELECT * FROM {userInput}";
                     cmd.CommandText = deferred;
-                    _ = new FakeCommand(deferred, null);
+                    _ = new FakeCommand(null, deferred);
 
                     var formatted = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
                     cmd.CommandText = formatted;
@@ -265,7 +265,9 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_FlagsUnsafeHolesAndAllowsSafeOnes()
     {
-        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
+        var diagnostics = await RunAnalyzerAsync(
+            new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() },
+            requireCleanCompilation: true);
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(21, hn0002.Length);
@@ -340,7 +342,9 @@ public sealed class P0P1ClassLockAnalyzersTests
         public string FilePath { get; init; } = "/repo/src/Sample.cs";
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
+        AnalyzerRunRequest request,
+        bool requireCleanCompilation = false)
     {
         var tree = CSharpSyntaxTree.ParseText(request.Source, path: request.FilePath);
         var compilation = CSharpCompilation.Create(
@@ -348,6 +352,11 @@ public sealed class P0P1ClassLockAnalyzersTests
             [tree],
             CommonReferences,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        if (requireCleanCompilation)
+        {
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        }
 
         var diagnostics = await compilation
             .WithAnalyzers([request.Analyzer])

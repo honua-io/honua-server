@@ -266,11 +266,16 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         skipFormatProvider = false;
         if (method.ContainingType?.SpecialType == SpecialType.System_String)
         {
-            if (string.Equals(method.Name, "Format", StringComparison.Ordinal)
-                || string.Equals(method.Name, "Create", StringComparison.Ordinal))
+            if (string.Equals(method.Name, "Format", StringComparison.Ordinal))
             {
                 skipFormatProvider = true;
                 return true;
+            }
+
+            if (string.Equals(method.Name, "Create", StringComparison.Ordinal))
+            {
+                skipFormatProvider = true;
+                return method.Parameters.Length > 0 && IsFormatProviderType(method.Parameters[0].Type);
             }
 
             return string.Equals(method.Name, "Concat", StringComparison.Ordinal);
@@ -282,8 +287,10 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+        => IsFormatProviderType(context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type);
+
+    private static bool IsFormatProviderType(ITypeSymbol? type)
     {
-        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
         if (type is null)
         {
             return false;
