@@ -197,34 +197,17 @@ internal sealed partial class PostgresRasterStore
     {
         var counts = new long[query.BinCount];
         var (overallMin, overallMax, index) = (double.NaN, double.NaN, 0);
-
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var (binMin, binMax, count) = ReadHistogramBin(reader);
-            if (index < counts.Length)
-            {
-                counts[index] = count;
-            }
-
-            if (index == 0)
-            {
-                overallMin = binMin;
-            }
-
-            if (!double.IsNaN(binMax))
-            {
-                overallMax = binMax;
-            }
-
+            if (index < counts.Length) counts[index] = count;
+            if (index == 0) overallMin = binMin;
+            if (!double.IsNaN(binMax)) overallMax = binMax;
             index++;
         }
 
-        if (index < query.BinCount)
-        {
-            Array.Resize(ref counts, index);
-        }
-
+        if (index < query.BinCount) Array.Resize(ref counts, index);
         return new RasterHistogram
         {
             Band = query.Band, BinCount = counts.Length,
