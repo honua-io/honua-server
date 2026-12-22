@@ -100,25 +100,50 @@ public sealed class SubtypeDomainValidatorTests
             .IsValid.Should().BeFalse();
     }
 
+    // The stored row has subtype 2, which allows Y. Subtype 3 has no override, so the field's own domain, X, applies.
+    [UnitTheory]
+    [InlineData("X", 0)]
+    [InlineData("Y", 1)]
+    public async Task AttributeRules_CalculatedSubtype_RejudgesTheSubmittedValue(string submitted, int rejectedRows)
+    {
+        var resource = CalculatingResource("pipe_type", "3");
+
+        (await RejectedRowsAsync(resource, new Dictionary<string, object?> { ["material"] = submitted })).Should().HaveCount(rejectedRows);
+    }
+
     [UnitTheory]
     [InlineData("Y", 0)]
     [InlineData("X", 1)]
     public async Task AttributeRules_CalculatedValue_IsJudgedByTheStoredSubtypesDomain(string calculated, int rejectedRows)
     {
-        var resource = PipeResource() with
+        var resource = CalculatingResource("material", $"'{calculated}'");
+
+        (await RejectedRowsAsync(resource, new Dictionary<string, object?> { ["diameter"] = 5d })).Should().HaveCount(rejectedRows);
+    }
+
+    private static MetadataV2Object CalculatingResource(string field, string expression)
+    {
+        var resource = PipeResource();
+        return resource with
         {
-            SchemaFields = [.. PipeResource().SchemaFields.Select(static field =>
-                field.Name == "material" ? field with { Domain = CodedValues("X") } : field)],
+            SchemaFields = [.. resource.SchemaFields.Select(static declared =>
+                declared.Name == "material" ? declared with { Domain = CodedValues("X") } : declared)],
+            Subtypes = resource.Subtypes! with { Subtypes = [.. resource.Subtypes.Subtypes, Subtype(3, "Abandoned")] },
             AttributeRules =
             [
                 new MetadataV2AttributeRule
                 {
-                    Name = "set-material", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "material",
-                    ScriptExpression = $"return '{calculated}';", IsEnabled = true,
+                    Name = "calculate", Type = MetadataV2AttributeRuleType.Calculation, FieldName = field,
+                    ScriptExpression = $"return {expression};", IsEnabled = true,
                 },
             ],
         };
-        var partial = Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("diameter", 5d));
+    }
+
+    private static async Task<IReadOnlyList<FeatureEditHookRejection>> RejectedRowsAsync(
+        MetadataV2Object resource, Dictionary<string, object?> submitted)
+    {
+        var partial = Feature.Create(7, null, submitted.ToImmutableDictionary());
         var storedRows = new Dictionary<long, Feature> { [7] = Feature.Create(7, null, Row(2, "Y").ToImmutableDictionary()) };
         var check = new FeatureEditCheck(resource, new FeatureEditHookScope("pipes", 0), FeatureEditBatch.Create(updates: [partial]))
         {
@@ -126,12 +151,10 @@ public sealed class SubtypeDomainValidatorTests
         };
 
         var prepared = FeatureEditGate.ApplyAttributeRules(check);
-        var rejections = await FeatureEditGate.CheckAsync(
+        return await FeatureEditGate.CheckAsync(
             NoOpFeatureEditHooks.Instance,
             check with { Batch = prepared.Batch, Rejections = prepared.Rejections },
             CancellationToken.None);
-
-        rejections.Should().HaveCount(rejectedRows);
     }
 
     private static Dictionary<string, object?> Row(long subtype, string material, double? diameter = null)

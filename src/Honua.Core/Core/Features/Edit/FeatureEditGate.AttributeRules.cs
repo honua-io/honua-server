@@ -43,7 +43,7 @@ public static partial class FeatureEditGate
             }
             else if (row.Feature is { } feature && result.CalculatedFields.Count > 0)
             {
-                var validation = ValidateCalculatedFields(check.Resource, result);
+                var validation = ValidateCalculatedFields(check.Resource, feature, result);
                 if (!validation.IsValid)
                 {
                     rejected.Add(new(row.Kind, row.Index, validation.ErrorMessage!));
@@ -62,12 +62,13 @@ public static partial class FeatureEditGate
             Event(row.Kind), check.UnsupportedExpressions);
 
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateCalculatedFields(
-        MetadataV2Object resource, AttributeRuleApplicationResult result)
+        MetadataV2Object resource, Feature feature, AttributeRuleApplicationResult result)
     {
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var calculated = result.CalculatedFields
+            .Concat(SubtypeDomainValidator.FieldsRejudgedAfter(resource, result.CalculatedFields, feature.Attributes))
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);

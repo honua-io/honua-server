@@ -76,11 +76,22 @@ public static class SubtypeDomainValidator
         => resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
            submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
             ? FrozenSet<string>.Empty
-            : subtypes.Subtypes
-                .SelectMany(static subtype => subtype.FieldOverrides)
-                .Where(static pair => pair.Value.Domain is not null)
-                .Select(static pair => pair.Key)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            : FieldsAnySubtypeRestricts(subtypes);
+
+    // The submitted fields whose domain can change when a calculation changes the row's subtype.
+    public static IEnumerable<string> FieldsRejudgedAfter(
+        MetadataV2Object resource, IReadOnlyCollection<string> calculated, IReadOnlyDictionary<string, object?> submitted)
+        => resource.Subtypes is { SubtypeField.Length: > 0 } subtypes &&
+           calculated.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
+            ? submitted.Keys.Where(FieldsAnySubtypeRestricts(subtypes).Contains)
+            : [];
+
+    private static HashSet<string> FieldsAnySubtypeRestricts(MetadataV2Subtypes subtypes)
+        => subtypes.Subtypes
+            .SelectMany(static subtype => subtype.FieldOverrides)
+            .Where(static pair => pair.Value.Domain is not null)
+            .Select(static pair => pair.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static MetadataV2Subtype? FindSubtype(MetadataV2Subtypes subtypes, object code)
         => subtypes.Subtypes.FirstOrDefault(candidate => CodeMatches(code, candidate.Code));

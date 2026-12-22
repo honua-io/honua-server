@@ -34,6 +34,24 @@ public sealed partial class GrpcApplyEditsGateTests
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_CodedDateInTheDeclaredSpelling_IsAccepted()
+    {
+        const string declaredDate = "2026-01-01T00:00:00Z";
+        var resource = SubtypedShirtResource("blue");
+        var harness = Harness(resource: resource with
+        {
+            SchemaFields = [.. resource.SchemaFields.Select(static field => field.Name == "size"
+                ? field with { Type = MetadataV2FieldType.DateTime, Length = null, Domain = MetadataV2FieldDomainFixtures.CodedValue(declaredDate) }
+                : field)],
+        });
+
+        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update(declaredDate)]), Context(harness));
+
+        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     public async Task Update_ChangingTheSubtype_IsJudgedByTheSubmittedSubtypesDomain()
     {
         var harness = Harness(resource: SubtypedShirtResource("blue"));
