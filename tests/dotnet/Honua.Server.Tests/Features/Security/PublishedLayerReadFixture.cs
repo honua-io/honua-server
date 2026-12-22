@@ -29,6 +29,8 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
     public const string PublishedChild = "published-child";
     public const string OtherChild = "other-child";
     public const string OtherServiceName = "other-publication";
+    public const string West = "west";
+    public const string East = "east";
     public const string OtherLayerSuffix = "-other";
     private const string OtherServiceId = "svc-other-publication";
 
@@ -128,14 +130,16 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         return result;
     }
 
-    public static void ShouldDrawPublishedRowOnly(byte[] png) => ShouldDraw(png, west: true, east: false);
+    public static void ShouldDrawPublishedRowOnly(byte[] png) => ShouldDraw(png, West);
 
-    public static void ShouldDraw(byte[] png, bool west, bool east)
+    public static void ShouldDraw(byte[] png, params string[] halves)
     {
         using var image = SKBitmap.Decode(png);
         image.Should().NotBeNull(Encoding.UTF8.GetString(png));
-        (DrawnPixels.Count(image!, 0, image!.Width / 2) > 0, DrawnPixels.Count(image, image.Width / 2, image.Width) > 0)
-            .Should().Be((west, east), "each half of the image holds the row of one publication");
+        var drawn = new[] { (Half: West, From: 0), (Half: East, From: image!.Width / 2) }
+            .Where(half => DrawnPixels.Count(image, half.From, half.From + image.Width / 2) > 0)
+            .Select(static half => half.Half);
+        drawn.Should().Equal(halves, "each published row lies in one half of the image");
     }
 
     private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response)

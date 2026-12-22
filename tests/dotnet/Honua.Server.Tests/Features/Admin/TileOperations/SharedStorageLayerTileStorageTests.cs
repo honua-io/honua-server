@@ -17,27 +17,35 @@ namespace Honua.Server.Tests.Features.Admin.TileOperations;
 [Operation(Operations.GetTile)]
 public sealed class SharedStorageLayerTileStorageTests
 {
+    [UnitTest]
+    public void CanStoreTilesOf_EveryBindingIsServerManaged_IsAllowed()
+        => CloudTileCache.CanStoreTilesOf(CreateSnapshot(sourceTables: []), 41).Should().BeTrue();
+
     [UnitTheory]
-    [InlineData(new[] { false, false }, true)]
-    [InlineData(new[] { true, false }, false)]
-    [InlineData(new[] { false, true }, false)]
-    public void CanStoreTilesOf_BindingsShareAStorageLayerId_RefusesWhenOneReadsASourceTable(bool[] sourceBacked, bool stored)
+    [InlineData(0)]
+    [InlineData(1)]
+    public void CanStoreTilesOf_OneBindingReadsASourceTable_IsRefused(int sourceTable)
+    {
+        var snapshot = CreateSnapshot(sourceTable);
+
+        CloudTileCache.CanStoreTilesOf(snapshot, 41).Should().BeFalse();
+        CloudTileCache.CanStoreTilesOf(snapshot, 42, 41).Should().BeFalse();
+    }
+
+    private static MetadataV2GraphSnapshot CreateSnapshot(params int[] sourceTables)
     {
         var builder = new TestMetadataV2GraphBuilder();
-        for (var i = 0; i < sourceBacked.Length; i++)
+        for (var i = 0; i < 2; i++)
         {
             builder
                 .AddResource($"resource-{i}", $"layer-{i}", MetadataV2ObjectType.FeatureDataset)
                 .AddStorageBinding($"binding-{i}", $"resource-{i}", $"public.layer_{i}", storageLayerId: 41,
                     options: new Dictionary<string, JsonElement>
                     {
-                        [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(sourceBacked[i]),
+                        [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(sourceTables.Contains(i)),
                     });
         }
 
-        var snapshot = new MetadataV2GraphSnapshot(builder.Build(), "etag", DateTimeOffset.UnixEpoch);
-
-        CloudTileCache.CanStoreTilesOf(snapshot, 41).Should().Be(stored);
-        CloudTileCache.CanStoreTilesOf(snapshot, 42, 41).Should().Be(stored);
+        return new MetadataV2GraphSnapshot(builder.Build(), "etag", DateTimeOffset.UnixEpoch);
     }
 }

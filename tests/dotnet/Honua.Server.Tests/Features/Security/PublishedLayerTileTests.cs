@@ -43,12 +43,12 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
     [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiTiles)]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CachedTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows(bool filteredFirst)
+    [InlineData(FilteredTile)]
+    [InlineData(UnfilteredTile)]
+    public async Task CachedTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows(string firstTile)
     {
         RemoveFilterOfTheOtherPublication();
-        await ReadRowsAsync(filteredFirst ? FilteredTile : UnfilteredTile);
+        await ReadRowsAsync(firstTile);
 
         (await ReadRowsAsync(FilteredTile)).Should().Be((true, false));
         (await ReadRowsAsync(UnfilteredTile)).Should().Be((true, true));

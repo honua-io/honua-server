@@ -133,14 +133,14 @@ internal static partial class StyleDocumentWithheldFields
 
     // A layer's own style is catalogued under its catalog id, or mirrored as "style-layer-{storage layer id}".
     internal static MetadataV2Object? ResolveStyledResource(MetadataV2GraphSnapshot snapshot, string styleId)
-        => TryParseMirroredLayerId(styleId, out var layerId)
+        => ParseMirroredLayerId(styleId) is { } layerId
             && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var mirrored)
                 ? mirrored
                 : LayerStyleIds.Resolve(snapshot, styleId);
 
     private static MetadataV2Object[] ResolveStyledResources(MetadataV2GraphSnapshot snapshot, string styleId)
     {
-        if (TryParseMirroredLayerId(styleId, out var layerId)
+        if (ParseMirroredLayerId(styleId) is { } layerId
             && snapshot.ResourcesForStorageLayer(layerId).ToArray() is { Length: > 0 } mirrored)
         {
             return mirrored;
@@ -149,13 +149,12 @@ internal static partial class StyleDocumentWithheldFields
         return LayerStyleIds.Resolve(snapshot, styleId) is { } styled ? [styled] : [];
     }
 
-    private static bool TryParseMirroredLayerId(string styleId, out int layerId)
-    {
-        layerId = 0;
-        return styleId.StartsWith(MirroredLayerStylePrefix, StringComparison.Ordinal)
-            && int.TryParse(styleId.AsSpan(MirroredLayerStylePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out layerId)
-            && string.Equals(styleId, MirroredLayerStylePrefix + layerId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-    }
+    private static int? ParseMirroredLayerId(string styleId)
+        => styleId.StartsWith(MirroredLayerStylePrefix, StringComparison.Ordinal)
+            && int.TryParse(styleId.AsSpan(MirroredLayerStylePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var layerId)
+            && string.Equals(styleId, MirroredLayerStylePrefix + layerId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                ? layerId
+                : null;
 
     // A style layer filtered on a withheld field is dropped (its features carry no such attribute for this caller);
     // a paint or layout property reading one is dropped, so the renderer default applies. Null when the style is not JSON.

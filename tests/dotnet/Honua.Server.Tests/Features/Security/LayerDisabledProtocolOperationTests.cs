@@ -18,6 +18,7 @@ namespace Honua.Server.Tests.Features.Security;
 public sealed class LayerDisabledProtocolOperationTests : IAsyncLifetime
 {
     private const string Name = "withdrawn-row";
+    private const string EditedName = "edited";
     private readonly PublishedLayerReadFixture _fixture = new();
     private long _objectId;
 
@@ -57,42 +58,36 @@ public sealed class LayerDisabledProtocolOperationTests : IAsyncLifetime
     [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GrpcEdit_ProtocolDisabledOnLayer_LeavesTheRowUnchanged(bool withdrawn)
+    [InlineData(ServiceProtocols.OData, EditedName)]
+    [InlineData(ServiceProtocols.Grpc, Name)]
+    public async Task GrpcEdit_OneProtocolDisabledOnLayer_EditsThroughTheOthersOnly(string withdrawn, string expectedName)
     {
         using var client = new FeatureServiceGrpcClient(_fixture.App);
-        if (withdrawn)
-        {
-            WithdrawLayer(ServiceProtocols.Grpc);
-        }
+        WithdrawLayer(withdrawn);
 
-        var edit = new Proto.Feature { Id = _objectId, Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "edited" } } };
+        var edit = new Proto.Feature { Id = _objectId, Attributes = { ["name"] = new Proto.AttributeValue { StringValue = EditedName } } };
         var request = new Proto.ApplyEditsRequest { ServiceId = WebAppFixture.TestServiceId, LayerId = 0, Updates = { edit } };
         var refused = await Record.ExceptionAsync(() => client.Service.ApplyEditsAsync(request, client.Headers).ResponseAsync);
 
-        (refused is RpcException).Should().Be(withdrawn, refused?.Message);
-        (await _fixture.ReadNameAsync(_objectId)).Should().Be(withdrawn ? Name : "edited");
+        (refused is RpcException).Should().Be(expectedName == Name, refused?.Message);
+        (await _fixture.ReadNameAsync(_objectId)).Should().Be(expectedName);
     }
 
     [IntegrationTheory]
     [Protocol(TestProtocols.ODataV4)]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /odata/Features(LayerId={layerId},ObjectId={objectId})")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ODataEdit_ProtocolDisabledOnLayer_LeavesTheRowUnchanged(bool withdrawn)
+    [InlineData(ServiceProtocols.Grpc, EditedName)]
+    [InlineData(ServiceProtocols.OData, Name)]
+    public async Task ODataEdit_OneProtocolDisabledOnLayer_EditsThroughTheOthersOnly(string withdrawn, string expectedName)
     {
-        if (withdrawn)
-        {
-            WithdrawLayer(ServiceProtocols.OData);
-        }
+        WithdrawLayer(withdrawn);
 
         using var response = await _fixture.App.Client.PatchAsJsonAsync(
-            $"/odata/Features(LayerId=0,ObjectId={_objectId})", new { Attributes = new { name = "edited" } });
+            $"/odata/Features(LayerId=0,ObjectId={_objectId})", new { Attributes = new { name = EditedName } });
 
-        response.IsSuccessStatusCode.Should().Be(!withdrawn, await response.Content.ReadAsStringAsync());
-        (await _fixture.ReadNameAsync(_objectId)).Should().Be(withdrawn ? Name : "edited");
+        response.IsSuccessStatusCode.Should().Be(expectedName == EditedName, await response.Content.ReadAsStringAsync());
+        (await _fixture.ReadNameAsync(_objectId)).Should().Be(expectedName);
     }
 
     [IntegrationTheory]

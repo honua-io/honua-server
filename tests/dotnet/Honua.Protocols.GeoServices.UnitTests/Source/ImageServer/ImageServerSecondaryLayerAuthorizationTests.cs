@@ -21,49 +21,52 @@ public sealed class ImageServerSecondaryLayerAuthorizationTests
 {
     private const int StorageLayerId = 7;
 
-    private static readonly AccessPolicy Open = new() { AllowAnonymous = true };
-    private static readonly AccessPolicy Restricted = new() { AllowAnonymous = false, AllowedRoles = ["terrain-reader"] };
+    private const string ReaderRole = "terrain-reader";
 
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(null, ReaderRole)]
+    [InlineData(ReaderRole, null)]
     [Operation(Operations.Query)]
-    public async Task AuthorizeSecondaryLayerReadAsync_UnpublishedRastersShareAStorageLayerId_RequiresAccessToEach(bool openFirst)
+    public async Task AuthorizeSecondaryLayerReadAsync_UnpublishedRastersShareAStorageLayerId_RequiresAccessToEach(string? firstRole, string? secondRole)
     {
         using var services = CreateServices(
-            (MetadataV2ObjectType.RasterDataset, openFirst ? Open : Restricted),
-            (MetadataV2ObjectType.RasterDataset, openFirst ? Restricted : Open));
+            (MetadataV2ObjectType.RasterDataset, firstRole),
+            (MetadataV2ObjectType.RasterDataset, secondRole));
 
         (await AuthorizeAnonymousAsync(services)).Should().NotBeNull();
     }
 
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData(MetadataV2ObjectType.RasterDataset, MetadataV2ObjectType.FeatureDataset)]
+    [InlineData(MetadataV2ObjectType.FeatureDataset, MetadataV2ObjectType.RasterDataset)]
     [Operation(Operations.Query)]
-    public async Task AuthorizeSecondaryLayerReadAsync_RestrictedFeaturesShareTheStorageLayerId_DoNotHideAnOpenRaster(bool rasterFirst)
+    public async Task AuthorizeSecondaryLayerReadAsync_RestrictedFeaturesShareTheStorageLayerId_DoNotHideAnOpenRaster(
+        MetadataV2ObjectType first, MetadataV2ObjectType second)
     {
-        var raster = (MetadataV2ObjectType.RasterDataset, Open);
-        var features = (MetadataV2ObjectType.FeatureDataset, Restricted);
-        using var services = rasterFirst ? CreateServices(raster, features) : CreateServices(features, raster);
+        using var services = CreateServices((first, RoleFor(first)), (second, RoleFor(second)));
 
         (await AuthorizeAnonymousAsync(services)).Should().BeNull();
     }
+
+    private static string? RoleFor(MetadataV2ObjectType type) => type == MetadataV2ObjectType.RasterDataset ? null : ReaderRole;
+
+    private static AccessPolicy PolicyFor(string? role)
+        => role is null ? new() { AllowAnonymous = true } : new() { AllowAnonymous = false, AllowedRoles = [role] };
 
     private static Task<IResult?> AuthorizeAnonymousAsync(ServiceProvider services)
         => ImageServerCatalogSecurity.AuthorizeSecondaryLayerReadAsync(
             new DefaultHttpContext { RequestServices = services }, StorageLayerId, CancellationToken.None);
 
     private static ServiceProvider CreateServices(
-        (MetadataV2ObjectType Type, AccessPolicy Policy) first,
-        (MetadataV2ObjectType Type, AccessPolicy Policy) second)
+        (MetadataV2ObjectType Type, string? Role) first,
+        (MetadataV2ObjectType Type, string? Role) second)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         services.AddValidationServices();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphBuilder()
-            .AddResource("first", "first", first.Type, accessPolicy: first.Policy)
-            .AddResource("second", "second", second.Type, accessPolicy: second.Policy)
+            .AddResource("first", "first", first.Type, accessPolicy: PolicyFor(first.Role))
+            .AddResource("second", "second", second.Type, accessPolicy: PolicyFor(second.Role))
             .AddStorageBinding("first-binding", "first", "first", storageLayerId: StorageLayerId)
             .AddStorageBinding("second-binding", "second", "second", storageLayerId: StorageLayerId)
             .BuildProvider());

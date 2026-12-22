@@ -42,14 +42,14 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
     [Endpoint("GET /ogc/maps/collections/{collectionId}/styles/{styleId}/map")]
     [Endpoint("GET /ogc/maps/map")]
-    [InlineData("collections/pub-layer-1/map?", true, false)]
-    [InlineData("collections/pub-layer-1-other/map?", true, true)]
-    [InlineData("collections/pub-layer-1/styles/res-layer-1/map?", true, false)]
-    [InlineData("collections/pub-layer-1-other/styles/res-layer-1/map?", true, true)]
-    [InlineData("map?collections=pub-layer-1&", true, false)]
-    [InlineData("map?collections=pub-layer-1-other&", true, true)]
-    [InlineData("map?collections=pub-layer-1,pub-layer-1-other&", true, true)]
-    public async Task OgcMap_CollectionOfEachPublication_DrawsTheRowsOfThatPublication(string map, bool west, bool east)
+    [InlineData("collections/pub-layer-1/map?", new[] { PublishedLayerReadFixture.West })]
+    [InlineData("collections/pub-layer-1-other/map?", new[] { PublishedLayerReadFixture.West, PublishedLayerReadFixture.East })]
+    [InlineData("collections/pub-layer-1/styles/res-layer-1/map?", new[] { PublishedLayerReadFixture.West })]
+    [InlineData("collections/pub-layer-1-other/styles/res-layer-1/map?", new[] { PublishedLayerReadFixture.West, PublishedLayerReadFixture.East })]
+    [InlineData("map?collections=pub-layer-1&", new[] { PublishedLayerReadFixture.West })]
+    [InlineData("map?collections=pub-layer-1-other&", new[] { PublishedLayerReadFixture.West, PublishedLayerReadFixture.East })]
+    [InlineData("map?collections=pub-layer-1,pub-layer-1-other&", new[] { PublishedLayerReadFixture.West, PublishedLayerReadFixture.East })]
+    public async Task OgcMap_CollectionOfEachPublication_DrawsTheRowsOfThatPublication(string map, string[] halves)
     {
         await fixture.App.GetService<ILayerStyleCatalog>().SetMapLibreStyleAsync(
             PublishedLayerReadFixture.RelatedLayerId,
@@ -60,7 +60,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
 
         var body = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(body));
-        PublishedLayerReadFixture.ShouldDraw(body, west, east);
+        PublishedLayerReadFixture.ShouldDraw(body, halves);
     }
 
     [IntegrationTest]

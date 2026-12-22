@@ -12,21 +12,21 @@ public sealed partial class GeoservicesCatalogServiceTypingTests
     [IntegrationTheory]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /rest/services")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GetServicesDirectory_ImageServerDisabledOnTheOnlyRaster_OmitsTheImageServer(bool disabled)
+    [InlineData(ServiceProtocols.FeatureServer, new[] { ServiceProtocols.ImageServer })]
+    [InlineData(ServiceProtocols.ImageServer, new string[0])]
+    public async Task GetServicesDirectory_ProtocolDisabledOnTheOnlyRaster_OmitsOnlyThatServer(string disabledProtocol, string[] advertised)
     {
         var graph = BuildTypingGraph();
         graph = graph with
         {
-            Publications = [.. graph.Publications.Select(layer => disabled && layer.Metadata.Id == "pub-typing-raster"
-                ? layer with { DisabledProtocols = [ServiceProtocols.ImageServer] }
+            Publications = [.. graph.Publications.Select(layer => layer.Metadata.Id == "pub-typing-raster"
+                ? layer with { DisabledProtocols = [disabledProtocol] }
                 : layer)],
         };
         await using var fixture = await CreateFixtureAsync(BuildRasterStoreWithRasters(), graph);
 
         var services = await GetServicesByNameAsync(fixture, RasterServiceName);
 
-        services.Should().Equal(disabled ? [] : ["ImageServer"]);
+        services.Should().Equal(advertised);
     }
 }
