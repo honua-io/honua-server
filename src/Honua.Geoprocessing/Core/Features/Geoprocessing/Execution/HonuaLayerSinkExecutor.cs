@@ -288,25 +288,33 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         var principal = JobSecurityContextCapture.Restore(submitter);
         var snapshot = await metadataProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
-        // Resolve existing destinations to a stable catalog resource and authorize against IT,
+        // Resolve existing destinations to stable catalog resources and authorize against all of them,
         // rather than trusting the caller-supplied text: two different (schema, table) pairs can
-        // never be treated as the same target, and the SAME pair always resolves to the SAME
-        // layer for the lifetime of this check.
-        if (CatalogLayerWriteAccess.FindExistingLayerId(snapshot, destination.Schema, destination.Table) is { } existingLayerId)
+        // never be treated as the same target, and the same pair always resolves to the same bound
+        // catalog layers for the lifetime of this check.
+        var existingLayerIds = CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, destination.Schema, destination.Table);
+        if (existingLayerIds.Count > 0)
         {
-            var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
-                new LayerWriteRequest
+            var requiredOperations = RequiredOperations(destination.LoadMode);
+            foreach (var existingLayerId in existingLayerIds)
+            {
+                var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
+                    new LayerWriteRequest
+                    {
+                        Services = services,
+                        Principal = principal,
+                        LayerId = existingLayerId,
+                        Operations = requiredOperations
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (denied is { } operation)
                 {
-                    Services = services,
-                    Principal = principal,
-                    LayerId = existingLayerId,
-                    Operations = RequiredOperations(destination.LoadMode)
-                },
-                cancellationToken).ConfigureAwait(false);
-            return denied is { } operation
-                ? $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
-                  $"{operation.ToString().ToLowerInvariant()} permission on the catalog layer bound to this destination."
-                : null;
+                    return $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
+                           $"{operation.ToString().ToLowerInvariant()} permission on every catalog layer bound to this destination.";
+                }
+            }
+
+            return null;
         }
 
         // No existing catalog layer resolves to this destination: this is a request to CREATE a

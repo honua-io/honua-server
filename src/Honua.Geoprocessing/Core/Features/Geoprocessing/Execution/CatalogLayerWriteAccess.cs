@@ -13,14 +13,15 @@ namespace Honua.Geoprocessing.Execution;
 // Write access of a job's submitter to the catalog layer behind a physical table the job loads.
 internal static class CatalogLayerWriteAccess
 {
-    // The layer stored in this table. A layer read through a view does not count: a load names its table.
-    internal static int? FindExistingLayerId(MetadataV2GraphSnapshot snapshot, string schema, string table)
+    // Every catalog layer stored in this table. A layer read through a view does not count: a load names its table.
+    internal static IReadOnlyList<int> FindExistingLayerIds(MetadataV2GraphSnapshot snapshot, string schema, string table)
         => BoundLayers(snapshot)
             .Where(layer => layer.StorageType == MetadataV2StorageType.RelationalTable
                 && string.Equals(layer.Schema, schema, StringComparison.Ordinal)
                 && string.Equals(layer.Table, table, StringComparison.Ordinal))
-            .Select(static layer => (int?)layer.LayerId)
-            .FirstOrDefault();
+            .Select(static layer => layer.LayerId)
+            .Distinct()
+            .ToArray();
 
     // Every catalog layer stored in a relational table or view, with the schema and relation it reads.
     internal static IEnumerable<BoundLayer> BoundLayers(MetadataV2GraphSnapshot snapshot)

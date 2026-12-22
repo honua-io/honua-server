@@ -385,56 +385,75 @@ public sealed class HonuaLayerSinkExecutorTests
     }
 
     [UnitTest]
-    public void FindExistingLayerId_MatchingSchemaAndTable_ReturnsStorageLayerId()
+    public void FindExistingLayerIds_MatchingSchemaAndTable_ReturnsStorageLayerId()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().Be(42);
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().Equal(42);
     }
 
     [UnitTest]
-    public void FindExistingLayerId_DifferentTable_DoesNotMatch()
+    public void FindExistingLayerIds_MultipleLayersBoundToSameTable_ReturnsAllDistinctLayerIds()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-a", "parcels-a")
+            .AddResource("res-b", "parcels-b")
+            .AddResource("res-c", "parcels-c")
+            .AddResource("res-v", "parcels-view")
+            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: 42)
+            .AddStorageBinding("bind-b", "res-b", "etl.parcels", storageLayerId: 43)
+            .AddStorageBinding("bind-c", "res-c", "etl.parcels", storageLayerId: 42)
+            .AddStorageBinding("bind-v", "res-v", "etl.parcels", storageLayerId: 44, storageType: MetadataV2StorageType.SqlView)
+            .Build();
+        var snapshot = new MetadataV2GraphSnapshot(graph, "\"sink-tests\"", DateTimeOffset.UnixEpoch);
+
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
+            .Should().BeEquivalentTo([42, 43]);
+    }
+
+    [UnitTest]
+    public void FindExistingLayerIds_DifferentTable_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "other_table")
-            .Should().BeNull("a different table name must never resolve to another layer's identity");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "other_table")
+            .Should().BeEmpty("a different table name must never resolve to another layer's identity");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_DifferentSchema_DoesNotMatch()
+    public void FindExistingLayerIds_DifferentSchema_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "other_schema", "parcels")
-            .Should().BeNull("a same-named table in a different schema must never resolve to another tenant's layer");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "other_schema", "parcels")
+            .Should().BeEmpty("a same-named table in a different schema must never resolve to another tenant's layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_CaseMismatch_DoesNotMatch()
+    public void FindExistingLayerIds_CaseMismatch_DoesNotMatch()
     {
         // Postgres identifiers here are always double-quoted (case-sensitive literal); a
         // case-mismatched request must not be treated as the same destination.
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "ETL", "Parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "ETL", "Parcels").Should().BeEmpty();
     }
 
     [UnitTest]
-    public void FindExistingLayerId_LayerReadThroughAView_DoesNotMatch()
+    public void FindExistingLayerIds_LayerReadThroughAView_DoesNotMatch()
     {
         var snapshot = CatalogSnapshot(new CatalogLayer(42, "etl.parcels", MetadataV2StorageType.SqlView));
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels")
-            .Should().BeNull("a load into a view-backed name stays admin-only, as for any destination without a table layer");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
+            .Should().BeEmpty("a load into a view-backed name stays admin-only, as for any destination without a table layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_EmptyCatalog_ReturnsNull()
+    public void FindExistingLayerIds_EmptyCatalog_ReturnsEmpty()
     {
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch);
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().BeEmpty();
     }
 
     [Theory]
@@ -482,6 +501,87 @@ public sealed class HonuaLayerSinkExecutorTests
             ("keyFields", "key"));
 
         return (status, message, sink.Request);
+    }
+
+    [Theory]
+    [InlineData("append")]
+    [InlineData("replace")]
+    [InlineData("upsert")]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_SharedTable_DeniedWhenCallerLacksWriteOnSecondLayer(string loadMode)
+    {
+        using var securityScope = BeginSubmitterScope(role: "grantee");
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, SharedTableScopeFactory(grantSecondLayer: false));
+
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(Feature(Point(1, 2), ("key", "a")))),
+            ("schema", "etl"),
+            ("layer", "parcels"),
+            ("loadMode", loadMode),
+            ("keyFields", "key"));
+
+        status.Should().Be(ExecutionJobStatus.Failed, message);
+        sink.Request.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("append")]
+    [InlineData("replace")]
+    [InlineData("upsert")]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_SharedTable_AllowedWhenCallerHasWriteOnAllLayers(string loadMode)
+    {
+        using var securityScope = BeginSubmitterScope(role: "grantee");
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, SharedTableScopeFactory(grantSecondLayer: true));
+
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(Feature(Point(1, 2), ("key", "a")))),
+            ("schema", "etl"),
+            ("layer", "parcels"),
+            ("loadMode", loadMode),
+            ("keyFields", "key"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded, message);
+        sink.Request.Should().NotBeNull();
+    }
+
+    private static IServiceScopeFactory SharedTableScopeFactory(bool grantSecondLayer)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddService("svc-b", "svc-b", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
+            .AddResource("res-a", "parcels-a")
+            .AddResource("res-b", "parcels-b")
+            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: 42)
+            .AddStorageBinding("bind-b", "res-b", "etl.parcels", storageLayerId: 43)
+            .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
+            .AddPublication("pub-b", "svc-b", "res-b", layerIndex: 0, storageBindingId: "bind-b")
+            .Build();
+        var permissions = Substitute.For<IPermissionResolver>();
+        permissions.AuthorizeAsync(
+                Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<string?>(),
+                Arg.Any<AuthorizationOperation>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var service = call.ArgAt<string>(2);
+                var allowed = string.Equals(service, "svc-a", StringComparison.Ordinal)
+                    || (grantSecondLayer && string.Equals(service, "svc-b", StringComparison.Ordinal));
+                return allowed
+                    ? PermissionDecision.Allow(new PermissionGrant { Service = service, Layer = "*", Operation = "write" })
+                    : PermissionDecision.NoMatch();
+            });
+        var services = new ServiceCollection();
+        services.AddOptions<RbacOptions>();
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        services.AddSingleton(permissions);
+        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
     private static IServiceScopeFactory PublishedLayerScopeFactory(AuthorizationOperation[] granted)
