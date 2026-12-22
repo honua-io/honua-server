@@ -42,13 +42,17 @@ jobs:
       SOURCE_SHA: ${{ inputs.source_sha }}
       SERVER_IMAGE: ${{ inputs.server_image }}
       WORKER_IMAGE: ${{ inputs.worker_image }}
+      LIFECYCLE_RUN_ID: ${{ inputs.lifecycle_run_id }}
+      RESILIENCE_RUN_ID: ${{ inputs.resilience_run_id }}
     steps:
       - name: Download exact qualification receipts
         run: |
           set -euo pipefail
+          [[ "${LIFECYCLE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
+          [[ "${RESILIENCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           mkdir -p evidence/lifecycle evidence/resilience
-          gh run download "${{ inputs.lifecycle_run_id }}" --repo "${GITHUB_REPOSITORY}" --dir evidence/lifecycle
-          gh run download "${{ inputs.resilience_run_id }}" --repo "${GITHUB_REPOSITORY}" --dir evidence/resilience
+          gh run download "${LIFECYCLE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --dir evidence/lifecycle
+          gh run download "${RESILIENCE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --dir evidence/resilience
 
       - name: Validate both executed summaries and identities
         run: |
@@ -79,8 +83,8 @@ jobs:
               (.attempt_count|type) == "number" and (.state_transitions|type) == "array" and
               (.disruptions|type) == "array" and (.output|has("bytes") and has("sha256")) and
               (.github.run_url|length) > 0)' "${resilience_summary}"
-          lifecycle_run="$(gh run view "${{ inputs.lifecycle_run_id }}" --repo "${GITHUB_REPOSITORY}" --json headSha,url,conclusion)"
-          resilience_run="$(gh run view "${{ inputs.resilience_run_id }}" --repo "${GITHUB_REPOSITORY}" --json headSha,url,conclusion)"
+          lifecycle_run="$(gh run view "${LIFECYCLE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json headSha,url,conclusion)"
+          resilience_run="$(gh run view "${RESILIENCE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json headSha,url,conclusion)"
           jq -e --arg source "${SOURCE_SHA}" '.headSha == $source and .conclusion == "success"' <<<"${lifecycle_run}"
           jq -e --arg source "${SOURCE_SHA}" '.headSha == $source and .conclusion == "success"' <<<"${resilience_run}"
 
@@ -101,8 +105,8 @@ jobs:
           done < <(find "${package}" -type f -name '*.json' -print0 | sort -z)
           jq -n --arg schema honua.gp-release-evidence.v1 --arg source "${SOURCE_SHA}" \
             --arg server "${SERVER_IMAGE}" --arg worker "${WORKER_IMAGE}" \
-            --arg payload_sha "${payload_sha}" --arg lifecycle_run "${{ inputs.lifecycle_run_id }}" \
-            --arg resilience_run "${{ inputs.resilience_run_id }}" --argjson entries "${entries}" \
+            --arg payload_sha "${payload_sha}" --arg lifecycle_run "${LIFECYCLE_RUN_ID}" \
+            --arg resilience_run "${RESILIENCE_RUN_ID}" --argjson entries "${entries}" \
             '{schema:$schema,source_sha:$source,server_image:$server,worker_image:$worker,payload_artifact_sha256:$payload_sha,qualification_runs:{lifecycle:$lifecycle_run,resilience:$resilience_run},receipts:$entries}' \
             > "${package}/manifest.json"
           tar -czf "${package}.tar.gz" "${package}" "${package}.payload.tar.gz"
