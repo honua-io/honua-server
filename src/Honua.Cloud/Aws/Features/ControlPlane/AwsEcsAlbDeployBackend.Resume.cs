@@ -61,14 +61,11 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
 
         var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var weights = SummarizeAlbWeights(rule, target);
-        var progress = new SubmissionProgress(
-            string.Equals(canary.TaskDefinitionArn, spec.DesiredRevision, StringComparison.Ordinal),
-            weights.MatchesExpectedShare(share),
-            weights.CanaryShare > share);
+        var progress = new SubmissionProgress(spec.DesiredRevision, share, canary, weights);
         if (!progress.IsComplete)
         {
             await EnsureResumedChangeAdmittedAsync(operation, cancellationToken).ConfigureAwait(false);
-            await MakeMissingChangesAsync(spec, progress, cancellationToken).ConfigureAwait(false);
+            await MakeMissingChangesAsync(target, progress, cancellationToken).ConfigureAwait(false);
         }
 
         Log.OperationSubmitted(logger, operation.OperationId, spec.TargetId, target.Cluster!, target.CanaryService!, spec.DesiredRevision);
@@ -76,31 +73,35 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
             $"ECS canary service '{target.CanaryService}' is routing {share}% of traffic to task definition '{spec.DesiredRevision}'.");
     }
 
-    private readonly record struct SubmissionProgress(bool RunsCandidate, bool IsRouted, bool ExceedsTargetShare)
+    private sealed record SubmissionProgress(
+        string CandidateRevision, int TargetShare, AwsEcsServiceState Canary, AwsAlbWeightSummary Weights)
     {
+        public bool RunsCandidate => string.Equals(Canary.TaskDefinitionArn, CandidateRevision, StringComparison.Ordinal);
+
+        public bool IsRouted => Weights.MatchesExpectedShare(TargetShare);
+
+        public bool ExceedsTargetShare => Weights.CanaryShare > TargetShare;
+
         public bool IsComplete => RunsCandidate && IsRouted;
     }
 
     // Until the service runs the candidate, the canary carries no more than the smaller of the current and the target share.
-    private async Task MakeMissingChangesAsync(DeployOperationSpec spec, SubmissionProgress progress, CancellationToken cancellationToken)
+    private async Task MakeMissingChangesAsync(AwsEcsAlbDeployTarget target, SubmissionProgress progress, CancellationToken cancellationToken)
     {
-        var target = ResolveTarget(spec);
-        _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var configuredWeight, out _);
-        var share = configuredWeight ?? 100;
         if (progress.ExceedsTargetShare)
         {
-            await SetCanaryShareAsync(target, share, cancellationToken).ConfigureAwait(false);
+            await SetCanaryShareAsync(target, progress.TargetShare, cancellationToken).ConfigureAwait(false);
         }
 
         if (!progress.RunsCandidate)
         {
             await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, target.CanaryService!,
-                spec.DesiredRevision, target.Region, cancellationToken).ConfigureAwait(false);
+                progress.CandidateRevision, target.Region, cancellationToken).ConfigureAwait(false);
         }
 
         if (!progress.IsRouted && !progress.ExceedsTargetShare)
         {
-            await SetCanaryShareAsync(target, share, cancellationToken).ConfigureAwait(false);
+            await SetCanaryShareAsync(target, progress.TargetShare, cancellationToken).ConfigureAwait(false);
         }
     }
 
