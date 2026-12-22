@@ -441,24 +441,50 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
 
         private static string Join(string directory, string uri)
         {
-            // Persisted content references are URI paths, not filesystem names.
-            // Decode once, then retain the shared resolver's traversal/link checks.
-            // Separators, dot traversal and schemes must never be smuggled through
-            // an encoded segment, including a second encoding layer.
-            if (uri.Contains(':', StringComparison.Ordinal) || uri.Contains('?', StringComparison.Ordinal)
-                || uri.Contains('#', StringComparison.Ordinal) || uri.StartsWith('/') || uri.StartsWith('\\'))
+            var pathEnd = uri.IndexOfAny(['?', '#']);
+            var pathPart = pathEnd >= 0 ? uri[..pathEnd] : uri;
+            if (pathPart.Length == 0 || pathPart.Contains(':', StringComparison.Ordinal)
+                || pathPart.Contains('\0', StringComparison.Ordinal)
+                || pathPart.StartsWith('/') || pathPart.StartsWith('\\'))
             { throw new InvalidDataException("Only relative scene content URI paths are supported."); }
-            var decoded = string.Join('/', uri.Split('/').Select(segment =>
+
+            var segments = new List<string>(directory.Split('/', StringSplitOptions.RemoveEmptyEntries));
+            foreach (var rawSegment in pathPart.Split('/'))
             {
-                var value = Uri.UnescapeDataString(segment);
-                if (value is "." or ".." || value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
-                    || value.Contains(':', StringComparison.Ordinal) || value.Contains('\0', StringComparison.Ordinal)
-                    || value.Contains("%2e", StringComparison.OrdinalIgnoreCase) || value.Contains("%2f", StringComparison.OrdinalIgnoreCase)
-                    || value.Contains("%5c", StringComparison.OrdinalIgnoreCase))
-                { throw new InvalidDataException("Unsafe scene content URI segment."); }
-                return value;
-            }));
-            return directory.Length == 0 ? decoded : directory + "/" + decoded;
+                AppendNormalizedSegment(segments, rawSegment);
+            }
+
+            if (segments.Count == 0)
+            { throw new InvalidDataException("Only relative scene content URI paths are supported."); }
+            return string.Join('/', segments);
+        }
+
+        private static void AppendNormalizedSegment(List<string> segments, string rawSegment)
+        {
+            if (rawSegment.Length == 0 || rawSegment == ".")
+            {
+                return;
+            }
+
+            if (rawSegment == "..")
+            {
+                if (segments.Count == 0)
+                {
+                    throw new InvalidDataException("Unsafe scene content URI segment.");
+                }
+
+                segments.RemoveAt(segments.Count - 1);
+                return;
+            }
+
+            // Decode once and reject separators, dot traversal, schemes, or double-encoding.
+            var value = Uri.UnescapeDataString(rawSegment);
+            if (value is "." or ".." || value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
+                || value.Contains(':', StringComparison.Ordinal) || value.Contains('\0', StringComparison.Ordinal)
+                || value.Contains("%2e", StringComparison.OrdinalIgnoreCase) || value.Contains("%2f", StringComparison.OrdinalIgnoreCase)
+                || value.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+            { throw new InvalidDataException("Unsafe scene content URI segment."); }
+            segments.Add(value);
         }
         private static string DirectoryOf(string path) => Path.GetDirectoryName(path)?.Replace(Path.DirectorySeparatorChar, '/') ?? "";
         private static string? ReadAxis(JsonElement document) => document.TryGetProperty("asset", out var asset) && asset.TryGetProperty("gltfUpAxis", out var axis) ? axis.GetString() : null;

@@ -55,7 +55,7 @@ public sealed class ElevationSpatialReferenceTests
         var service = CreateService(elevation);
 
         await service.GetElevation(
-            PointRequest(new Proto.SpatialReference { Wkid = 3857, LatestWkid = 4326 }),
+            PointRequest(new Proto.SpatialReference { Wkid = 3857, LatestWkid = 4326 }, x: 4.5, y: 0),
             CreateCallContext());
 
         elevation.PointSrid.Should().Be(4326);
@@ -186,7 +186,7 @@ public sealed class ElevationSpatialReferenceTests
         var service = CreateService(elevation);
 
         await service.GetElevation(
-            PointRequest(new Proto.SpatialReference { LatestWkid = 4326 }),
+            PointRequest(new Proto.SpatialReference { LatestWkid = 4326 }, x: 4.5, y: 0),
             CreateCallContext(storageLayerId: 42));
 
         elevation.PointLayerId.Should().Be(42);
@@ -214,6 +214,156 @@ public sealed class ElevationSpatialReferenceTests
         elevation.ProfileLayerId.Should().Be(42);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(0, 180.1, 0)]
+    [InlineData(0, -180.1, 0)]
+    [InlineData(0, 0, 90.1)]
+    [InlineData(0, 0, -90.1)]
+    [InlineData(4326, 200, 10)]
+    [InlineData(4326, 10, 95)]
+    [Trait("Category", "Unit")]
+    public async Task GetElevation_OutOfRangeWgs84Coordinates_ThrowsInvalidArgument(int wkid, double x, double y)
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = x, Y = y },
+        };
+        if (wkid > 0)
+        {
+            request.SpatialReference = new Proto.SpatialReference { Wkid = wkid };
+        }
+
+        var act = () => service.GetElevation(request, CreateCallContext());
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        elevation.PointCalls.Should().Be(0);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(0, 180.1, 0)]
+    [InlineData(0, 0, -91)]
+    [InlineData(4326, -181, 0)]
+    [InlineData(4326, 0, 90.5)]
+    [Trait("Category", "Unit")]
+    public async Task GetElevationProfile_OutOfRangeWgs84Coordinates_ThrowsInvalidArgument(int wkid, double x, double y)
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var path = new Proto.CoordinateSequence();
+        path.Coords.Add(new Proto.Coordinate { X = 0, Y = 0 });
+        path.Coords.Add(new Proto.Coordinate { X = x, Y = y });
+        var request = new Proto.GetElevationProfileRequest
+        {
+            LayerId = 1,
+            Line = new Proto.PolylineGeometry(),
+            SampleCount = 2,
+        };
+        request.Line.Paths.Add(path);
+        if (wkid > 0)
+        {
+            request.SpatialReference = new Proto.SpatialReference { Wkid = wkid };
+        }
+
+        var act = () => service.GetElevationProfile(request, CreateCallContext());
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        elevation.ProfileCalls.Should().Be(0);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("dem")]
+    [InlineData("DEM")]
+    [InlineData("imagery")]
+    [InlineData("dem-publication")]
+    [InlineData("1")]
+    [Trait("Category", "Unit")]
+    public async Task GetElevation_MatchingDatasetId_SamplesLayer(string datasetId)
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            DatasetId = datasetId,
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = 4.5, Y = 0 },
+        };
+
+        var response = await service.GetElevation(request, CreateCallContext());
+
+        response.NoData.Should().BeTrue();
+        elevation.PointCalls.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task GetElevation_MismatchedDatasetId_ThrowsNotFound()
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            DatasetId = "other-dataset",
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = 4.5, Y = 0 },
+        };
+
+        var act = () => service.GetElevation(request, CreateCallContext());
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.NotFound);
+        elevation.PointCalls.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task GetElevationProfile_MismatchedDatasetId_ThrowsNotFound()
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var path = new Proto.CoordinateSequence();
+        path.Coords.Add(new Proto.Coordinate { X = 0, Y = 0 });
+        path.Coords.Add(new Proto.Coordinate { X = 1, Y = 1 });
+        var request = new Proto.GetElevationProfileRequest
+        {
+            DatasetId = "other-dataset",
+            LayerId = 1,
+            Line = new Proto.PolylineGeometry(),
+            SampleCount = 2,
+        };
+        request.Line.Paths.Add(path);
+
+        var act = () => service.GetElevationProfile(request, CreateCallContext());
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.NotFound);
+        elevation.ProfileCalls.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task GetElevation_MismatchedDatasetIdOnProtectedLayer_ThrowsUnauthenticated()
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            DatasetId = "other-dataset",
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = 4.5, Y = 0 },
+        };
+
+        var act = () => service.GetElevation(request, CreateProtectedCallContext());
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.Unauthenticated);
+        elevation.PointCalls.Should().Be(0);
+    }
+
     private static HonuaElevationGrpcService CreateService(RecordingElevationService elevation)
         => new(
             elevation,
@@ -222,11 +372,14 @@ public sealed class ElevationSpatialReferenceTests
             Options.Create(new LimitsOptions()),
             NullLogger<HonuaElevationGrpcService>.Instance);
 
-    private static Proto.GetElevationRequest PointRequest(Proto.SpatialReference spatialReference)
+    private static Proto.GetElevationRequest PointRequest(
+        Proto.SpatialReference spatialReference,
+        double x = 500_000,
+        double y = 0)
         => new()
         {
             LayerId = 1,
-            Point = new Proto.PointGeometry { X = 500_000, Y = 0 },
+            Point = new Proto.PointGeometry { X = x, Y = y },
             SpatialReference = spatialReference,
         };
 
@@ -273,6 +426,8 @@ public sealed class ElevationSpatialReferenceTests
 
         public int ProfileSrid { get; private set; }
 
+        public int ProfileCalls { get; private set; }
+
         public Task<ElevationPointResult> QueryPointAsync(
             int layerId,
             double x,
@@ -304,6 +459,7 @@ public sealed class ElevationSpatialReferenceTests
             RasterMergeStrategy mergeStrategy,
             CancellationToken cancellationToken = default)
         {
+            ProfileCalls++;
             ProfileLayerId = layerId;
             ProfileSrid = lineSrid;
             return Task.FromResult(new ElevationProfileResult

@@ -328,6 +328,83 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         view.Warnings.Should().Contain("model normalized from obj");
     }
 
+    [UnitTest]
+    public async Task HostedI3sProvider_ArchiveWithNormalizedContentUri_ServesResources()
+    {
+        var executor = new ModelScenePublishExecutor(
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, _registration);
+        const string obj = "v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n";
+        var staged = await executor.IngestAsync(
+            new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "asset.obj", new ModelPlacement(-157.85, 21.30), SceneId: "uri-src"),
+            CancellationToken.None);
+
+        var glbFileName = Path.GetFileName(Directory.EnumerateFiles(staged.AssetRoot, "*.glb").Single());
+        var archiveBytes = await BuildArchiveWithContentUriAsync(
+            staged.AssetRoot,
+            glbFileName,
+            $"./nested/../{glbFileName}?v=1#part");
+
+        var importer = new SceneTilesetArchiveImporter(
+            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, _registration);
+        var imported = await importer.ImportAsync(
+            new SceneTilesetArchiveImportRequest(archiveBytes, SceneId: "uri-archive"),
+            CancellationToken.None);
+
+        var resources = await _i3sProvider.GetResourcesAsync(ToSceneDataset(imported.SceneId, imported.AssetRoot), CancellationToken.None);
+        resources.Should().NotBeNull("valid relative content URIs with query, fragment, dot, or parent segments accepted by import must resolve for I3S");
+        AssertValidI3sRootGeometry(resources!);
+    }
+
+    private static async Task<byte[]> BuildArchiveWithContentUriAsync(string assetRoot, string glbFileName, string contentUri)
+    {
+        var tilesetNode = JsonNode.Parse(await File.ReadAllTextAsync(Path.Join(assetRoot, "tileset.json")))!;
+        var content = (tilesetNode["root"]?["content"] ?? tilesetNode["root"]?["children"]?[0]?["content"])!.AsObject();
+        content["uri"] = contentUri;
+
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await using (var tilesetStream = zip.CreateEntry("tileset.json").Open())
+            {
+                await tilesetStream.WriteAsync(Encoding.UTF8.GetBytes(tilesetNode.ToJsonString()));
+            }
+
+            await using var glbStream = zip.CreateEntry(glbFileName).Open();
+            await glbStream.WriteAsync(await File.ReadAllBytesAsync(Path.Join(assetRoot, glbFileName)));
+        }
+
+        return ms.ToArray();
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("../../outside.glb")]
+    [InlineData("%2e%2e/outside.glb")]
+    [InlineData("a%252eb.glb")]
+    [InlineData("?v=1")]
+    [InlineData("#frag")]
+    [Trait("Category", "Unit")]
+    public async Task HostedI3sProvider_UnsafeContentUri_ReturnsNull(string contentUri)
+    {
+        var sceneDir = Path.Join(_outputRoot, $"unsafe-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(sceneDir);
+        var tilesetJson = $$"""
+            {
+              "asset": { "version": "1.1" },
+              "geometricError": 10,
+              "root": {
+                "boundingVolume": { "region": [-2.75, 0.37, -2.74, 0.38, 0, 10] },
+                "geometricError": 0,
+                "content": { "uri": "{{contentUri}}" }
+              }
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Join(sceneDir, "tileset.json"), tilesetJson);
+
+        var resources = await _i3sProvider.GetResourcesAsync(ToSceneDataset("unsafe", sceneDir), CancellationToken.None);
+        resources.Should().BeNull();
+    }
+
     private static SceneDataset ToSceneDataset(string sceneId, string assetRoot) => new()
     {
         Id = sceneId,
