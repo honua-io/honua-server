@@ -50,17 +50,15 @@ class CheckVendoredContractsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             manifest = write_fixture(root)
-            groups, files, errors = MOD.verify_manifest(
-                root, manifest, check_staleness=True, today=dt.date(2026, 12, 22)
-            )
-            self.assertEqual((groups, files, errors), (1, 1, []))
+            result = MOD.verify_with_staleness(root, manifest, dt.date(2026, 12, 22))
+            self.assertEqual(result, (1, 1, []))
 
     def test_single_byte_tamper_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             manifest = write_fixture(root)
             (root / "contracts/sample.json").write_text('{"ok":false}\n', encoding="utf-8")
-            _, _, errors = MOD.verify_manifest(root, manifest, today=dt.date(2026, 12, 22))
+            _, _, errors = MOD.verify_checksums(root, manifest, dt.date(2026, 12, 22))
             self.assertTrue(any("checksum drift" in e for e in errors), errors)
 
     def test_missing_file_fails_closed(self) -> None:
@@ -68,7 +66,7 @@ class CheckVendoredContractsTests(unittest.TestCase):
             root = Path(tmp)
             manifest = write_fixture(root)
             (root / "contracts/sample.json").unlink()
-            _, _, errors = MOD.verify_manifest(root, manifest, today=dt.date(2026, 12, 22))
+            _, _, errors = MOD.verify_checksums(root, manifest, dt.date(2026, 12, 22))
             self.assertTrue(any("missing file" in e for e in errors), errors)
 
     def test_unmanifested_file_fails_closed(self) -> None:
@@ -76,7 +74,7 @@ class CheckVendoredContractsTests(unittest.TestCase):
             root = Path(tmp)
             manifest = write_fixture(root)
             (root / "contracts/extra.json").write_text("{}\n", encoding="utf-8")
-            _, _, errors = MOD.verify_manifest(root, manifest, today=dt.date(2026, 12, 22))
+            _, _, errors = MOD.verify_checksums(root, manifest, dt.date(2026, 12, 22))
             self.assertTrue(any("unmanifested file" in e for e in errors), errors)
 
     def test_path_traversal_and_absolute_paths_rejected(self) -> None:
@@ -88,27 +86,24 @@ class CheckVendoredContractsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             future = write_fixture(root, pinned_at="2027-01-01")
-            _, _, errors = MOD.verify_manifest(root, future, today=dt.date(2026, 12, 22))
+            _, _, errors = MOD.verify_checksums(root, future, dt.date(2026, 12, 22))
             self.assertTrue(any("in the future" in e for e in errors), errors)
             stale = write_fixture(root, pinned_at="2026-01-01", max_age=30)
-            _, _, errors = MOD.verify_manifest(
-                root, stale, check_staleness=True, today=dt.date(2026, 12, 22)
-            )
+            _, _, errors = MOD.verify_with_staleness(root, stale, dt.date(2026, 12, 22))
             self.assertTrue(any("exceeds maxAgeDays" in e for e in errors), errors)
 
     def test_malformed_or_missing_manifest_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with self.assertRaises(ValueError):
-                MOD.verify_manifest(root, root / "missing.json")
+                MOD.verify_checksums(root, root / "missing.json")
             bad = root / "bad.json"
             bad.write_text('{"schema":"wrong","groups":[]}', encoding="utf-8")
             with self.assertRaises(ValueError):
-                MOD.verify_manifest(root, bad)
+                MOD.verify_checksums(root, bad)
 
     def test_real_repository_manifest_passes(self) -> None:
-        rc = MOD.main([])
-        self.assertEqual(rc, 0)
+        self.assertEqual(MOD.main([]), 0)
 
 
 if __name__ == "__main__":
