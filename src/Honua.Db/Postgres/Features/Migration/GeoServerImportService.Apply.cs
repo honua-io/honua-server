@@ -127,6 +127,7 @@ internal sealed partial class GeoServerImportService
                     applyPlan,
                     filteredResources,
                     request,
+                    publishedLayerIdsBySourceId,
                     cancellationToken)
                 .ConfigureAwait(false);
             stepResults.Add(stepResult);
@@ -199,6 +200,7 @@ internal sealed partial class GeoServerImportService
         MigrationApplyPlanArtifact applyPlan,
         FilteredResources filteredResources,
         GeoServerImportRequest request,
+        IReadOnlyDictionary<string, int> publishedLayerIdsBySourceId,
         CancellationToken cancellationToken)
     {
         if (step.Disposition == "unsupported")
@@ -326,7 +328,7 @@ internal sealed partial class GeoServerImportService
         MigrationFeatureCopyOutcome? copyOutcome = null;
         if (request.ApplyMode && _catalogWriter != null)
         {
-            var copyTargetTable = BuildFeatureCopyTargetTable(target);
+            var copyTargetTable = BuildFeatureCopyTargetTable(target, step.SourceId);
             try
             {
                 copyOutcome = await _catalogWriter.CopyFeatureDataAsync(
@@ -403,9 +405,14 @@ internal sealed partial class GeoServerImportService
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Conflict)
         {
             return await HandleLayerPublishingConflictAsync(
-                    step,
-                    publishRequest,
-                    ex,
+                    new LayerPublishConflict
+                    {
+                        Step = step,
+                        PublishRequest = publishRequest,
+                        ExistingLayerId = ex.LayerId,
+                        IsSourceTable = string.Equals(publishTable, target.Table, StringComparison.Ordinal),
+                        PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -438,13 +445,23 @@ internal sealed partial class GeoServerImportService
         }
     }
 
+    private sealed record LayerPublishConflict
+    {
+        public required MigrationApplyPlanStep Step { get; init; }
+        public required LayerPublishRequest PublishRequest { get; init; }
+        public required int? ExistingLayerId { get; init; }
+
+        // False for the layer's own copy, which no other source layer can have published.
+        public required bool IsSourceTable { get; init; }
+        public required IReadOnlyDictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
+    }
+
     private async Task<MigrationApplyExecutionStepResult> HandleLayerPublishingConflictAsync(
-        MigrationApplyPlanStep step,
-        LayerPublishRequest publishRequest,
-        LayerPublishingException exception,
+        LayerPublishConflict conflict,
         CancellationToken cancellationToken)
     {
-        if (_layerPublishingService == null || !exception.LayerId.HasValue)
+        var (step, publishRequest) = (conflict.Step, conflict.PublishRequest);
+        if (_layerPublishingService == null || conflict.ExistingLayerId is not { } existingLayerId)
         {
             return CreateExecutionStepResult(
                 step,
@@ -454,9 +471,17 @@ internal sealed partial class GeoServerImportService
 
         try
         {
+            if (await FindOtherLayerOnTableAsync(conflict, existingLayerId, cancellationToken).ConfigureAwait(false) is { } otherLayer)
+            {
+                return CreateExecutionStepResult(
+                    step,
+                    "manual-review",
+                    $"Table {publishRequest.Schema}.{publishRequest.Table} is already published as catalog layer {existingLayerId} for '{otherLayer}'. A table publishes one layer, so this layer was not created; publish it from its own table or view.");
+            }
+
             var linkedLayer = await _layerPublishingService.LinkExistingLayerToServiceAsync(
                     _connectionProvider.GetConnectionString(),
-                    exception.LayerId.Value,
+                    existingLayerId,
                     publishRequest.ServiceName ?? "default",
                     publishRequest.Enabled,
                     cancellationToken)
@@ -491,6 +516,27 @@ internal sealed partial class GeoServerImportService
                 "failed",
                 "The catalog apply conflict recovery failed unexpectedly and requires operator review.");
         }
+    }
+
+    // Names the different source layer that already publishes the table, from this run or an earlier
+    // one; null when the published layer is this one.
+    private async Task<string?> FindOtherLayerOnTableAsync(
+        LayerPublishConflict conflict, int existingLayerId, CancellationToken cancellationToken)
+    {
+        if (!conflict.IsSourceTable)
+        {
+            return null;
+        }
+
+        if (conflict.PublishedLayerIdsBySourceId.FirstOrDefault(published => published.Value == existingLayerId).Key is { } sourceId)
+        {
+            return sourceId;
+        }
+
+        var existingName = await _layerPublishingService!.FindLayerNameAsync(
+                _connectionProvider.GetConnectionString(), existingLayerId, cancellationToken)
+            .ConfigureAwait(false);
+        return string.Equals(existingName, conflict.PublishRequest.LayerName, StringComparison.OrdinalIgnoreCase) ? null : existingName;
     }
 
     private async Task<IReadOnlyList<MigrationApplyExecutionStepResult>> ApplyWorkspaceCatalogStepsAsync(
@@ -977,22 +1023,20 @@ internal sealed partial class GeoServerImportService
         return $"style:{service}:{styleName}";
     }
 
-    private static string BuildFeatureCopyTargetTable(LayerCatalogTarget sourceTarget)
+    // A table publishes one catalog layer, so each source layer copies into its own table. The name
+    // depends only on the layer and its source table, never on which other layers the run selected,
+    // so a later run finds the same copy.
+    private static string BuildFeatureCopyTargetTable(LayerCatalogTarget sourceTarget, string layerSourceId)
     {
-        var candidate = string.Equals(sourceTarget.Schema, "public", StringComparison.OrdinalIgnoreCase)
+        var sourceTable = string.Equals(sourceTarget.Schema, "public", StringComparison.OrdinalIgnoreCase)
             ? sourceTarget.Table.ToLowerInvariant()
             : $"{sourceTarget.Schema}_{sourceTarget.Table}".ToLowerInvariant();
-
-        if (candidate.Length <= PostgresIdentifierMaxLength)
-        {
-            return candidate;
-        }
-
+        var identity = $"{sourceTarget.Schema}\n{sourceTarget.Table}\n{layerSourceId}";
         var hash = Convert
-            .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(candidate)).AsSpan(0, FeatureCopyTargetHashByteLength))
+            .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)).AsSpan(0, FeatureCopyTargetHashByteLength))
             .ToLowerInvariant();
-        var prefixLength = PostgresIdentifierMaxLength - hash.Length - 1;
-        return $"{candidate[..prefixLength]}_{hash}";
+        var prefixLength = Math.Min(sourceTable.Length, PostgresIdentifierMaxLength - hash.Length - 1);
+        return $"{sourceTable[..prefixLength]}_{hash}";
     }
 
     private static string SerializeStyleDiagnostics(IReadOnlyList<StyleDiagnostic> diagnostics)
