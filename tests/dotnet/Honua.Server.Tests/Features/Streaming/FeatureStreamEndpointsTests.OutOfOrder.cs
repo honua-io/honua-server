@@ -12,8 +12,6 @@ namespace Honua.Server.Tests.Features.Streaming;
 
 public sealed partial class FeatureStreamEndpointsTests
 {
-    private static readonly TimeSpan OutOfOrderSettleWindow = TimeSpan.FromMilliseconds(1500);
-
     [IntegrationTest]
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_DefaultSubscription_DeliversLowerCursorArrivingAfterHigherCursorExactlyOnce()
@@ -36,25 +34,23 @@ public sealed partial class FeatureStreamEndpointsTests
         status.EventName.Should().Be("status");
         await WaitForSessionAsync(sessionManager, "sse-out-of-order", cts.Token);
 
-        var (higher, lower) = await BroadcastOutOfOrderPairWithDuplicateAsync(sessionManager, eventStore, cts.Token);
-
+        var (higher, lower, sentinel) = await BroadcastOutOfOrderPairWithDuplicateAsync(sessionManager, eventStore, cts.Token);
         var delivered = new List<string>();
-        using var settle = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-        settle.CancelAfter(OutOfOrderSettleWindow);
-        try
+        while (true)
         {
-            while (true)
+            var sseEvent = await ReadNextSseEventAsync(reader, cts.Token);
+            if (sseEvent.EventName != "feature-change")
             {
-                var sseEvent = await ReadNextSseEventAsync(reader, settle.Token);
-                if (sseEvent.EventName == "feature-change")
-                {
-                    delivered.Add(sseEvent.Data.GetProperty("eventId").GetString()!);
-                }
+                continue;
             }
-        }
-        catch (OperationCanceledException) when (settle.Token.IsCancellationRequested && !cts.IsCancellationRequested)
-        {
-            // Settle window elapsed.
+
+            var eventId = sseEvent.Data.GetProperty("eventId").GetString()!;
+            if (eventId == sentinel.EventId)
+            {
+                break;
+            }
+
+            delivered.Add(eventId);
         }
 
         AssertOutOfOrderDelivery(delivered, higher, lower);
@@ -76,31 +72,29 @@ public sealed partial class FeatureStreamEndpointsTests
         _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
         await WaitForSessionAsync(sessionManager, "ws-out-of-order", cts.Token);
 
-        var (higher, lower) = await BroadcastOutOfOrderPairWithDuplicateAsync(sessionManager, eventStore, cts.Token);
-
+        var (higher, lower, sentinel) = await BroadcastOutOfOrderPairWithDuplicateAsync(sessionManager, eventStore, cts.Token);
         var delivered = new List<string>();
-        using var settle = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-        settle.CancelAfter(OutOfOrderSettleWindow);
-        try
+        while (true)
         {
-            while (true)
+            var frame = await ReceiveWebSocketJsonAsync(ws, cts.Token);
+            if (!IsFeatureChangeFrame(frame))
             {
-                var frame = await ReceiveWebSocketJsonAsync(ws, settle.Token);
-                if (IsFeatureChangeFrame(frame))
-                {
-                    delivered.Add(frame.GetProperty("eventId").GetString()!);
-                }
+                continue;
             }
-        }
-        catch (OperationCanceledException) when (settle.Token.IsCancellationRequested && !cts.IsCancellationRequested)
-        {
-            // Settle window elapsed.
+
+            var eventId = frame.GetProperty("eventId").GetString()!;
+            if (eventId == sentinel.EventId)
+            {
+                break;
+            }
+
+            delivered.Add(eventId);
         }
 
         AssertOutOfOrderDelivery(delivered, higher, lower);
     }
 
-    private static async Task<(FeatureStreamEnvelope Higher, FeatureStreamEnvelope Lower)> BroadcastOutOfOrderPairWithDuplicateAsync(
+    private static async Task<(FeatureStreamEnvelope Higher, FeatureStreamEnvelope Lower, FeatureStreamEnvelope Sentinel)> BroadcastOutOfOrderPairWithDuplicateAsync(
         FeatureStreamSessionManager sessionManager,
         IFeatureChangeEventStore eventStore,
         CancellationToken cancellationToken)
@@ -109,6 +103,7 @@ public sealed partial class FeatureStreamEndpointsTests
         var head = await eventStore.GetCurrentCursorAsync(cancellationToken);
         var higher = CreateOutOfOrderEnvelope(head + 1_000_106, "higher");
         var lower = CreateOutOfOrderEnvelope(head + 1_000_105, "lower");
+        var sentinel = CreateOutOfOrderEnvelope(head + 1_000_107, "sentinel");
 
         // B (higher cursor) reaches the session first; A (lower cursor) arrives afterwards.
         sessionManager.Broadcast(FeatureStreamMessage.Data(higher));
@@ -116,7 +111,9 @@ public sealed partial class FeatureStreamEndpointsTests
 
         // A true duplicate (same event id and cursor), e.g. a cross-node echo.
         sessionManager.Broadcast(FeatureStreamMessage.Data(higher));
-        return (higher, lower);
+        // Sentinel marks completion of the FIFO channel drain for all three prior frames.
+        sessionManager.Broadcast(FeatureStreamMessage.Data(sentinel));
+        return (higher, lower, sentinel);
     }
 
     private static FeatureStreamEnvelope CreateOutOfOrderEnvelope(long cursor, string label) => new()
