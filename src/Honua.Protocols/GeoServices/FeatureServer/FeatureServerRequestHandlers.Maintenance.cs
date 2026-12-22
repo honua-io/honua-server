@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -476,6 +477,7 @@ internal static partial class FeatureServerEndpoints
 
         var service = validationResult.Service!;
         var publication = validationResult.Publication!;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         var resource = validationResult.Resource!;
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, resource, AuthorizationOperation.Update, service, cancellationToken).ConfigureAwait(false);
