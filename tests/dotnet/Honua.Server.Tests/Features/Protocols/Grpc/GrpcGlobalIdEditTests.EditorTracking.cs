@@ -96,6 +96,7 @@ public sealed partial class GrpcGlobalIdEditTests
         UseLayer(resource, capabilities: null);
         _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
             .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("name", "kept").Add("last_edited_user", "someone-else")));
+        ReturnWriteResult(FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(ResolvedObjectId)]));
         var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
         request.Updates.Add(update);
 
@@ -160,6 +161,7 @@ public sealed partial class GrpcGlobalIdEditTests
         }, capabilities: null);
         _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
             .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("name", "kept").Add("last_edited_user", "someone-else")));
+        ReturnWriteResult(FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(ResolvedObjectId)]));
         var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
         request.Updates.Add(ForgedTrackingFeature(ResolvedObjectId));
         request.Updates.Add(ForgedTrackingFeature(ResolvedObjectId));

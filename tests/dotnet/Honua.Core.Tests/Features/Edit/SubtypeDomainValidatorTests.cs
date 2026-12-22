@@ -149,9 +149,11 @@ public sealed class SubtypeDomainValidatorTests
     public void AttributeRules_CalculatedOnInsertWithAnOwnerStampedSubtype_IsJudgedByTheFieldsOwnDomain()
         => RejectedInserts(CalculatingResource("material", "'Y'") with { OwnerEditPolicy = StampingPolicy }).Should().ContainSingle();
 
-    [UnitTest]
-    public void AttributeRules_SubmittedOnInsertWithAnOwnerStampedSubtype_IsNotRejudgedForAnotherCalculation()
-        => RejectedInserts(CalculatingResource("diameter", "5") with { OwnerEditPolicy = StampingPolicy }, ("material", "Y")).Should().BeEmpty();
+    [UnitTheory]
+    [InlineData("diameter", "5")]
+    [InlineData("pipe_type", "3")]
+    public void AttributeRules_SubmittedOnInsertWithAnOwnerStampedSubtype_IsNotRejudgedForAnotherCalculation(string field, string expression)
+        => RejectedInserts(CalculatingResource(field, expression) with { OwnerEditPolicy = StampingPolicy }, ("material", "Y")).Should().BeEmpty();
 
     [UnitTest]
     public void AttributeRules_CalculatedOnInsertWithAnUnstampedOwnerSubtype_IsJudgedByTheSubtypesDomain()

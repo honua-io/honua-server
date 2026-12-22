@@ -82,18 +82,19 @@ public static partial class FeatureEditGate
     {
         var resource = check.Resource;
         var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
+        var subtypeIsReplaced = IsSubtypeReplacedByTheOwner(resource, row);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var calculated = result.CalculatedFields
-            .Concat(FieldsLosingTheirSubtypeDomain(check, row, subtypeDomainFields))
+            .Concat(subtypeIsReplaced ? [] : FieldsLosingTheirSubtypeDomain(check, row, subtypeDomainFields))
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
         return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
         {
-            SubtypeDomainFields = IsSubtypeReplacedByTheOwner(resource, row) ? FrozenSet<string>.Empty : subtypeDomainFields,
+            SubtypeDomainFields = subtypeIsReplaced ? FrozenSet<string>.Empty : subtypeDomainFields,
         });
     }
 
