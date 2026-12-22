@@ -1184,9 +1184,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupLifecycle_MembershipChanges_SyncRoles"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate"
+      ],
       "proof_ledger_surface": "scim-provisioning",
       "maturity": "implemented",
       "capability": "identity.scim"
@@ -1422,9 +1425,12 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Capabilities.DeploymentCapabilityProfileIntegrationTests.FolderPath_ConfiguredProfile_EnforcesItsCapability",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_AnonymousCaller_SeesOnlyPublicFolderServices",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_FolderPublicName_ResolvesLeafAndQualifiedSpellings"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_FolderPublicName_ResolvesLeafAndQualifiedSpellings",
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.GeoServicesAdminServiceResource_UnknownFolder_Returns404"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.GeoServicesAdminServiceResource_UnknownFolder_Returns404"
+      ],
       "proof_ledger_surface": "geoservices-catalog",
       "maturity": "implemented",
       "capability": "serve.geoservices-root"
@@ -9038,7 +9044,6 @@
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OData_GetServiceDocument_ShouldReturnMetadata",
         "Honua.Server.Tests.Features.Infrastructure.EmptyServerCatalogEndpointTests.GetODataServiceDocument_FreshServer_Returns404NotFiveHundred",
         "Honua.Server.Tests.Features.Protocols.OData.ODataClientCertificationTests.CertConn01_ServiceRootReachable",
-        "Honua.Server.Tests.Features.Protocols.OData.ODataClientCertificationTests.CertConn02_TlsHandshake",
         "Honua.Server.Tests.Features.Protocols.OData.ODataClientCertificationTests.CertDisc01_ServiceDocumentLists",
         "Honua.Server.Tests.Features.Protocols.OData.ODataClientIntegrationTests.ServiceDocument_ContainsExpectedEntitySets",
         "Honua.Server.Tests.Features.Protocols.OData.ODataClientIntegrationTests.ServiceDocument_HasAbsoluteContextUrl",
@@ -11464,9 +11469,12 @@
         "Honua.Server.Tests.Features.Capabilities.DeploymentCapabilityProfileIntegrationTests.FolderPath_ConfiguredProfile_EnforcesItsCapability",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_AnonymousCaller_SeesOnlyPublicFolderServices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_DuplicatePublicLeaves_RequiresQualifiedFolder",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_FolderPublicName_ResolvesLeafAndQualifiedSpellings"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.Sharing.FolderAdminProbeTests.ServiceProbe_FolderPublicName_ResolvesLeafAndQualifiedSpellings",
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.GeoServicesAdminServiceResource_UnknownFolder_Returns404"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.GeoServicesAdminServiceResource_UnknownFolder_Returns404"
+      ],
       "proof_ledger_surface": "geoservices-catalog",
       "maturity": "implemented",
       "capability": "serve.geoservices-root"
@@ -18880,8 +18888,10 @@
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_MarkersAboveCommunityLimit_ReturnsImage",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_MarkersExceedProHardCap_ReturnsBadRequest",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_PathAboveCommunityLimit_ReturnsImage",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_PathExceedsProHardCap_ReturnsBadRequest",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ReturnsETag",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_UnsupportedDpiFallsToDefault_ReturnsImage",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_UnsupportedFormat_ReturnsBadRequest",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_Webp_ReturnsWebp",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_WithDpi72_ReturnsImage",
         "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_WithInvalidLayers_ReturnsBadRequest",
@@ -23842,9 +23852,14 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan"
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_ReadOnlyApiKey_Returns403"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_ReadOnlyApiKey_Returns403"
+      ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
@@ -23857,10 +23872,17 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_ReadOnlyApiKey_Returns403",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_DistinctTenants_ProduceDistinctReviewIds",
         "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval",
         "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ReviewEndpoints_ReadOnlyApiKey_Returns403",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_DistinctTenants_ProduceDistinctReviewIds"
+      ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
@@ -25778,6 +25800,7 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.McpEnabledFalse_Returns404ForMcpAndMetadataEvenWithBearerHeader",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.ProtocolsEnabled_NarrowedAllowlist_Returns404ForDisabledAnd200ForEnabled",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.RequireAuthForDiscovery_RejectsUnauthenticatedToolsServesMetadataAnonymouslyAndEnforcesRfc8707Audience",
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.McpInitialize_WhenRequireAuthForDiscoveryEnabled_AnonymousReturns401",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_DistributedCacheWithoutRedis_FallsBackToMemoryReplayProtection",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_ReusedBearerToken_IsAdmittedWithinLifetimeButReplaysOnMcpWhenReplayProtectionEnabled",
         "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
@@ -25793,6 +25816,7 @@
         "Honua.Server.Tests.Features.OperationsToolset.OperatorJourneyMcpIntegrationTests.AdminKey_ConfiguresThroughMcp_AndNonAdminCreatesNoRow",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.AgentProposal_ImportsOnlyAfterHumanApproval_AndNonAdminIsRefused",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding",
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.McpInitialize_WhenRequireAuthForDiscoveryEnabled_AnonymousReturns401",
         "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
@@ -30277,10 +30301,13 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithMembers_MapsRoleToMembers",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_OverlongPersistedFields_ReturnInvalidValue"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate"
+      ],
       "proof_ledger_surface": "scim-provisioning",
       "maturity": "implemented",
       "capability": "identity.scim"
@@ -30507,6 +30534,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.HandlerAuthedAllowlistedRoutes_AnonymousCaller_IsDenied",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_Anonymous_Returns401",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_Authenticated_CreatesGroupOwnedByCaller",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_FormToken_AuthenticatesAndPreservesFormForEndpoint",
@@ -30516,6 +30544,7 @@
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.SharingMutations_AgentBearer_CannotChangeAccessEvenAsOwnerOrAdmin"
       ],
       "security_tests": [
+        "Honua.Server.Tests.Features.Security.AllowlistedHandlerAuthDenialMatrixTests.HandlerAuthedAllowlistedRoutes_AnonymousCaller_IsDenied",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_Anonymous_Returns401",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_Authenticated_CreatesGroupOwnedByCaller",
         "Honua.Server.Tests.Features.Sharing.SharingCommunityTests.CreateGroup_FormToken_AuthenticatesAndPreservesFormForEndpoint",
@@ -30735,6 +30764,8 @@
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_UnknownToken_ReturnsActiveFalse",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_ValidJwtAccessToken_ReturnsActiveTrue",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WhenDisabled_Returns404",
+        "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WithNonAdminBearerToken_Returns401Or403",
+        "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WithReadOnlyApiKey_Returns403",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2Tests.Introspect_WhenDisabled_Returns404",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2Tests.Introspect_WhenEnabledForUnknownToken_ReturnsActiveFalse",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked"
@@ -30747,6 +30778,8 @@
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_UnknownToken_ReturnsActiveFalse",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_ValidJwtAccessToken_ReturnsActiveTrue",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WhenDisabled_Returns404",
+        "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WithNonAdminBearerToken_Returns401Or403",
+        "Honua.Server.Tests.Features.Sharing.SharingOAuth2IntrospectionTests.Introspect_WithReadOnlyApiKey_Returns403",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2Tests.Introspect_WhenDisabled_Returns404",
         "Honua.Server.Tests.Features.Sharing.SharingOAuth2Tests.Introspect_WhenEnabledForUnknownToken_ReturnsActiveFalse"
       ],
@@ -31123,12 +31156,14 @@
         "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_RerunSameDocument_YieldsCachedEventsForEveryNode",
         "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_ReservedDatasetKind_StreamsFailedWithSpecKindNotInS1",
         "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_WithCommunityLicense_ReturnsPaymentRequired",
+        "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_WithDevAuthDisabled_AnonymousReturns401",
         "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_WithoutEventStreamAccept_Returns400",
         "Honua.Server.Tests.Features.Spec.SpecSurfaceHardeningTests.Apply_MaxConcurrency_IsClampedToTheServerCeiling",
         "Honua.Server.Tests.Features.Spec.SpecSurfaceHardeningTests.Apply_RefusedRequest_NeverStartsTheEngineOrIssuesAToken"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Spec.GrpcSpecAuthorizationIntegrationTests.SpecAuthorization_RealTransportMatrix_MatchesRestAndStopsDeniedCalls",
+        "Honua.Server.Tests.Features.Spec.SpecEndpointsTests.Apply_WithDevAuthDisabled_AnonymousReturns401",
         "Honua.Server.Tests.Features.Spec.SpecSurfaceHardeningTests.Apply_MaxConcurrency_IsClampedToTheServerCeiling",
         "Honua.Server.Tests.Features.Spec.SpecSurfaceHardeningTests.Apply_RefusedRequest_NeverStartsTheEngineOrIssuesAToken"
       ],
