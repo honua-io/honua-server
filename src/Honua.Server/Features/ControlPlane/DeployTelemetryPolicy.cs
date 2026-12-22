@@ -520,16 +520,12 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateCanaryPreset(IReadOnlyDictionary<string, string> parameters, string presetName)
     {
-        var hasCanarySignal = Get(parameters, "telemetry.prometheus.canary_selector") != null
-            || Get(parameters, "telemetry.prometheus.canary_job") != null;
-        var usedAggregateFallback = !hasCanarySignal
-            && (Get(parameters, "telemetry.prometheus.selector") != null
-                || Get(parameters, "telemetry.prometheus.job") != null);
         var selector = BuildPrometheusSelector(
             parameters,
             selectorKey: "telemetry.prometheus.canary_selector",
             jobKey: "telemetry.prometheus.canary_job",
             defaultJob: DefaultCanaryPrometheusJob,
+            out var usedAggregateFallback,
             fallbackSelectorKey: "telemetry.prometheus.selector",
             fallbackJobKey: "telemetry.prometheus.job");
 
@@ -583,22 +579,53 @@ internal sealed record DeployTelemetryPolicy
         string? defaultJob,
         string? fallbackSelectorKey = null,
         string? fallbackJobKey = null)
+        => BuildPrometheusSelector(
+            parameters,
+            selectorKey,
+            jobKey,
+            defaultJob,
+            out _,
+            fallbackSelectorKey,
+            fallbackJobKey);
+
+    private static string BuildPrometheusSelector(
+        IReadOnlyDictionary<string, string> parameters,
+        string selectorKey,
+        string jobKey,
+        string? defaultJob,
+        out bool usedFallback,
+        string? fallbackSelectorKey = null,
+        string? fallbackJobKey = null)
     {
-        var rawSelector = Get(parameters, selectorKey)
-            ?? (fallbackSelectorKey != null ? Get(parameters, fallbackSelectorKey) : null);
+        var primarySelector = Get(parameters, selectorKey);
+        var fallbackSelector = fallbackSelectorKey != null ? Get(parameters, fallbackSelectorKey) : null;
+        var primaryJob = Get(parameters, jobKey);
+        var fallbackJob = fallbackJobKey != null ? Get(parameters, fallbackJobKey) : null;
         var extraSelector = Get(parameters, "telemetry.prometheus.extra_selector");
-        var job = Get(parameters, jobKey)
-            ?? (fallbackJobKey != null ? Get(parameters, fallbackJobKey) : null)
-            ?? defaultJob;
 
         var matchers = new List<string>();
-        if (!string.IsNullOrWhiteSpace(rawSelector))
+        usedFallback = false;
+        if (!string.IsNullOrWhiteSpace(primarySelector))
         {
-            matchers.Add(rawSelector);
+            matchers.Add(primarySelector);
         }
-        else if (!string.IsNullOrWhiteSpace(job))
+        else if (!string.IsNullOrWhiteSpace(fallbackSelector))
         {
-            matchers.Add($"job={QuotePrometheusValue(job)}");
+            matchers.Add(fallbackSelector);
+            usedFallback = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(primaryJob))
+        {
+            matchers.Add($"job={QuotePrometheusValue(primaryJob)}");
+        }
+        else if (!string.IsNullOrWhiteSpace(fallbackJob))
+        {
+            matchers.Add($"job={QuotePrometheusValue(fallbackJob)}");
+            usedFallback = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(defaultJob))
+        {
+            matchers.Add($"job={QuotePrometheusValue(defaultJob)}");
         }
 
         if (!string.IsNullOrWhiteSpace(extraSelector))

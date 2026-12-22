@@ -17,6 +17,8 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.ControlPlane;
 
+internal sealed class MetadataReleaseDataJobTimeoutException(string message) : TimeoutException(message);
+
 internal sealed class MetadataReleasePreflightGate(
     IServiceScopeFactory scopeFactory) : IMetadataReleasePreflightGate
 {
@@ -162,7 +164,7 @@ internal sealed class MetadataReleaseDataJobDispatcher(
             if (DateTimeOffset.UtcNow > deadline)
             {
                 await RequestCancellationBestEffortAsync(jobStore, jobOperationId).ConfigureAwait(false);
-                throw new TimeoutException($"Data-populate job '{jobOperationId}' did not complete within {MaxWait}.");
+                throw new MetadataReleaseDataJobTimeoutException($"Data-populate job '{jobOperationId}' did not complete within {MaxWait}.");
             }
 
             await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
