@@ -27,25 +27,10 @@ public sealed class Cql2SecurityRefusalTests
     }
 
     [UnitTest]
-    [SecurityTest("Ensures deeply nested CQL2 text expressions are rejected before exhausting the stack.")]
-    public void Cql2Parser_DeeplyNestedParentheses_ThrowsArgumentException()
-    {
-        const int depth = 120;
-        var expression = new string('(', depth) + "name = 'ok'" + new string(')', depth);
-        var parser = new Cql2Parser();
-
-        var act = () => parser.Parse(expression);
-
-        var thrown = act.Should().Throw<ArgumentException>().Which;
-        thrown.InnerException.Should().NotBeNull();
-        thrown.InnerException!.Message.Should().ContainEquivalentOf("depth");
-    }
-
-    [UnitTest]
     [SecurityTest("Ensures deeply nested CQL2-JSON boolean expressions are rejected before exhausting the stack.")]
     public void Cql2JsonParser_DeeplyNestedNotExpressions_ThrowsArgumentException()
     {
-        const int depth = 120;
+        var depth = FilterParserGuard.MaxExpressionDepth + 1;
         var builder = new StringBuilder();
         for (var i = 0; i < depth; i++)
         {
@@ -63,7 +48,7 @@ public sealed class Cql2SecurityRefusalTests
         var act = () => parser.Parse(builder.ToString());
 
         act.Should().Throw<ArgumentException>()
-            .WithMessage("*depth*");
+            .WithMessage("*maximum configured depth of 64*");
     }
 
     [UnitTest]

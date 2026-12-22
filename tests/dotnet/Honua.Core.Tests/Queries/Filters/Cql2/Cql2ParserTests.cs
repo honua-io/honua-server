@@ -5,6 +5,7 @@ using System.Linq;
 using FluentAssertions;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Cql2;
+using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -257,6 +258,7 @@ public class Cql2ParserTests
     }
 
     [Trait("Tier", "Fast")]
+    [SecurityTest("Ensures deeply nested CQL2 text expressions are rejected before exhausting the stack.")]
     [Fact]
     public void Parse_WithNestedParenthesesBeyondLimit_ThrowsArgumentException()
     {

@@ -34,7 +34,10 @@ public sealed class PluginCustomEndpointsTests
 {
     private const string Route = "/plugins/utility/status";
 
-    private static TestServer CreateServer(HonuaEdition edition, bool enabled = true)
+    private static TestServer CreateServer(
+        HonuaEdition edition,
+        bool enabled = true,
+        CancellationProbe? cancellationProbe = null)
     {
         var host = new HostBuilder()
             .ConfigureWebHost(webHost =>
@@ -46,6 +49,7 @@ public sealed class PluginCustomEndpointsTests
                         services.AddLogging();
                         services.AddSingleton<ILicenseEntitlementService>(new TestLicenseEntitlementService(edition));
                         services.AddSingleton<IAuditLog, NullAuditLog>();
+                        services.AddSingleton(cancellationProbe ?? new CancellationProbe());
 
                         var configuration = new ConfigurationBuilder()
                             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -241,13 +245,19 @@ public sealed class PluginCustomEndpointsTests
     [Endpoint("GET /plugins/cancellable")]
     public async Task CustomEndpoint_CallerCancellation_PropagatesToHandler()
     {
-        using var server = CreateServer(HonuaEdition.Enterprise);
+        var probe = new CancellationProbe();
+        using var server = CreateServer(HonuaEdition.Enterprise, cancellationProbe: probe);
         using var client = server.CreateClient();
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        using var cts = new CancellationTokenSource();
 
-        var act = () => client.GetAsync("/plugins/cancellable", cts.Token);
+        var requestTask = client.GetAsync("/plugins/cancellable", cts.Token);
+        await probe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        await cts.CancelAsync();
+
+        var act = async () => await requestTask;
         await act.Should().ThrowAsync<OperationCanceledException>();
+        await probe.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Plugin("split-get", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
@@ -340,9 +350,23 @@ public sealed class PluginCustomEndpointsTests
             => ValueTask.FromResult(PluginEndpointResponse.Status(StatusCodes.Status204NoContent));
     }
 
+    public sealed class CancellationProbe
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     [Plugin("cancellable", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
     public sealed class CancellableEndpointPlugin : ICustomEndpoint
     {
+        private readonly CancellationProbe _probe;
+
+        public CancellableEndpointPlugin(CancellationProbe probe)
+        {
+            _probe = probe;
+        }
+
         public IReadOnlyList<string> Methods { get; } = ["GET"];
 
         public string Pattern => "cancellable";
@@ -353,8 +377,17 @@ public sealed class PluginCustomEndpointsTests
             PluginEndpointRequest request,
             CancellationToken cancellationToken)
         {
-            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
-            return PluginEndpointResponse.Status(StatusCodes.Status200OK);
+            _probe.Entered.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+                return PluginEndpointResponse.Status(StatusCodes.Status200OK);
+            }
+            catch (OperationCanceledException)
+            {
+                _probe.Canceled.TrySetResult();
+                throw;
+            }
         }
     }
 }
