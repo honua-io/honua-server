@@ -44,6 +44,10 @@ internal sealed partial class DeployWorkflowReconciler
         return updated;
     }
 
+    // An accepted rollback whose provider call failed transiently still has to reach the provider.
+    private static bool AwaitsProviderEvidence(WorkflowOperationRecord current, WorkflowOperationRecord previous)
+        => current.Status == WorkflowOperationStatus.RollbackRequested && !HasPendingRollbackRetry(previous);
+
     // An operator retry claims the record the same way, so only one of the two calls the provider.
     private async Task<WorkflowOperationRecord?> ClaimRollbackRetryAsync(
         WorkflowOperationRecord operation,

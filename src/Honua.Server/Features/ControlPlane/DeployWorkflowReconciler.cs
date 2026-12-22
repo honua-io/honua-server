@@ -573,11 +573,8 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         }
 
-        // An accepted rollback whose provider call failed transiently still has to reach the provider.
-        var awaitsProviderEvidence = current.Status == WorkflowOperationStatus.RollbackRequested &&
-            !HasPendingRollbackRetry(previous);
         if (string.IsNullOrWhiteSpace(rollbackReason) ||
-            awaitsProviderEvidence ||
+            AwaitsProviderEvidence(current, previous) ||
             current.Status == WorkflowOperationStatus.RolledBack)
         {
             return current;
@@ -589,8 +586,7 @@ internal sealed partial class DeployWorkflowReconciler(
             return current;
         }
 
-        var claimed = await ClaimRollbackRetryAsync(current, cancellationToken).ConfigureAwait(false);
-        if (claimed is null)
+        if (await ClaimRollbackRetryAsync(current, cancellationToken).ConfigureAwait(false) is not { } claimed)
         {
             return current;
         }

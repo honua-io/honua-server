@@ -512,13 +512,14 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateCanaryPreset(IReadOnlyDictionary<string, string> parameters, string presetName)
     {
-        var (selector, usedAggregateFallback) = BuildPrometheusSelector(parameters, CanarySource);
+        var canary = BuildPrometheusSelector(parameters, CanarySource);
+        var selector = canary.Value;
 
         return string.IsNullOrWhiteSpace(selector)
             ? InvalidPreset($"Deploy telemetry policy '{presetName}' requires a canary Prometheus selector or canary job.")
             : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(3), minimumSampleCount: 10) with
             {
-                IsCandidateScoped = !usedAggregateFallback
+                IsCandidateScoped = !canary.UsedFallback
             };
     }
 
@@ -562,7 +563,10 @@ internal sealed record DeployTelemetryPolicy
         public PrometheusSelectorSource? Fallback { get; init; }
     }
 
-    private readonly record struct PrometheusSelector(string Value, bool UsedFallback);
+    private sealed record PrometheusSelector(string Value)
+    {
+        public bool UsedFallback { get; init; }
+    }
 
     private static readonly PrometheusSelectorSource AggregateSource =
         new("telemetry.prometheus.selector", "telemetry.prometheus.job", DefaultPrometheusJob);
@@ -577,9 +581,9 @@ internal sealed record DeployTelemetryPolicy
         IReadOnlyDictionary<string, string> parameters,
         PrometheusSelectorSource source)
     {
-        var (matcher, usedFallback) = SelectPrometheusMatcher(parameters, source);
-        var matchers = new[] { matcher, Get(parameters, "telemetry.prometheus.extra_selector") };
-        return new(string.Join(",", matchers.Where(static value => !string.IsNullOrWhiteSpace(value))), usedFallback);
+        var selected = SelectPrometheusMatcher(parameters, source);
+        var matchers = new[] { selected.Value, Get(parameters, "telemetry.prometheus.extra_selector") };
+        return selected with { Value = string.Join(",", matchers.Where(static value => !string.IsNullOrWhiteSpace(value))) };
     }
 
     // A selector is more specific than a job, so a fallback selector wins over the source's own job.
@@ -589,22 +593,22 @@ internal sealed record DeployTelemetryPolicy
     {
         if (ReadConfigured(parameters, source.SelectorKey) is { } selector)
         {
-            return new(selector, UsedFallback: false);
+            return new(selector);
         }
 
         if (ReadConfigured(parameters, source.Fallback?.SelectorKey) is { } fallbackSelector)
         {
-            return new(fallbackSelector, UsedFallback: true);
+            return new(fallbackSelector) { UsedFallback = true };
         }
 
         if (ReadConfigured(parameters, source.JobKey) is { } job)
         {
-            return new(JobMatcher(job), UsedFallback: false);
+            return new(JobMatcher(job));
         }
 
         return ReadConfigured(parameters, source.Fallback?.JobKey) is { } fallbackJob
-            ? new(JobMatcher(fallbackJob), UsedFallback: true)
-            : new(JobMatcher(source.DefaultJob), UsedFallback: false);
+            ? new(JobMatcher(fallbackJob)) { UsedFallback = true }
+            : new(JobMatcher(source.DefaultJob));
     }
 
     private static string? ReadConfigured(IReadOnlyDictionary<string, string> parameters, string? key)

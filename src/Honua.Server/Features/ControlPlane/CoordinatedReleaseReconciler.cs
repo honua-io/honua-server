@@ -71,19 +71,26 @@ internal sealed partial class CoordinatedReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            if (ReleaseReconciliationTransientErrors.MayRetry(ex, reconciledVersion))
-            {
-                Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
-                await ReleaseReconciliationTransientErrors
-                    .RecordDeferralAsync(workflowStore, reconciledVersion, reconciliationCancellation.Token)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
-            }
-
+            await DeferOrFailAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task DeferOrFailAsync(
+        WorkflowOperationRecord? operation,
+        Exception ex,
+        CancellationTokenSource reconciliationCancellation)
+    {
+        if (ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
+        {
+            Log.CoordinatedReleaseDeferred(logger, operation?.OperationId ?? "unknown", ex.GetType().Name);
+            await ReleaseReconciliationTransientErrors
+                .RecordDeferralAsync(workflowStore, operation, reconciliationCancellation.Token)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await MarkFailedAsync(operation, ex, reconciliationCancellation).ConfigureAwait(false);
         }
     }
 
