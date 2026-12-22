@@ -59,6 +59,19 @@ public sealed class FeatureServerLayerFilterEditTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertOfARowNoLayerServes_AddsItWithoutDisclosingTheStoredRow()
+    {
+        _fixture.HideRowsThroughTheResource();
+
+        var body = await UpsertStoredNameAsync();
+
+        ErrorCode(body).Should().BeNull(body);
+        (await CountAsync(StoredName)).Should().Be(2, body);
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Delete)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
     public async Task DeleteFeatures_WhereMatchesARowOnlyASiblingLayerHides_DeletesIt()

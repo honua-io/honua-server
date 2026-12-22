@@ -4,9 +4,9 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -196,6 +196,8 @@ internal static partial class FeatureServerEndpoints
         internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
 
         internal required string MatchingField { get; init; }
+
+        internal required MetadataV2Object UnmaskedResource { get; init; }
     }
 
     internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
@@ -226,10 +228,11 @@ internal static partial class FeatureServerEndpoints
             VersionContext = target.VersionContext is { IsDefault: false } version ? version : null,
         };
         var unmatched = CollectAppendMatchKeys(target.Features, field).Keys.Where(key => !matches.ContainsKey(key)).ToArray();
-        var rowSecurity = context.RequestServices.GetService<IRowLevelSecurityFilterSource>() is { } source && unmatched.Length > 0
-            ? await source.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false)
+        var resourceFilter = unmatched.Length > 0
+            ? await LayerReadSecurityResolver.FromServices(context.RequestServices)
+                .ResolveResourceFilterAsync(target.UnmaskedResource, cancellationToken).ConfigureAwait(false)
             : null;
-        return await lookup.FindAbsencesAsync(unmatched, rowSecurity, cancellationToken).ConfigureAwait(false) is { } absences
+        return await lookup.FindAbsencesAsync(unmatched, resourceFilter, cancellationToken).ConfigureAwait(false) is { } absences
             ? (new AppendUpsertMatches(matches) { ExpectedAbsences = absences }, null)
             : (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.");
     }
@@ -294,11 +297,12 @@ internal static partial class FeatureServerEndpoints
             return rows;
         }
 
-        // A layer filter decides which rows can be updated, but a key is unique among all rows of the resource.
-        // Row security still applies, so the answer never tells a caller about a row withheld from that caller.
+        // A layer filter decides which rows can be updated, but a key is unique among the rows any layer can serve.
+        // The resource's own filter and row security still apply, so the answer never tells a caller about a row
+        // that no layer would serve them.
         // Null when a row outside the layer already holds one of the keys.
         internal async Task<ImmutableArray<ExpectedAbsence>?> FindAbsencesAsync(
-            string[] unmatchedKeys, SqlFragment? rowSecurity, CancellationToken cancellationToken)
+            string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
         {
             var absences = ImmutableArray.CreateBuilder<ExpectedAbsence>();
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
@@ -308,14 +312,14 @@ internal static partial class FeatureServerEndpoints
                     continue;
                 }
 
-                var everyRow = query with { EnforcedSqlFilter = rowSecurity ?? EveryRow };
-                var stored = await ReadRowsAsync(everyRow, cancellationToken).ConfigureAwait(false);
+                var servable = query with { EnforcedSqlFilter = resourceFilter ?? EveryRow };
+                var stored = await ReadRowsAsync(servable, cancellationToken).ConfigureAwait(false);
                 if (stored.Exists(row => batch.Contains(row.Key)))
                 {
                     return null;
                 }
 
-                absences.Add(new ExpectedAbsence(everyRow) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
+                absences.Add(new ExpectedAbsence(servable) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
             }
 
             return absences.ToImmutable();

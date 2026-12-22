@@ -31,5 +31,17 @@ public static class LayerFilterFixtureExtensions
                 : layer)],
         });
 
+    public static void HideRowsThroughTheResource(this WebAppFixture fixture)
+        => fixture.MutateV2Graph(static graph =>
+        {
+            var published = graph.Publications.First(IsTestLayer);
+            return graph with
+            {
+                Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == published.ResourceId
+                    ? resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = OnlyTheFirstRow } }
+                    : resource)],
+            };
+        });
+
     private static bool IsTestLayer(MetadataV2Layer layer) => layer.LayerIndex == WebAppFixture.TestLayerId;
 }

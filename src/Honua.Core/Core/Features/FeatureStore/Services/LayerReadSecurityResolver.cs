@@ -171,6 +171,10 @@ public sealed class LayerReadSecurityResolver
             : await _rlsFilterSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
+    // The rows of a resource that any of its layers may serve to this caller.
+    public Task<SqlFragment?> ResolveResourceFilterAsync(MetadataV2Object resource, CancellationToken cancellationToken)
+        => ResolveEnforcedSqlFilterAsync(new LayerReadSecurityTarget(resource), cancellationToken);
+
     public async Task EnsureNoUnenforcedPolicyAsync(
         string providerDisplayName,
         int layerId,
