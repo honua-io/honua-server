@@ -148,7 +148,18 @@ public sealed partial class LayerPublishingIntegrationTests
         => (await ReadServedFieldsAsync()).Select(field => JsonElement.Parse(field))
             .Single(field => field.GetProperty("name").GetString() == fieldName);
 
-    private sealed record ConsoleField(string Name, string Type, string? Alias, ConsoleDomain? Domain, bool Hidden);
+    private sealed record ConsoleField
+    {
+        public required string Name { get; init; }
+
+        public required string Type { get; init; }
+
+        public string? Alias { get; init; }
+
+        public ConsoleDomain? Domain { get; init; }
+
+        public bool Hidden { get; init; }
+    }
 
     private sealed record ConsoleDomain
     {

@@ -46,14 +46,12 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             .WithSummary("Bring a source-backed layer's fields back in line with its source table");
     }
 
-    private static async Task<IResult> HandleGetLayerFields(
-        int storageLayerId,
-        HttpContext context,
-        [FromServices] IResourceValidator resourceValidator,
-        [FromServices] ILayerFieldConfigurationStore fieldConfigurationStore,
-        [FromServices] IMetadataV2GraphStore graphStore,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> HandleGetLayerFields(int storageLayerId, HttpContext context)
     {
+        var cancellationToken = context.RequestAborted;
+        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
+        var fieldConfigurationStore = context.RequestServices.GetRequiredService<ILayerFieldConfigurationStore>();
+        var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
         var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, cancellationToken).ConfigureAwait(false);
         if (layerResult.Problem != null || layerResult.Resource == null)
         {

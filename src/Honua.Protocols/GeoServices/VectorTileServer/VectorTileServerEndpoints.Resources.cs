@@ -413,7 +413,7 @@ internal static partial class VectorTileServerEndpoints
             return serviceError;
         }
 
-        if (!BundledGlyphs.TryGetGlyphPbf(fontstack, range, out var glyphPbf))
+        if (BundledGlyphs.FindGlyphPbf(fontstack, range) is not { } glyphPbf)
         {
             return StandardErrorHelpers.CreateNotFound(
                 context,

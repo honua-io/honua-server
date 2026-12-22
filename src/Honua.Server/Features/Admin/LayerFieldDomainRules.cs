@@ -154,7 +154,7 @@ internal static class LayerFieldDomainRules
     }
 
     // Clients may respell a bound when they send back the range they read: 0.0 as 0, or the largest long as its nearest
-    // double, which no longer fits the field.
+    // double, which is too large for the field.
     private static bool IsSameBound(MetadataV2FieldType type, JsonElement current, JsonElement sent)
         => current.GetRawText() == sent.GetRawText()
            || (IsExact(type)
