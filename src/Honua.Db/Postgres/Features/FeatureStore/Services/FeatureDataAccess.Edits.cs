@@ -1909,13 +1909,13 @@ internal sealed partial class FeatureDataAccess
         // caller's predicate and rolled back when it falls outside it, which the autocommit
         // bulk INSERT cannot do. Creates carrying explicit object IDs (CreateUnderOwnId) also
         // stay on the single-row path because CreateBatchWithConnectionAsync omits objectid.
-        if (CanUseNonTransactionalCreateBatch(
-                transaction,
-                features,
-                outboxActive,
-                FeatureOperationEvidenceScope.IsActive,
-                ReplicaUploadOriginScope.Current,
-                writeCheck))
+        if (transaction == null
+            && features.Length > 1
+            && !outboxActive
+            && !FeatureOperationEvidenceScope.IsActive
+            && ReplicaUploadOriginScope.Current is null
+            && writeCheck is null
+            && !features.Any(static feature => feature.CreateUnderOwnId))
         {
             return await ExecuteAdaptiveNonTransactionalCreateBatchAsync(
                 features,
@@ -2123,21 +2123,6 @@ internal sealed partial class FeatureDataAccess
 
         public ImmutableArray<EditOperationResult> Results { get; } = results;
     }
-
-    internal static bool CanUseNonTransactionalCreateBatch(
-        NpgsqlTransaction? transaction,
-        ImmutableArray<Feature> features,
-        bool outboxActive,
-        bool evidenceActive,
-        string? replicaOrigin,
-        SqlFragment? writeCheck)
-        => transaction is null
-            && features.Length > 1
-            && !outboxActive
-            && !evidenceActive
-            && replicaOrigin is null
-            && writeCheck is null
-            && !features.Any(static feature => feature.CreateUnderOwnId);
 
     private static ImmutableArray<T> Slice<T>(ImmutableArray<T> source, int start, int length)
     {

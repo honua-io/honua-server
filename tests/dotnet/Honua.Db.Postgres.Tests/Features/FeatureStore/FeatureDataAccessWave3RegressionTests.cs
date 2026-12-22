@@ -2,20 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data;
-using System.Data.Common;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Attachments;
-using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.ObjectPool;
-using Npgsql;
-using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -43,7 +34,7 @@ public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task ApplyEdits_NonTransactionalCreatesWithOwnIds_PreservesExplicitObjectIds()
     {
-        var dataAccess = CreateDataAccess();
+        var dataAccess = PostgresRowSecurityWriteCheckIntegrationTests.CreateDataAccessContext(fixture, _schema).DataAccess;
         var batch = FeatureEditBatch.Create(
             creates:
             [
@@ -57,12 +48,24 @@ public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixtur
         result.CreateResults.Should().HaveCount(2);
         result.CreateResults.Should().OnlyContain(static r => r.IsSuccess);
         result.CreateResults.Select(static r => r.ObjectId).Should().Equal(7001L, 7002L);
+
+        var persistedIds = new List<long>();
+        await using var conn = await fixture.DataSource.OpenConnectionAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT objectid FROM \"{_schema}\".features ORDER BY objectid";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            persistedIds.Add(reader.GetInt64(0));
+        }
+
+        persistedIds.Should().Equal(7001L, 7002L);
     }
 
     [IntegrationTest]
     public async Task RunRowMutationWithSavepoint_RollbackEmptyingPendingBlobs_ClearsStagedTransaction()
     {
-        var dataAccess = CreateDataAccess();
+        var dataAccess = PostgresRowSecurityWriteCheckIntegrationTests.CreateDataAccessContext(fixture, _schema).DataAccess;
         await using var conn1 = await fixture.DataSource.OpenConnectionAsync();
         await using var tx1 = await conn1.BeginTransactionAsync();
 
@@ -87,9 +90,38 @@ public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixtur
     }
 
     [IntegrationTest]
+    public async Task RunRowMutationWithSavepoint_RollbackPreservingEarlierStagedBlob_KeepsTransactionOwned()
+    {
+        var dataAccess = PostgresRowSecurityWriteCheckIntegrationTests.CreateDataAccessContext(fixture, _schema).DataAccess;
+        await using var conn1 = await fixture.DataSource.OpenConnectionAsync();
+        await using var tx1 = await conn1.BeginTransactionAsync();
+        dataAccess.StageAttachmentBlobs(tx1, [new DeletedAttachmentBlob(LayerId, 1L, "earlier-key")]);
+
+        var act = () => dataAccess.RunRowMutationWithSavepointAsync<int>(
+            new FeatureDataAccess.EvidenceMutationContext(conn1, tx1),
+            (_, transaction, _) =>
+            {
+                dataAccess.StageAttachmentBlobs(transaction!, [new DeletedAttachmentBlob(LayerId, 2L, "failed-key")]);
+                throw new InvalidOperationException("second row failed");
+            },
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("second row failed");
+
+        await using var conn2 = await fixture.DataSource.OpenConnectionAsync();
+        await using var tx2 = await conn2.BeginTransactionAsync();
+        var stageOnOtherTx = () => dataAccess.StageAttachmentBlobs(tx2, [new DeletedAttachmentBlob(LayerId, 3L, "other-key")]);
+        stageOnOtherTx.Should().Throw<InvalidOperationException>()
+            .WithMessage("*different edit transaction*");
+
+        await tx2.RollbackAsync();
+        await tx1.RollbackAsync();
+    }
+
+    [IntegrationTest]
     public async Task RunRowMutationWithSavepoint_BrokenConnection_PreservesOriginalMutationException()
     {
-        var dataAccess = CreateDataAccess();
+        var dataAccess = PostgresRowSecurityWriteCheckIntegrationTests.CreateDataAccessContext(fixture, _schema).DataAccess;
         await using var conn = await fixture.DataSource.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
 
@@ -103,35 +135,5 @@ public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixtur
             CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("original mutation failure");
-    }
-
-    private FeatureDataAccess CreateDataAccess()
-    {
-        var connections = Substitute.For<IAdoNetDatabaseConnectionProvider>();
-        connections.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
-            (DbConnection)await fixture.DataSource.OpenConnectionAsync(call.Arg<CancellationToken>()));
-        connections.OpenTransactionAsync(Arg.Any<IsolationLevel>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            DbConnection connection = await fixture.DataSource.OpenConnectionAsync(call.Arg<CancellationToken>());
-            DbTransaction transaction = await connection.BeginTransactionAsync(call.Arg<IsolationLevel>(), call.Arg<CancellationToken>());
-            return (connection, transaction);
-        });
-
-        var cacheManager = Substitute.For<IFeatureCacheManager>();
-        cacheManager.GetGeometryStorageTypeAsync(Arg.Any<CancellationToken>()).Returns(GeometryStorageType.Geometry);
-        cacheManager.GetLayerSridAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns((int?)null);
-
-        var dictionaryPool = new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>());
-        return new FeatureDataAccess(new FeatureDataAccessDependencies(
-            connections,
-            new GeometryProcessor(),
-            cacheManager,
-            dictionaryPool,
-            null,
-            NullLogger<FeatureDataAccess>.Instance,
-            null,
-            null,
-            null,
-            _schema));
     }
 }

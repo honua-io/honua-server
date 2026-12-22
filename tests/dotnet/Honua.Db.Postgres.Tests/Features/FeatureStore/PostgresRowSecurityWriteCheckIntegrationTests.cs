@@ -358,7 +358,14 @@ public sealed partial class PostgresRowSecurityWriteCheckIntegrationTests(Postgr
         return (string)(await command.ExecuteScalarAsync())!;
     }
 
-    private PostgresFeatureStoreRefactored CreateStore(IFeatureChangeOutboxWriter? outbox = null)
+    internal static (
+        IAdoNetDatabaseConnectionProvider Connections,
+        IFeatureCacheManager CacheManager,
+        ObjectPool<Dictionary<string, object?>> DictionaryPool,
+        FeatureDataAccess DataAccess) CreateDataAccessContext(
+        PostgresFixture fixture,
+        string schema,
+        IFeatureChangeOutboxWriter? outbox = null)
     {
         var connections = Substitute.For<IAdoNetDatabaseConnectionProvider>();
         connections.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
@@ -377,7 +384,13 @@ public sealed partial class PostgresRowSecurityWriteCheckIntegrationTests(Postgr
         var dictionaryPool = new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>());
         var dataAccess = new FeatureDataAccess(new FeatureDataAccessDependencies(
             connections, new GeometryProcessor(), cacheManager, dictionaryPool,
-            null, NullLogger<FeatureDataAccess>.Instance, null, null, null, _schema, OutboxRepository: outbox));
+            null, NullLogger<FeatureDataAccess>.Instance, null, null, null, schema, OutboxRepository: outbox));
+        return (connections, cacheManager, dictionaryPool, dataAccess);
+    }
+
+    private PostgresFeatureStoreRefactored CreateStore(IFeatureChangeOutboxWriter? outbox = null)
+    {
+        var (connections, cacheManager, dictionaryPool, dataAccess) = CreateDataAccessContext(fixture, _schema, outbox);
 
         var resource = new MetadataV2Object
         {
