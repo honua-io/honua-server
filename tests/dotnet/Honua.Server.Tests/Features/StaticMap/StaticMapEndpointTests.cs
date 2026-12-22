@@ -30,10 +30,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/600x400.png");
 
-        var content = await response.Content.ReadAsByteArrayAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body length={content.Length}");
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        content.Length.Should().BeGreaterThan(0);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (600, 400));
     }
 
     [IntegrationTest]
@@ -44,8 +41,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/600x400.jpeg");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/jpeg");
+        _ = await DecodeAndAssertImageAsync(response, "image/jpeg", (600, 400));
     }
 
     [IntegrationTest]
@@ -56,8 +52,18 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/600x400.webp");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/webp");
+        _ = await DecodeAndAssertImageAsync(response, "image/webp", (600, 400));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
+    public async Task CenterZoom_UnsupportedFormat_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.gif");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [IntegrationTest]
@@ -92,10 +98,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/bbox/-122.5,37.7,-122.3,37.9/800x600.png");
 
-        var content = await response.Content.ReadAsByteArrayAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body length={content.Length}");
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        content.Length.Should().BeGreaterThan(0);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (800, 600));
     }
 
     [IntegrationTest]
@@ -106,10 +109,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/bbox/170,-10,-170,10/800x600.png");
 
-        var content = await response.Content.ReadAsByteArrayAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body length={content.Length}");
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        content.Length.Should().BeGreaterThan(0);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (800, 600));
     }
 
     [IntegrationTest]
@@ -169,8 +169,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?dpi=72");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     [IntegrationTest]
@@ -182,7 +181,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?dpi=99");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     // --- ETag / Caching ---
@@ -250,8 +249,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?layers=0");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     [IntegrationTest]
@@ -283,11 +281,17 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
     [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
     public async Task CenterZoom_WithMarkers_ReturnsImage()
     {
-        var response = await _fixture.Client.GetAsync(
-            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?markers=-122.42,37.78,red|-122.40,37.77,blue");
+        var baseline = await DecodeAndAssertImageAsync(
+            await _fixture.Client.GetAsync($"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png"),
+            "image/png",
+            (400, 300));
+        var withMarkers = await DecodeAndAssertImageAsync(
+            await _fixture.Client.GetAsync(
+                $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?markers=-122.42,37.78,red|-122.40,37.77,blue"),
+            "image/png",
+            (400, 300));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        withMarkers.Should().NotEqual(baseline, "rendered markers must alter output pixels");
     }
 
     // --- Path parameter ---
@@ -297,11 +301,17 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
     [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
     public async Task CenterZoom_WithPath_ReturnsImage()
     {
-        var response = await _fixture.Client.GetAsync(
-            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?path=-122.42,37.78|-122.40,37.77|-122.41,37.76");
+        var baseline = await DecodeAndAssertImageAsync(
+            await _fixture.Client.GetAsync($"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png"),
+            "image/png",
+            (400, 300));
+        var withPath = await DecodeAndAssertImageAsync(
+            await _fixture.Client.GetAsync(
+                $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?path=-122.42,37.78|-122.40,37.77|-122.41,37.76"),
+            "image/png",
+            (400, 300));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        withPath.Should().NotEqual(baseline, "rendered path overlay must alter output pixels");
     }
 
     // --- Filter parameter ---
@@ -314,8 +324,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/bbox/-122.5,37.7,-122.3,37.9/400x300.png?filter=1%3D1");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     // --- Service validation ---
@@ -360,8 +369,10 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
             var response = await fixture.Client.GetAsync(
                 $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?dpi=150");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            _ = await DecodeAndAssertImageAsync(
+                response,
+                "image/png",
+                ((int)Math.Round(400 * (150 / 72.0)), (int)Math.Round(300 * (150 / 72.0))));
         }
         finally
         {
@@ -382,8 +393,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/1280x1280.png");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (1280, 1280));
     }
 
     [IntegrationTest]
@@ -412,8 +422,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
             var response = await fixture.Client.GetAsync(
                 $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/2000x2000.png");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            _ = await DecodeAndAssertImageAsync(response, "image/png", (2000, 2000));
         }
         finally
         {
@@ -455,7 +464,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?markers={markers}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     [IntegrationTest]
@@ -484,7 +493,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
             var response = await fixture.Client.GetAsync(
                 $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?markers={markers}");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
         }
         finally
         {
@@ -523,7 +532,7 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         var response = await _fixture.Client.GetAsync(
             $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?path={path}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
     }
 
     [IntegrationTest]
@@ -552,7 +561,29 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
             var response = await fixture.Client.GetAsync(
                 $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?path={path}");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            _ = await DecodeAndAssertImageAsync(response, "image/png", (400, 300));
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
+    public async Task CenterZoom_ProEdition_PathExceedsProHardCap_ReturnsBadRequest()
+    {
+        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+        await fixture.InitializeAsync();
+
+        try
+        {
+            var path = BuildPathVertices(501);
+            var response = await fixture.Client.GetAsync(
+                $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png?path={path}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         }
         finally
         {
@@ -614,6 +645,23 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static async Task<byte[]> DecodeAndAssertImageAsync(
+        HttpResponseMessage response,
+        string expectedMediaType,
+        (int Width, int Height) expectedSize)
+    {
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body length={bytes.Length}");
+        response.Content.Headers.ContentType?.MediaType.Should().Be(expectedMediaType);
+        bytes.Length.Should().BeGreaterThan(0);
+
+        using var bitmap = SKBitmap.Decode(bytes);
+        bitmap.Should().NotBeNull($"response must decode as {expectedMediaType}");
+        bitmap!.Width.Should().Be(expectedSize.Width);
+        bitmap.Height.Should().Be(expectedSize.Height);
+        return bytes;
     }
 
     private static string BuildMarkers(int count)
