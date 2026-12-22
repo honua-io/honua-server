@@ -30,28 +30,34 @@ public sealed class AdminEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/connections/{id}/tables")]
     public async Task GetConnectionTables_WithValidConnectionId_ReturnsTablesSuccessfully()
     {
-        // Act
-        var response = await _fixture.Client.GetAsync("/api/v1/admin/connections/test/tables");
-
-        // Assert
-        response.Be200Ok();
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
-
-        var content = await response.Content.ReadAsStringAsync();
-        content.Should().NotBeNullOrEmpty();
-
-        // Deserialize and validate response structure
-        var tableDiscoveryResponse = JsonSerializer.Deserialize<TableDiscoveryResponse>(
-            content, TableDiscoveryJsonContext.Default.TableDiscoveryResponse);
-        tableDiscoveryResponse.Should().NotBeNull();
-        tableDiscoveryResponse!.Tables.Should().NotBeNull();
-
-        // Tables list may be empty if no PostGIS tables exist, which is fine
-        // Each table should have required properties if any exist
-        foreach (var table in tableDiscoveryResponse.Tables)
+        var tableName = $"admin_discovery_{Guid.NewGuid():N}";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"CREATE TABLE public.{tableName} (id integer PRIMARY KEY, geom geometry(Point, 4326));");
+        try
         {
-            table.Schema.Should().NotBeNullOrEmpty();
-            table.Table.Should().NotBeNullOrEmpty();
+            // Act
+            var response = await _fixture.Client.GetAsync("/api/v1/admin/connections/test/tables");
+
+            // Assert
+            response.Be200Ok();
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+
+            var content = await response.Content.ReadAsStringAsync();
+            content.Should().NotBeNullOrEmpty();
+
+            // Deserialize and validate response structure
+            var tableDiscoveryResponse = JsonSerializer.Deserialize<TableDiscoveryResponse>(
+                content, TableDiscoveryJsonContext.Default.TableDiscoveryResponse);
+            tableDiscoveryResponse.Should().NotBeNull();
+            tableDiscoveryResponse!.Tables.Should().Contain(table =>
+                table.Schema == "public"
+                && table.Table == tableName
+                && table.GeometryColumn == "geom"
+                && table.Srid == 4326);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{tableName};");
         }
     }
 
