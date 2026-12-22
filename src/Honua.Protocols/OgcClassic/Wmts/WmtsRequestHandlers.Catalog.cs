@@ -36,13 +36,15 @@ internal static partial class WmtsRequestHandlers
         public required MetadataV2Graph Graph { get; init; }
         public required int MaxZoom { get; init; }
         public MetadataV2TemporalRange? TemporalRange { get; init; }
-        public required CancellationToken CancellationToken { get; init; }
     }
 
     private readonly record struct CatalogWmtsLayer(
         MetadataV2Service Service,
         WmtsLayer Layer,
-        string QualifiedName);
+        string QualifiedName)
+    {
+        public WmtsBoundingBoxCorners? BoundingBox { get; init; }
+    }
 
     internal static async Task<IResult> HandleCatalogWmts(HttpContext context)
     {
@@ -67,7 +69,9 @@ internal static partial class WmtsRequestHandlers
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var layers = await CollectAccessibleCatalogWmtsLayersAsync(context, snapshot, cancellationToken)
+        var accessibleLayers = await CollectAccessibleCatalogWmtsLayersAsync(context, snapshot, cancellationToken)
+            .ConfigureAwait(false);
+        var layers = await PrepareCatalogWmtsCapabilitiesLayersAsync(context, accessibleLayers, cancellationToken)
             .ConfigureAwait(false);
         return await RenderCatalogWmtsCapabilitiesAsync(
             context, new CatalogWmtsRenderInput(snapshot.Graph, layers, cancellationToken)).ConfigureAwait(false);
@@ -192,7 +196,7 @@ internal static partial class WmtsRequestHandlers
         {
             AppendCatalogWmtsHeader(sb, metadata, kvpPrefix);
             var contents = new CatalogWmtsContentsInput(input, maxZoom, temporalRanges);
-            await AppendCatalogWmtsContentsAsync(sb, context, contents).ConfigureAwait(false);
+            AppendCatalogWmtsContents(sb, context, contents);
             sb.AppendLine("</Capabilities>");
             return PooledTextBuilder.ToUtf8Result(sb, mimeType);
         }
@@ -207,7 +211,7 @@ internal static partial class WmtsRequestHandlers
         int MaxZoom,
         Dictionary<int, MetadataV2TemporalRange> TemporalRanges);
 
-    private static async Task AppendCatalogWmtsContentsAsync(
+    private static void AppendCatalogWmtsContents(
         StringBuilder sb,
         HttpContext context,
         CatalogWmtsContentsInput contents)
@@ -223,9 +227,8 @@ internal static partial class WmtsRequestHandlers
                 Graph = contents.Render.Graph,
                 MaxZoom = contents.MaxZoom,
                 TemporalRange = layerTemporalRange,
-                CancellationToken = contents.Render.CancellationToken,
             };
-            await AppendCatalogWmtsLayerAsync(sb, context, entry).ConfigureAwait(false);
+            AppendCatalogWmtsLayer(sb, context, entry);
         }
 
         AppendWmtsWebMercatorTileMatrixSet(sb, contents.MaxZoom);
@@ -245,7 +248,7 @@ internal static partial class WmtsRequestHandlers
         }
 
         var loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
-        var logger = loggerFactory.CreateLogger("Honua.Protocols.Ogc.Classic.Wmts.WmtsRequestHandlers");
+        var logger = loggerFactory.CreateLogger(WmtsLoggerCategory);
         WmtsLayerReaderTarget[] targets =
         [
             .. input.Layers.Select(item => new WmtsLayerReaderTarget(item.Service, item.Layer, featureReader)),
@@ -278,7 +281,7 @@ internal static partial class WmtsRequestHandlers
         sb.AppendLine("  </ows:OperationsMetadata>");
     }
 
-    private static async Task AppendCatalogWmtsLayerAsync(
+    private static void AppendCatalogWmtsLayer(
         StringBuilder sb,
         HttpContext context,
         CatalogWmtsLayerEntry entry)
@@ -294,7 +297,7 @@ internal static partial class WmtsRequestHandlers
             escapeAmpersandsForXmlEmbedding: true);
 
         AppendCatalogWmtsLayerHeader(sb, item, descriptive);
-        await AppendWmtsWgs84BoundingBoxAsync(sb, layer, context, entry.CancellationToken).ConfigureAwait(false);
+        AppendWmtsWgs84BoundingBox(sb, item.BoundingBox);
         sb.AppendLine("      <Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style>");
         sb.AppendLine("      <Format>image/png</Format>");
         if (isQueryable)
