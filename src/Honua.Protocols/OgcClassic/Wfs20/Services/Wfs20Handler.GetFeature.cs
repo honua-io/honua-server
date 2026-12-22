@@ -164,7 +164,9 @@ internal sealed partial class Wfs20Handler
             {
                 return isHitsRequest
                     ? CreateHitsFeatureCollectionResult(0)
-                    : CreateEmptyFeatureCollectionResult(normalizedFormat);
+                    : MapBinaryFormat(normalizedFormat) is not null
+                        ? throw BinaryFormatRequiresSingleType(normalizedFormat)
+                        : CreateEmptyFeatureCollectionResult(normalizedFormat);
             }
 
             if (canPage)
