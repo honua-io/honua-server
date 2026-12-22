@@ -65,6 +65,41 @@ public sealed partial class LayerReadSecurityResolverTests
         read.EnforcedSqlFilter.Should().BeNull();
     }
 
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task ResolveEnforcedSqlFilterAsync_UnindexedLayer_CallerRead_IsRefused()
+    {
+        var resolver = CreateCallerResolver();
+
+        var resolve = () => resolver.ResolveEnforcedSqlFilterAsync(UnindexedLayerId, CancellationToken.None);
+
+        await resolve.Should().ThrowAsync<ResourceAccessDeniedException>();
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task ResolveEnforcedSqlFilterAsync_UnindexedLayer_ServerInternalRead_ReturnsNull()
+    {
+        var resolver = CreateServerInternalResolver();
+
+        var filter = await resolver.ResolveEnforcedSqlFilterAsync(UnindexedLayerId, CancellationToken.None);
+
+        filter.Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task ResolveEnforcedSqlFilterAsync_UnindexedLayer_NoMetadataIndex_ReturnsNull()
+    {
+        var rows = new Mock<IRowLevelSecurityFilterSource>();
+        rows.SetupGet(source => source.IsCallerRead).Returns(true);
+        var resolver = new LayerReadSecurityResolver(null, null, rows.Object, null);
+
+        var filter = await resolver.ResolveEnforcedSqlFilterAsync(UnindexedLayerId, CancellationToken.None);
+
+        filter.Should().BeNull();
+    }
+
     private static LayerReadSecurityResolver CreateCallerResolver()
         => CreateResolverWithRows(rows => rows.SetupGet(source => source.IsCallerRead).Returns(true));
 
