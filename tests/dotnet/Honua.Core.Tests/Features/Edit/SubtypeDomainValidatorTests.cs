@@ -4,10 +4,16 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Edit;
 
@@ -234,6 +240,53 @@ public sealed class SubtypeDomainValidatorTests
         SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, update).Should().BeEmpty();
         SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, update.Submitted).Should().BeEmpty();
     }
+
+    [UnitTest]
+    public void FieldsWithSubtypeDomain_SchemaHiddenStoredSubtype_ExcusesNoField()
+    {
+        var stored = new Dictionary<string, object?> { ["pipe_type"] = 2L };
+        var omitted = new AttributeUpdate(new Dictionary<string, object?> { ["material"] = "Y" }, stored);
+
+        SubtypeDomainValidator.FieldsWithSubtypeDomain(WithHiddenSubtype(PipeResource()), omitted).Should().BeEmpty();
+        SubtypeDomainValidator.FieldsWithSubtypeDomain(PipeResource(), omitted).Should().Contain("material");
+    }
+
+    // The stored subtype 2 allows Y; the field itself allows only X.
+    [UnitTest]
+    public async Task AttributeRules_CalculatedValueUnderASchemaHiddenSubtype_IsJudgedByTheFieldsOwnDomain()
+    {
+        var resource = WithHiddenSubtype(CalculatingResource("material", "'Y'"));
+
+        var rejected = await RejectedRowsAsync(resource, new Dictionary<string, object?> { ["diameter"] = 5d });
+
+        rejected.Should().ContainSingle().Which.Message.Should().Contain("material").And.NotContain("Subtype");
+    }
+
+    [UnitTest]
+    public async Task ProtocolEditGate_CalculatedValueUnderAMaskedSubtype_IsRefusedWithoutNamingTheSubtype()
+    {
+        var resource = CalculatingResource("material", "'Z'");
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(resource, Arg.Any<CancellationToken>()).Returns(["pipe_type"]);
+        await using var services = new ServiceCollection().AddSingleton(masks).BuildServiceProvider();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [Feature.Create(7, null, Row(2, "Y").ToImmutableDictionary())]));
+        var visible = Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("diameter", 5d));
+
+        var gate = await ProtocolEditGate.PrepareAsync(
+            new ProtocolEditGate.Target(new DefaultHttpContext { RequestServices = services }, resource) { LayerId = 1, Reader = reader },
+            FeatureEditBatch.Create(updates: [visible]),
+            CancellationToken.None);
+
+        gate.Rejections.Should().ContainSingle().Which.Message.Should().Be(FeatureEditGate.UnreadableDomainMessage);
+    }
+
+    private static MetadataV2Object WithHiddenSubtype(MetadataV2Object resource)
+        => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields.Select(static field => field.Name == "pipe_type" ? field with { Hidden = true } : field)],
+        };
 
     private static MetadataV2Object PipeResource() => new()
     {
