@@ -123,24 +123,12 @@ public sealed class FeatureServerAccessFilteringTests
             return 0;
         }
 
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(body);
-        }
-        catch (JsonException)
-        {
-            return 0;
-        }
-
-        using (document)
-        {
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("features", out var features)
-                && features.ValueKind == JsonValueKind.Array
-                ? features.GetArrayLength()
-                : 0;
-        }
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty("features", out var features)
+            && features.ValueKind == JsonValueKind.Array
+            ? features.GetArrayLength()
+            : 0;
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider

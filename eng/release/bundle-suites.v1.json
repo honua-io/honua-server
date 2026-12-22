@@ -61,12 +61,5 @@
       "imageInput": null, "refactorPending": false,
       "requirement": "Proto contract package builds (dry-run); conformance fixtures versioned with the schema." }
   ],
-  "repositoryLanes": [
-    { "id": "helm-rc-metadata", "name": "Helm chart RC metadata", "owningRepo": "honua-io/honua-helm",
-      "surface": "helm", "requirement": "Chart appVersion + image metadata point at the RC image.",
-      "mode": "manual", "refactorPending": true },
-    { "id": "terraform-modules", "name": "Terraform modules", "owningRepo": "honua-io/honua-iac",
-      "surface": "terraform", "requirement": "Terraform modules validate against the RC image tag.",
-      "mode": "manual", "refactorPending": true }
-  ]
+  "repositoryLanes": []
 }

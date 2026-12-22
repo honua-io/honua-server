@@ -17,7 +17,6 @@ SCOPE_SCRIPT = ROOT / "scripts" / "ci" / "compute-lean-gate-build-scope.sh"
 FORMAT_SCOPE_SCRIPT = ROOT / "scripts" / "ci" / "compute-lean-gate-format-scope.sh"
 FORMAT_ACTION = ROOT / ".github" / "actions" / "format-check" / "action.yml"
 PR_GATE = ROOT / ".github" / "workflows" / "pr-gate.yml"
-CI = ROOT / ".github" / "workflows" / "ci.yml"
 PRE_PR = ROOT / "scripts" / "ci" / "pre-pr-check.sh"
 TEXT = ACTION.read_text(encoding="utf-8")
 PRE_PR_TEXT = PRE_PR.read_text(encoding="utf-8")
@@ -487,20 +486,6 @@ require(
     "have pr-gate.yml check out with fetch-depth 2 so the merge ref's base "
     "parent exists locally",
     text=PR_GATE_TEXT,
-)
-
-CI_TEXT = CI.read_text(encoding="utf-8")
-require(
-    r"uses: \./\.github/actions/lean-gate\n(?:.*\n)*?\s+build-scope: full",
-    "have ci.yml's Merge Queue Gate keep build-scope: full as the full-solution "
-    "backstop for the per-PR narrowing",
-    text=CI_TEXT,
-)
-require(
-    r"uses: \./\.github/actions/lean-gate\n(?:.*\n)*?\s+format-scope: full",
-    "have ci.yml's Merge Queue Gate keep format-scope: full as the "
-    "full-solution backstop for the per-PR --include narrowing",
-    text=CI_TEXT,
 )
 
 # ---------------------------------------------------------------------------

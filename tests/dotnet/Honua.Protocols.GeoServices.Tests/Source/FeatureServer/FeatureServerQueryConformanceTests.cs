@@ -25,7 +25,9 @@ public sealed class FeatureServerQueryConformanceTests(WebAppFixture fixture) : 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
         var payload = await response.Content.ReadAsByteArrayAsync();
-        payload.Should().NotBeEmpty();
+        var decoded = FeatureCollectionPBufferAssertions.Decode(payload);
+        decoded.QueryResult.ExtentCountResult.Should().NotBeNull("returnExtentOnly=true&f=pbf must emit extentCountResult");
+        decoded.QueryResult.ExtentCountResult!.Count.Should().Be(0);
     }
 
     [IntegrationTest]
@@ -77,6 +79,12 @@ public sealed class FeatureServerQueryConformanceTests(WebAppFixture fixture) : 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
         var payload = await response.Content.ReadAsByteArrayAsync();
-        payload.Should().NotBeEmpty();
+        var decoded = FeatureCollectionPBufferAssertions.Decode(payload);
+        var features = decoded.QueryResult.FeatureResult;
+        features.Should().NotBeNull("f=pbf query must emit featureResult");
+        features!.ObjectIdFieldName.Should().NotBeNullOrWhiteSpace();
+        features.Wkid.Should().Be(102100);
+        features.LatestWkid.Should().Be(3857);
+        features.FeatureCount.Should().Be(5);
     }
 }
