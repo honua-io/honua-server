@@ -72,7 +72,7 @@ trap 'trap - ERR; answer true "classifier error at line ${LINENO}; running the c
 
 matches_ci_surface() {
   case "$1" in
-    .github/*|scripts/ci/*|scripts/examples/validate-customer-paths.sh|tests/python/unit/test_validated_sample_inputs.py) return 0 ;;
+    .github/*|scripts/ci/*|scripts/*.py|scripts/*.sh|docker/*Dockerfile*|docker/*compose*.yml|docker/*compose*.yaml|tests/python/unit/test_validated_sample_inputs.py) return 0 ;;
     *) return 1 ;;
   esac
 }
