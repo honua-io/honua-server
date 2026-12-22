@@ -20,12 +20,47 @@ SHA = "a" * 40
 NOW = datetime(2026, 9, 2, 5, tzinfo=timezone.utc)
 
 
+DEFAULT_COUNTERS = {
+    "total": 1,
+    "executed": 1,
+    "passed": 1,
+    "failed": 0,
+    "error": 0,
+    "timeout": 0,
+    "aborted": 0,
+    "inconclusive": 0,
+    "passedButRunAborted": 0,
+    "notRunnable": 0,
+    "notExecuted": 0,
+    "disconnected": 0,
+}
+
+
+def build_trx(
+    counters: dict[str, int] | None = None,
+    outcomes: tuple[str, ...] = ("Passed",),
+) -> bytes:
+    values = {**DEFAULT_COUNTERS, **(counters or {})}
+    attrs = " ".join(f'{key}="{value}"' for key, value in values.items())
+    results = "".join(
+        f'<UnitTestResult testName="T{i}" outcome="{outcome}" />'
+        for i, outcome in enumerate(outcomes)
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">'
+        f"<Results>{results}</Results>"
+        f'<ResultSummary outcome="Completed"><Counters {attrs} /></ResultSummary>'
+        "</TestRun>"
+    ).encode("utf-8")
+
+
 class CandidateGateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.artifact = self._file("candidate.tar", b"candidate")
-        self.trx = self._file("result.trx", b"<TestRun />")
+        self.trx = self._file("result.trx", build_trx())
         self.workflow = self._file("workflow.yml", b"name: gate\n")
         evidence = self._file("evidence.json", b'{"hosted":true}\n')
         self.receipt = {
@@ -79,6 +114,57 @@ class CandidateGateTests(unittest.TestCase):
         value["createdAt"] = "2026-09-01T00:00:00Z"
         with self.assertRaisesRegex(ValueError, "stale"):
             self.validate(value)
+
+    def test_trx_outcomes_fail_closed(self):
+        bad_trx_cases = {
+            "empty-testrun": b"<TestRun />",
+            "malformed-xml": b"<TestRun>",
+            "zero-total": build_trx({"total": 0, "executed": 0, "passed": 0}, ()),
+            "failed-outcome": build_trx({"passed": 0, "failed": 1}, ("Failed",)),
+            "skipped-outcome": build_trx({"executed": 0, "passed": 0, "notExecuted": 1}, ("NotExecuted",)),
+            "spoofed-counters-with-failed-result": build_trx({"passed": 1, "failed": 0}, ("Failed",)),
+            "spoofed-counters-with-skipped-result": build_trx({"passed": 1, "failed": 0}, ("NotExecuted",)),
+            "missing-result-entry": build_trx({"total": 1, "executed": 1, "passed": 1}, ()),
+            "error-counter": build_trx({"total": 1, "executed": 1, "passed": 1, "error": 1}, ("Passed",)),
+            "partial-execution": build_trx(
+                {"total": 2, "executed": 1, "passed": 1, "notExecuted": 1},
+                ("Passed", "NotExecuted"),
+            ),
+        }
+        for name, content in bad_trx_cases.items():
+            with self.subTest(name=name):
+                trx_path = self._file(f"{name}.trx", content)
+                value = copy.deepcopy(self.receipt)
+                value["testRun"]["resultDigest"] = MODULE.digest(trx_path)
+                with self.assertRaises(ValueError):
+                    MODULE.validate(
+                        value,
+                        candidate_sha=SHA,
+                        artifact=self.artifact,
+                        trx=trx_path,
+                        workflow=self.workflow,
+                        evidence_root=self.root,
+                        now=NOW,
+                    )
+
+    def test_selected_tests_mismatch_fails(self):
+        trx_path = self._file(
+            "two-passed.trx",
+            build_trx({"total": 2, "executed": 2, "passed": 2}, ("Passed", "Passed")),
+        )
+        value = copy.deepcopy(self.receipt)
+        value["testRun"]["resultDigest"] = MODULE.digest(trx_path)
+        value["testRun"]["selectedTests"] = 1
+        with self.assertRaisesRegex(ValueError, "selectedTests"):
+            MODULE.validate(
+                value,
+                candidate_sha=SHA,
+                artifact=self.artifact,
+                trx=trx_path,
+                workflow=self.workflow,
+                evidence_root=self.root,
+                now=NOW,
+            )
 
 
 if __name__ == "__main__":
