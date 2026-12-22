@@ -44,6 +44,11 @@ internal sealed partial class OpsNotificationService
         }
     }
 
+    // As NotifyAsync, for a caller that keeps the notice pending until a configured channel accepts it.
+    public async Task<bool> TryNotifyOnceAsync(OpsNotification notification, CancellationToken cancellationToken)
+        => IsEligible(notification)
+            && await TryPersistAsync(notification, ConfiguredChannels(), cancellationToken).ConfigureAwait(false);
+
     public async Task<bool> TryNotifyAsync(OpsNotification notification, CancellationToken cancellationToken)
     {
         if (!IsEligible(notification))
@@ -52,10 +57,17 @@ internal sealed partial class OpsNotificationService
         }
 
         var channels = await SkipOpenCircuitsAsync(ConfiguredChannels(), notification.Source, cancellationToken).ConfigureAwait(false);
+        return await TryPersistAsync(notification, channels, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryPersistAsync(
+        OpsNotification notification, ImmutableArray<AlertChannelType> channels, CancellationToken cancellationToken)
+    {
         if (channels.IsEmpty)
         {
             return false;
         }
+
         await PersistNotificationAsync(notification, channels, cancellationToken).ConfigureAwait(false);
         return true;
     }

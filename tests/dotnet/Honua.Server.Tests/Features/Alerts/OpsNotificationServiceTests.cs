@@ -218,6 +218,27 @@ public sealed partial class OpsNotificationServiceTests
             Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryNotifyOnce_QueuesEveryConfiguredChannelOrStaysPending(bool channelConfigured)
+    {
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        var sut = Create(outbox, out var breaker, enabled: true, channels: channelConfigured ? ["webhook", "email"] : [],
+            circuitThreshold: 1, channelState: channelState);
+        await channelState.RecordDeadLetterAsync(breaker.DeadLetterTrip(AlertChannelType.Email)!);
+
+        var accepted = await sut.TryNotifyOnceAsync(Notification(AlertSeverity.Critical), CancellationToken.None);
+
+        accepted.Should().Be(channelConfigured);
+        await outbox.Received(channelConfigured ? 1 : 0).CommitEvaluationAsync(
+            Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
+                entries[0].Channels.SequenceEqual(new[] { AlertChannelType.Webhook, AlertChannelType.Email })),
+            Arg.Any<CancellationToken>());
+    }
+
     [UnitTest]
     public async Task TryNotify_AcceptedOrPreviouslyAcceptedIdentity_ReturnsTrue()
     {
