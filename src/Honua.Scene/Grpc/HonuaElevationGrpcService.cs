@@ -150,7 +150,7 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
             .EnforceReadAccessAsync(context, new ElevationAccessGuard.ElevationAccessRequest(request.LayerId, request.DatasetId), context.CancellationToken)
             .ConfigureAwait(false);
 
-        var lineString = BuildLineString(request.Line!, request.LayerId);
+        var lineString = BuildLineString(request.Line!);
         var srid = await ValidateSridAsync(
             request.SpatialReference,
             SceneGrpcTelemetry.GetElevationProfileOperation,
@@ -269,12 +269,12 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
                 StatusCode.InvalidArgument,
                 $"line coordinate count ({path.Coords.Count}) exceeds the configured maximum of {maxVertices}."));
         }
+
+        EnsureFiniteCoordinates(path, layerId);
     }
 
-    private LineString BuildLineString(Proto.PolylineGeometry line, int layerId)
+    private void EnsureFiniteCoordinates(Proto.CoordinateSequence path, int layerId)
     {
-        var path = line.Paths[0];
-        var coordinates = new Coordinate[path.Coords.Count];
         for (var i = 0; i < path.Coords.Count; i++)
         {
             var coord = path.Coords[i];
@@ -283,7 +283,16 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
                 Log.InvalidArgument(_logger, SceneGrpcTelemetry.GetElevationProfileOperation, layerId, "line coordinates must be finite values.");
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "line coordinates must be finite values."));
             }
+        }
+    }
 
+    private static LineString BuildLineString(Proto.PolylineGeometry line)
+    {
+        var path = line.Paths[0];
+        var coordinates = new Coordinate[path.Coords.Count];
+        for (var i = 0; i < path.Coords.Count; i++)
+        {
+            var coord = path.Coords[i];
             coordinates[i] = new Coordinate(coord.X, coord.Y);
         }
 
