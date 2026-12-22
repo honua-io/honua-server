@@ -227,6 +227,42 @@ public sealed class StreamingTransformExecutorTests : IDisposable
         keys.Add("brand-new").Should().BeTrue();
     }
 
+    [UnitTest]
+    public void SpillableKeySet_AfterSpill_ScalesSubquadratically()
+    {
+        var existingSpills = PrivateScratchFileAssertions.Snapshot("honua-dedup-");
+        using var keys = new SpillableKeySet(inMemoryDigestLimit: 500, windowLimit: 100);
+
+        for (var i = 0; i < 500; i++)
+        {
+            keys.Add($"warmup-{i}").Should().BeTrue();
+        }
+
+        const int postSpillCount = 10_000;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < postSpillCount; i++)
+        {
+            keys.Add($"item-{i}").Should().BeTrue();
+        }
+
+        sw.Stop();
+
+        PrivateScratchFileAssertions.AssertOwnerOnly("honua-dedup-", existingSpills);
+
+        // Linear scanning of 10,000 spilled keys compares ~50M records; sorted runs with
+        // binary search + tiered compaction stay orders of magnitude smaller.
+        keys.DiskComparisons.Should().BeLessThan(postSpillCount * 120L);
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+
+        // Verify exact membership across the initial run, compacted runs, and pending buffer.
+        keys.Add("warmup-0").Should().BeFalse();
+        keys.Add("warmup-499").Should().BeFalse();
+        keys.Add("item-0").Should().BeFalse();
+        keys.Add("item-4999").Should().BeFalse();
+        keys.Add("item-9999").Should().BeFalse();
+        keys.Add("never-added").Should().BeTrue();
+    }
+
     // -------------------------------------------------------------------------
     // Artifact contract: inline fast-path for small, spill for large.
     // -------------------------------------------------------------------------

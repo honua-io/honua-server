@@ -49,25 +49,20 @@ internal sealed class GpWorkflowSource(IProcessCatalog? catalog, IReadOnlySet<st
             };
         }
 
-        // 2. Local workflow fixture: tests/fixtures/gp/<id>/workflow.json. Guard against a rooted
-        //    id: Path.Combine silently drops fixtureRoot when a later segment is absolute,
-        //    which would let an absolute id escape the fixture root entirely. An id is a
-        //    workflow/process identifier, never a path, so a rooted id just falls through
-        //    to the code-process/unknown-id handling below instead of resolving a fixture.
-        if (!Path.IsPathRooted(id))
+        // 2. Local workflow fixture: tests/fixtures/gp/<id>/workflow.json. An id is a
+        //    workflow/process identifier, never a path, so reject rooted values, path
+        //    separators, and dot segments and verify the resolved path stays inside
+        //    fixtureRoot before touching the filesystem.
+        if (ResolveFixturePath(fixtureRoot, id) is { } fixturePath && File.Exists(fixturePath))
         {
-            var fixturePath = Path.Join(fixtureRoot, id, "workflow.json");
-            if (File.Exists(fixturePath))
+            var graph = ReadGraphFile(fixturePath);
+            return new GpPublishSource
             {
-                var graph = ReadGraphFile(fixturePath);
-                return new GpPublishSource
-                {
-                    CanPublish = true,
-                    Graph = graph,
-                    Name = name ?? id,
-                    Kind = "workflow (fixture)"
-                };
-            }
+                CanPublish = true,
+                Graph = graph,
+                Name = name ?? id,
+                Kind = "workflow (fixture)"
+            };
         }
 
         // 3. A registered code process. By default this is NOT publishable as a package;
@@ -114,6 +109,26 @@ internal sealed class GpWorkflowSource(IProcessCatalog? catalog, IReadOnlySet<st
                 + $"tests/fixtures/gp/{id}/workflow.json, an explicit --file <workflow.json>, or a registered "
                 + "process id used with --as-process-node. Run 'honua gp list' to see registered processes."
         };
+    }
+
+    private static string? ResolveFixturePath(string fixtureRoot, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)
+            || Path.IsPathRooted(id)
+            || id is "." or ".."
+            || id.Contains('/', StringComparison.Ordinal)
+            || id.Contains('\\', StringComparison.Ordinal)
+            || id.Contains('\0', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var rootFull = Path.GetFullPath(fixtureRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Join(rootFull, id, "workflow.json"));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return candidate.StartsWith(rootFull, comparison) ? candidate : null;
     }
 
     internal WorkflowGraph BuildSingleProcessGraph(string processId)

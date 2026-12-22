@@ -304,4 +304,103 @@ public sealed class WorkflowPackagePublishClientTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public async Task PublishCli_RedirectResponse_DoesNotFollowOrForwardHeaders()
+    {
+        using var targetListener = StartLoopbackListener();
+        using var originListener = StartLoopbackListener();
+        var originTask = ServeRedirectAsync(originListener, ((System.Net.IPEndPoint)targetListener.LocalEndpoint).Port);
+        var targetTask = RecordTargetRequestAsync(targetListener);
+        var tempDir = Directory.CreateTempSubdirectory("gp-publish-redir-");
+        try
+        {
+            var workflowPath = Path.Join(tempDir.FullName, "workflow.json");
+            await File.WriteAllTextAsync(workflowPath, """{"schemaVersion":"workflow-package.v1","nodes":[{"nodeId":"n1","nodeTypeId":"process:geometry.buffer"}]}""");
+            var originPort = ((System.Net.IPEndPoint)originListener.LocalEndpoint).Port;
+            var exitCode = await GpCli.RunAsync(["publish", "my-flow", "--file", workflowPath, "--server", $"http://127.0.0.1:{originPort}", "--api-key", "test-key-value"]);
+            targetListener.Stop();
+            originListener.Stop();
+            var (targetHit, targetSawApiKey) = await targetTask;
+            await originTask;
+
+            Assert.Equal(1, exitCode);
+            Assert.False(targetHit, "publish client must not follow redirects");
+            Assert.False(targetSawApiKey, "publish client must not forward X-API-Key");
+        }
+        finally
+        {
+            targetListener.Stop();
+            originListener.Stop();
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static System.Net.Sockets.TcpListener StartLoopbackListener()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        return listener;
+    }
+
+    private static Task ServeRedirectAsync(System.Net.Sockets.TcpListener listener, int targetPort)
+        => Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            using var stream = client.GetStream();
+            var buf = new byte[4096];
+            _ = await stream.ReadAsync(buf);
+            var response = System.Text.Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{targetPort}/api/v1/console/workflow-packages\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(response);
+            await stream.FlushAsync();
+        });
+
+    private static Task<(bool Hit, bool SawApiKey)> RecordTargetRequestAsync(System.Net.Sockets.TcpListener listener)
+        => Task.Run(async () =>
+        {
+            try
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                var buf = new byte[4096];
+                var read = await stream.ReadAsync(buf);
+                var reqText = System.Text.Encoding.ASCII.GetString(buf, 0, read);
+                var response = System.Text.Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(response);
+                await stream.FlushAsync();
+                return (true, reqText.Contains("X-API-Key", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or System.Net.Sockets.SocketException)
+            {
+                // Listener stopped cleanly because the redirect was not followed.
+                return (false, false);
+            }
+        });
+
+    [Fact]
+    public async Task SaveVersionAndPublish_RedirectStatus_ThrowsClearHttpException()
+    {
+        var handler = new RedirectResponseHandler("http://other.example/redirect");
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:8080") };
+        var client = new WorkflowPackagePublishClient(http, apiKey: "test-key-value");
+
+        var ex = await Assert.ThrowsAsync<GpPublishHttpException>(() =>
+            client.SaveVersionAndPublishAsync(SampleRequest(), validate: false, dryRun: false, publish: false, publishRequest: null));
+
+        Assert.Contains("307", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("redirect", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class RedirectResponseHandler(string location) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+            response.Headers.Location = new Uri(location);
+            response.Content = new StringContent(string.Empty);
+            return Task.FromResult(response);
+        }
+    }
 }

@@ -157,4 +157,31 @@ public sealed class GpWorkflowSourceTests : IDisposable
         Assert.Throws<GpCliUsageException>(() =>
             source.Resolve("x", filePath: Path.Join(_fixtureRoot, "nope.json"), asProcessNode: false, name: null, _fixtureRoot));
     }
+
+    [Theory]
+    [InlineData("../sibling-flow")]
+    [InlineData("..\\sibling-flow")]
+    [InlineData("nested/flow")]
+    [InlineData("..")]
+    [InlineData(".")]
+    public void Resolve_NonIdentifierFixtureId_DoesNotReadOutsideFixtureRoot(string fixtureId)
+    {
+        var parent = Directory.CreateDirectory(Path.Join(_fixtureRoot, "parent")).FullName;
+        var root = Directory.CreateDirectory(Path.Join(parent, "fixtures")).FullName;
+        var sibling = Directory.CreateDirectory(Path.Join(parent, "sibling-flow")).FullName;
+        File.WriteAllText(
+            Path.Join(sibling, "workflow.json"),
+            """{"schemaVersion":"workflow-package.v1","nodes":[{"nodeId":"n1","nodeTypeId":"process:geometry.buffer"}]}""");
+        var nested = Directory.CreateDirectory(Path.Join(root, "nested", "flow")).FullName;
+        File.WriteAllText(
+            Path.Join(nested, "workflow.json"),
+            """{"schemaVersion":"workflow-package.v1","nodes":[{"nodeId":"n1","nodeTypeId":"process:geometry.buffer"}]}""");
+
+        var source = CreateSource("geometry.buffer");
+
+        var result = source.Resolve(fixtureId, filePath: null, asProcessNode: false, name: null, root);
+
+        Assert.False(result.CanPublish);
+        Assert.Equal("unknown", result.Kind);
+    }
 }
