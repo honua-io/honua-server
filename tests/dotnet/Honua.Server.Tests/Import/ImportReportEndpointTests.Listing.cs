@@ -49,50 +49,52 @@ public sealed partial class ImportReportEndpointTests
     [Endpoint("POST /api/v1/admin/import/reports/{reportId}/acknowledge")]
     public async Task Attention_AbandonedRunningReports_AppearAndCanBeAcknowledged()
     {
-        var staleId = $"stale-{Guid.NewGuid():N}";
-        var deadJobId = $"dead-{Guid.NewGuid():N}";
-        var activeId = $"active-{Guid.NewGuid():N}";
-        var table = NewTable();
-        var dataSource = _fixture.Services.GetRequiredService<Npgsql.NpgsqlDataSource>();
-        await using (var connection = await dataSource.OpenConnectionAsync())
-        {
-            await using var command = new Npgsql.NpgsqlCommand(
-                """
-                INSERT INTO honua.import_reports (report_id, dataset_table, source_name, source_kind, load_mode, outcome, started_at)
-                VALUES
-                    (@staleId, @table, 'stale.csv', 'upload', 'CreateOnly', 'running', now() - interval '25 hours'),
-                    (@deadJobId, @table, 'dead.csv', 'upload', 'CreateOnly', 'running', now() - interval '5 minutes'),
-                    (@activeId, @table, 'active.csv', 'upload', 'CreateOnly', 'running', now() - interval '1 minute');
-                INSERT INTO honua.execution_jobs (
-                    operation_id, version, status, attempt_count, updated_at, expires_at, record,
-                    kind, runtime_profile, backend, priority, created_at, cancellation_requested,
-                    heartbeat_timeout, max_duration, lookup_keys)
-                VALUES (
-                    @deadJobId, 1, 'Failed', 1, now() - interval '1 minute', now() + interval '1 day', '{}'::json,
-                    'FileImport', 'default', 'local', 0, now() - interval '5 minutes', false,
-                    interval '5 minutes', interval '1 hour', '{}'::text[]);
-                """,
-                connection);
-            command.Parameters.AddWithValue("staleId", staleId);
-            command.Parameters.AddWithValue("deadJobId", deadJobId);
-            command.Parameters.AddWithValue("activeId", activeId);
-            command.Parameters.AddWithValue("table", table);
-            await command.ExecuteNonQueryAsync();
-        }
+        var ids = new AbandonedFixtureIds($"stale-{Guid.NewGuid():N}", $"dead-{Guid.NewGuid():N}", $"active-{Guid.NewGuid():N}", NewTable());
+        await SeedAbandonedReportFixturesAsync(ids);
 
         var attention = await AttentionReportIdsAsync();
-        attention.Should().Contain(staleId);
-        attention.Should().Contain(deadJobId);
-        attention.Should().NotContain(activeId);
+        attention.Should().Contain(ids.StaleId);
+        attention.Should().Contain(ids.DeadJobId);
+        attention.Should().NotContain(ids.ActiveId);
 
-        foreach (var id in new[] { staleId, deadJobId })
+        foreach (var id in new[] { ids.StaleId, ids.DeadJobId })
         {
             using var ack = await _admin.PostAsync($"{ReportsRoute}/{id}/acknowledge", null);
             ack.StatusCode.Should().Be(HttpStatusCode.NoContent);
         }
 
         var afterAck = await AttentionReportIdsAsync();
-        afterAck.Should().NotContain(staleId);
-        afterAck.Should().NotContain(deadJobId);
+        afterAck.Should().NotContain(ids.StaleId);
+        afterAck.Should().NotContain(ids.DeadJobId);
+    }
+
+    private readonly record struct AbandonedFixtureIds(string StaleId, string DeadJobId, string ActiveId, string Table);
+
+    private async Task SeedAbandonedReportFixturesAsync(AbandonedFixtureIds ids)
+    {
+        var dataSource = _fixture.Services.GetRequiredService<Npgsql.NpgsqlDataSource>();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO honua.import_reports (report_id, dataset_table, source_name, source_kind, load_mode, outcome, started_at)
+            VALUES
+                (@staleId, @table, 'stale.csv', 'upload', 'CreateOnly', 'running', now() - interval '25 hours'),
+                (@deadJobId, @table, 'dead.csv', 'upload', 'CreateOnly', 'running', now() - interval '5 minutes'),
+                (@activeId, @table, 'active.csv', 'upload', 'CreateOnly', 'running', now() - interval '1 minute');
+            INSERT INTO honua.execution_jobs (
+                operation_id, version, status, attempt_count, updated_at, expires_at, record,
+                kind, runtime_profile, backend, priority, created_at, cancellation_requested,
+                heartbeat_timeout, max_duration, lookup_keys)
+            VALUES (
+                @deadJobId, 1, 'Failed', 1, now() - interval '1 minute', now() + interval '1 day', '{}'::json,
+                'FileImport', 'default', 'local', 0, now() - interval '5 minutes', false,
+                interval '5 minutes', interval '1 hour', '{}'::text[]);
+            """,
+            connection);
+        command.Parameters.AddWithValue("staleId", ids.StaleId);
+        command.Parameters.AddWithValue("deadJobId", ids.DeadJobId);
+        command.Parameters.AddWithValue("activeId", ids.ActiveId);
+        command.Parameters.AddWithValue("table", ids.Table);
+        await command.ExecuteNonQueryAsync();
     }
 }

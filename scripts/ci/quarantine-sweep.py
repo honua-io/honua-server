@@ -348,6 +348,15 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
+def record_expired_runs(runs, versions, retention_cutoff):
+    recorded = {}
+    for run in runs:
+        identity = str(run['id'])
+        if versions.get(identity) == run['updated_at'] or timestamp(run['updated_at']) < retention_cutoff:
+            recorded[identity] = run['updated_at']
+    return recorded
+
+
 def sweep(checkpoint):
     started = utc_now() - timedelta(minutes=5)
     retention_cutoff = started - timedelta(days=ARTIFACT_RETENTION_DAYS)
@@ -359,15 +368,11 @@ def sweep(checkpoint):
     completed = 0
     versions = cursor.get('run_versions', {})
     batch = publication_batch(runs, versions, cutoff=retention_cutoff)
-    recorded = {}
+    recorded = record_expired_runs(runs, versions, retention_cutoff)
     deferred = []
     for run in runs:
         identity = str(run['id'])
-        if versions.get(identity) == run['updated_at']:
-            recorded[identity] = run['updated_at']
-            continue
-        if timestamp(run['updated_at']) < retention_cutoff:
-            recorded[identity] = run['updated_at']
+        if identity in recorded:
             continue
         if run['id'] not in batch:
             deferred.append(timestamp(run['updated_at']))

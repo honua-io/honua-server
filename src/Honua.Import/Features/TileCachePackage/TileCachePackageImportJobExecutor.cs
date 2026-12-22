@@ -73,17 +73,8 @@ internal sealed partial class TileCachePackageImportJobExecutor(
             try
             {
                 var result = await ImportTempPackageAsync(staging, cancellationToken).ConfigureAwait(false);
-                await run.Store.SetProgressAsync(run.JobId, run.Initial with
-                {
-                    Status = OperationStatus.Completed,
-                    CompletedAt = DateTimeOffset.UtcNow,
-                    TileCacheId = result.TileCacheId,
-                    TileMatrixSetId = result.TileMatrixSet,
-                    TotalTiles = result.TilesImported,
-                    ProcessedTiles = result.TilesImported,
-                    SuccessfulTiles = result.TilesImported,
-                    CurrentPhase = "Completed",
-                }, Retention, CancellationToken.None).ConfigureAwait(false);
+                await run.Store.SetProgressAsync(run.JobId, CompletedProgress(run, result), Retention, CancellationToken.None)
+                    .ConfigureAwait(false);
                 await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
                 return JobExecutionResult.Succeeded();
             }
@@ -99,6 +90,19 @@ internal sealed partial class TileCachePackageImportJobExecutor(
             TileCachePackageEndpoints.TryDelete(tempPath);
         }
     }
+
+    private static TileOperationProgress CompletedProgress(PackageImportRun run, TileCachePackageImportResult result)
+        => run.Initial with
+        {
+            Status = OperationStatus.Completed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            TileCacheId = result.TileCacheId,
+            TileMatrixSetId = result.TileMatrixSet,
+            TotalTiles = result.TilesImported,
+            ProcessedTiles = result.TilesImported,
+            SuccessfulTiles = result.TilesImported,
+            CurrentPhase = "Completed",
+        };
 
     internal readonly record struct PackageStaging(
         IServiceProvider Services,

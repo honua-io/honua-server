@@ -114,12 +114,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 await setup.ExecuteNonQueryAsync();
             }
 
-            await using (var before = new NpgsqlCommand(
-                $"""SELECT array_agg(id ORDER BY id) FROM "{schema}"."{viewName}" """, connection))
-            {
-                ((int[])(await before.ExecuteScalarAsync())!).Should().Equal(1);
-            }
-
+            (await ReadViewIdsAsync(connection, schema, viewName)).Should().Equal(1);
             var migrationSql = await File.ReadAllTextAsync(
                 RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "288_RefreshGeometryFamilyViews.sql"));
             await using (var migrate = new NpgsqlCommand(migrationSql, connection))
@@ -128,12 +123,7 @@ public sealed partial class StreamingFileImportStagingTableTests
                 await migrate.ExecuteNonQueryAsync();
             }
 
-            await using (var after = new NpgsqlCommand(
-                $"""SELECT array_agg(id ORDER BY id) FROM "{schema}"."{viewName}" """, connection))
-            {
-                ((int[])(await after.ExecuteScalarAsync())!).Should().Equal(1, 2);
-            }
-
+            (await ReadViewIdsAsync(connection, schema, viewName)).Should().Equal(1, 2);
             await using var comment = new NpgsqlCommand(
                 $"""SELECT obj_description('"{schema}"."{viewName}"'::regclass, 'pg_class')""", connection);
             ((string)(await comment.ExecuteScalarAsync())!).Should().Be($"{GeometryFamilyViews.MarkerPrefix}geom");
@@ -142,5 +132,12 @@ public sealed partial class StreamingFileImportStagingTableTests
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private static async Task<int[]> ReadViewIdsAsync(NpgsqlConnection connection, string schema, string viewName)
+    {
+        await using var command = new NpgsqlCommand(
+            $"""SELECT array_agg(id ORDER BY id) FROM "{schema}"."{viewName}" """, connection);
+        return (int[])(await command.ExecuteScalarAsync())!;
     }
 }
