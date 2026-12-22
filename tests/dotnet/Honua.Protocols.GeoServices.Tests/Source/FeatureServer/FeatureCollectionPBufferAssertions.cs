@@ -31,6 +31,18 @@ internal static class FeatureCollectionPBufferAssertions
         public ulong? Count { get; init; }
     }
 
+    private readonly struct DecodedField
+    {
+        public int FieldNumber { get; init; }
+        public int WireType { get; init; }
+        public ulong Varint { get; init; }
+        public int Start { get; init; }
+        public int Length { get; init; }
+        public int NextOffset { get; init; }
+    }
+
+    private delegate void FieldVisitor(DecodedField field, ReadOnlySpan<byte> bytesValue);
+
     public static DecodedCollection Decode(byte[] payload)
     {
         payload.Should().NotBeEmpty("a GeoServices PBF response must contain encoded protobuf bytes");
@@ -38,16 +50,16 @@ internal static class FeatureCollectionPBufferAssertions
         string? version = null;
         DecodedQueryResult? queryResult = null;
 
-        ForEachField(payload, (field, wireType, _, bytes) =>
+        ForEachField(payload, (field, bytes) =>
         {
-            switch (field)
+            switch (field.FieldNumber)
             {
                 case 1:
-                    wireType.Should().Be(2, "FeatureCollectionPBuffer.version must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureCollectionPBuffer.version must be length-delimited");
                     version = Encoding.UTF8.GetString(bytes);
                     break;
                 case 2:
-                    wireType.Should().Be(2, "FeatureCollectionPBuffer.queryResult must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureCollectionPBuffer.queryResult must be length-delimited");
                     queryResult = DecodeQueryResult(bytes);
                     break;
             }
@@ -63,16 +75,16 @@ internal static class FeatureCollectionPBufferAssertions
         DecodedFeatureResult? featureResult = null;
         DecodedExtentCountResult? extentCountResult = null;
 
-        ForEachField(payload, (field, wireType, _, bytes) =>
+        ForEachField(payload, (field, bytes) =>
         {
-            switch (field)
+            switch (field.FieldNumber)
             {
                 case 1:
-                    wireType.Should().Be(2, "QueryResult.featureResult must be length-delimited");
+                    field.WireType.Should().Be(2, "QueryResult.featureResult must be length-delimited");
                     featureResult = DecodeFeatureResult(bytes);
                     break;
                 case 4:
-                    wireType.Should().Be(2, "QueryResult.extentCountResult must be length-delimited");
+                    field.WireType.Should().Be(2, "QueryResult.extentCountResult must be length-delimited");
                     extentCountResult = DecodeExtentCountResult(bytes);
                     break;
             }
@@ -89,24 +101,24 @@ internal static class FeatureCollectionPBufferAssertions
         var fieldCount = 0;
         var featureCount = 0;
 
-        ForEachField(payload, (field, wireType, _, bytes) =>
+        ForEachField(payload, (field, bytes) =>
         {
-            switch (field)
+            switch (field.FieldNumber)
             {
                 case 1:
-                    wireType.Should().Be(2, "FeatureResult.objectIdFieldName must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureResult.objectIdFieldName must be length-delimited");
                     objectIdFieldName = Encoding.UTF8.GetString(bytes);
                     break;
                 case 8:
-                    wireType.Should().Be(2, "FeatureResult.spatialReference must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureResult.spatialReference must be length-delimited");
                     (wkid, latestWkid) = DecodeSpatialReference(bytes);
                     break;
                 case 13:
-                    wireType.Should().Be(2, "FeatureResult.fields entry must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureResult.fields entry must be length-delimited");
                     fieldCount++;
                     break;
                 case 15:
-                    wireType.Should().Be(2, "FeatureResult.features entry must be length-delimited");
+                    field.WireType.Should().Be(2, "FeatureResult.features entry must be length-delimited");
                     featureCount++;
                     break;
             }
@@ -127,17 +139,17 @@ internal static class FeatureCollectionPBufferAssertions
         int? wkid = null;
         ulong? count = null;
 
-        ForEachField(payload, (field, wireType, varint, bytes) =>
+        ForEachField(payload, (field, bytes) =>
         {
-            switch (field)
+            switch (field.FieldNumber)
             {
                 case 1:
-                    wireType.Should().Be(2, "ExtentCountResult.extent must be length-delimited");
+                    field.WireType.Should().Be(2, "ExtentCountResult.extent must be length-delimited");
                     wkid = DecodeEnvelopeWkid(bytes);
                     break;
                 case 2:
-                    wireType.Should().Be(0, "ExtentCountResult.count must be a varint");
-                    count = varint;
+                    field.WireType.Should().Be(0, "ExtentCountResult.count must be a varint");
+                    count = field.Varint;
                     break;
             }
         });
@@ -148,17 +160,17 @@ internal static class FeatureCollectionPBufferAssertions
     private static int? DecodeEnvelopeWkid(ReadOnlySpan<byte> payload)
     {
         int? wkid = null;
-        ForEachField(payload, (field, wireType, varint, bytes) =>
+        ForEachField(payload, (field, bytes) =>
         {
-            if (field is >= 1 and <= 4)
+            if (field.FieldNumber is >= 1 and <= 4)
             {
-                wireType.Should().Be(1, "Envelope bounds must be 64-bit doubles");
+                field.WireType.Should().Be(1, "Envelope bounds must be 64-bit doubles");
                 var bound = BinaryPrimitives.ReadDoubleLittleEndian(bytes);
                 double.IsFinite(bound).Should().BeTrue("Envelope bounds must be finite doubles");
             }
-            else if (field == 5)
+            else if (field.FieldNumber == 5)
             {
-                wireType.Should().Be(2, "Envelope.spatialReference must be length-delimited");
+                field.WireType.Should().Be(2, "Envelope.spatialReference must be length-delimited");
                 (wkid, var _) = DecodeSpatialReference(bytes);
             }
         });
@@ -169,31 +181,21 @@ internal static class FeatureCollectionPBufferAssertions
     {
         int? wkid = null;
         int? latestWkid = null;
-        ForEachField(payload, (field, wireType, varint, _) =>
+        ForEachField(payload, (field, _) =>
         {
-            switch (field)
+            switch (field.FieldNumber)
             {
                 case 1:
-                    wireType.Should().Be(0, "SpatialReference.wkid must be a varint");
-                    wkid = checked((int)varint);
+                    field.WireType.Should().Be(0, "SpatialReference.wkid must be a varint");
+                    wkid = checked((int)field.Varint);
                     break;
                 case 2:
-                    wireType.Should().Be(0, "SpatialReference.latestWkid must be a varint");
-                    latestWkid = checked((int)varint);
+                    field.WireType.Should().Be(0, "SpatialReference.latestWkid must be a varint");
+                    latestWkid = checked((int)field.Varint);
                     break;
             }
         });
         return (wkid, latestWkid);
-    }
-
-    private delegate void FieldVisitor(int fieldNumber, int wireType, ulong varintValue, ReadOnlySpan<byte> bytesValue);
-
-    private readonly struct DecodedField
-    {
-        public ulong Varint { get; init; }
-        public int Start { get; init; }
-        public int Length { get; init; }
-        public int NextOffset { get; init; }
     }
 
     private static void ForEachField(ReadOnlySpan<byte> payload, FieldVisitor visitor)
@@ -206,8 +208,17 @@ internal static class FeatureCollectionPBufferAssertions
             fieldNumber.Should().BeGreaterThan(0, "protobuf field numbers must be positive");
             var wireType = (int)(tag & 0x07);
             var field = ReadFieldValue(payload, nextOffset, wireType);
-            visitor(fieldNumber, wireType, field.Varint, payload.Slice(field.Start, field.Length));
-            offset = field.NextOffset;
+            var tagged = new DecodedField
+            {
+                FieldNumber = fieldNumber,
+                WireType = wireType,
+                Varint = field.Varint,
+                Start = field.Start,
+                Length = field.Length,
+                NextOffset = field.NextOffset
+            };
+            visitor(tagged, payload.Slice(tagged.Start, tagged.Length));
+            offset = tagged.NextOffset;
         }
     }
 
@@ -234,7 +245,7 @@ internal static class FeatureCollectionPBufferAssertions
 
     private static DecodedField ReadFixedField(ReadOnlySpan<byte> payload, int offset, int width)
     {
-        (offset + width <= payload.Length).Should().BeTrue($"truncated {width * 8}-bit protobuf field");
+        (offset <= payload.Length - width).Should().BeTrue($"truncated {width * 8}-bit protobuf field");
         return new DecodedField { Start = offset, Length = width, NextOffset = offset + width };
     }
 
