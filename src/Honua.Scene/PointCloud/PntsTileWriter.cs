@@ -226,6 +226,7 @@ public static class PntsTileWriter
         EnsureFitsArrayLength(positionLength, "PNTS position binary length");
         EnsureFitsArrayLength(featureBinaryLength, "PNTS feature binary length");
         EnsureFitsArrayLength(batchBinaryLength, "PNTS batch binary length");
+        EnsureFitsArrayLength((long)HeaderLength + featureBinaryLength + batchBinaryLength, "PNTS tile length");
         return ((int)positionLength, (int)featureBinaryLength, (int)batchBinaryLength);
     }
 

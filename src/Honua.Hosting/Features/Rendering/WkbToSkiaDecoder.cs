@@ -44,7 +44,11 @@ internal ref partial struct WkbToSkiaDecoder(ReadOnlySpan<byte> wkb, Func<double
         var hasSrid = (rawType & 0x20000000u) != 0;
         var typeWithoutFlags = rawType & ~0xE0000000u;
         var isoDimension = typeWithoutFlags / 1000;
-        var geometryType = isoDimension <= 3 ? (int)(typeWithoutFlags % 1000) : 0;
+        var geometryType = (int)(typeWithoutFlags % 1000);
+        if (isoDimension > 3 || geometryType is < 1 or > 7)
+        {
+            throw new InvalidDataException("WKB geometry header contains an unsupported geometry type.");
+        }
         var hasZ = isoDimension == 0 ? (rawType & 0x80000000u) != 0 : isoDimension is 1 or 3;
         var hasM = isoDimension == 0 ? (rawType & 0x40000000u) != 0 : isoDimension is 2 or 3;
 

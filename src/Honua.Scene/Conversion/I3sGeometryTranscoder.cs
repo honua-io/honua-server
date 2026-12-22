@@ -144,70 +144,90 @@ public static class I3sGeometryTranscoder
     private static List<(IReadOnlyList<SceneVertex> Shell, List<IReadOnlyList<SceneVertex>> Holes)> GroupShellsAndHoles(
         IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
     {
-        var validRings = new List<(IReadOnlyList<SceneVertex> Vertices, LinearRing Ring, double SignedArea, bool IsCcw)>();
+        var rings = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon, IPreparedGeometry Prepared, double AbsArea)>();
         foreach (var part in parts)
         {
             if (TryCreateLinearRing(part, out var ring, out var signedArea))
             {
-                validRings.Add((part, ring, signedArea, signedArea > 0d));
+                var polygon = _geometryFactory.CreatePolygon(ring);
+                rings.Add((part, polygon, PreparedGeometryFactory.Prepare(polygon), Math.Abs(signedArea)));
             }
         }
 
-        if (validRings.Count == 0)
+        if (rings.Count == 0)
         {
             return [];
         }
 
-        var majorityCcw = validRings.OrderByDescending(static r => Math.Abs(r.SignedArea)).First().IsCcw;
-        var shells = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon, IPreparedGeometry Prepared, double AbsArea, List<IReadOnlyList<SceneVertex>> Holes)>();
-        var holes = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon)>();
-
-        foreach (var candidate in validRings)
+        // Determine containment hierarchy by smallest enclosing ring and classify
+        // shells vs holes by nesting parity so same-winding holes and islands work.
+        var parent = new int[rings.Count];
+        Array.Fill(parent, -1);
+        for (var i = 0; i < rings.Count; i++)
         {
-            var polygon = _geometryFactory.CreatePolygon(candidate.Ring);
-            if (candidate.IsCcw == majorityCcw)
-            {
-                shells.Add((candidate.Vertices, polygon, PreparedGeometryFactory.Prepare(polygon), Math.Abs(candidate.SignedArea), []));
-            }
-            else
-            {
-                holes.Add((candidate.Vertices, polygon));
-            }
-        }
-
-        if (shells.Count == 0)
-        {
-            return validRings.Select(static r => (r.Vertices, new List<IReadOnlyList<SceneVertex>>())).ToList();
-        }
-
-        foreach (var hole in holes)
-        {
-            var bestShellIndex = -1;
+            var candidate = rings[i];
+            var candidateEnvelope = candidate.Polygon.EnvelopeInternal;
+            var bestParent = -1;
             var smallestArea = double.PositiveInfinity;
-            var holeEnvelope = hole.Polygon.EnvelopeInternal;
-            for (var i = 0; i < shells.Count; i++)
+            for (var j = 0; j < rings.Count; j++)
             {
-                var shell = shells[i];
-                if (shell.AbsArea < smallestArea
-                    && shell.Polygon.EnvelopeInternal.Covers(holeEnvelope)
-                    && shell.Prepared.Covers(hole.Polygon))
+                if (i == j)
                 {
-                    bestShellIndex = i;
-                    smallestArea = shell.AbsArea;
+                    continue;
+                }
+
+                var other = rings[j];
+                var strictlyLarger = other.AbsArea > candidate.AbsArea
+                    || (other.AbsArea.CompareTo(candidate.AbsArea) == 0 && j < i);
+                if (strictlyLarger
+                    && other.AbsArea < smallestArea
+                    && other.Polygon.EnvelopeInternal.Covers(candidateEnvelope)
+                    && other.Prepared.Covers(candidate.Polygon))
+                {
+                    bestParent = j;
+                    smallestArea = other.AbsArea;
                 }
             }
 
-            if (bestShellIndex >= 0)
+            parent[i] = bestParent;
+        }
+
+        var shellHoles = new Dictionary<int, List<IReadOnlyList<SceneVertex>>>();
+        for (var i = 0; i < rings.Count; i++)
+        {
+            var depth = 0;
+            for (var p = parent[i]; p >= 0 && depth <= rings.Count; p = parent[p])
             {
-                shells[bestShellIndex].Holes.Add(hole.Vertices);
+                depth++;
+            }
+
+            if ((depth & 1) == 0)
+            {
+                shellHoles.TryAdd(i, []);
             }
             else
             {
-                shells.Add((hole.Vertices, hole.Polygon, PreparedGeometryFactory.Prepare(hole.Polygon), Math.Abs(hole.Polygon.Area), []));
+                var owner = parent[i];
+                if (!shellHoles.TryGetValue(owner, out var holes))
+                {
+                    holes = [];
+                    shellHoles[owner] = holes;
+                }
+
+                holes.Add(rings[i].Vertices);
             }
         }
 
-        return shells.Select(static s => (s.Vertices, s.Holes)).ToList();
+        var groups = new List<(IReadOnlyList<SceneVertex> Shell, List<IReadOnlyList<SceneVertex>> Holes)>(shellHoles.Count);
+        for (var i = 0; i < rings.Count; i++)
+        {
+            if (shellHoles.TryGetValue(i, out var holes))
+            {
+                groups.Add((rings[i].Vertices, holes));
+            }
+        }
+
+        return groups;
     }
 
     private static bool TryCreateLinearRing(
@@ -299,10 +319,10 @@ public static class I3sGeometryTranscoder
         AppendTriangulatedFace(triangles, topZ, reverseWinding: false, positions);
         AppendTriangulatedFace(triangles, baseHeight, reverseWinding: true, positions);
 
-        AppendWallQuads(outerRing, baseHeight, topZ, positions);
+        AppendWallQuads(outerRing, baseHeight, topZ, isHole: false, positions);
         foreach (var holeVertices in validHoleVertices)
         {
-            AppendWallQuads(holeVertices, baseHeight, topZ, positions);
+            AppendWallQuads(holeVertices, baseHeight, topZ, isHole: true, positions);
         }
     }
 
@@ -326,8 +346,14 @@ public static class I3sGeometryTranscoder
             }
 
             var c0 = coords[0];
-            var c1 = reverseWinding ? coords[2] : coords[1];
-            var c2 = reverseWinding ? coords[1] : coords[2];
+            var c1 = coords[1];
+            var c2 = coords[2];
+            var cross = ((c1.X - c0.X) * (c2.Y - c0.Y)) - ((c2.X - c0.X) * (c1.Y - c0.Y));
+            if (reverseWinding ? cross > 0d : cross < 0d)
+            {
+                (c1, c2) = (c2, c1);
+            }
+
             AppendVertex(new SceneVertex(c0.X, c0.Y, double.IsNaN(c0.Z) ? 0.0 : c0.Z), heightOverride, positions);
             AppendVertex(new SceneVertex(c1.X, c1.Y, double.IsNaN(c1.Z) ? 0.0 : c1.Z), heightOverride, positions);
             AppendVertex(new SceneVertex(c2.X, c2.Y, double.IsNaN(c2.Z) ? 0.0 : c2.Z), heightOverride, positions);
@@ -338,6 +364,7 @@ public static class I3sGeometryTranscoder
         IReadOnlyList<SceneVertex> ring,
         double baseHeight,
         double topZ,
+        bool isHole,
         List<double> positions)
     {
         var ringCount = TrimClosingDuplicate(ring);
@@ -346,10 +373,22 @@ public static class I3sGeometryTranscoder
             return;
         }
 
+        var origin = ring[0];
+        var areaSum = 0d;
         for (var i = 0; i < ringCount; i++)
         {
-            var current = ring[i];
-            var next = ring[(i + 1) % ringCount];
+            var a = ring[i];
+            var b = ring[(i + 1) % ringCount];
+            areaSum += ((a.Longitude - origin.Longitude) * (b.Latitude - origin.Latitude))
+                - ((b.Longitude - origin.Longitude) * (a.Latitude - origin.Latitude));
+        }
+
+        // Outer shell walls walk CCW; hole walls walk CW so (next - current) x up faces outward.
+        var reverse = isHole ? areaSum > 0d : areaSum < 0d;
+        for (var i = 0; i < ringCount; i++)
+        {
+            var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];
+            var next = reverse ? ring[ringCount - 1 - i] : ring[(i + 1) % ringCount];
             AppendVertex(current, baseHeight, positions);
             AppendVertex(next, baseHeight, positions);
             AppendVertex(next, topZ, positions);

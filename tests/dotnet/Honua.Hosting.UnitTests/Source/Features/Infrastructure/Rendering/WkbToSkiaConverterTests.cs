@@ -305,4 +305,31 @@ public class WkbToSkiaConverterTests
         pt.X.Should().Be(3f);
         pt.Y.Should().Be(4f);
     }
+
+    [UnitTest]
+    public void Convert_CollectionWithReservedBitChild_RejectsEntireCollection()
+    {
+        byte[] validPoint = new byte[21];
+        validPoint[0] = 1;
+        BitConverter.TryWriteBytes(validPoint.AsSpan(1), 1u);
+        BitConverter.TryWriteBytes(validPoint.AsSpan(5), 10.0);
+        BitConverter.TryWriteBytes(validPoint.AsSpan(13), 20.0);
+
+        byte[] invalidPoint = new byte[21];
+        invalidPoint[0] = 1;
+        BitConverter.TryWriteBytes(invalidPoint.AsSpan(1), 0x00010001u);
+        BitConverter.TryWriteBytes(invalidPoint.AsSpan(5), 1.0);
+        BitConverter.TryWriteBytes(invalidPoint.AsSpan(13), 2.0);
+
+        byte[] collectionHeader = [1, 7, 0, 0, 0, 2, 0, 0, 0];
+        byte[] wkb = [.. collectionHeader, .. validPoint, .. invalidPoint];
+
+        var result = WkbToSkiaConverter.Convert(wkb, static (x, y) => new SKPoint((float)x, (float)y));
+        using var _ = result.Path;
+
+        result.Path.Should().BeNull();
+        result.Points.Should().BeNull();
+        result.IsPoint.Should().BeFalse();
+        result.IsPolygon.Should().BeFalse();
+    }
 }
