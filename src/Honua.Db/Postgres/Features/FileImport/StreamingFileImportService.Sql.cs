@@ -477,16 +477,22 @@ internal sealed partial class StreamingFileImportService
         }
 
         await RecordAppendingJobAsync(transaction, append, cancellationToken);
-        if (append.KeyField is { IsStored: false } newKey)
-        {
-            // A later attempt finds the rows and must find their key too: an append cannot set one on an existing Dataset.
-            await WriteKeyFieldAsync(
-                new(transaction, new(_schemaConfiguration.MetadataSchema, schemaName, liveTableName)), newKey, cancellationToken);
-        }
+        await RecordNewKeyFieldAsync(transaction, append, cancellationToken);
 
         await InvokeCommitParticipantAsync(
             append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
         return fitWarnings;
+    }
+
+    // A later attempt finds the rows and must find their key too: an append cannot set one on an existing Dataset.
+    private async Task RecordNewKeyFieldAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        if (append.KeyField is { IsStored: false } key)
+        {
+            await WriteKeyFieldAsync(
+                new(transaction, new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable)), key, cancellationToken);
+        }
     }
 
     private async Task RecordAppendingJobAsync(
