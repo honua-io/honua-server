@@ -11,6 +11,7 @@ using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -30,13 +31,42 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     [IntegrationTest]
     [Operation(Operations.Performance)]
     [Endpoint("GET /api/v1/admin/performance/database/query-cache/statistics")]
-    public async Task GetQueryCacheStatistics_ReturnsOkOrUnauthorized()
+    public async Task GetQueryCacheStatistics_Unauthenticated_ReturnsUnauthorized()
     {
-        var response = await _fixture.Client.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
+        await using var authFixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestAuthorization();
+        await authFixture.InitializeAsync();
 
-        Assert.True(
-            response.StatusCode == HttpStatusCode.OK || response.StatusCode == HttpStatusCode.Unauthorized,
-            $"Expected OK or Unauthorized, got {response.StatusCode}.");
+        using var anonymousClient = authFixture.CreateClient();
+        var response = await anonymousClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Performance)]
+    [Endpoint("GET /api/v1/admin/performance/database/query-cache/statistics")]
+    public async Task GetQueryCacheStatistics_AuthenticatedAdmin_ReturnsOkWithStatistics()
+    {
+        await using var authFixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestAuthorization();
+        await authFixture.InitializeAsync();
+
+        using var adminClient = authFixture.CreateAdminClient();
+        var response = await adminClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.GetProperty("totalStatements").GetInt32().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("preparedStatements").GetInt32().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("cacheHits").GetInt64().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("cacheMisses").GetInt64().Should().BeGreaterOrEqualTo(0);
+        root.GetProperty("hitRatio").GetDouble().Should().BeInRange(0.0, 1.0);
+        root.GetProperty("cacheUtilization").GetDouble().Should().BeGreaterOrEqualTo(0.0);
+        root.GetProperty("collectedAt").GetDateTimeOffset().Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
     }
 
     [IntegrationTest]
