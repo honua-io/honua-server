@@ -64,7 +64,7 @@ groups:
   - name: honua.raster.alerts
     rules:
       - alert: HonuaRasterExecutionPhaseLatencyHigh
-        expr: histogram_quantile(0.95, sum(rate(raster_execution_phase_duration_seconds_bucket[15m])) by (le, placement, phase, outcome)) > 300
+        expr: histogram_quantile(0.95, sum(rate(raster_execution_phase_duration_bucket[15m])) by (le, placement, phase, outcome)) > 300
         for: 10m
         labels:
           severity: warning

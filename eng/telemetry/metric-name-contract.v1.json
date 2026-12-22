@@ -1382,6 +1382,24 @@
       "unit": null,
       "series": ["honua_features_geometry_omitted_total"],
       "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/FeatureGeometryOmissionMetrics.cs"
+    },
+    {
+      "instrument": "raster.execution.admission.rejections",
+      "kind": "Counter",
+      "unit": "{rejection}",
+      "series": ["raster_execution_admission_rejections_total"],
+      "source": "src/Honua.Worker.Gdal/Execution/GdalRasterExecutionTelemetry.cs"
+    },
+    {
+      "instrument": "raster.execution.phase.duration",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_execution_phase_duration_bucket",
+        "raster_execution_phase_duration_count",
+        "raster_execution_phase_duration_sum"
+      ],
+      "source": "src/Honua.Worker.Gdal/Execution/GdalRasterExecutionTelemetry.cs"
     }
   ]
 }

@@ -34,8 +34,8 @@ internal static class GdalRasterExecutionTelemetry
     private static readonly ActivitySource RasterActivitySource = new(TelemetrySourceName);
     private static readonly Histogram<double> PhaseDurationSeconds = RasterMeter.CreateHistogram<double>(
         RasterExecutionTelemetry.Metrics.PhaseDuration,
-        unit: "s",
-        description: "Duration of raster execution phases.");
+        unit: null,
+        description: "Duration of raster execution phases in seconds.");
     private static readonly Counter<long> AdmissionRejections = RasterMeter.CreateCounter<long>(
         RasterExecutionTelemetry.Metrics.AdmissionRejections,
         unit: "{rejection}",
