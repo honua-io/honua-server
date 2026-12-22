@@ -1,13 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 
 namespace Honua.Server.Tests.Infrastructure.Telemetry;
 
 internal sealed class TestMeterFactory : IMeterFactory
 {
-    private readonly List<Meter> _meters = new();
+    private readonly ConcurrentBag<Meter> _meters = new();
 
     public Meter Create(MeterOptions options)
     {
@@ -22,11 +23,9 @@ internal sealed class TestMeterFactory : IMeterFactory
 
     public void Dispose()
     {
-        foreach (var meter in _meters)
+        while (_meters.TryTake(out var meter))
         {
             meter.Dispose();
         }
-
-        _meters.Clear();
     }
 }
