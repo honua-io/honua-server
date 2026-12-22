@@ -293,11 +293,29 @@ public sealed class StacFilterHelpersTests
     }
 
     [UnitTest]
+    public void ParseBbox_WithWhitespaceAroundCommas_ReturnsEnvelopeFilter()
+    {
+        var filter = StacFilterHelpers.ParseBbox(" -122.5, 37.5 , -122.0, 38.0 ");
+
+        filter.Should().NotBeNull();
+        filter!.Value.IsSimpleEnvelope.Should().BeTrue();
+        filter.Value.EnvelopeMinX.Should().Be(-122.5);
+        filter.Value.EnvelopeMinY.Should().Be(37.5);
+        filter.Value.EnvelopeMaxX.Should().Be(-122.0);
+        filter.Value.EnvelopeMaxY.Should().Be(38.0);
+    }
+
+    [UnitTest]
     public void ParseBbox_WithThreeDimensionalBBox_ReturnsSpatialFilter()
     {
         var filter = StacFilterHelpers.ParseBbox("100,0,0,105,1,1");
 
         filter.Should().NotBeNull();
+        filter!.Value.IsSimpleEnvelope.Should().BeTrue();
+        filter.Value.EnvelopeMinX.Should().Be(100);
+        filter.Value.EnvelopeMinY.Should().Be(0);
+        filter.Value.EnvelopeMaxX.Should().Be(105);
+        filter.Value.EnvelopeMaxY.Should().Be(1);
     }
 
     [UnitTest]
@@ -314,6 +332,39 @@ public sealed class StacFilterHelpersTests
         var filter = StacFilterHelpers.ParseBbox("200,95,210,100");
 
         filter.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("10,20,30")]
+    [InlineData("10,20,30,40,50")]
+    [InlineData("10,20,0,30,40,10,99")]
+    [InlineData("10,bad,30,40")]
+    [InlineData("10,20,bad,30,40,10")]
+    [InlineData("10,20,,40")]
+    [InlineData("NaN,0,10,10")]
+    [InlineData("0,Infinity,10,10")]
+    [InlineData("0,0,-Infinity,10")]
+    [InlineData("10,20,NaN,30,40,10")]
+    [InlineData("10,20,0,30,40,Infinity")]
+    [InlineData("1e500,0,10,10")]
+    [InlineData("10,40,20,30")]
+    public void ParseBbox_WithMalformedNonFiniteOrInvertedLatitude_ReturnsNull(string bbox)
+    {
+        StacFilterHelpers.ParseBbox(bbox).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("NaN,0,10,10")]
+    [InlineData("10,20,NaN,30,40,10")]
+    [InlineData("10,20,0,30,40,Infinity")]
+    public void TryExtractBbox2D_WithNonFiniteValues_ReturnsFalse(string bbox)
+    {
+        var values = bbox.Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+
+        StacFilterHelpers.TryExtractBbox2D(values, out _, out _, out _, out _, out var error).Should().BeFalse();
+        error.Should().Be("bbox contains a non-finite numeric value.");
     }
 
     [UnitTest]
