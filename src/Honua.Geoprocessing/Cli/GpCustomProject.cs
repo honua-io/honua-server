@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Honua.Geoprocessing.Cli.Release;
 using YamlDotNet.RepresentationModel;
@@ -576,11 +575,9 @@ public static class GpCustomProjectTester
             return new GpCustomProjectTestResult { Passed = false, ReceiptPath = receiptPath, Status = status, Lines = [], Error = ex.Message };
         }
 
-        var goldenPath = Path.Join(expectedDirectory, "golden.json");
-        var lines = new List<string>();
-
         if (update)
         {
+            var lines = new List<string>();
             try
             {
                 ReconcileExpectations(artifactsDirectory, expectedDirectory, lines);
@@ -593,94 +590,10 @@ public static class GpCustomProjectTester
             return new GpCustomProjectTestResult { Passed = true, ReceiptPath = receiptPath, Status = status, Lines = lines };
         }
 
-        var passed = true;
-        var expectedFiles = Directory.EnumerateFiles(expectedDirectory).Select(Path.GetFileName)
-            .Where(static n => !string.Equals(n, "golden.json", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
-        if (expectedFiles.Count == 0)
-        {
-            return new GpCustomProjectTestResult
-            {
-                Passed = false,
-                ReceiptPath = receiptPath,
-                Status = status,
-                Lines = [],
-                Error = $"{manifest.Expected} holds no expected artifacts; run `test --update` once after reviewing the run's artifacts.",
-            };
-        }
-
-        foreach (var name in expectedFiles)
-        {
-            var expectedPath = Path.Join(expectedDirectory, name!);
-            var producedPath = Path.Join(artifactsDirectory, name!);
-            try
-            {
-                GpCustomProjectPaths.EnsurePhysicalUnderDirectory(expectedDirectory, expectedPath, $"expected artifact '{name}'");
-                GpCustomProjectPaths.EnsurePhysicalUnderDirectory(artifactsDirectory, producedPath, $"produced artifact '{name}'");
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException)
-            {
-                passed = false;
-                lines.Add($"FAIL  {name}: {ex.Message}");
-                continue;
-            }
-
-            if (!File.Exists(producedPath))
-            {
-                passed = false;
-                lines.Add($"FAIL  {name}: the run published no artifact with this name");
-                continue;
-            }
-
-            var difference = Compare(expectedPath, producedPath, tolerance);
-            if (difference is null)
-            {
-                lines.Add($"PASS  {name}");
-            }
-            else
-            {
-                passed = false;
-                lines.Add($"FAIL  {name}: {difference}");
-            }
-        }
-
-        if (File.Exists(goldenPath))
-        {
-            try
-            {
-                GpCustomProjectPaths.EnsurePhysicalUnderDirectory(expectedDirectory, goldenPath, "golden.json");
-                using var golden = JsonDocument.Parse(File.ReadAllText(goldenPath));
-                var artifact = golden.RootElement.GetProperty("artifact").GetString()!;
-                GpCustomProjectPaths.ValidateBareFileName(artifact, "golden.json artifact");
-                var wanted = golden.RootElement.GetProperty("sha256").GetString()!;
-                var producedPath = Path.Join(artifactsDirectory, artifact);
-                GpCustomProjectPaths.EnsurePhysicalUnderDirectory(artifactsDirectory, producedPath, $"produced artifact '{artifact}'");
-                if (File.Exists(producedPath))
-                {
-                    var actual = Hash(producedPath);
-                    if (string.Equals(actual, wanted, StringComparison.Ordinal))
-                    {
-                        lines.Add($"PASS  golden.json: {artifact} sha256 matches");
-                    }
-                    else
-                    {
-                        passed = false;
-                        lines.Add($"FAIL  golden.json: {artifact} bytes differ (sha256 {actual[..12]}… vs recorded {wanted[..12]}…); `test --update` after an intentional change");
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException)
-            {
-                passed = false;
-                lines.Add($"FAIL  golden.json: not a honua.gp-template-golden.v1 document ({ex.Message})");
-            }
-        }
-
-        foreach (var extra in Directory.EnumerateFiles(artifactsDirectory).Select(Path.GetFileName).Where(n => !expectedFiles.Contains(n, StringComparer.Ordinal)))
-        {
-            lines.Add($"NOTE  {extra}: published but not in {manifest.Expected} (add it with --update if intended)");
-        }
-
-        return new GpCustomProjectTestResult { Passed = passed, ReceiptPath = receiptPath, Status = status, Lines = lines };
+        return GpCustomProjectExpectations.CompareAll(
+            (artifactsDirectory, expectedDirectory, manifest.Expected),
+            (receiptPath, status),
+            tolerance);
     }
 
     private static (string? ArtifactsDirectory, string? Error) TryResolveArtifactsDirectory(string receiptPath, string runsDirectory)
@@ -699,73 +612,7 @@ public static class GpCustomProjectTester
     }
 
     internal static void ReconcileExpectations(string artifactsDirectory, string expectedDirectory, List<string> lines)
-    {
-        // Validate golden.json and physical containment before mutating expectedDirectory.
-        var goldenPath = Path.Join(expectedDirectory, "golden.json");
-        JsonObject? goldenObject = null;
-        string? goldenArtifact = null;
-        if (File.Exists(goldenPath))
-        {
-            GpCustomProjectPaths.EnsurePhysicalUnderDirectory(expectedDirectory, goldenPath, "golden.json");
-            if (JsonNode.Parse(File.ReadAllText(goldenPath)) is not JsonObject golden)
-            {
-                throw new InvalidDataException("golden.json must be a JSON object.");
-            }
-
-            if (golden["artifact"] is not JsonValue artifactValue || !artifactValue.TryGetValue<string>(out var artifactName))
-            {
-                throw new InvalidDataException("golden.json must contain a string 'artifact' property.");
-            }
-
-            GpCustomProjectPaths.ValidateBareFileName(artifactName, "golden.json artifact");
-            goldenObject = golden;
-            goldenArtifact = artifactName;
-        }
-
-        var producedFiles = Directory.EnumerateFiles(artifactsDirectory).ToArray();
-        foreach (var produced in producedFiles)
-        {
-            var name = Path.GetFileName(produced);
-            GpCustomProjectPaths.EnsurePhysicalUnderDirectory(artifactsDirectory, produced, $"produced artifact '{name}'");
-            GpCustomProjectPaths.EnsurePhysicalUnderDirectory(expectedDirectory, Path.Join(expectedDirectory, name), $"expected artifact '{name}'");
-        }
-
-        var producedNames = producedFiles.Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
-        var staleFiles = Directory.EnumerateFiles(expectedDirectory)
-            .Where(path => Path.GetFileName(path) != "golden.json" && !producedNames.Contains(Path.GetFileName(path)))
-            .ToArray();
-        foreach (var stale in staleFiles)
-        {
-            GpCustomProjectPaths.EnsurePhysicalUnderDirectory(expectedDirectory, stale, $"expected artifact '{Path.GetFileName(stale)}'");
-        }
-
-        foreach (var stale in staleFiles)
-        {
-            File.Delete(stale);
-            lines.Add($"REMOVED  {Path.GetFileName(stale)}");
-        }
-
-        foreach (var produced in producedFiles)
-        {
-            File.Copy(produced, Path.Join(expectedDirectory, Path.GetFileName(produced)), overwrite: true);
-            lines.Add($"UPDATED  {Path.GetFileName(produced)}");
-        }
-
-        if (goldenObject is not null && goldenArtifact is not null)
-        {
-            if (producedNames.Contains(goldenArtifact))
-            {
-                goldenObject["sha256"] = Hash(Path.Join(artifactsDirectory, goldenArtifact));
-                File.WriteAllText(goldenPath, goldenObject.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
-                lines.Add($"UPDATED  golden.json (sha256 of {goldenArtifact})");
-            }
-            else
-            {
-                File.Delete(goldenPath);
-                lines.Add($"REMOVED  golden.json ({goldenArtifact} is no longer produced)");
-            }
-        }
-    }
+        => GpCustomProjectExpectations.Reconcile(artifactsDirectory, expectedDirectory, lines);
 
     public static string? Compare(string expectedPath, string producedPath, double tolerance)
     {
@@ -864,7 +711,7 @@ public static class GpCustomProjectTester
         return text.Length > 60 ? text[..60] + "…" : text;
     }
 
-    private static string Hash(string path)
+    internal static string Hash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
