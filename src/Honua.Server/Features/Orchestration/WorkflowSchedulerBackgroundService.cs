@@ -225,14 +225,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
         string? refusal = null;
         try
         {
-            await engine.CreateRunOnceAsync(
-                definition,
-                new WorkflowRunRequest(
-                    FiringRunId(definition.WorkflowId, fireTime),
-                    WorkflowTriggerKind.Cron,
-                    OrchestrationSystemPrincipal.Create(null),
-                    FiringMetadata(fireTime)),
-                cancellationToken).ConfigureAwait(false);
+            await engine.CreateRunOnceAsync(definition, FiringRequest(firing), cancellationToken).ConfigureAwait(false);
             OrchestrationLog.SchedulerTriggered(logger, definition.WorkflowId, fireTime);
         }
         catch (WorkflowDefinitionValidationException ex)
@@ -338,6 +331,15 @@ internal sealed class WorkflowSchedulerBackgroundService(
             },
         };
     }
+
+    private static WorkflowRunRequest FiringRequest(ClaimedFiring firing)
+        => new()
+        {
+            RunId = FiringRunId(firing.Definition.WorkflowId, firing.FireTime),
+            TriggerKind = WorkflowTriggerKind.Cron,
+            Principal = OrchestrationSystemPrincipal.Create(null),
+            Metadata = FiringMetadata(firing.FireTime)
+        };
 
     private static Dictionary<string, string> FiringMetadata(DateTimeOffset fireTime)
         => new(StringComparer.Ordinal)

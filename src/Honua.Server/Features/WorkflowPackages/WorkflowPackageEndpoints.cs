@@ -359,10 +359,17 @@ internal static class WorkflowPackageEndpoints
         CancellationToken cancellationToken)
     {
         SetNoStore(context);
-        var deleted = await service.DeletePublicationAsync(publicationId, cancellationToken).ConfigureAwait(false);
-        return deleted is null
-            ? NotFound(context, $"Workflow publication '{publicationId}' was not found.")
-            : TypedResults.Ok(ApiResponse<WorkflowPublication>.CreateSuccess(deleted));
+        try
+        {
+            var deleted = await service.DeletePublicationAsync(publicationId, cancellationToken).ConfigureAwait(false);
+            return deleted is null
+                ? NotFound(context, $"Workflow publication '{publicationId}' was not found.")
+                : TypedResults.Ok(ApiResponse<WorkflowPublication>.CreateSuccess(deleted));
+        }
+        catch (WorkflowPublicationChangeInProgressException ex)
+        {
+            return Conflict(context, ex.Message);
+        }
     }
 
     private static async Task<IResult> HandleSetPublicationStatus(
@@ -385,7 +392,7 @@ internal static class WorkflowPackageEndpoints
                 ? NotFound(context, $"Workflow publication '{publicationId}' was not found.")
                 : TypedResults.Ok(ApiResponse<WorkflowPublication>.CreateSuccess(updated));
         }
-        catch (WorkflowPublicationScheduleMissingException ex)
+        catch (InvalidOperationException ex) when (ex is WorkflowPublicationScheduleMissingException or WorkflowPublicationChangeInProgressException)
         {
             return Conflict(context, ex.Message);
         }
@@ -493,6 +500,10 @@ internal static class WorkflowPackageEndpoints
         catch (GeoprocessingIdempotencyConflictException ex)
         {
             return GeoprocessingProblemDetailsHelpers.IdempotencyConflict(context, ex);
+        }
+        catch (WorkflowPublicationChangeInProgressException ex)
+        {
+            return Conflict(context, ex.Message);
         }
         catch (WorkflowPublicationConflictException)
         {

@@ -87,25 +87,107 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     }
 
     [UnitTest]
-    public async Task SetPublicationStatus_ScheduleArmedWhileActivationIsRefused_LeavesTheScheduleOff()
+    public async Task SetPublicationStatus_OverlapsAPublishAndAnotherActivation_StatusAndScheduleStayActive()
     {
         var packages = new InMemoryWorkflowPackageStore();
-        var definitions = new FakeWorkflowDefinitionStore();
-        var service = CreateService(packages, definitions);
-        var version = await PublishableVersionAsync(service, packages);
-        var published = await service.PublishVersionAsync(
+        var inner = new FakeWorkflowDefinitionStore();
+        var (publishStore, activationRead) = (new Pause(), new Pause());
+        var definitions = new HookedDefinitionStore(
+            inner, (call, _, _) => call == 1 ? publishStore.ReachAsync() : Task.CompletedTask);
+        var version = await PublishableVersionAsync(CreateService(packages, definitions), packages);
+
+        var publish = CreateService(packages, definitions).PublishVersionAsync(
+            version.PackageId, version.Version,
+            ScheduleRequest("pub-overlap", enabled: true, scheduleEnabled: true, cron: "0 * * * *"),
+            Author(), CancellationToken.None);
+        await publishStore.Reached;
+        inner.AfterMissedRead = activationRead.ReachAsync;
+        var activation = ActivateAsync();
+        // An activation that has to wait for the publish never gets there.
+        await activationRead.Reached.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        publishStore.Resume();
+        await publish;
+        await ActivateAsync();
+        activationRead.Resume();
+        await activation;
+
+        Assert.Equal(WorkflowPublicationStatus.Active, (await packages.GetPublicationAsync("pub-overlap"))!.Status);
+        Assert.Single(await definitions.ListScheduledAsync());
+
+        Task<WorkflowPublication?> ActivateAsync() => CreateService(packages, definitions)
+            .SetPublicationStatusAsync("pub-overlap", WorkflowPublicationStatus.Active, CancellationToken.None);
+    }
+
+    [UnitTest]
+    public async Task SetPublicationStatus_IdPublishedAgainFromAnotherPackageWhileWaiting_IsRefused()
+    {
+        var harness = CreateHarness();
+        var version = await PublishableVersionAsync(harness);
+        var original = await harness.Service.PublishVersionAsync(
+            version.PackageId, version.Version,
+            ScheduleRequest("pub-moved", enabled: true, scheduleEnabled: true, cron: "0 * * * *"),
+            Author(), CancellationToken.None);
+        Task<WorkflowPublication?> disabling;
+        await using (await harness.Definitions.TryHoldScheduleChangesAsync(version.PackageId))
+        {
+            disabling = harness.Service.SetPublicationStatusAsync(
+                "pub-moved", WorkflowPublicationStatus.Disabled, CancellationToken.None);
+            await harness.Packages.DeletePublicationAsync("pub-moved");
+            await harness.Packages.SavePublicationAsync(original with { PackageId = "another-package" });
+        }
+
+        await Assert.ThrowsAsync<WorkflowPublicationChangeInProgressException>(() => disabling);
+        Assert.Equal(WorkflowPublicationStatus.Active, (await harness.Packages.GetPublicationAsync("pub-moved"))!.Status);
+    }
+
+    [UnitTest]
+    public Task PublishVersion_FailsAfterItsHoldEndedAndTheScheduleWasArmed_KeepsPublicationAndSchedule()
+        => FailAPublishAfterItsScheduleWasArmedAsync(undoRead: null);
+
+    [UnitTest]
+    public Task PublishVersion_FailsAndItsScheduleCannotBeReadAgain_KeepsPublicationAndSchedule()
+        => FailAPublishAfterItsScheduleWasArmedAsync(new InvalidOperationException("definition store unavailable"));
+
+    private static async Task FailAPublishAfterItsScheduleWasArmedAsync(Exception? undoRead)
+    {
+        var packages = new InMemoryWorkflowPackageStore();
+        var inner = new FakeWorkflowDefinitionStore();
+        var definitions = new HookedDefinitionStore(inner, async (call, _, _) =>
+        {
+            if (call == 2)
+            {
+                inner.Leases = new();
+                await CreateService(packages, inner)
+                    .SetPublicationStatusAsync("pub-late", WorkflowPublicationStatus.Active, CancellationToken.None);
+                inner.NextReadFailure = undoRead;
+                throw new InvalidOperationException("definition store unavailable");
+            }
+        });
+        var version = await PublishableVersionAsync(CreateService(packages, definitions), packages);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(packages, definitions).PublishVersionAsync(
             version.PackageId, version.Version,
             ScheduleRequest("pub-late", enabled: true, scheduleEnabled: true, cron: "0 * * * *"),
-            Author(), CancellationToken.None);
-        var armed = await definitions.GetAsync(published.WorkflowDefinitionId!);
-        await definitions.DeleteAsync(armed!.WorkflowId);
-        definitions.AfterMissedRead = () => definitions.SetAsync(armed);
+            Author(), CancellationToken.None));
 
-        await Assert.ThrowsAsync<WorkflowPublicationScheduleMissingException>(
-            () => service.SetPublicationStatusAsync("pub-late", WorkflowPublicationStatus.Active, CancellationToken.None));
+        Assert.Equal(WorkflowPublicationStatus.Active, (await packages.GetPublicationAsync("pub-late"))!.Status);
+        Assert.Single(await inner.ListScheduledAsync());
+    }
 
-        Assert.Equal(WorkflowPublicationStatus.Disabled, (await packages.GetPublicationAsync("pub-late"))!.Status);
-        Assert.Empty(await definitions.ListScheduledAsync());
+    private sealed class Pause
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _resumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reached => _reached.Task;
+
+        public Task ReachAsync()
+        {
+            _reached.SetResult();
+            return _resumed.Task;
+        }
+
+        public void Resume() => _resumed.SetResult();
     }
 
     private static async Task<(WorkflowPackageService Service, FakeWorkflowRunStore Runs)> RunnableSchedulesAsync(

@@ -96,7 +96,12 @@ public sealed class WorkflowOrchestrationEngineTests
         var definition = BuildSingleStepDefinition(
             harness.Clock.GetUtcNow(), retryPolicy: null, WorkflowStepFailurePolicy.Fail);
         await harness.Definitions.TryCreateAsync(definition);
-        var request = new WorkflowRunRequest("wf-repeatable", WorkflowTriggerKind.Manual, Operator, Metadata: null);
+        var request = new WorkflowRunRequest
+        {
+            RunId = "wf-repeatable",
+            TriggerKind = WorkflowTriggerKind.Manual,
+            Principal = Operator,
+        };
         await harness.Engine.CreateRunOnceAsync(definition, request, CancellationToken.None);
         await harness.Engine.ReconcileWorkflowRunAsync(request.RunId);
         var firstJob = (await harness.RunStore.GetAsync(request.RunId))!.StepStates[0].JobId;

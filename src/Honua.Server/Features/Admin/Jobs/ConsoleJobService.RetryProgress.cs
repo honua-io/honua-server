@@ -33,26 +33,27 @@ internal sealed partial class ConsoleJobService
 
         try
         {
-            var previous = await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false);
-            if (previous is null || AwaitingRetry(previous, retried.CurrentPhase) is not { } reset)
+            // Another retry can put its entry back between the read and the write.
+            while (await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false) is { } previous
+                && AwaitingRetry(previous, retried) is { } reset)
             {
-                return null;
+                var retention = ProgressRetention(retried.Spec.Kind);
+                var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
+                var result = await progressStore
+                    .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
+                    .ConfigureAwait(false);
+                if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
+                {
+                    return new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention));
+                }
             }
-
-            var retention = ProgressRetention(retried.Spec.Kind);
-            var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
-            var result = await progressStore
-                .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
-                .ConfigureAwait(false);
-            return result.Outcome == ProgressCompareAndSetOutcome.Updated
-                ? new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention))
-                : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             RetryProgressResetFailed(logger, retried.OperationId, ex);
-            return null;
         }
+
+        return null;
     }
 
     private async Task<(bool Admitted, RetryProgressReset? Reopened)> AdmitRetryWithReopenedProgressAsync(
@@ -68,44 +69,32 @@ internal sealed partial class ConsoleJobService
         }
         finally
         {
-            if (!admitted)
+            if (!admitted && reopened is not null && await IsStillTerminalAsync(jobStore, attempt.Terminal).ConfigureAwait(false))
             {
-                await RestoreRetryProgressUnlessRetriedElsewhereAsync(jobStore, attempt.Terminal, reopened).ConfigureAwait(false);
+                await RestoreRetryProgressAsync(attempt.Terminal.OperationId, reopened).ConfigureAwait(false);
             }
         }
 
         return (admitted, reopened);
     }
 
-    // A concurrent retry request may have been admitted instead; its attempt needs the reopened entry.
-    private async Task RestoreRetryProgressUnlessRetriedElsewhereAsync(
-        IExecutionJobStore jobStore,
-        ExecutionJobRecord terminalJob,
-        RetryProgressReset? reopened)
+    // Admission can fail after it was stored; that attempt needs the reopened entry.
+    private async Task<bool> IsStillTerminalAsync(IExecutionJobStore jobStore, ExecutionJobRecord terminalJob)
     {
-        if (reopened is null)
-        {
-            return;
-        }
-
         try
         {
             var current = await jobStore.GetAsync(terminalJob.OperationId, CancellationToken.None).ConfigureAwait(false);
-            if (current is not null
-                && (current.ManualRetryGeneration != terminalJob.ManualRetryGeneration || !current.Status.IsTerminal()))
-            {
-                return;
-            }
+            return current is null
+                || (current.ManualRetryGeneration == terminalJob.ManualRetryGeneration && current.Status.IsTerminal());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             RetryProgressResetFailed(logger, terminalJob.OperationId, ex);
-            return;
+            return false;
         }
-
-        await RestoreRetryProgressAsync(terminalJob.OperationId, reopened).ConfigureAwait(false);
     }
 
+    // Every retry stores an entry of its own, so this cannot replace the one that another retry reopened.
     private async Task RestoreRetryProgressAsync(string jobId, RetryProgressReset? reopened)
     {
         if (reopened is null)
@@ -125,12 +114,14 @@ internal sealed partial class ConsoleJobService
         }
     }
 
-    private static IOperationProgress? AwaitingRetry(IOperationProgress previous, string? currentPhase)
+    // The start time makes the entry of each retry distinct.
+    private static IOperationProgress? AwaitingRetry(IOperationProgress previous, ExecutionJobRecord retried)
         => previous switch
         {
-            GeoprocessingProgress { WorkflowStatus: not GeoprocessingWorkflowStatus.AwaitingExecution } geoprocessing
-                => geoprocessing.AwaitingRetry(currentPhase),
-            LayerPublishJobProgress { Status: not OperationStatus.Queued } publish => publish.AwaitingRetry(currentPhase),
+            GeoprocessingProgress geoprocessing
+                => geoprocessing.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
+            LayerPublishJobProgress publish
+                => publish.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
             _ => null,
         };
 

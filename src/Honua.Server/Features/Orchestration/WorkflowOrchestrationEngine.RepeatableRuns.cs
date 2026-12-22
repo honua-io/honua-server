@@ -10,12 +10,16 @@ using Honua.Infrastructure.Security;
 
 namespace Honua.Server.Features.Orchestration;
 
-internal sealed record WorkflowRunRequest(
-    string RunId,
-    WorkflowTriggerKind TriggerKind,
-    ClaimsPrincipal Principal,
-    IReadOnlyDictionary<string, string>? Metadata)
+internal sealed record WorkflowRunRequest
 {
+    public string RunId { get; init; } = $"wf-{Guid.NewGuid():N}";
+
+    public required WorkflowTriggerKind TriggerKind { get; init; }
+
+    public required ClaimsPrincipal Principal { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Metadata { get; init; }
+
     // Set when the caller cannot be recognised, so nothing proves that a stored run answers this request.
     public bool RefusesStoredRun { get; init; }
 }
@@ -28,7 +32,7 @@ internal sealed partial class WorkflowOrchestrationEngine
         WorkflowRunRequest request,
         CancellationToken cancellationToken)
         => await _runStore.GetAsync(request.RunId, cancellationToken).ConfigureAwait(false)
-            ?? await CreateRunAsync(definition, request, cancellationToken).ConfigureAwait(false);
+            ?? await StartRunAsync(definition, request, cancellationToken).ConfigureAwait(false);
 
     // The key belongs to one caller. Sending it again with another workflow or other metadata is refused.
     internal async Task<WorkflowRun> CreateManualRunAsync(
@@ -46,12 +50,16 @@ internal sealed partial class WorkflowOrchestrationEngine
         var tenantId = JobSecurityContextCapture.Capture(request.Principal, _rbacOptions, tenantContext).TenantId;
         var owner = JobOwnershipSecurity.ResolveOwner(request.Principal);
         var runId = JobOwnershipSecurity.CreateJobId("wf", request.IdempotencyKey, owner, tenantId);
-        var runRequest = new WorkflowRunRequest(runId, WorkflowTriggerKind.Manual, request.Principal, request.Metadata)
+        var runRequest = new WorkflowRunRequest
         {
+            RunId = runId,
+            TriggerKind = WorkflowTriggerKind.Manual,
+            Principal = request.Principal,
+            Metadata = request.Metadata,
             RefusesStoredRun = owner is null,
         };
         var run = owner is null
-            ? await CreateRunAsync(definition, runRequest, cancellationToken).ConfigureAwait(false)
+            ? await StartRunAsync(definition, runRequest, cancellationToken).ConfigureAwait(false)
             : await CreateRunOnceAsync(definition, runRequest, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(run.WorkflowId, definition.WorkflowId, StringComparison.Ordinal)
             || !HasMetadata(run, request.Metadata))

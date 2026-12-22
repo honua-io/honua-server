@@ -7,9 +7,11 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
@@ -83,11 +85,24 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
     private readonly ConcurrentDictionary<string, string> _triggerCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _triggerClaims = new(StringComparer.Ordinal);
 
+    public InMemoryLeaseStore Leases { get; set; } = new();
+
+    public Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
+        => ResourceHold.TryTakeAsync(new(Leases, packageId), cancellationToken);
+
     // Runs once, right after a read that found nothing.
     public Func<Task>? AfterMissedRead { get; set; }
 
+    public Exception? NextReadFailure { get; set; }
+
     public async Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
     {
+        if (NextReadFailure is { } failure)
+        {
+            NextReadFailure = null;
+            throw failure;
+        }
+
         if (_definitions.TryGetValue(workflowId, out var definition))
         {
             return definition;
@@ -110,6 +125,17 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
         _definitions[definition.WorkflowId] = definition;
         return Task.CompletedTask;
     }
+
+    public Task<bool> TryReplaceAsync(
+        WorkflowDefinition expected,
+        WorkflowDefinition? replacement,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(
+            _definitions.TryGetValue(expected.WorkflowId, out var stored)
+            && (stored.CreatedAt, stored.UpdatedAt) == (expected.CreatedAt, expected.UpdatedAt)
+            && (replacement is null
+                ? _definitions.TryRemove(KeyValuePair.Create(expected.WorkflowId, stored))
+                : _definitions.TryUpdate(expected.WorkflowId, replacement, stored)));
 
     public Task<IReadOnlyList<WorkflowDefinition>> ListAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<WorkflowDefinition>>(_definitions.Values.ToArray());

@@ -170,23 +170,24 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         }
     }
 
-    public Task<WorkflowRun> CreateRunAsync(
+    public async Task<WorkflowRun> CreateRunAsync(
         WorkflowDefinition definition,
         WorkflowTriggerKind triggerKind,
         ClaimsPrincipal principal,
         IReadOnlyDictionary<string, string>? metadata = null,
         CancellationToken cancellationToken = default)
-        => CreateRunAsync(
+        => await StartRunAsync(
             definition,
-            new WorkflowRunRequest($"wf-{Guid.NewGuid():N}", triggerKind, principal, metadata),
-            cancellationToken);
+            new WorkflowRunRequest { TriggerKind = triggerKind, Principal = principal, Metadata = metadata },
+            cancellationToken).ConfigureAwait(false);
 
-    private async Task<WorkflowRun> CreateRunAsync(
+    private async Task<WorkflowRun> StartRunAsync(
         WorkflowDefinition definition,
         WorkflowRunRequest request,
         CancellationToken cancellationToken)
     {
-        var (runId, triggerKind, principal, metadata) = request;
+        var (runId, triggerKind) = (request.RunId, request.TriggerKind);
+        var (principal, metadata) = (request.Principal, request.Metadata);
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(principal);
 
