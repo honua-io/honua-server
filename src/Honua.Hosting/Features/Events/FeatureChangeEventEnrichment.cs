@@ -93,7 +93,7 @@ internal static partial class FeatureChangeEventEnrichment
         {
             return JsonSerializer.Serialize(attributes, FeatureChangeEventEnrichmentJsonContext.Default.ImmutableDictionaryStringObject);
         }
-        catch (Exception caughtException) when (caughtException is NotSupportedException or JsonException or ArgumentException)
+        catch (Exception caughtException) when (caughtException is NotSupportedException or JsonException or ArgumentException or InvalidOperationException)
         {
             // Unsupported runtime attribute value — skip enrichment rather than failing the write.
             if (logger is not null)

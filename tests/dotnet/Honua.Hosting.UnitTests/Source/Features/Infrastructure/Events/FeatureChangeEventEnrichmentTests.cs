@@ -121,6 +121,22 @@ public sealed class FeatureChangeEventEnrichmentTests
         Assert.IsType<NotSupportedException>(entry.Exception);
     }
 
+    [UnitTest]
+    public void FromFeatureSnapshot_WithUndefinedJsonElement_LogsWarningAndReturnsNullProperties()
+    {
+        var logger = new RecordingLogger();
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("undefined", default(JsonElement));
+        var feature = Feature.Create(102, geometry: null, attributes);
+
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, fallbackSrid: null, logger);
+
+        Assert.Null(enrichment.PropertiesJson);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.IsType<InvalidOperationException>(entry.Exception);
+    }
+
     private sealed record UnsupportedAttributeValue(string Value);
 
     private sealed class RecordingLogger : ILogger

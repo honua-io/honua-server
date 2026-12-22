@@ -190,7 +190,8 @@ internal sealed class FeatureMutationEventService(
                 operationInstanceId,
                 correlationId,
                 auditId,
-                proposalId)
+                proposalId,
+                _logger)
         };
     }
 
@@ -326,9 +327,10 @@ internal sealed class FeatureMutationEventService(
         string? operationInstanceId,
         string? correlationId,
         string? auditId,
-        string? proposalId)
+        string? proposalId,
+        ILogger logger)
     {
-        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(snapshot, layerSrid);
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(snapshot, layerSrid, logger);
         var geometryJson = enrichment.GeometryJson;
         var geometrySrid = enrichment.GeometrySrid;
         if (geometryJson is null || geometrySrid is null)
