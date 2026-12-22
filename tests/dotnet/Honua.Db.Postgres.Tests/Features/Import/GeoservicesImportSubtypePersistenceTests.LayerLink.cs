@@ -51,6 +51,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
                 fixture.ConnectionString, layer.StorageLayerId, targetService, lifecycle == MetadataV2LifecycleStatus.Active);
 
             result.Should().NotBeNull();
+            (await publisher.FindLayerNameAsync(fixture.ConnectionString, layer.StorageLayerId)).Should().Be(layer.LayerName);
             var after = await CreateLinkGraphStore(environment).GetCurrentAsync();
             after.Revision.Should().BeGreaterThan(before.Revision);
             AssertLinkedStatusRetention(before.Graph, after.Graph, (layer.StorageLayerId, targetService, lifecycle));

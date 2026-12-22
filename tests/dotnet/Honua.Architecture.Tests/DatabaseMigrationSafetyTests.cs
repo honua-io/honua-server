@@ -25,7 +25,7 @@ public sealed class DatabaseMigrationSafetyTests
     [ArchitectureTest]
     public void MigrationScripts_MatchImmutableHashLedger()
     {
-        var root = FindProjectRoot(Directory.GetCurrentDirectory());
+        var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         var scripts = EnumerateMigrationFiles().ToDictionary(
             path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText);
         var hashes = ReadMigrationHashes(root);
@@ -42,7 +42,7 @@ public sealed class DatabaseMigrationSafetyTests
     [Fact]
     public void MigrationClassifier_HistoricalTriggerReplacement_RequiresExactFrozenNameAndHash()
     {
-        var root = FindProjectRoot(Directory.GetCurrentDirectory());
+        var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         const string name = "003_CreateRelationshipsTable.sql";
         var sql = File.ReadAllText(Path.Join(root, "src", "Honua.Server", "Migrations", name));
         MigrationSafetyClassifier.Classify(name, sql).Classification.Should().Be(MigrationSafetyClassification.ContractAnnotated);
@@ -68,7 +68,7 @@ public sealed class DatabaseMigrationSafetyTests
     [InlineData("145_ProtectImportDependencies.sql", "src/Honua.Server/Migrations/")]
     public void MigrationClassifier_ReviewedImportGuardDefinitions_RequireExactNameAndBytes(string name, string prefix)
     {
-        var root = FindProjectRoot(Directory.GetCurrentDirectory());
+        var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         var sql = File.ReadAllText(Path.Join(root, "src", "Honua.Server", "Migrations", name));
         MigrationSafetyClassifier.DetectBreakingRules(sql).Should().Contain("drop-table",
             "routine body inspection must remain enabled; only the exact reviewed installation is additive");
@@ -179,7 +179,7 @@ public sealed class DatabaseMigrationSafetyTests
     [Fact]
     public void MigrationSafetyAnalyzer_ShouldClassifyMigration108WithExecutableBodyRules()
     {
-        var projectRoot = FindProjectRoot(Directory.GetCurrentDirectory());
+        var projectRoot = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         var migration = ArchitectureTestHelpers.CombinePath(
             projectRoot,
             "src",
@@ -228,27 +228,11 @@ public sealed class DatabaseMigrationSafetyTests
 
     private static string[] GetMigrationDirectories()
     {
-        var projectRoot = FindProjectRoot(Directory.GetCurrentDirectory());
+        var projectRoot = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         return
         [
             ArchitectureTestHelpers.CombinePath(projectRoot, "src", "Honua.Server", "Migrations"),
             ArchitectureTestHelpers.CombinePath(projectRoot, "src", "Honua.Db", "Postgres", "Migrations")
         ];
-    }
-
-    private static string FindProjectRoot(string startDirectory)
-    {
-        var current = new DirectoryInfo(startDirectory);
-        while (current != null)
-        {
-            if (File.Exists(ArchitectureTestHelpers.CombinePath(current.FullName, "Honua.sln")))
-            {
-                return current.FullName;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate Honua.sln from the current test directory.");
     }
 }

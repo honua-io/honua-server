@@ -106,6 +106,17 @@ internal sealed partial class PostgresRasterStore
             FROM (SELECT ST_Histogram(rast, @band, @binCount, false) AS h FROM merged WHERE rast IS NOT NULL) sub
             """;
 
+    private string SingleRasterBandCountSql()
+        => $"SELECT band_count FROM {_rasterDataTable} WHERE layer_id = @layerId AND id = @rasterId";
+
+    private string MosaicBandCountSql(RasterMergeStrategy mergeStrategy)
+        => $"""
+            WITH requested AS (SELECT unnest(@rasterIds) AS raster_id),
+            source AS ({AllPixelsMosaicSource}),
+            merged AS (SELECT {CreateMosaicAggregateExpression(mergeStrategy)} AS rast FROM source WHERE rast IS NOT NULL)
+            SELECT ST_NumBands(rast) FROM merged WHERE rast IS NOT NULL
+            """;
+
     private async Task<int[]> ResolveSingleRasterBandsAsync(
         DbConnection connection,
         SingleRasterHistogramRead request,
@@ -117,7 +128,7 @@ internal sealed partial class PostgresRasterStore
         }
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"SELECT band_count FROM {_rasterDataTable} WHERE layer_id = @layerId AND id = @rasterId";
+        cmd.CommandText = SingleRasterBandCountSql();
         AddParameter(cmd, "@layerId", request.LayerId);
         AddParameter(cmd, "@rasterId", request.RasterId);
         return ToBandNumbers(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
@@ -134,12 +145,7 @@ internal sealed partial class PostgresRasterStore
         }
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"""
-            WITH requested AS (SELECT unnest(@rasterIds) AS raster_id),
-            source AS ({AllPixelsMosaicSource}),
-            merged AS (SELECT {CreateMosaicAggregateExpression(request.MergeStrategy)} AS rast FROM source WHERE rast IS NOT NULL)
-            SELECT ST_NumBands(rast) FROM merged WHERE rast IS NOT NULL
-            """;
+        cmd.CommandText = MosaicBandCountSql(request.MergeStrategy);
         AddParameter(cmd, "@layerId", request.LayerId);
         AddParameter(cmd, "@rasterIds", request.RasterIds);
         return ToBandNumbers(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));

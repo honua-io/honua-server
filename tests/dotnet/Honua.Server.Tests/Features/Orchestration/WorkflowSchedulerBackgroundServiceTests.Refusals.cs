@@ -27,7 +27,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var run = Assert.Single(harness.RunStore.Snapshot);
         Assert.Equal(WorkflowRunStatus.Failed, run.Status);
         Assert.Equal(WorkflowTriggerKind.Cron, run.TriggerKind);
-        Assert.Equal(WorkflowSchedulerBackgroundService.RefusedRunId(definition.WorkflowId, start.AddMinutes(60)), run.RunId);
+        Assert.Equal(WorkflowSchedulerBackgroundService.FiringRunId(definition.WorkflowId, start.AddMinutes(60)), run.RunId);
         Assert.Contains("Republish", run.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(
             start.AddMinutes(60).ToString("O", System.Globalization.CultureInfo.InvariantCulture),

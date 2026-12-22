@@ -403,6 +403,7 @@ internal static partial class MapServerEndpoints
                     SqlFilter = sqlFilter
                 };
 
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Source.Publication);
                 var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken);
                 var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
 
@@ -443,6 +444,7 @@ internal static partial class MapServerEndpoints
                         temporalFieldTypes[$"{join.RightQualifier}.{field.Key}"] = field.Value;
                     }
 
+                    using var rightDefinitionFilterScope = LayerDefinitionFilterScope.Push(rightLayer!.Source.Publication);
                     joinLookup = await DynamicJoinLookup.BuildAsync(
                         await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
                         rightLayer!.StorageLayerId,
