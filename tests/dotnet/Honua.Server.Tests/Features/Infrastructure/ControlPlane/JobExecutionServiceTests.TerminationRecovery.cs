@@ -137,4 +137,28 @@ public sealed partial class JobExecutionServiceTests
         Assert.Equal(ExecutionJobStatus.Failed, final.Status);
         Assert.Equal(error, final.ErrorMessage);
     }
+
+    [UnitTest]
+    public void Termination_OperatorCancelsAJobWithAnExpiredLicense_EndsFailedWithoutItsArtifacts()
+    {
+        var expired = CreateProvisioningJob() with
+        {
+            Status = ExecutionJobStatus.Running,
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = ExecutionJobCancellationHelper.LicenseExpiredError,
+            ArtifactReferences = ["artifact-1"],
+            PercentComplete = 50
+        };
+        var terminationType = typeof(JobExecutionService).GetNestedType("JobTermination", BindingFlags.NonPublic)!;
+        var termination = Activator.CreateInstance(terminationType,
+            expired.OperationId, expired.ClaimedBy, ExecutionJobStatus.Cancelled, "Cancelled by operator.")!;
+        var create = typeof(JobExecutionService).GetMethod("CreateTerminatedJob", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var terminated = (ExecutionJobRecord)create.Invoke(null, [expired, termination])!;
+
+        Assert.Equal(ExecutionJobStatus.Failed, terminated.Status);
+        Assert.Equal(ExecutionJobCancellationHelper.LicenseExpiredError, terminated.ErrorMessage);
+        Assert.Empty(terminated.ArtifactReferences);
+        Assert.Null(terminated.PercentComplete);
+    }
 }
