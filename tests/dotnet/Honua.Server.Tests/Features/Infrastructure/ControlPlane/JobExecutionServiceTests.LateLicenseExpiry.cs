@@ -65,10 +65,9 @@ public sealed partial class JobExecutionServiceTests
 
     [UnitTheory]
     [InlineData("queue")]
+    [InlineData("queue-swallows")]
     [InlineData("log-retention")]
-    [InlineData("callback-throws")]
-    [InlineData("callback-swallows")]
-    public async Task ProcessJob_LicenseExpiresDuringPostCommitFinalization_ScrubsLateSuccess(string expiryPoint)
+    public async Task ProcessJob_LicenseExpiresDuringPostCommitCleanup_ScrubsLateSuccessBeforeCallbacks(string expiryPoint)
     {
         using var expiry = new CancellationTokenSource();
         var provisioning = CreateProvisioningJob();
@@ -97,6 +96,15 @@ public sealed partial class JobExecutionServiceTests
                     return Task.CompletedTask;
                 });
         }
+        else if (expiryPoint == "queue-swallows")
+        {
+            queue.RemoveAsync(durable.OperationId, Arg.Any<CancellationToken>())
+                .Returns(_ =>
+                {
+                    expiry.Cancel();
+                    return Task.CompletedTask;
+                });
+        }
 
         var logStore = Substitute.For<IExecutionLogStore>();
         if (expiryPoint == "log-retention")
@@ -121,15 +129,51 @@ public sealed partial class JobExecutionServiceTests
         await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
 
         AssertLateExpiryOutcome((await store.GetAsync(durable.OperationId))!);
-        if (expiryPoint is "queue" or "log-retention")
+        Assert.False(callback.SawSucceeded);
+        Assert.True(callback.SawFailed);
+    }
+
+    [UnitTest]
+    public async Task ProcessJob_LicenseExpiresDuringTerminalCallbacks_KeepsSingleConsistentSuccessOutcome()
+    {
+        using var expiry = new CancellationTokenSource();
+        var provisioning = CreateProvisioningJob();
+        var durable = provisioning with
         {
-            Assert.False(callback.SawSucceeded);
-        }
+            AttemptCount = 1,
+            Spec = provisioning.Spec with { Kind = ExecutionJobKind.GeoservicesImport }
+        };
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(durable.OperationId, Arg.Any<CancellationToken>()).Returns(_ => durable);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                durable = call.Arg<ExecutionJobRecord>();
+                return true;
+            });
+
+        var firstCallback = new ExpiryTerminalCallback(expiry, "callback-throws");
+        var secondCallback = new ExpiryTerminalCallback(expiry, "observer");
+
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+        var executor = CreateSuccessfulRecoveryExecutor();
+        using var service = new JobExecutionService(Substitute.For<IJobQueue>(), store, [executor],
+            new ExecutionJobCancellationTokens(), [firstCallback, secondCallback], null, NullLogger<JobExecutionService>.Instance, policy);
+
+        await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
+
+        Assert.Equal(ExecutionJobStatus.Succeeded, (await store.GetAsync(durable.OperationId))!.Status);
+        Assert.True(firstCallback.SawSucceeded);
+        Assert.False(firstCallback.SawFailed);
+        Assert.True(secondCallback.SawSucceeded);
+        Assert.False(secondCallback.SawFailed);
     }
 
     private sealed class ExpiryTerminalCallback(CancellationTokenSource expiry, string expiryPoint) : IJobTerminalCallback
     {
         public bool SawSucceeded { get; private set; }
+        public bool SawFailed { get; private set; }
 
         public ValueTask OnTerminalAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
         {
@@ -139,12 +183,12 @@ public sealed partial class JobExecutionServiceTests
                 if (expiryPoint == "callback-throws")
                 {
                     expiry.Cancel();
-                    cancellationToken.ThrowIfCancellationRequested();
+                    throw new OperationCanceledException(cancellationToken);
                 }
-                else if (expiryPoint == "callback-swallows")
-                {
-                    expiry.Cancel();
-                }
+            }
+            else if (job.Status == ExecutionJobStatus.Failed)
+            {
+                SawFailed = true;
             }
 
             return ValueTask.CompletedTask;

@@ -222,6 +222,20 @@ public sealed class OpsControlPlaneHardeningTests
             CancellationToken.None);
         ipv6MetadataResolved.IsValid.Should().BeFalse();
 
+        var ipv6PodIdentityLiteral = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd00:ec2::23]/v1/credentials",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
+            CancellationToken.None);
+        ipv6PodIdentityLiteral.IsValid.Should().BeFalse();
+
+        var ipv6AltMetadataLiteral = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd20:ce::254]/computeMetadata/v1/",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
+            CancellationToken.None);
+        ipv6AltMetadataLiteral.IsValid.Should().BeFalse();
+
         var ipv6PrivateAllowed = await DeployProbeUrlPolicy.ValidateAsync(
             "http://[fd00:1234::10]/healthz/ready",
             allowPrivateNetworks: true,

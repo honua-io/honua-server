@@ -256,6 +256,33 @@ public sealed class MetadataReleaseLifecycleFixTests
             .WithMessage($"*'{idempotencyKey}'*");
     }
 
+    [Fact]
+    public async Task CoordinatedRelease_CreateAsync_IdempotencyKeyReusedWithNullVsEmptyCurrentImage_ThrowsConflict()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var service = new CoordinatedReleaseControlService(new[] { (IWorkflowOperationStore)store });
+        const string idempotencyKey = "coordinated-null-vs-empty-image";
+
+        var baseContainer = new CoordinatedReleaseContainerSpec
+        {
+            TargetId = "ecs-prod",
+            CurrentImage = null,
+            DesiredImage = "ghcr.io/honua-io/honua-server:1.1.0",
+            RequiresExplicitApproval = true
+        };
+        var plan = CreatePlan();
+
+        await service.CreateAsync(
+            baseContainer, plan, "production", requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+
+        var act = async () => await service.CreateAsync(
+            baseContainer with { CurrentImage = string.Empty },
+            plan, "production", requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+
+        await act.Should().ThrowAsync<ResourceConflictException>()
+            .WithMessage($"*'{idempotencyKey}'*");
+    }
+
     private static MetadataReleaseExecutionPlan CreatePlan(
         string packageId = "pkg-demo-b",
         string targetEnvironment = "production",

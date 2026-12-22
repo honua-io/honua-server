@@ -138,7 +138,13 @@ internal sealed partial class MetadataReleaseControlService(
 
     internal static void AppendFingerprintField(StringBuilder builder, string name, string? value)
     {
-        var normalized = value?.Trim() ?? string.Empty;
+        if (value is null)
+        {
+            builder.Append(name).Append("=null\n");
+            return;
+        }
+
+        var normalized = value.Trim();
         builder.Append(name)
             .Append('=')
             .Append(normalized.Length)

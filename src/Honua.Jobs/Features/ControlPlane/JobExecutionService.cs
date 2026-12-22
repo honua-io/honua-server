@@ -1141,7 +1141,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         // transitioned to its terminal state above, so a queue/log-store failure here
         // is best-effort cleanup that must not fail finalization — the stale-claim
         // reconciler and log TTL cover the recovery path. Caller-requested cancellation
-        // still propagates so expiry handlers can scrub a late success.
+        // still propagates so expiry handlers can scrub a late success before callbacks run.
         try
         {
             await jobQueue.RemoveAsync(operationId, cancellationToken).ConfigureAwait(false);
@@ -1165,9 +1165,11 @@ internal sealed partial class JobExecutionService : BackgroundService
             }
         }
 
+        // Last point before terminal callbacks observe the outcome. Once notification starts,
+        // deliver a single consistent terminal status to every callback rather than scrubbing
+        // the durable record after some callbacks have already acted on success.
         cancellationToken.ThrowIfCancellationRequested();
-        await NotifyTerminalAsync(final, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
+        await NotifyTerminalAsync(final, CancellationToken.None).ConfigureAwait(false);
         Log.JobExecutionCompleted(logger, operationId, effectiveStatus.ToString());
         return true;
     }
@@ -1479,13 +1481,11 @@ internal sealed partial class JobExecutionService : BackgroundService
             {
                 await callback.OnTerminalAsync(job, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException &&
-                !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Deliberately broad: one misbehaving terminal callback must not stop the
                 // remaining callbacks from running, and the job's own terminal transition
-                // already persisted before this notification fan-out. Caller-requested
-                // cancellation still propagates so expiry handlers can scrub a late success.
+                // already persisted before this notification fan-out.
                 Log.TerminalCallbackFailed(logger, job.OperationId, ex);
             }
         }

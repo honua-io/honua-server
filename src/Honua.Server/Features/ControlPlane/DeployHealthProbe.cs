@@ -302,13 +302,9 @@ internal static class DeployProbeUrlPolicy
     internal const string AllowPrivateNetworksEnvVar = "HONUA_DEPLOY_PROBE_ALLOW_PRIVATE_NETWORKS";
     private const string LinkLocalBlockedMessage =
         "resolves to a link-local or instance-metadata address, which is unconditionally blocked.";
-    private static ReadOnlySpan<byte> InstanceMetadataIpv6Bytes =>
-    [
-        0xfd, 0x00, 0x0e, 0xc2,
-        0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x02, 0x54
-    ];
+    private static readonly byte[] InstanceMetadataIpv6Bytes = IPAddress.Parse("fd00:ec2::254").GetAddressBytes();
+    private static readonly byte[] PodIdentityIpv6Bytes = IPAddress.Parse("fd00:ec2::23").GetAddressBytes();
+    private static readonly byte[] CloudMetadataIpv6AltBytes = IPAddress.Parse("fd20:ce::254").GetAddressBytes();
 
     public static Task<OutboundHttpUrlValidationResult> ValidateAsync(string url, CancellationToken cancellationToken)
         => ValidateAsync(url, allowPrivateNetworks: false, cancellationToken);
@@ -405,7 +401,9 @@ internal static class DeployProbeUrlPolicy
                 return true;
             }
 
-            if (bytes.AsSpan().SequenceEqual(InstanceMetadataIpv6Bytes))
+            if (bytes.AsSpan().SequenceEqual(InstanceMetadataIpv6Bytes) ||
+                bytes.AsSpan().SequenceEqual(PodIdentityIpv6Bytes) ||
+                bytes.AsSpan().SequenceEqual(CloudMetadataIpv6AltBytes))
             {
                 return true;
             }
