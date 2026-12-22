@@ -196,31 +196,9 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
         var getResponse = await _client.GetAsync($"/api/v1/admin/security/client-certificates/profiles/{profileId}");
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
         var fetched = await ReadDataAsync(getResponse);
-        var returnedAnchors = fetched.GetProperty("customTrustAnchorCertificates")
-            .EnumerateArray()
-            .Select(element => element.GetString()!)
-            .ToArray();
-        Assert.Equal([anchorPem], returnedAnchors);
+        Assert.Equal([anchorPem], ReadStringArray(fetched, "customTrustAnchorCertificates"));
 
-        var updateRequest = new UpsertClientCertificateTrustProfileRequest
-        {
-            ProfileId = profileId,
-            EnvironmentId = fetched.GetProperty("environmentId").GetString()!,
-            DisplayName = "Renamed profile",
-            Enabled = fetched.GetProperty("enabled").GetBoolean(),
-            AcceptedIssuerSubjects = fetched.GetProperty("acceptedIssuerSubjects").EnumerateArray().Select(e => e.GetString()!).ToArray(),
-            AcceptedIssuerThumbprints = fetched.GetProperty("acceptedIssuerThumbprints").EnumerateArray().Select(e => e.GetString()!).ToArray(),
-            CustomTrustAnchorCertificates = returnedAnchors,
-            AllowedSanTypes = fetched.GetProperty("allowedSanTypes").EnumerateArray().Select(e => e.GetString()!).ToArray(),
-            AllowSubjectFallback = fetched.GetProperty("allowSubjectFallback").GetBoolean(),
-            RequireClientAuthenticationEku = fetched.GetProperty("requireClientAuthenticationEku").GetBoolean(),
-            RequireChainTrust = fetched.GetProperty("requireChainTrust").GetBoolean(),
-            ChainRevocationMode = fetched.GetProperty("chainRevocationMode").GetString()!,
-            RevocationStatusUnknownIsFatal = fetched.GetProperty("revocationStatusUnknownIsFatal").GetBoolean(),
-            ExpirationWarningThresholdDays = fetched.GetProperty("expirationWarningThresholdDays").GetInt32(),
-            RotationGracePeriodDays = fetched.GetProperty("rotationGracePeriodDays").GetInt32(),
-        };
-
+        var updateRequest = BuildUpdateRequestFromProfile(profileId, fetched, "Renamed profile");
         var putResponse = await _client.PutAsJsonAsync(
             $"/api/v1/admin/security/client-certificates/profiles/{profileId}",
             updateRequest,
@@ -229,10 +207,34 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
         Assert.Equal(HttpStatusCode.OK, putResponse.StatusCode);
         var updated = await ReadDataAsync(putResponse);
         Assert.Equal("Renamed profile", updated.GetProperty("displayName").GetString());
-        Assert.Equal(
-            [anchorPem],
-            updated.GetProperty("customTrustAnchorCertificates").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        Assert.Equal([anchorPem], ReadStringArray(updated, "customTrustAnchorCertificates"));
     }
+
+    private static string[] ReadStringArray(JsonElement parent, string propertyName)
+        => parent.GetProperty(propertyName).EnumerateArray().Select(element => element.GetString()!).ToArray();
+
+    private static UpsertClientCertificateTrustProfileRequest BuildUpdateRequestFromProfile(
+        string profileId,
+        JsonElement fetched,
+        string displayName)
+        => new()
+        {
+            ProfileId = profileId,
+            EnvironmentId = fetched.GetProperty("environmentId").GetString()!,
+            DisplayName = displayName,
+            Enabled = fetched.GetProperty("enabled").GetBoolean(),
+            AcceptedIssuerSubjects = ReadStringArray(fetched, "acceptedIssuerSubjects"),
+            AcceptedIssuerThumbprints = ReadStringArray(fetched, "acceptedIssuerThumbprints"),
+            CustomTrustAnchorCertificates = ReadStringArray(fetched, "customTrustAnchorCertificates"),
+            AllowedSanTypes = ReadStringArray(fetched, "allowedSanTypes"),
+            AllowSubjectFallback = fetched.GetProperty("allowSubjectFallback").GetBoolean(),
+            RequireClientAuthenticationEku = fetched.GetProperty("requireClientAuthenticationEku").GetBoolean(),
+            RequireChainTrust = fetched.GetProperty("requireChainTrust").GetBoolean(),
+            ChainRevocationMode = fetched.GetProperty("chainRevocationMode").GetString()!,
+            RevocationStatusUnknownIsFatal = fetched.GetProperty("revocationStatusUnknownIsFatal").GetBoolean(),
+            ExpirationWarningThresholdDays = fetched.GetProperty("expirationWarningThresholdDays").GetInt32(),
+            RotationGracePeriodDays = fetched.GetProperty("rotationGracePeriodDays").GetInt32(),
+        };
 
     [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/security/client-certificates/profiles/{profileId}")]

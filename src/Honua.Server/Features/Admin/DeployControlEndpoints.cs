@@ -600,15 +600,7 @@ internal static partial class DeployControlEndpoints
         try
         {
             var readResult = await ReadRollbackRequestAsync(context).ConfigureAwait(false);
-            if (readResult.UnsupportedMediaType)
-            {
-                return Results.Problem(
-                    title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status415UnsupportedMediaType),
-                    detail: "Rollback request bodies must use the 'application/json' content type.",
-                    statusCode: StatusCodes.Status415UnsupportedMediaType,
-                    extensions: new Dictionary<string, object?> { ["code"] = "unsupported-media-type" });
-            }
-
+            if (readResult.UnsupportedMediaType) return CreateUnsupportedRollbackContentTypeProblem();
             request = readResult.Request;
         }
         catch (JsonException exception)
@@ -1160,31 +1152,42 @@ internal static partial class DeployControlEndpoints
             && Enum.IsDefined(priority);
     }
 
-    private readonly record struct RollbackRequestReadResult(
-        RollbackDeployOperationRequest? Request,
-        bool UnsupportedMediaType);
+    private sealed class RollbackRequestReadResult
+    {
+        public RollbackDeployOperationRequest? Request { get; init; }
+
+        public bool UnsupportedMediaType { get; init; }
+
+        public static RollbackRequestReadResult Empty { get; } = new();
+
+        public static RollbackRequestReadResult Unsupported { get; } = new() { UnsupportedMediaType = true };
+    }
+
+    private static IResult CreateUnsupportedRollbackContentTypeProblem()
+        => Results.Problem(
+            title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status415UnsupportedMediaType),
+            detail: "Rollback request bodies must use the 'application/json' content type.",
+            statusCode: StatusCodes.Status415UnsupportedMediaType,
+            extensions: new Dictionary<string, object?> { ["code"] = "unsupported-media-type" });
 
     private static async Task<RollbackRequestReadResult> ReadRollbackRequestAsync(HttpContext context)
     {
         if (context.Request.ContentLength == 0)
         {
-            return new RollbackRequestReadResult(null, UnsupportedMediaType: false);
+            return RollbackRequestReadResult.Empty;
         }
 
         if (!context.Request.HasJsonContentType())
         {
-            if (await HasNonEmptyBodyAsync(context.Request, context.RequestAborted).ConfigureAwait(false))
-            {
-                return new RollbackRequestReadResult(null, UnsupportedMediaType: true);
-            }
-
-            return new RollbackRequestReadResult(null, UnsupportedMediaType: false);
+            return await HasNonEmptyBodyAsync(context.Request, context.RequestAborted).ConfigureAwait(false)
+                ? RollbackRequestReadResult.Unsupported
+                : RollbackRequestReadResult.Empty;
         }
 
         var parsed = await context.Request
             .ReadFromJsonAsync(DeployControlJsonContext.Default.RollbackDeployOperationRequest, context.RequestAborted)
             .ConfigureAwait(false);
-        return new RollbackRequestReadResult(parsed, UnsupportedMediaType: false);
+        return new RollbackRequestReadResult { Request = parsed };
     }
 
     private static async Task<bool> HasNonEmptyBodyAsync(HttpRequest request, CancellationToken cancellationToken)

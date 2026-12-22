@@ -536,8 +536,28 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
             // Action filter narrows to one row.
             var byAction = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Action = "a2" }));
             byAction.Should().ContainSingle().Which.CorrelationId.Should().Be("c2");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
 
-            // Truncation status distinguishes capped exports from complete exports.
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task Export_SetsTruncatedStatus_OnlyWhenAdditionalRowsExist()
+    {
+        var schema = UniqueSchema("export_trunc");
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var sink = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
+            var t0 = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            await sink.RecordAsync(Event("c0", "a0") with { Timestamp = t0 });
+            await sink.RecordAsync(Event("c1", "a1") with { Timestamp = t0.AddHours(1) });
+            await sink.RecordAsync(Event("c2", "a2") with { Timestamp = t0.AddHours(2) });
+
+            var exporter = new PostgresAuditLogExporter(Provider(schema), schema);
             var truncatedStatus = new AuditExportStatus();
             var limited = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Limit = 2 }, truncatedStatus));
             limited.Select(r => r.CorrelationId).Should().ContainInOrder("c0", "c1");

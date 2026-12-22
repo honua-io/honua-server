@@ -116,50 +116,24 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/platform-release/converge")]
     public async Task Converge_WhenAllTargetsArePinnedToAnotherArtifact_ReportsNotConverged()
     {
-        var fixture = CreateConvergeFixture(
+        using var document = await PostConvergeAsync(
             [NewTarget("srv-pinned", artifactReference: "ghcr.io/honua/server:custom-pin")],
-            new StubGateway { Outcome = OperationGatewayOutcome.Executed });
-        await fixture.InitializeAsync();
-        try
-        {
-            using var client = fixture.CreateAdminClient();
-
-            var response = await client.PostAsJsonAsync("/api/v1/admin/platform-release/converge", new { });
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.GetProperty("converged").GetBoolean().Should().BeFalse();
-            document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("skipped-pinned");
-        }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
+            CreateStubGateway(OperationGatewayOutcome.Executed),
+            new InMemoryWorkflowOperationStore());
+        document.RootElement.GetProperty("converged").GetBoolean().Should().BeFalse();
+        document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("skipped-pinned");
     }
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/platform-release/converge")]
     public async Task Converge_WhenAllTargetsAreBlocked_ReportsNotConverged()
     {
-        var fixture = CreateConvergeFixture(
+        using var document = await PostConvergeAsync(
             [NewTarget("srv-blocked", artifactReference: null)],
-            new StubGateway { Outcome = OperationGatewayOutcome.Blocked });
-        await fixture.InitializeAsync();
-        try
-        {
-            using var client = fixture.CreateAdminClient();
-
-            var response = await client.PostAsJsonAsync("/api/v1/admin/platform-release/converge", new { });
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.GetProperty("converged").GetBoolean().Should().BeFalse();
-            document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("blocked");
-        }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
+            CreateStubGateway(OperationGatewayOutcome.Blocked),
+            new InMemoryWorkflowOperationStore());
+        document.RootElement.GetProperty("converged").GetBoolean().Should().BeFalse();
+        document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("blocked");
     }
 
     [IntegrationTest]
@@ -167,7 +141,17 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
     public async Task Converge_WhenAllTargetsAlreadyMatchRelease_ReportsConverged()
     {
         var store = new InMemoryWorkflowOperationStore();
-        store.Seed(new WorkflowOperationRecord
+        SeedConvergedOperation(store);
+        using var document = await PostConvergeAsync(
+            [NewTarget("srv-converged", artifactReference: null)],
+            CreateStubGateway(OperationGatewayOutcome.Blocked),
+            store);
+        document.RootElement.GetProperty("converged").GetBoolean().Should().BeTrue();
+        document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("already-converged");
+    }
+
+    private static void SeedConvergedOperation(InMemoryWorkflowOperationStore store)
+        => store.Seed(new WorkflowOperationRecord
         {
             OperationId = $"seed-{Guid.NewGuid():N}",
             Kind = WorkflowOperationKind.Deploy,
@@ -186,21 +170,20 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
             }
         });
-        var fixture = CreateConvergeFixture(
-            [NewTarget("srv-converged", artifactReference: null)],
-            new StubGateway { Outcome = OperationGatewayOutcome.Blocked },
-            store);
+
+    private static async Task<JsonDocument> PostConvergeAsync(
+        DeployTargetOptions[] targets,
+        IOperationGateway gateway,
+        InMemoryWorkflowOperationStore workflowStore)
+    {
+        var fixture = CreateConvergeFixture(targets, gateway, workflowStore);
         await fixture.InitializeAsync();
         try
         {
             using var client = fixture.CreateAdminClient();
-
             var response = await client.PostAsJsonAsync("/api/v1/admin/platform-release/converge", new { });
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.GetProperty("converged").GetBoolean().Should().BeTrue();
-            document.RootElement.GetProperty("targets")[0].GetProperty("outcome").GetString().Should().Be("already-converged");
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         }
         finally
         {
@@ -211,7 +194,7 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
     private static WebAppFixture CreateConvergeFixture(
         DeployTargetOptions[] targets,
         IOperationGateway gateway,
-        InMemoryWorkflowOperationStore? workflowStore = null)
+        InMemoryWorkflowOperationStore workflowStore)
         => new WebAppFixture().ConfigureServices(services =>
         {
             services.Configure<ControlPlaneOptions>(options =>
@@ -230,43 +213,23 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
 
             services.RemoveAll<IWorkflowOperationStore>();
             services.RemoveAll<IOperationGateway>();
-            services.AddSingleton<IWorkflowOperationStore>(workflowStore ?? new InMemoryWorkflowOperationStore());
+            services.AddSingleton<IWorkflowOperationStore>(workflowStore);
             services.AddSingleton(gateway);
         });
 
-    private sealed class StubGateway : IOperationGateway
+    private static IOperationGateway CreateStubGateway(OperationGatewayOutcome outcome)
     {
-        public OperationGatewayOutcome Outcome { get; init; }
-
-        public Task<OperationGatewayResult> RouteAsync(
-            OperationGatewayRequest request,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(new OperationGatewayResult
+        var gateway = NSubstitute.Substitute.For<IOperationGateway>();
+        NSubstitute.SubstituteExtensions.Returns(
+            gateway.RouteAsync(NSubstitute.Arg.Any<OperationGatewayRequest>(), NSubstitute.Arg.Any<CancellationToken>()),
+            new OperationGatewayResult
             {
-                Outcome = Outcome,
+                Outcome = outcome,
                 Decision = new GuardrailDecision(GuardrailTier.DirectExecute, OperationClass.Deploy,
                     Honua.Core.Features.Licensing.Domain.HonuaEdition.Community, "test-stub"),
                 Message = "stub result"
             });
-
-        public Task<OperationGatewayResult> CreateApprovalProposalAsync(
-            string operationInstanceId,
-            OperationGatewayRequest request,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<OperationProposal?> ApplyApprovedProposalAsync(
-            string proposalId,
-            OperationProposalApprovalContext approval,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<OperationProposal?> RejectProposalAsync(
-            string proposalId,
-            string rejectedBy,
-            string reason,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        return gateway;
     }
 
     [IntegrationTest]

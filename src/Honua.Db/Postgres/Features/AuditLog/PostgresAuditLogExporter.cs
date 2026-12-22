@@ -104,25 +104,27 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
             }
 
             emitted++;
-            yield return new AuditEventRecord
-            {
-                AuditId = reader.GetInt64(0),
-                Timestamp = reader.GetFieldValue<DateTimeOffset>(1),
-                EventType = ParseEnum(reader.GetString(2), AuditEventType.AdminAction),
-                Actor = reader.GetString(3),
-                ActorType = ParseEnum(reader.GetString(4), AuditActorType.Anonymous),
-                ResourceType = reader.GetString(5),
-                ResourceId = reader.IsDBNull(6) ? null : reader.GetString(6),
-                Action = reader.GetString(7),
-                Outcome = ParseEnum(reader.GetString(8), AuditOutcome.Failure),
-                CorrelationId = reader.GetString(9),
-                RemoteIp = reader.IsDBNull(10) ? null : reader.GetString(10),
-                UserAgent = reader.IsDBNull(11) ? null : reader.GetString(11),
-                Details = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
-                ActorAgent = reader.IsDBNull(13) ? null : reader.GetString(13),
-            };
+            yield return ReadAuditRecord(reader);
         }
     }
+
+    private static AuditEventRecord ReadAuditRecord(NpgsqlDataReader reader) => new()
+    {
+        AuditId = reader.GetInt64(0),
+        Timestamp = reader.GetFieldValue<DateTimeOffset>(1),
+        EventType = ParseEnum(reader.GetString(2), AuditEventType.AdminAction),
+        Actor = reader.GetString(3),
+        ActorType = ParseEnum(reader.GetString(4), AuditActorType.Anonymous),
+        ResourceType = reader.GetString(5),
+        ResourceId = reader.IsDBNull(6) ? null : reader.GetString(6),
+        Action = reader.GetString(7),
+        Outcome = ParseEnum(reader.GetString(8), AuditOutcome.Failure),
+        CorrelationId = reader.GetString(9),
+        RemoteIp = reader.IsDBNull(10) ? null : reader.GetString(10),
+        UserAgent = reader.IsDBNull(11) ? null : reader.GetString(11),
+        Details = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+        ActorAgent = reader.IsDBNull(13) ? null : reader.GetString(13),
+    };
 
     internal static int ClampLimit(int? requested)
     {

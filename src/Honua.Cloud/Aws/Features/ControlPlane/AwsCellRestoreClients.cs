@@ -20,11 +20,16 @@ internal sealed record AwsRdsRestoreStart(string? ResourceId)
     public bool RefusedBeforeCreation { get; init; }
 }
 
-internal sealed record AwsRdsSourceInstanceSettings(
-    bool? DeletionProtection,
-    bool? MultiAZ,
-    string? DBParameterGroupName,
-    IReadOnlyList<string> LogExports);
+internal sealed class AwsRdsSourceInstanceSettings
+{
+    public bool? DeletionProtection { get; init; }
+
+    public bool? MultiAZ { get; init; }
+
+    public string? DBParameterGroupName { get; init; }
+
+    public IReadOnlyList<string> LogExports { get; init; } = [];
+}
 
 internal sealed record AwsRdsRestoreCommand(
     string SnapshotId,
@@ -184,11 +189,18 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
 
         var settings = await ReadSourceInstanceSettingsAsync(command.SnapshotId, cancellationToken)
             .ConfigureAwait(false);
-        if (settings is null)
+        if (settings is not null)
         {
-            return request;
+            ApplySourceInstanceSettings(request, settings);
         }
 
+        return request;
+    }
+
+    private static void ApplySourceInstanceSettings(
+        RestoreDBInstanceFromDBSnapshotRequest request,
+        AwsRdsSourceInstanceSettings settings)
+    {
         if (settings.DeletionProtection.HasValue)
         {
             request.DeletionProtection = settings.DeletionProtection.Value;
@@ -208,8 +220,6 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         {
             request.EnableCloudwatchLogsExports = settings.LogExports.ToList();
         }
-
-        return request;
     }
 
     private async Task<AwsRdsSourceInstanceSettings?> ReadSourceInstanceSettingsAsync(
@@ -240,11 +250,13 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
 
             var parameterGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName;
             var logExports = source.EnabledCloudwatchLogsExports ?? [];
-            return new AwsRdsSourceInstanceSettings(
-                source.DeletionProtection,
-                source.MultiAZ,
-                parameterGroupName,
-                logExports);
+            return new AwsRdsSourceInstanceSettings
+            {
+                DeletionProtection = source.DeletionProtection,
+                MultiAZ = source.MultiAZ,
+                DBParameterGroupName = parameterGroupName,
+                LogExports = logExports,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
