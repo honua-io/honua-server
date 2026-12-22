@@ -169,7 +169,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
             // DDL runs outside the data transaction so schema/table creation is committed
             // even when a subsequent NpgsqlException rolls back the data writes.
-            await EnsureTableAsync(connection, schema, table, geometryColumn, targetSrid, cancellationToken)
+            await EnsureTablesAsync(connection, schema, table, geometryColumn, targetSrid, cancellationToken)
                 .ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -180,8 +180,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             try
             {
                 var receiptKey = new ReceiptKey(schema, table, batchId);
-                await EnsureReceiptsTableAsync(tx, schema, cancellationToken).ConfigureAwait(false);
-                await AcquireReceiptLockAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false);
+                await AcquireTransactionLockAsync(tx, $"{schema}.{table}:{batchId}", cancellationToken).ConfigureAwait(false);
                 if (await TryReadReceiptAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false) is { } replay)
                 {
                     (written, rejected) = replay;
@@ -452,7 +451,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         }
     }
 
-    private static async Task EnsureTableAsync(
+    private static async Task EnsureTablesAsync(
         NpgsqlConnection connection,
         string schema,
         string table,
@@ -468,10 +467,23 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                 attributes  JSONB NOT NULL,
                 CHECK (ST_SRID("{geometryColumn}") = {targetSrid.ToString(CultureInfo.InvariantCulture)})
             );
+            CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
+                table_name         text NOT NULL,
+                batch_id           text NOT NULL,
+                features_written   bigint NOT NULL,
+                features_rejected  bigint NOT NULL,
+                committed_at       timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (table_name, batch_id)
+            );
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        // CREATE ... IF NOT EXISTS still fails when two sessions create the same object at once,
+        // so jobs that write to one schema take turns.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await AcquireTransactionLockAsync(transaction, $"{schema}.{ReceiptsTableName}:create", cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private sealed class StreamWriteContext
@@ -550,36 +562,16 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
     private readonly record struct CommitReceipt(ReceiptKey Key, long Written, long Rejected);
 
-    private static async Task EnsureReceiptsTableAsync(
+    private static async Task AcquireTransactionLockAsync(
         NpgsqlTransaction transaction,
-        string schema,
-        CancellationToken cancellationToken)
-    {
-        var sql = $"""
-            CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
-                table_name         text NOT NULL,
-                batch_id           text NOT NULL,
-                features_written   bigint NOT NULL,
-                features_rejected  bigint NOT NULL,
-                committed_at       timestamptz NOT NULL DEFAULT now(),
-                PRIMARY KEY (table_name, batch_id)
-            );
-            """;
-
-        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task AcquireReceiptLockAsync(
-        NpgsqlTransaction transaction,
-        ReceiptKey key,
+        string lockKey,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             "SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 0))",
             transaction.Connection,
             transaction);
-        command.Parameters.AddWithValue("lockKey", $"{key.Schema}.{key.Table}:{key.BatchId}");
+        command.Parameters.AddWithValue("lockKey", lockKey);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

@@ -64,7 +64,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/PostgresOgcApiFeaturesCollectionSink.cs"] =
                 new(RuntimeDdlCategory.ExternalSinkTarget, 6, "PostgresOgcApiFeaturesCollectionSink owns its destination schema/table and import-scope cleanup. The two CREATE replacement literals select collision-refusing creation after the transactional ownership check; they do not broaden the target scope."),
             ["src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/ExternalPostgisSinkExecutor.cs"] =
-                new(RuntimeDdlCategory.ExternalSinkTarget, 2, "ExternalPostgisSinkExecutor owns the caller-selected external sink table transaction."),
+                new(RuntimeDdlCategory.ExternalSinkTarget, 3, "ExternalPostgisSinkExecutor owns the transaction that creates the caller-selected external sink table and its batch receipts table."),
             ["src/Honua.Io/Features/Export/Writers/GeoPackageExportWriter.cs"] =
                 new(RuntimeDdlCategory.ExportArtifact, 4, "GeoPackageExportWriter owns and disposes the standalone export artifact."),
             ["src/Honua.Routing/Features/Routing/Providers/NetworkTopologyShadowTopologyBuilder.cs"] =
