@@ -9,6 +9,11 @@ namespace Honua.ControlPlane;
 
 internal static class ReleaseReconciliationTransientErrors
 {
+    public static bool ShouldDefer(Exception exception, CancellationToken callerCancellation, CancellationTokenSource reconciliationCancellation)
+        => callerCancellation.IsCancellationRequested || reconciliationCancellation.IsCancellationRequested
+            ? IsTransientInfrastructure(exception)
+            : IsTransient(exception);
+
     public static bool IsTransient(Exception exception)
         => exception switch
         {
