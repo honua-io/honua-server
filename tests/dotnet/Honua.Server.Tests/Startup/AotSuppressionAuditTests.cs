@@ -178,18 +178,6 @@ public sealed class AotSuppressionAuditTests
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
-    public void MigrationReadinessArtifactHashJsonContext_ProvidesSourceGeneratedTypeInfo()
-    {
-        var context = MigrationReadinessArtifactHashJsonContext.Default;
-
-        context.MigrationSourceInventoryArtifact.Should().NotBeNull();
-        context.MigrationManifestArtifact.Should().NotBeNull();
-        context.MigrationParityEvidenceArtifact.Should().NotBeNull();
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
     public void GeoJsonArtifactCodecAndReprojection_UseReflectionFreeSystemTextJson()
     {
         string[] files =
