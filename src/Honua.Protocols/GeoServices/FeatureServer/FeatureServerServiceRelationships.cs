@@ -8,8 +8,21 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
-    // Destination-side metadata is reversed when the relationship class is described from the other resource.
     internal static ServiceRelationshipInfo[] BuildServiceRelationshipResponseV2(
+        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
+        MetadataV2GraphSnapshot snapshot)
+    {
+        var relationships = ResolveServiceRelationships(publications, snapshot);
+
+        // Resource-local identities cannot safely be remapped independently of
+        // the layer metadata and related-records query contract.
+        return relationships.Clashes is [var clash, ..]
+            ? throw new InvalidOperationException($"Relationship class id {clash.Id} is ambiguous within the service.")
+            : relationships.Classes;
+    }
+
+    // Destination-side metadata is reversed when the relationship class is described from the other resource.
+    internal static ServiceRelationships ResolveServiceRelationships(
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
         MetadataV2GraphSnapshot snapshot)
     {
@@ -36,6 +49,7 @@ internal static partial class FeatureServerEndpoints
         var result = new Dictionary<int, ServiceRelationshipInfo>();
         var identities = new Dictionary<int, (ServiceRelationshipClassIdentity Class, bool DestinationSide)>();
         var reciprocals = new HashSet<int>();
+        var clashes = new List<RelationshipIdClash>();
         // Prefer the origin declaration when reciprocal declarations have the same id.
         var declarations = visible.Values
             .SelectMany(local => local.Resource.Relationships.Select(relationship => (Local: local, Relationship: relationship)))
@@ -58,7 +72,7 @@ internal static partial class FeatureServerEndpoints
             var destinationSide = IsDestinationRelationshipRole(role);
             var origin = destinationSide ? related : local;
             var destination = destinationSide ? local : related;
-            var id = relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id);
+            var id = EffectiveRelationshipId(relationship);
             var originPrimaryKey = destinationSide ? relationship.DestinationField : relationship.OriginField;
             var originForeignKey = destinationSide ? relationship.OriginField : relationship.DestinationField;
             var cardinality = MapEsriCardinality(relationship.Cardinality);
@@ -69,9 +83,8 @@ internal static partial class FeatureServerEndpoints
             {
                 if (existing.Class != identity || existing.DestinationSide == destinationSide || !reciprocals.Add(id))
                 {
-                    // Resource-local identities cannot safely be remapped independently of
-                    // the layer metadata and related-records query contract.
-                    throw new InvalidOperationException($"Relationship class id {id} is ambiguous within the service.");
+                    clashes.Add(new RelationshipIdClash(id, local.Resource.Metadata.Id, relationship.Id));
+                    continue;
                 }
 
                 // Resource-local names describe traversal in each direction, not
@@ -101,8 +114,17 @@ internal static partial class FeatureServerEndpoints
             });
         }
 
-        return [.. result.Values.OrderBy(relationship => relationship.Id)];
+        return new ServiceRelationships([.. result.Values.OrderBy(relationship => relationship.Id)], clashes);
     }
+
+    // The id every GeoServices surface reports for a relationship: the configured one, or a stable hash of its string id.
+    internal static int EffectiveRelationshipId(MetadataV2Relationship relationship)
+        => relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id);
+
+    internal sealed record ServiceRelationships(ServiceRelationshipInfo[] Classes, IReadOnlyList<RelationshipIdClash> Clashes);
+
+    // A declaration whose id already names a different relationship class of the same service.
+    internal readonly record struct RelationshipIdClash(int Id, string ResourceId, string RelationshipId);
 
     private sealed record ServiceRelationshipClassIdentity(
         string OriginResourceId, string DestinationResourceId, string OriginPrimaryKey,

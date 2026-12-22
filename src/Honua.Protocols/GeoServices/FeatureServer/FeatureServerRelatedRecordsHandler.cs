@@ -419,7 +419,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
     }
 
     private static int ResolveRelationshipId(MetadataV2Relationship relationship)
-        => relationship.GeoServicesRelationshipId ?? FeatureServerEndpoints.StableStringHash(relationship.Id);
+        => FeatureServerEndpoints.EffectiveRelationshipId(relationship);
 
     private readonly record struct RelatedResourceLookup(
         MetadataV2GraphSnapshot Snapshot,
