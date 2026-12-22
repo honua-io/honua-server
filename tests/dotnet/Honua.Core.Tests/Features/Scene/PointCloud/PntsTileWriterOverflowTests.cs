@@ -13,6 +13,7 @@ public sealed class PntsTileWriterOverflowTests
     [InlineData(143_200_000, true)]
     [InlineData(179_000_000, false)]
     [InlineData(120_000_000, true)]
+    [InlineData(119_304_642, true)]
     public void ComputeBinaryLengths_CountExceedingBufferLimit_ThrowsInvalidOperationException(int count, bool hasColor)
     {
         var act = () => PntsTileWriter.ComputeBinaryLengths(count, hasColor);

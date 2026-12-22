@@ -243,7 +243,6 @@ public static class I3sGeometryTranscoder
             return false;
         }
 
-        var origin = rawRing[0];
         var coords = new Coordinate[ringCount + 1];
         for (var i = 0; i < ringCount; i++)
         {
@@ -258,19 +257,30 @@ public static class I3sGeometryTranscoder
 
         coords[ringCount] = coords[0].Copy();
         ring = _geometryFactory.CreateLinearRing(coords);
+        signedArea = ComputeSignedArea(rawRing, ringCount);
+        return Math.Abs(signedArea) > 0d;
+    }
 
+    private static double ComputeSignedArea(IReadOnlyList<SceneVertex> ring, int ringCount)
+    {
+        var origin = ring[0];
         var areaSum = 0d;
         for (var i = 0; i < ringCount; i++)
         {
-            var a = rawRing[i];
-            var b = rawRing[(i + 1) % ringCount];
+            var a = ring[i];
+            var b = ring[(i + 1) % ringCount];
             areaSum += ((a.Longitude - origin.Longitude) * (b.Latitude - origin.Latitude))
                 - ((b.Longitude - origin.Longitude) * (a.Latitude - origin.Latitude));
         }
 
-        signedArea = areaSum * 0.5d;
-        return Math.Abs(signedArea) > 0d;
+        return areaSum * 0.5d;
     }
+
+    private readonly record struct WallRingSpec(
+        IReadOnlyList<SceneVertex> Ring,
+        double BaseHeight,
+        double TopZ,
+        bool IsHole);
 
     private static int TrimClosingDuplicate(IReadOnlyList<SceneVertex> ring)
     {
@@ -319,10 +329,10 @@ public static class I3sGeometryTranscoder
         AppendTriangulatedFace(triangles, topZ, reverseWinding: false, positions);
         AppendTriangulatedFace(triangles, baseHeight, reverseWinding: true, positions);
 
-        AppendWallQuads(outerRing, baseHeight, topZ, isHole: false, positions);
+        AppendWallQuads(new WallRingSpec(outerRing, baseHeight, topZ, IsHole: false), positions);
         foreach (var holeVertices in validHoleVertices)
         {
-            AppendWallQuads(holeVertices, baseHeight, topZ, isHole: true, positions);
+            AppendWallQuads(new WallRingSpec(holeVertices, baseHeight, topZ, IsHole: true), positions);
         }
     }
 
@@ -360,42 +370,29 @@ public static class I3sGeometryTranscoder
         }
     }
 
-    private static void AppendWallQuads(
-        IReadOnlyList<SceneVertex> ring,
-        double baseHeight,
-        double topZ,
-        bool isHole,
-        List<double> positions)
+    private static void AppendWallQuads(WallRingSpec wall, List<double> positions)
     {
+        var ring = wall.Ring;
         var ringCount = TrimClosingDuplicate(ring);
         if (ringCount < 3)
         {
             return;
         }
 
-        var origin = ring[0];
-        var areaSum = 0d;
-        for (var i = 0; i < ringCount; i++)
-        {
-            var a = ring[i];
-            var b = ring[(i + 1) % ringCount];
-            areaSum += ((a.Longitude - origin.Longitude) * (b.Latitude - origin.Latitude))
-                - ((b.Longitude - origin.Longitude) * (a.Latitude - origin.Latitude));
-        }
-
+        var signedArea = ComputeSignedArea(ring, ringCount);
         // Outer shell walls walk CCW; hole walls walk CW so (next - current) x up faces outward.
-        var reverse = isHole ? areaSum > 0d : areaSum < 0d;
+        var reverse = wall.IsHole ? signedArea > 0d : signedArea < 0d;
         for (var i = 0; i < ringCount; i++)
         {
             var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];
             var next = reverse ? ring[ringCount - 1 - i] : ring[(i + 1) % ringCount];
-            AppendVertex(current, baseHeight, positions);
-            AppendVertex(next, baseHeight, positions);
-            AppendVertex(next, topZ, positions);
+            AppendVertex(current, wall.BaseHeight, positions);
+            AppendVertex(next, wall.BaseHeight, positions);
+            AppendVertex(next, wall.TopZ, positions);
 
-            AppendVertex(current, baseHeight, positions);
-            AppendVertex(next, topZ, positions);
-            AppendVertex(current, topZ, positions);
+            AppendVertex(current, wall.BaseHeight, positions);
+            AppendVertex(next, wall.TopZ, positions);
+            AppendVertex(current, wall.TopZ, positions);
         }
     }
 

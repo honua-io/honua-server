@@ -38,10 +38,46 @@ public static class PntsTileWriter
         cz /= count;
 
         // Feature-table binary: POSITION (VEC3 float32) then optional RGB
-        // (3 x uint8). Sizes are known up front, so allocate the final buffer
-        // once and write each semantic into its slice — no intermediate copies.
+        // (3 x uint8). Sizes are known up front, so compute the exact padded
+        // layout and validate it fits before allocating either binary buffer.
         var (positionLength, featureBinaryRawLength, batchBinaryRawLength) = ComputeBinaryLengths(count, hasColor);
         var rgbByteOffset = hasColor ? positionLength : -1;
+        var intensityOffset = 0;
+        var classificationOffset = count * 2;
+
+        var featureTableJson = BuildFeatureTableJson(count, cx, cy, cz, hasColor, rgbByteOffset);
+        var batchTableJson = BuildBatchTableJson(intensityOffset, classificationOffset);
+
+        // Pad each JSON section to an 8-byte boundary (PNTS spec) with spaces.
+        var featureJsonPadded = PadJson(featureTableJson, HeaderLength);
+        var featureBinaryPad = (int)((8L - (featureBinaryRawLength & 7L)) & 7L);
+        var featureBinaryLengthLong = (long)featureBinaryRawLength + featureBinaryPad;
+        EnsureFitsArrayLength(featureBinaryLengthLong, "PNTS feature binary length");
+        var featureBinaryLength = (int)featureBinaryLengthLong;
+
+        var batchJsonPadded = PadJson(
+            batchTableJson,
+            (long)HeaderLength + featureJsonPadded.Length + featureBinaryLength);
+
+        var unpaddedLengthLong = (long)HeaderLength
+            + featureJsonPadded.Length
+            + featureBinaryLength
+            + batchJsonPadded.Length
+            + batchBinaryRawLength;
+
+        // The whole tile's byteLength must be 8-byte aligned (3D Tiles PNTS
+        // spec). Only the trailing batch-table binary (INTENSITY uint16 +
+        // CLASSIFICATION uint8 = count*3 bytes) can leave the total unaligned;
+        // pad it with deterministic zero bytes up to the next multiple of 8.
+        var trailingPad = (int)((8L - (unpaddedLengthLong & 7L)) & 7L);
+        var batchBinaryLengthLong = (long)batchBinaryRawLength + trailingPad;
+        var totalLengthLong = unpaddedLengthLong + trailingPad;
+        EnsureFitsArrayLength(batchBinaryLengthLong, "PNTS batch binary length");
+        EnsureFitsArrayLength(totalLengthLong, "PNTS tile length");
+
+        var batchBinaryLength = (int)batchBinaryLengthLong;
+        var totalLength = (int)totalLengthLong;
+
         var featureBinaryArray = new byte[featureBinaryRawLength];
         for (var i = 0; i < count; i++)
         {
@@ -81,57 +117,12 @@ public static class PntsTileWriter
         }
 
         // Batch-table binary: INTENSITY (uint16) then CLASSIFICATION (uint8).
-        var intensityOffset = 0;
-        var classificationOffset = count * 2;
         var batchBinaryArray = new byte[batchBinaryRawLength];
         for (var i = 0; i < count; i++)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(batchBinaryArray.AsSpan(i * 2, 2), points[i].Intensity);
             batchBinaryArray[classificationOffset + i] = points[i].Classification;
         }
-
-        var featureTableJson = BuildFeatureTableJson(count, cx, cy, cz, hasColor, rgbByteOffset);
-        var batchTableJson = BuildBatchTableJson(intensityOffset, classificationOffset);
-
-        // Pad each JSON section to an 8-byte boundary (PNTS spec) with spaces.
-        var featureJsonPadded = PadJson(featureTableJson, HeaderLength);
-
-        // The 3D Tiles PNTS spec requires every binary body to START AND END on
-        // an 8-byte boundary. The feature-table JSON above guarantees the
-        // feature BINARY starts aligned, but the feature binary itself is
-        // count*12 (uncoloured) or count*15 (coloured) bytes — only a multiple
-        // of 8 for even uncoloured counts / coloured counts divisible by 8. Pad
-        // it with deterministic zero bytes up to the next multiple of 8 so the
-        // following batch-table JSON header also starts 8-aligned. The
-        // featureTableBinaryByteLength written at offset 16 reflects this padded
-        // length so a strict reader sees an aligned layout.
-        var featureBinaryPad = (8 - (featureBinaryArray.Length & 7)) & 7;
-        var featureBinaryLengthLong = (long)featureBinaryArray.Length + featureBinaryPad;
-        EnsureFitsArrayLength(featureBinaryLengthLong, "PNTS feature binary length");
-        var featureBinaryLength = (int)featureBinaryLengthLong;
-
-        var batchJsonPadded = PadJson(
-            batchTableJson,
-            (long)HeaderLength + featureJsonPadded.Length + featureBinaryLength);
-
-        var unpaddedLengthLong = (long)HeaderLength
-            + featureJsonPadded.Length
-            + featureBinaryLength
-            + batchJsonPadded.Length
-            + batchBinaryArray.Length;
-
-        // The whole tile's byteLength must be 8-byte aligned (3D Tiles PNTS
-        // spec). Only the trailing batch-table binary (INTENSITY uint16 +
-        // CLASSIFICATION uint8 = count*3 bytes) can leave the total unaligned;
-        // pad it with deterministic zero bytes up to the next multiple of 8.
-        var trailingPad = (int)((8L - (unpaddedLengthLong & 7L)) & 7L);
-        var batchBinaryLengthLong = (long)batchBinaryArray.Length + trailingPad;
-        var totalLengthLong = unpaddedLengthLong + trailingPad;
-        EnsureFitsArrayLength(batchBinaryLengthLong, "PNTS batch binary length");
-        EnsureFitsArrayLength(totalLengthLong, "PNTS tile length");
-
-        var batchBinaryLength = (int)batchBinaryLengthLong;
-        var totalLength = (int)totalLengthLong;
 
         var tile = new byte[totalLength];
         BinaryPrimitives.WriteUInt32LittleEndian(tile.AsSpan(0, 4), Magic);
@@ -223,10 +214,15 @@ public static class PntsTileWriter
         var positionLength = (long)count * 12L;
         var featureBinaryLength = positionLength + (hasColor ? (long)count * 3L : 0L);
         var batchBinaryLength = (long)count * 3L;
+        const int MinPaddedJsonBytes = 8;
         EnsureFitsArrayLength(positionLength, "PNTS position binary length");
         EnsureFitsArrayLength(featureBinaryLength, "PNTS feature binary length");
         EnsureFitsArrayLength(batchBinaryLength, "PNTS batch binary length");
-        EnsureFitsArrayLength((long)HeaderLength + featureBinaryLength + batchBinaryLength, "PNTS tile length");
+        var featureBinaryPadded = featureBinaryLength + ((8L - (featureBinaryLength & 7L)) & 7L);
+        var batchBinaryPadded = batchBinaryLength + ((8L - (batchBinaryLength & 7L)) & 7L);
+        EnsureFitsArrayLength(
+            (long)HeaderLength + MinPaddedJsonBytes + featureBinaryPadded + MinPaddedJsonBytes + batchBinaryPadded,
+            "PNTS tile length");
         return ((int)positionLength, (int)featureBinaryLength, (int)batchBinaryLength);
     }
 
