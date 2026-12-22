@@ -81,24 +81,7 @@ internal static class OidcTokenValidationParametersFactory
         parameters.ValidAudiences = audiences.ToArray();
         if (options.TokenValidation.ValidateAudience && audiencesByIssuer.Count > 0)
         {
-            var pairing = audiencesByIssuer;
-            var unpairedAudiences = explicitAudiences;
-            parameters.AudienceValidator = (tokenAudiences, securityToken, _) =>
-            {
-                if (AcceptClientIdAudience(options, securityToken))
-                {
-                    return true;
-                }
-
-                var issuer = securityToken?.Issuer;
-                if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(AudiencePairingKey(issuer), out var allowedForIssuer))
-                {
-                    return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
-                }
-
-                return tokenAudiences is not null &&
-                    tokenAudiences.Any(unpairedAudiences.Contains);
-            };
+            parameters.AudienceValidator = CreateAudienceValidator(options, audiencesByIssuer, explicitAudiences);
         }
 
         var staticSigningKey = options.TokenValidation.SymmetricSigningKey;
@@ -109,6 +92,26 @@ internal static class OidcTokenValidationParametersFactory
 
         return new BuildResult(parameters, authorities);
     }
+
+    private static AudienceValidator CreateAudienceValidator(
+        OidcAuthenticationOptions options,
+        Dictionary<string, HashSet<string>> pairing,
+        HashSet<string> unpairedAudiences)
+        => (tokenAudiences, securityToken, _) =>
+        {
+            if (AcceptClientIdAudience(options, securityToken))
+            {
+                return true;
+            }
+
+            var issuer = securityToken?.Issuer;
+            if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(AudiencePairingKey(issuer), out var allowedForIssuer))
+            {
+                return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
+            }
+
+            return tokenAudiences is not null && tokenAudiences.Any(unpairedAudiences.Contains);
+        };
 
     private static void AddAgentAudiences(
         string[] agentAudiences,
