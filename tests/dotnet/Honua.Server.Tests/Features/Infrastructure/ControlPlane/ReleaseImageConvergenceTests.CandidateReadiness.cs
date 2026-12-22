@@ -38,6 +38,22 @@ public sealed partial class ReleaseImageConvergenceTests
         (await CanaryWeightAsync(alb)).Should().Be(10);
     }
 
+    [Fact]
+    public async Task EcsRampStep_UnsettledCanaryWithoutHealthyTargets_HoldsTheStepForTheGracePeriod()
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var ramping = await RampingCandidateAsync(Backend(alb, ecs));
+        alb.HealthyTargets = 0;
+        alb.OtherTargetStates = ["initial"];
+        ecs.RolloutState = "IN_PROGRESS";
+
+        var act = () => Backend(alb, ecs).StartAsync(ramping);
+
+        await act.Should().ThrowAsync<DeployAdmissionBlockedException>();
+        (await CanaryWeightAsync(alb)).Should().Be(10);
+    }
+
     [Theory]
     [InlineData("unhealthy", "COMPLETED")]
     [InlineData("unhealthy", "IN_PROGRESS")]

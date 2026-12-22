@@ -130,7 +130,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
         if (!convergence.IsConverged)
         {
-            return health is null || HasOnlyPassingTargets(health) ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
+            return health is null || HasNoFailingTarget(health) ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
         }
 
         var healthyCount = health?.HealthyCount ?? service.RunningCount;
@@ -154,9 +154,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
         }
     }
 
-    private static bool HasOnlyPassingTargets(AwsAlbTargetHealthState health)
-        => health.HealthyCount > 0 &&
-            health.Targets.All(target => target.State is { } state && PassingTargetStates.Contains(state));
+    private static bool HasNoFailingTarget(AwsAlbTargetHealthState health)
+        => health.Targets.All(target => target.State is { } state && PassingTargetStates.Contains(state));
 
     private static readonly HashSet<string> PassingTargetStates = new(StringComparer.OrdinalIgnoreCase) { "healthy", "initial", "draining" };
 
