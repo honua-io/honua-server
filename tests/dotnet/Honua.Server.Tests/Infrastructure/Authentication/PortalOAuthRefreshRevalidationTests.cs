@@ -135,10 +135,41 @@ public sealed class PortalOAuthRefreshRevalidationTests
     }
 
     [UnitTest]
+    public async Task Refresh_RegisteredClientWithScopes_IsRefused()
+    {
+        var clients = new InMemoryOAuthClientStore();
+        var client = await RegisterWithScopesAsync(clients, ["authorization_code", "refresh_token"]);
+        var harness = CreateHarness(clients: clients);
+        var refresh = await SeedRefreshForClientAsync(harness.Store, client.ClientId);
+
+        var refused = await harness.Service.ExchangeAsync(Refresh(refresh, client.ClientId), "binding", CancellationToken.None);
+
+        Assert.False(refused.Succeeded);
+        Assert.Equal("unauthorized_client", refused.Error);
+    }
+
+    [UnitTest]
+    public async Task CodeExchange_RegisteredClientWithScopes_IsRefused()
+    {
+        var clients = new InMemoryOAuthClientStore();
+        await AssertCodeExchangeIsRefusedAsync(clients, await RegisterWithScopesAsync(clients, ["authorization_code"]));
+    }
+
+    [UnitTest]
     public async Task CodeExchange_RegisteredClientWithoutTheCodeGrant_IsRefused()
     {
         var clients = new InMemoryOAuthClientStore();
-        var client = await PortalOAuthClientBindingTests.RegisterAsync(clients, grantTypes: ["client_credentials"]);
+        await AssertCodeExchangeIsRefusedAsync(
+            clients, await PortalOAuthClientBindingTests.RegisterAsync(clients, grantTypes: ["client_credentials"]));
+    }
+
+    private static async Task<OAuthClientRecord> RegisterWithScopesAsync(InMemoryOAuthClientStore clients, string[] grantTypes)
+        => (await clients.CreateAsync(
+            PortalOAuthClientBindingTests.Registration(grantTypes) with { AllowedScopes = ["features:read"] },
+            CancellationToken.None)).Record;
+
+    private static async Task AssertCodeExchangeIsRefusedAsync(InMemoryOAuthClientStore clients, OAuthClientRecord client)
+    {
         var harness = CreateHarness(clients: clients);
         var code = await harness.Store.CreateAuthorizationCodeAsync(
             new PortalOAuthAuthorizationCode

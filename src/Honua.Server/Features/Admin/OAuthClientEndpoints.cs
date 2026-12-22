@@ -264,9 +264,19 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
+        if (request.AllowedScopes is { Count: > 0 } && request.AllowedGrantTypes?.Any(IsUserSignInGrant) == true)
+        {
+            validationMessage = "Validation failed: allowedScopes applies to the client_credentials grant only; "
+                + "register a separate client without scopes for user sign-in";
+            return false;
+        }
+
         validationMessage = string.Empty;
         return true;
     }
+
+    private static bool IsUserSignInGrant(string grantType)
+        => grantType.Trim().ToLowerInvariant() is "authorization_code" or "refresh_token";
 
     private static OAuthClientType? ParseClientType(string? rawClientType)
     {

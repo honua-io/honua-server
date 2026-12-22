@@ -287,6 +287,27 @@ public sealed class OAuthClientEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [IntegrationTheory]
+    [InlineData("authorization_code")]
+    [InlineData("refresh_token")]
+    [Endpoint("POST /api/v1/admin/oauth-clients")]
+    public async Task RegisterClient_ScopesWithAUserSignInGrant_ReturnsBadRequest(string grantType)
+    {
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/oauth-clients",
+            new CreateOAuthClientRequest
+            {
+                Name = "portal-sign-in",
+                AllowedGrantTypes = [grantType],
+                RedirectUris = ["https://app.example.test/callback"],
+                AllowedScopes = ["features:read"],
+            },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("client_credentials", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
     private async Task<OAuthClientSecretResponse> CreateClientAsync(
         string name,
         IReadOnlyList<string> grantTypes,
