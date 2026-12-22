@@ -5,6 +5,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Caching;
 using Honua.Protocols.Scene.Models;
 using Honua.Scene;
@@ -16,6 +17,7 @@ namespace Honua.Protocols.Scene;
 // The signature binds the scene id rather than each asset path, because one Cesium session requests thousands of tiles under that scene.
 internal sealed class SceneAccessEnvelopeService
 {
+    private const long MaxClockSkewSeconds = 60;
     private static readonly IReadOnlyList<string> AllowedMethods = new[] { "GET", "HEAD" };
 
     private static readonly IReadOnlyList<SceneAccessCredentialTransport> DefaultTransports =
@@ -73,15 +75,26 @@ internal sealed class SceneAccessEnvelopeService
                 "Honua:SceneAccessSigning:RefreshAfterFractionOfTtl must be between 0.0 and 1.0.");
         }
 
-        return (Encoding.UTF8.GetBytes(value.SigningKey),
+        var signingKeyBytes = Encoding.UTF8.GetBytes(value.SigningKey);
+        if (signingKeyBytes.Length < SceneAccessSigningOptions.MinimumSigningKeyBytes)
+        {
+            throw new InvalidOperationException(
+                $"Honua:SceneAccessSigning:SigningKey must be at least "
+                + $"{SceneAccessSigningOptions.MinimumSigningKeyBytes} UTF-8 bytes.");
+        }
+
+        return (signingKeyBytes,
                 TimeSpan.FromMinutes(value.TokenTtlMinutes),
                 value.RefreshAfterFractionOfTtl);
     }
 
     public SceneAccessEnvelope Issue(string sceneId)
-        => Issue(sceneId, baseUrl: null);
+        => Issue(sceneId, accessPolicy: null, baseUrl: null);
 
     public SceneAccessEnvelope Issue(string sceneId, string? baseUrl)
+        => Issue(sceneId, accessPolicy: null, baseUrl: baseUrl);
+
+    public SceneAccessEnvelope Issue(string sceneId, AccessPolicy? accessPolicy, string? baseUrl = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(sceneId);
 
@@ -90,8 +103,9 @@ internal sealed class SceneAccessEnvelopeService
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now + ttl;
         var refreshAfter = now + (ttl * refreshFraction);
+        var policyFingerprint = ComputePolicyFingerprint(accessPolicy);
 
-        var token = SignToken(sceneId, expiresAt.ToUnixTimeSeconds(), signingKey);
+        var token = SignToken(sceneId, expiresAt.ToUnixTimeSeconds(), policyFingerprint, signingKey);
         var assetScopes = BuildAssetScopes(sceneId, baseUrl);
 
         return new SceneAccessEnvelope(
@@ -126,6 +140,12 @@ internal sealed class SceneAccessEnvelopeService
     }
 
     public EnvelopeValidationResult Validate(string rawToken, string requestedSceneId)
+        => Validate(rawToken, requestedSceneId, currentAccessPolicy: null);
+
+    public EnvelopeValidationResult Validate(
+        string rawToken,
+        string requestedSceneId,
+        AccessPolicy? currentAccessPolicy)
     {
         // Read (and validate) the current signing options up front so a
         // misconfigured deployment surfaces InvalidOperationException -> a
@@ -181,8 +201,9 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Tampered;
         }
 
+        var expectedPolicyFingerprint = ComputePolicyFingerprint(currentAccessPolicy);
         Span<byte> expectedHash = stackalloc byte[32];
-        if (!TryComputeHash(payload.SceneId, payload.ExpiresAtUnixSeconds, signingKey, expectedHash))
+        if (!TryComputeHash(payload.SceneId, payload.ExpiresAtUnixSeconds, expectedPolicyFingerprint, signingKey, expectedHash))
         {
             return EnvelopeValidationResult.Tampered;
         }
@@ -192,8 +213,14 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Tampered;
         }
 
+        if (!string.Equals(payload.PolicyFingerprint, expectedPolicyFingerprint, StringComparison.Ordinal))
+        {
+            return EnvelopeValidationResult.Tampered;
+        }
+
         var nowSeconds = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
-        if (payload.ExpiresAtUnixSeconds <= nowSeconds)
+        if (payload.ExpiresAtUnixSeconds <= nowSeconds
+            || payload.ExpiresAtUnixSeconds - nowSeconds > (SceneAccessSigningOptions.MaxTokenTtlMinutes * 60L) + MaxClockSkewSeconds)
         {
             return EnvelopeValidationResult.Expired;
         }
@@ -206,9 +233,13 @@ internal sealed class SceneAccessEnvelopeService
         return EnvelopeValidationResult.Allowed;
     }
 
-    private string SignToken(string sceneId, long expiresAtUnixSeconds, byte[] signingKey)
+    private string SignToken(
+        string sceneId,
+        long expiresAtUnixSeconds,
+        string policyFingerprint,
+        byte[] signingKey)
     {
-        var payload = new SceneAccessTokenPayload(sceneId, expiresAtUnixSeconds);
+        var payload = new SceneAccessTokenPayload(sceneId, expiresAtUnixSeconds, policyFingerprint);
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(
             payload,
             SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
@@ -216,7 +247,7 @@ internal sealed class SceneAccessEnvelopeService
         var encodedPayload = EncodeBase64Url(payloadBytes);
 
         Span<byte> hash = stackalloc byte[32];
-        if (!TryComputeHash(sceneId, expiresAtUnixSeconds, signingKey, hash))
+        if (!TryComputeHash(sceneId, expiresAtUnixSeconds, policyFingerprint, signingKey, hash))
         {
             // Cannot happen: the signing string fits inside the inline
             // buffers and HMACSHA256 always produces 32 bytes.
@@ -234,15 +265,20 @@ internal sealed class SceneAccessEnvelopeService
             });
     }
 
-    private static bool TryComputeHash(string sceneId, long expiresAtUnixSeconds, byte[] signingKey, Span<byte> destination)
+    private static bool TryComputeHash(
+        string sceneId,
+        long expiresAtUnixSeconds,
+        string policyFingerprint,
+        byte[] signingKey,
+        Span<byte> destination)
     {
-        // Canonical signing string: "{sceneId}\n{expires}".
-        // Bound stack allocation by the maximum reasonable scene-id length;
-        // anything longer would have already been rejected upstream.
+        // Canonical signing string: "{sceneId}\n{expires}\n{policyFingerprint}".
         var sceneIdByteCount = Encoding.UTF8.GetByteCount(sceneId);
-        Span<byte> messageBuffer = sceneIdByteCount <= 256
-            ? stackalloc byte[256 + 1 + 20]
-            : new byte[sceneIdByteCount + 1 + 20];
+        var policyByteCount = Encoding.UTF8.GetByteCount(policyFingerprint);
+        var maxLength = sceneIdByteCount + 1 + 20 + 1 + policyByteCount;
+        Span<byte> messageBuffer = maxLength <= 512
+            ? stackalloc byte[512]
+            : new byte[maxLength];
 
         var written = Encoding.UTF8.GetBytes(sceneId, messageBuffer);
         messageBuffer[written++] = (byte)'\n';
@@ -252,9 +288,93 @@ internal sealed class SceneAccessEnvelopeService
             return false;
         }
 
-        var totalLength = written + expiresWritten;
+        written += expiresWritten;
+        messageBuffer[written++] = (byte)'\n';
+        written += Encoding.UTF8.GetBytes(policyFingerprint, messageBuffer[written..]);
 
-        return HMACSHA256.TryHashData(signingKey, messageBuffer[..totalLength], destination, out _);
+        return HMACSHA256.TryHashData(signingKey, messageBuffer[..written], destination, out _);
+    }
+
+    private static string ComputePolicyFingerprint(AccessPolicy? policy)
+    {
+        if (policy is null)
+        {
+            return Convert.ToHexStringLower(SHA256.HashData("null"u8));
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteBoolean("allowAnonymous", policy.AllowAnonymous);
+            writer.WriteBoolean("allowAnonymousWrite", policy.AllowAnonymousWrite);
+            WriteSortedStringArray(writer, "allowedRoles", policy.AllowedRoles);
+            WriteSortedStringArray(writer, "allowedWriteRoles", policy.AllowedWriteRoles);
+            if (policy.AdditionalProperties is { Count: > 0 } extra)
+            {
+                writer.WritePropertyName("additionalProperties");
+                writer.WriteStartObject();
+                foreach (var entry in extra.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(entry.Key);
+                    WriteCanonicalJson(writer, entry.Value);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.ToArray()));
+    }
+
+    private static void WriteSortedStringArray(Utf8JsonWriter writer, string propertyName, string[]? values)
+    {
+        writer.WritePropertyName(propertyName);
+        writer.WriteStartArray();
+        if (values is { Length: > 0 })
+        {
+            foreach (var value in values
+                .Where(static item => item is not null)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(static item => item, StringComparer.Ordinal))
+            {
+                writer.WriteStringValue(value);
+            }
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            writer.WriteStartObject();
+            foreach (var property in element.EnumerateObject().OrderBy(static p => p.Name, StringComparer.Ordinal))
+            {
+                writer.WritePropertyName(property.Name);
+                WriteCanonicalJson(writer, property.Value);
+            }
+
+            writer.WriteEndObject();
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            writer.WriteStartArray();
+            foreach (var item in element.EnumerateArray())
+            {
+                WriteCanonicalJson(writer, item);
+            }
+
+            writer.WriteEndArray();
+            return;
+        }
+
+        element.WriteTo(writer);
     }
 
     private static string EncodeBase64Url(ReadOnlySpan<byte> bytes)

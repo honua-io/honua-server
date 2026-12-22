@@ -194,7 +194,7 @@ internal static partial class SceneEndpoints
             // the catch could intercept it.
             var envelopeService = context.RequestServices
                 .GetRequiredService<SceneAccessEnvelopeService>();
-            envelope = envelopeService.Issue(scene.Id, BaseUrlResolver.GetBaseUrl(context));
+            envelope = envelopeService.Issue(scene.Id, accessPolicy, BaseUrlResolver.GetBaseUrl(context));
         }
         catch (InvalidOperationException ex)
         {
@@ -471,7 +471,7 @@ internal static partial class SceneEndpoints
         var rawToken = BypassOutputCacheOnSceneAccessTokenPolicy.TryExtractToken(context, out var extractedTransport);
         if (!string.IsNullOrEmpty(rawToken))
         {
-            return ValidateEnvelopeToken(context, scene.Id, rawToken, extractedTransport, logger);
+            return ValidateEnvelopeToken(context, scene.Id, accessPolicy, rawToken, extractedTransport, logger);
         }
 
         SceneAccessLog.TokenMissing(logger, scene.Id);
@@ -483,6 +483,7 @@ internal static partial class SceneEndpoints
     private static (IResult? Denied, SceneAccessTokenTransport TokenTransport) ValidateEnvelopeToken(
         HttpContext context,
         string sceneId,
+        AccessPolicy accessPolicy,
         string rawToken,
         SceneAccessTokenTransport extractedTransport,
         ILogger logger)
@@ -491,7 +492,7 @@ internal static partial class SceneEndpoints
         try
         {
             var envelopeService = context.RequestServices.GetRequiredService<SceneAccessEnvelopeService>();
-            validation = envelopeService.Validate(rawToken, sceneId);
+            validation = envelopeService.Validate(rawToken, sceneId, accessPolicy);
         }
         catch (InvalidOperationException ex)
         {

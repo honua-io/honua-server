@@ -116,6 +116,46 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
         error.GetProperty("data").GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /mcp")]
+    [InlineData("Bearer")]
+    [InlineData("Bearer\ttoken-value")]
+    [InlineData("  Bearer token-value")]
+    public async Task Post_InitializeWithEmptyOrNonCanonicalBearerHeader_Returns401(string rawAuthorization)
+    {
+        using var request = BuildInitialize(bearer: null);
+        request.Headers.TryAddWithoutValidation("Authorization", rawAuthorization);
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var document = await ReadJsonAsync(response);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("message").GetString().Should().Contain("The bearer token is invalid");
+        error.GetProperty("data").GetProperty("code").GetString().Should().Be("unauthenticated");
+        error.GetProperty("data").GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task Post_InitializeWithConflictingBearerHeaders_Returns401()
+    {
+        var tokenA = CreateToken(subject: "operator-123");
+        var tokenB = CreateToken(subject: "operator-456");
+        using var request = BuildInitialize(bearer: null);
+        request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {tokenA}");
+        request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {tokenB}");
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var document = await ReadJsonAsync(response);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("message").GetString().Should().Contain("The bearer token is invalid");
+        error.GetProperty("data").GetProperty("code").GetString().Should().Be("unauthenticated");
+        error.GetProperty("data").GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
+    }
+
     [IntegrationTest]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]

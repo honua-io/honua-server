@@ -60,6 +60,35 @@ public sealed partial class Wcs20ScopedKeyAuthorizationTests
     }
 
     [UnitTheory]
+    [InlineData("ImageServerOnly")]
+    [InlineData("WcsDisabledOnPublication")]
+    public async Task GetCoverage_DirectBindingWithoutEnabledWcsOnPublication_Returns404(string mode)
+    {
+        var original = Graph();
+        var graph = mode == "ImageServerOnly"
+            ? original with
+            {
+                Services = original.Services.Select(service => service with
+                {
+                    Protocols = ["ImageServer"],
+                    EnabledProtocols = ["ImageServer"]
+                }).ToArray()
+            }
+            : original with
+            {
+                Publications = original.Publications.Select(publication =>
+                    publication.StorageBindingId == "binding-1"
+                        ? publication with { DisabledProtocols = ["Wcs"] }
+                        : publication).ToArray()
+            };
+
+        var result = await ExecuteAsync("2.0.1", "GetCoverage", Key("read:*"), graph: graph, directLayer: 101);
+
+        result.Status.Should().Be(404, result.Text);
+        result.Exports.Should().BeEmpty();
+    }
+
+    [UnitTheory]
     [InlineData("{\"type\":\"future-connection\"}")]
     [InlineData("{\"type\":\"managed\",\"status\":{\"lifecycle\":\"future-lifecycle\"}}")]
     public async Task GetCoverage_DirectBindingWithUnknownConnection_DoesNotExport(string json)

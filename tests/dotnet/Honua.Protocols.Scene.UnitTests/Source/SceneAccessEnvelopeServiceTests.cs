@@ -207,6 +207,112 @@ public sealed class SceneAccessEnvelopeServiceTests
             .WithMessage("*SigningKey*");
     }
 
+    [UnitTest]
+    public void Issue_ThrowsWhenSigningKeyTooShort()
+    {
+        var options = Monitor(new SceneAccessSigningOptions
+        {
+            SigningKey = "short-key"
+        });
+        var service = new SceneAccessEnvelopeService(options, new TestTimeProvider());
+        Action act = () => _ = service.Issue(SceneId);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*32*");
+    }
+
+    [UnitTest]
+    public void Validate_AccessPolicyChangedAfterIssue_ReturnsTampered()
+    {
+        var service = CreateService();
+        var originalPolicy = new Honua.Core.Features.Security.Domain.AccessPolicy
+        {
+            AllowAnonymous = false,
+            AllowedRoles = ["analyst"]
+        };
+        var tightenedPolicy = new Honua.Core.Features.Security.Domain.AccessPolicy
+        {
+            AllowAnonymous = false,
+            AllowedRoles = ["admin"]
+        };
+
+        var envelope = service.Issue(SceneId, originalPolicy);
+
+        service.Validate(envelope.Token, SceneId, originalPolicy)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+        service.Validate(envelope.Token, SceneId, tightenedPolicy)
+            .Should().Be(EnvelopeValidationResult.Tampered);
+    }
+
+    [UnitTest]
+    public void Validate_EquivalentPolicyWithReorderedRoles_ReturnsAllowed()
+    {
+        var service = CreateService();
+        var issuedPolicy = new Honua.Core.Features.Security.Domain.AccessPolicy
+        {
+            AllowedRoles = ["viewer", "analyst"]
+        };
+        var equivalentPolicy = new Honua.Core.Features.Security.Domain.AccessPolicy
+        {
+            AllowedRoles = ["analyst", "viewer"]
+        };
+
+        var envelope = service.Issue(SceneId, issuedPolicy);
+
+        service.Validate(envelope.Token, SceneId, equivalentPolicy)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+    }
+
+    [UnitTest]
+    public void Validate_MaxTokenTtlMinutes_IsAtMost60()
+    {
+        SceneAccessSigningOptions.MaxTokenTtlMinutes.Should().BeLessOrEqualTo(60);
+    }
+
+    [UnitTest]
+    public void Validate_MaxTtlTokenWithinClockSkew_ReturnsAllowed()
+    {
+        var time = new TestTimeProvider();
+        var service = CreateService(time, ttlMinutes: SceneAccessSigningOptions.MaxTokenTtlMinutes);
+        var envelope = service.Issue(SceneId);
+
+        time.Advance(TimeSpan.FromSeconds(-30));
+
+        service.Validate(envelope.Token, SceneId)
+            .Should().Be(EnvelopeValidationResult.Allowed);
+    }
+
+    [UnitTest]
+    public void Validate_TokenExceedingMaxTtlPlusSkew_ReturnsExpired()
+    {
+        var time = new TestTimeProvider();
+        var service = CreateService(time, ttlMinutes: SceneAccessSigningOptions.MaxTokenTtlMinutes);
+        var envelope = service.Issue(SceneId);
+
+        time.Advance(TimeSpan.FromMinutes(-5));
+
+        service.Validate(envelope.Token, SceneId)
+            .Should().Be(EnvelopeValidationResult.Expired);
+    }
+
+    [UnitTest]
+    public void Validate_LegacyTokenWithoutPolicyFingerprint_ReturnsTampered()
+    {
+        var time = new TestTimeProvider();
+        var service = CreateService(time);
+        var expiresAt = time.GetUtcNow().AddMinutes(10).ToUnixTimeSeconds();
+        var payloadJson = $$"""{"s":"{{SceneId}}","e":{{expiresAt}}}""";
+        var encodedPayload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(payloadJson))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var mac = System.Security.Cryptography.HMACSHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(SigningKey),
+            System.Text.Encoding.UTF8.GetBytes($"{SceneId}\n{expiresAt}"));
+        var legacyToken = $"{encodedPayload}.{Convert.ToHexStringLower(mac)}";
+
+        service.Validate(legacyToken, SceneId)
+            .Should().Be(EnvelopeValidationResult.Tampered);
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Theory]
     [InlineData(0)]

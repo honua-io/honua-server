@@ -15,7 +15,6 @@ namespace Honua.Ai.Protocols.Mcp;
 
 internal static class McpBearerAuthenticationEndpointExtensions
 {
-    private const string BearerPrefix = "Bearer ";
     private const long MaxRequestIdProbeBytes = 64 * 1024;
     private static readonly object AuthenticationFailureKey = new();
     private static readonly object ValidatedPrincipalKey = new();
@@ -35,14 +34,22 @@ internal static class McpBearerAuthenticationEndpointExtensions
                 return;
             }
 
-            if (!IsMcpTransportPath(httpContext.Request.Path)
-                || !HasBearerCredential(httpContext))
+            var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(
+                httpContext.Request.Headers.Authorization);
+            if (!IsMcpTransportPath(httpContext.Request.Path) || !bearer.HasBearer)
             {
                 await next().ConfigureAwait(false);
                 return;
             }
 
-            var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext);
+            if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+            {
+                httpContext.Items[AuthenticationFailureKey] = true;
+                await next().ConfigureAwait(false);
+                return;
+            }
+
+            var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext, bearer.Token);
             if (authenticationScheme is null)
             {
                 // No matching operator credential and no external authority means no
@@ -110,9 +117,16 @@ internal static class McpBearerAuthenticationEndpointExtensions
         // Only engage when a bearer credential is actually presented. Absent an
         // Authorization header the anonymous handshake and the X-API-Key path are
         // untouched.
-        if (!HasBearerCredential(httpContext))
+        var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(
+            httpContext.Request.Headers.Authorization);
+        if (!bearer.HasBearer)
         {
             return await next(context).ConfigureAwait(false);
+        }
+
+        if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+        {
+            return BuildInvalidTokenResult();
         }
 
         // The application middleware already validated this exact principal before
@@ -124,7 +138,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
             return await next(context).ConfigureAwait(false);
         }
 
-        var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext);
+        var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext, bearer.Token);
         if (authenticationScheme is null)
         {
             return await next(context).ConfigureAwait(false);
@@ -177,32 +191,8 @@ internal static class McpBearerAuthenticationEndpointExtensions
         && ReferenceEquals(principal, context.User)
         && CanonicalSecurityActor.IsBearerPrincipal(context.User);
 
-    private static bool HasBearerCredential(HttpContext context)
-        => GetBearerCredential(context) is not null;
-
-    private static string? GetBearerCredential(HttpContext context)
+    private static string? ResolveBearerAuthenticationScheme(HttpContext context, string token)
     {
-        var authorization = context.Request.Headers.Authorization;
-        var index = 0;
-        while (index < authorization.Count)
-        {
-            var value = authorization[index];
-            if (!string.IsNullOrEmpty(value) &&
-                value.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
-                value.Length > BearerPrefix.Length)
-            {
-                return value[BearerPrefix.Length..].Trim();
-            }
-
-            index++;
-        }
-
-        return null;
-    }
-
-    private static string? ResolveBearerAuthenticationScheme(HttpContext context)
-    {
-        var token = GetBearerCredential(context);
         var operatorBearer = context.RequestServices.GetService<OperatorBearerTokenService>();
         if (operatorBearer?.IsOperatorBearerCandidate(token) == true)
         {

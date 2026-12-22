@@ -244,6 +244,35 @@ public sealed class JwksUnknownKidAutoRefreshTests
         result.IsValid.Should().BeFalse("an unknown kid for issuer A must never fall back to issuer B's key");
     }
 
+    [UnitTest]
+    public async Task ValidateTokenAsync_MismatchedDiscoveryIssuerOnRefresh_PreservesPreviouslyValidSigningKeys()
+    {
+        using var rsa = RSA.Create(2048);
+        using var rsaOther = RSA.Create(2048);
+        var validKey = new RsaSecurityKey(rsa) { KeyId = "valid-1" };
+        var rogueKey = new RsaSecurityKey(rsaOther) { KeyId = "rogue-1" };
+        var returnMismatch = false;
+        var clock = CreateClock();
+        var manager = CreateSingleIssuerManager(clock, () =>
+            Task.FromResult(returnMismatch
+                ? CreateDiscovery("https://other-issuer.example", rogueKey)
+                : CreateDiscovery(IssuerA, validKey)));
+
+        var initialConfig = await manager.GetConfigurationAsync(CancellationToken.None);
+        var parameters = CreateParameters(IssuerA, manager, initialConfig);
+        var handler = new JwksAutoRefreshTokenHandler(manager);
+
+        var validToken = CreateSignedToken(IssuerA, AudienceA, validKey);
+        (await handler.ValidateTokenAsync(validToken, parameters)).IsValid.Should().BeTrue();
+
+        returnMismatch = true;
+        var unknownKidToken = CreateSignedToken(IssuerA, AudienceA, rogueKey);
+        (await handler.ValidateTokenAsync(unknownKidToken, parameters)).IsValid.Should().BeFalse();
+
+        (await handler.ValidateTokenAsync(validToken, parameters)).IsValid.Should().BeTrue(
+            "a rejected discovery response must not overwrite cached metadata or drop existing signing keys");
+    }
+
     [UnitTheory]
     [InlineData(1)]
     [InlineData(30)]

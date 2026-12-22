@@ -12,7 +12,9 @@ internal sealed class SceneAccessSigningOptions
 
     public const int MinTokenTtlMinutes = 1;
 
-    public const int MaxTokenTtlMinutes = 1440;
+    public const int MaxTokenTtlMinutes = 60;
+
+    public const int MinimumSigningKeyBytes = 32;
 
     public const double DefaultRefreshAfterFraction = 0.5;
 
