@@ -10,11 +10,12 @@ namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
 internal static class PostgresReaderCompatibilityJournal
 {
     internal const string Table = "public.schema_version_reader_compatibility";
+    internal const string TableExistsSql = "SELECT to_regclass('" + Table + "') IS NOT NULL";
 
     internal static async Task<bool> TableExistsAsync(DbConnection connection, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT to_regclass('{Table}') IS NOT NULL";
+        command.CommandText = TableExistsSql;
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
