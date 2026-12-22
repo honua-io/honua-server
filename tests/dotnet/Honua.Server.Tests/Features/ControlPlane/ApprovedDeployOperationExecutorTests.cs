@@ -32,6 +32,23 @@ public sealed class ApprovedDeployOperationExecutorTests
     }
 
     [UnitTest]
+    public async Task ExecuteAsync_ApprovalOfAnAlreadyWaitingWorkflow_NamesTheProposalBeforeTheBackendStarts()
+    {
+        using var host = new OperationHumanApprovalTestHost();
+        var proposal = await DeployHumanApprovalReplayTests.CreateApprovedProposalAsync(host, false);
+        var (executor, backend, read) = Create(proposal);
+        await executor.ExecuteAsync(new OperationGatewayRequest { Kind = OperationClass.Deploy, RequestedBy = "requester" },
+            proposal.Plan.ExecutionPayload);
+        Assert.Null(read()!.Audit.ProposalId);
+
+        await executor.ExecuteAsync(DeployHumanApprovalReplayTests.CreateExecutionRequest(proposal), proposal.Plan.ExecutionPayload);
+
+        await backend.Received(1).StartAsync(
+            Arg.Is<WorkflowOperationRecord>(started => started.Audit.ProposalId == proposal.ProposalId), Arg.Any<CancellationToken>());
+        Assert.Equal(proposal.ProposalId, read()!.Audit.ProposalId);
+    }
+
+    [UnitTest]
     public async Task ExecuteAsync_WithoutApproval_DoesNotStartTheWaitingWorkflow()
     {
         var (executor, backend, read) = Create();

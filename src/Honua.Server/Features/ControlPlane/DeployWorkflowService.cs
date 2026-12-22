@@ -666,7 +666,8 @@ internal sealed partial class DeployWorkflowService
 
         var audit = MergeSubmissionAudit(operation.Audit, requestedBy, reason) with
         {
-            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval
+            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval,
+            ProposalId = approvedProposal?.ProposalId ?? operation.Audit.ProposalId,
         };
         if (approvedProposal is not null || operation.Deploy.RequiresApproval || operation.Status == WorkflowOperationStatus.AwaitingApproval)
             audit = audit with { ApprovedBy = requestedBy };
