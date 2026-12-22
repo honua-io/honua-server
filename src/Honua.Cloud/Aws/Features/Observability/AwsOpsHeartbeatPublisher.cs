@@ -45,49 +45,47 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
         OpsHeartbeatSnapshot snapshot,
         DateTime timestamp)
     {
-        var dimensions = new List<Dimension> { new() { Name = StackNameDimension, Value = stackName } };
+        var context = new DatumContext([new Dimension { Name = StackNameDimension, Value = stackName }], timestamp);
         var data = new List<MetricDatum>(capacity: 8);
 
         if (snapshot.IsReady)
         {
-            data.Add(CountDatum(HeartbeatMetricName, 1, dimensions, timestamp));
+            data.Add(CountDatum(HeartbeatMetricName, 1, context));
         }
 
-        data.Add(CountDatum(ReadinessHealthyMetricName, snapshot.IsReady ? 1 : 0, dimensions, timestamp));
-        data.Add(CountDatum(MigrationFailedMetricName, snapshot.MigrationFailed ? 1 : 0, dimensions, timestamp));
-        data.Add(CountDatum(AlertDeliveryDegradedMetricName, snapshot.AlertDeliveryDegraded ? 1 : 0, dimensions, timestamp));
-        data.Add(CountDatum(AlertDeliveryFailedCountMetricName, Math.Max(0, snapshot.AlertDeliveryFailedCount), dimensions, timestamp));
+        data.Add(CountDatum(ReadinessHealthyMetricName, snapshot.IsReady ? 1 : 0, context));
+        data.Add(CountDatum(MigrationFailedMetricName, snapshot.MigrationFailed ? 1 : 0, context));
+        data.Add(CountDatum(AlertDeliveryDegradedMetricName, snapshot.AlertDeliveryDegraded ? 1 : 0, context));
+        data.Add(CountDatum(AlertDeliveryFailedCountMetricName, Math.Max(0, snapshot.AlertDeliveryFailedCount), context));
 
         if (snapshot.FailedJobsCount is { } failedJobs)
         {
-            data.Add(CountDatum(FailedJobsCountMetricName, Math.Max(0, failedJobs), dimensions, timestamp));
+            data.Add(CountDatum(FailedJobsCountMetricName, Math.Max(0, failedJobs), context));
         }
 
         if (snapshot.QueueBacklogDepth is { } backlogDepth)
         {
-            data.Add(CountDatum(QueueBacklogDepthMetricName, Math.Max(0, backlogDepth), dimensions, timestamp));
+            data.Add(CountDatum(QueueBacklogDepthMetricName, Math.Max(0, backlogDepth), context));
         }
 
         if (snapshot.SelfCheckFailures is { } selfCheckFailures)
         {
-            data.Add(CountDatum(SelfCheckFailuresMetricName, Math.Max(0, selfCheckFailures), dimensions, timestamp));
+            data.Add(CountDatum(SelfCheckFailuresMetricName, Math.Max(0, selfCheckFailures), context));
         }
 
         return data;
     }
 
-    private static MetricDatum CountDatum(
-        string metricName,
-        double value,
-        List<Dimension> dimensions,
-        DateTime timestamp)
+    private sealed record DatumContext(List<Dimension> Dimensions, DateTime Timestamp);
+
+    private static MetricDatum CountDatum(string metricName, double value, DatumContext context)
         => new()
         {
             MetricName = metricName,
-            Dimensions = dimensions,
+            Dimensions = context.Dimensions,
             Value = value,
             Unit = StandardUnit.Count,
-            Timestamp = timestamp,
+            Timestamp = context.Timestamp,
         };
 
     public void Dispose() => client.Dispose();

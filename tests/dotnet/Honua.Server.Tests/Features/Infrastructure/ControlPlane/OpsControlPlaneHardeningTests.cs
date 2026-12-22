@@ -353,21 +353,11 @@ public sealed class OpsControlPlaneHardeningTests
         var readiness = Substitute.For<IReadinessCheckService>();
         readiness.CheckReadinessAsync(Arg.Any<CancellationToken>())
             .Returns(ReadinessResult.NotReady("migrations running", ReadinessReasonCodes.MigrationsInProgress));
-        var migrationState = new MigrationState();
-        migrationState.MarkFailed("migration error");
-        var alertTracker = new Honua.Alerts.AlertDeliveryHealthTracker();
-        alertTracker.RecordFailure(Honua.Core.Features.Alerts.Domain.AlertChannelType.AwsSns, DateTimeOffset.UtcNow, "retryable");
-
         OpsHeartbeatSnapshot? observed = null;
         publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatSnapshot>(s => observed = s), Arg.Any<CancellationToken>())
             .Returns(Task.CompletedTask);
 
-        var services = new ServiceCollection();
-        services.AddScoped(_ => readiness);
-        services.AddSingleton(migrationState);
-        services.AddSingleton<Honua.Core.Features.Alerts.Abstractions.IAlertDeliveryHealthTracker>(alertTracker);
-        await using var provider = services.BuildServiceProvider();
-
+        await using var provider = BuildDegradedHeartbeatServices(readiness);
         var coordinator = new OpsHeartbeatCoordinator(jobStore, publisher, provider.GetRequiredService<IServiceScopeFactory>());
         await coordinator.PublishAsync("honua-stack", CancellationToken.None);
 
@@ -384,6 +374,20 @@ public sealed class OpsControlPlaneHardeningTests
         var act = () => coordinator.PublishAsync("honua-stack", CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>();
         await jobStore.Received(1).ReleaseLeaseAsync("ops-heartbeat:honua-stack", Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static ServiceProvider BuildDegradedHeartbeatServices(IReadinessCheckService readiness)
+    {
+        var migrationState = new MigrationState();
+        migrationState.MarkFailed("migration error");
+        var alertTracker = new Honua.Alerts.AlertDeliveryHealthTracker();
+        alertTracker.RecordFailure(Honua.Core.Features.Alerts.Domain.AlertChannelType.AwsSns, DateTimeOffset.UtcNow, "retryable");
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => readiness);
+        services.AddSingleton(migrationState);
+        services.AddSingleton<Honua.Core.Features.Alerts.Abstractions.IAlertDeliveryHealthTracker>(alertTracker);
+        return services.BuildServiceProvider();
     }
 
     [UnitTest]

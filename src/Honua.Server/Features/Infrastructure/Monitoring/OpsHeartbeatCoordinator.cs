@@ -51,7 +51,7 @@ internal sealed class OpsHeartbeatCoordinator(
         try
         {
             deadline.Token.ThrowIfCancellationRequested();
-            var snapshot = await BuildSnapshotAsync(signals, sampleJobStore: true, deadline.Token)
+            var snapshot = await BuildSampledSnapshotAsync(signals, deadline.Token)
                 .ConfigureAwait(false);
             await publisher.PublishAsync(stackName, snapshot, deadline.Token).ConfigureAwait(false);
         }
@@ -73,8 +73,7 @@ internal sealed class OpsHeartbeatCoordinator(
         }
 
         var degraded = signals with { IsReady = false };
-        var snapshot = await BuildSnapshotAsync(degraded, sampleJobStore: false, cancellationToken)
-            .ConfigureAwait(false);
+        var snapshot = BuildLocalOnlySnapshot(degraded);
         await publisher.PublishAsync(stackName, snapshot, cancellationToken).ConfigureAwait(false);
     }
 
@@ -94,8 +93,7 @@ internal sealed class OpsHeartbeatCoordinator(
     {
         if (scopeFactory is null)
         {
-            return new LocalSignals(IsReady: true, MigrationFailed: false, SelfCheckFailures: null,
-                AlertDeliveryDegraded: false, AlertDeliveryFailedCount: 0, DateTimeOffset.UtcNow);
+            return new LocalSignals { IsReady = true, Now = DateTimeOffset.UtcNow };
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -108,13 +106,15 @@ internal sealed class OpsHeartbeatCoordinator(
         var alertSummary = services.GetService<IAlertDeliveryHealthTracker>()?.GetSummary()
             ?? AlertDeliveryHealthSummary.Healthy;
 
-        return new LocalSignals(
-            isReady,
-            migrationFailed,
-            selfCheckFailures,
-            alertSummary.IsDegraded,
-            alertSummary.TotalFailureCount,
-            now);
+        return new LocalSignals
+        {
+            IsReady = isReady,
+            MigrationFailed = migrationFailed,
+            SelfCheckFailures = selfCheckFailures,
+            AlertDeliveryDegraded = alertSummary.IsDegraded,
+            AlertDeliveryFailedCount = alertSummary.TotalFailureCount,
+            Now = now,
+        };
     }
 
     private static async Task<bool> CheckReadinessAsync(
@@ -137,32 +137,30 @@ internal sealed class OpsHeartbeatCoordinator(
         }
     }
 
-    private async Task<OpsHeartbeatSnapshot> BuildSnapshotAsync(
+    private async Task<OpsHeartbeatSnapshot> BuildSampledSnapshotAsync(
         LocalSignals signals,
-        bool sampleJobStore,
         CancellationToken cancellationToken)
     {
-        long? failedJobsCount = null;
-        long? queueBacklogDepth = null;
+        var (failedJobsCount, queueBacklogDepth) = await SampleJobCountsAsync(signals.Now, cancellationToken)
+            .ConfigureAwait(false);
 
-        if (sampleJobStore)
+        return BuildLocalOnlySnapshot(signals) with
         {
-            (failedJobsCount, queueBacklogDepth) = await SampleJobCountsAsync(signals.Now, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return new OpsHeartbeatSnapshot
-        {
-            IsReady = signals.IsReady,
             FailedJobsCount = failedJobsCount,
             QueueBacklogDepth = queueBacklogDepth,
+        };
+    }
+
+    private static OpsHeartbeatSnapshot BuildLocalOnlySnapshot(LocalSignals signals)
+        => new()
+        {
+            IsReady = signals.IsReady,
             MigrationFailed = signals.MigrationFailed,
             SelfCheckFailures = signals.SelfCheckFailures,
             AlertDeliveryDegraded = signals.AlertDeliveryDegraded,
             AlertDeliveryFailedCount = signals.AlertDeliveryFailedCount,
             Timestamp = signals.Now,
         };
-    }
 
     private async Task<(long? FailedJobs, long? BacklogDepth)> SampleJobCountsAsync(
         DateTimeOffset now,
@@ -208,11 +206,18 @@ internal sealed class OpsHeartbeatCoordinator(
         }
     }
 
-    private sealed record LocalSignals(
-        bool IsReady,
-        bool MigrationFailed,
-        int? SelfCheckFailures,
-        bool AlertDeliveryDegraded,
-        long AlertDeliveryFailedCount,
-        DateTimeOffset Now);
+    private sealed record LocalSignals
+    {
+        public bool IsReady { get; init; }
+
+        public bool MigrationFailed { get; init; }
+
+        public int? SelfCheckFailures { get; init; }
+
+        public bool AlertDeliveryDegraded { get; init; }
+
+        public long AlertDeliveryFailedCount { get; init; }
+
+        public DateTimeOffset Now { get; init; }
+    }
 }

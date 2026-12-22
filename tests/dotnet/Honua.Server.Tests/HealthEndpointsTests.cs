@@ -172,7 +172,25 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
         string status,
         string expectedReason)
     {
-        var factory = _factory.WithWebHostBuilder(builder =>
+        var factory = CreateMigrationReadinessFactory(status);
+        using var client = factory.CreateClient();
+        ApplyMigrationStatus(factory.Services.GetRequiredService<MigrationState>(), status);
+
+        using var readiness = await client.GetAsync("/healthz/ready");
+        using var liveness = await client.GetAsync("/healthz/live");
+
+        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        readiness.Headers.CacheControl?.NoStore.Should().BeTrue();
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName).Should().ContainSingle()
+            .Which.Should().Be(expectedReason);
+        var body = await readiness.Content.ReadAsStringAsync();
+        body.Should().Be("Not Ready");
+        body.Should().NotContain("secret-value");
+        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private WebApplicationFactory<Program> CreateMigrationReadinessFactory(string status)
+        => _factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureServices(services =>
             {
@@ -187,8 +205,8 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
             });
         });
 
-        using var client = factory.CreateClient();
-        var migrationState = factory.Services.GetRequiredService<MigrationState>();
+    private static void ApplyMigrationStatus(MigrationState migrationState, string status)
+    {
         if (status == "failed")
         {
             migrationState.MarkFailed("connection=secret-value");
@@ -197,18 +215,6 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
         {
             migrationState.MarkRunning("applying migrations");
         }
-
-        using var readiness = await client.GetAsync("/healthz/ready");
-        using var liveness = await client.GetAsync("/healthz/live");
-
-        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        readiness.Headers.CacheControl?.NoStore.Should().BeTrue();
-        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName).Should().ContainSingle()
-            .Which.Should().Be(expectedReason);
-        var body = await readiness.Content.ReadAsStringAsync();
-        body.Should().Be("Not Ready");
-        body.Should().NotContain("secret-value");
-        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [IntegrationTest]

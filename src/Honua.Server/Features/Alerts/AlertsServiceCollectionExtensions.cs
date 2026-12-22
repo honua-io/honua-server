@@ -94,19 +94,7 @@ internal static class AlertsServiceCollectionExtensions
 
         // Register the dispatcher once and expose it both as the hosted service and as the
         // health-state source, so the dispatch-backlog health check reads the live snapshot.
-        services.TryAddSingleton<AlertDeliveryHealthTracker>();
-        services.TryAddSingleton<IAlertDeliveryHealthTracker>(sp => sp.GetRequiredService<AlertDeliveryHealthTracker>());
-        services.AddSingleton<AlertDispatchBackgroundService>(sp => new AlertDispatchBackgroundService(
-            sp.GetRequiredService<IServiceScopeFactory>(),
-            sp.GetServices<IAlertDeliverySink>(),
-            sp.GetRequiredService<IOptions<AlertOptions>>(),
-            sp.GetRequiredService<AlertPipelineMetrics>(),
-            sp.GetRequiredService<ILogger<AlertDispatchBackgroundService>>(),
-            sp.GetService<TimeProvider>())
-        {
-            DeliveryHealth = sp.GetRequiredService<IAlertDeliveryHealthTracker>(),
-        });
-        services.AddSingleton<IAlertDispatchHealth>(sp => sp.GetRequiredService<AlertDispatchBackgroundService>());
+        RegisterAlertDispatcher(services);
         // Evaluation, dispatch, and the audit reconciler are polling loops that each take a
         // pooled connection. An event-handler Lambda cannot spare them from its pool of 2.
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
@@ -130,6 +118,23 @@ internal static class AlertsServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private static void RegisterAlertDispatcher(IServiceCollection services)
+    {
+        services.TryAddSingleton<AlertDeliveryHealthTracker>();
+        services.TryAddSingleton<IAlertDeliveryHealthTracker>(sp => sp.GetRequiredService<AlertDeliveryHealthTracker>());
+        services.AddSingleton<AlertDispatchBackgroundService>(sp => new AlertDispatchBackgroundService(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetServices<IAlertDeliverySink>(),
+            sp.GetRequiredService<IOptions<AlertOptions>>(),
+            sp.GetRequiredService<AlertPipelineMetrics>(),
+            sp.GetRequiredService<ILogger<AlertDispatchBackgroundService>>(),
+            sp.GetService<TimeProvider>())
+        {
+            DeliveryHealth = sp.GetRequiredService<IAlertDeliveryHealthTracker>(),
+        });
+        services.AddSingleton<IAlertDispatchHealth>(sp => sp.GetRequiredService<AlertDispatchBackgroundService>());
     }
 
     private static bool IsSingleTenant(IConfiguration configuration)
