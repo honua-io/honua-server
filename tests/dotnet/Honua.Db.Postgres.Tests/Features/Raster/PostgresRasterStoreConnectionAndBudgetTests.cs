@@ -1,11 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections;
-using System.Collections.Concurrent;
-using System.Data;
-using System.Data.Common;
-using System.Diagnostics.CodeAnalysis;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -13,7 +8,6 @@ using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
-using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
@@ -30,7 +24,7 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
         {
             await CreateRasterTablesAsync(schemaName);
             var rasterId = await InsertTwoBandRasterAsync(schemaName, "r1", 0);
-            var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
+            var clip = await MakeEnvelopeAsync(schemaName, (0, 0, 2, 2));
             var provider = new SingleConnectionTrackingProvider(fixture.DataSource);
             var store = CreateStore(schemaName, provider);
 
@@ -71,7 +65,7 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
             await CreateRasterTablesAsync(schemaName);
             var rasterId1 = await InsertTwoBandRasterAsync(schemaName, "m1", 0);
             var rasterId2 = await InsertTwoBandRasterAsync(schemaName, "m2", 2);
-            var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 4, 2);
+            var clip = await MakeEnvelopeAsync(schemaName, (0, 0, 4, 2));
             var provider = new SingleConnectionTrackingProvider(fixture.DataSource);
             var store = CreateStore(schemaName, provider);
 
@@ -104,7 +98,7 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
         {
             await CreateRasterTablesAsync(schemaName);
             var rasterId = await InsertTwoBandRasterAsync(schemaName, "vec", 0);
-            var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
+            var clip = await MakeEnvelopeAsync(schemaName, (0, 0, 2, 2));
             var provider = new SingleConnectionTrackingProvider(fixture.DataSource);
             var store = CreateStore(schemaName, provider);
 
@@ -207,254 +201,17 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
-    private async Task<byte[]> MakeEnvelopeAsync(string schemaName, double xmin, double ymin, double xmax, double ymax)
+    private async Task<byte[]> MakeEnvelopeAsync(
+        string schemaName,
+        (double XMin, double YMin, double XMax, double YMax) bounds)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT ST_AsBinary(ST_MakeEnvelope(@xmin, @ymin, @xmax, @ymax, 4326))";
-        command.Parameters.AddWithValue("xmin", xmin);
-        command.Parameters.AddWithValue("ymin", ymin);
-        command.Parameters.AddWithValue("xmax", xmax);
-        command.Parameters.AddWithValue("ymax", ymax);
+        command.Parameters.AddWithValue("xmin", bounds.XMin);
+        command.Parameters.AddWithValue("ymin", bounds.YMin);
+        command.Parameters.AddWithValue("xmax", bounds.XMax);
+        command.Parameters.AddWithValue("ymax", bounds.YMax);
         return (byte[])(await command.ExecuteScalarAsync())!;
-    }
-
-    private sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
-    {
-        private int _openConnections;
-        private int _maxConcurrent;
-        private readonly ConcurrentQueue<string> _commands = new();
-
-        public int MaxConcurrentConnections => Volatile.Read(ref _maxConcurrent);
-
-        public IReadOnlyCollection<string> ExecutedCommands => _commands.ToArray();
-
-        public void ClearCommands() => _commands.Clear();
-
-        public string GetConnectionString() => dataSource.ConnectionString;
-
-        public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
-        {
-            var open = Interlocked.Increment(ref _openConnections);
-            if (open > 1)
-            {
-                Interlocked.Decrement(ref _openConnections);
-                throw new InvalidOperationException(
-                    $"Attempted to open connection #{open} while another pooled connection is already held open.");
-            }
-
-            UpdateMax(open);
-            var inner = await dataSource.OpenConnectionAsync(cancellationToken);
-            return new TrackingDbConnection(inner, _commands, () => Interlocked.Decrement(ref _openConnections));
-        }
-
-        public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-        {
-            var connection = await OpenConnectionAsync(cancellationToken);
-            try
-            {
-                var transaction = await connection.BeginTransactionAsync(isolationLevel, cancellationToken);
-                return (connection, transaction);
-            }
-            catch
-            {
-                await connection.DisposeAsync();
-                throw;
-            }
-        }
-
-        public async Task<T> ExecuteWithDeadlockRetryAsync<T>(
-            Func<Task<T>> operation,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return await operation();
-        }
-
-        public async Task ExecuteWithDeadlockRetryAsync(
-            Func<Task> operation,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await operation();
-        }
-
-        private void UpdateMax(int value)
-        {
-            while (true)
-            {
-                var current = Volatile.Read(ref _maxConcurrent);
-                if (value <= current || Interlocked.CompareExchange(ref _maxConcurrent, value, current) == current)
-                {
-                    return;
-                }
-            }
-        }
-    }
-
-    private sealed class TrackingDbConnection(DbConnection inner, ConcurrentQueue<string> commands, Action onClose) : DbConnection
-    {
-        private int _closed;
-
-        [AllowNull]
-        public override string ConnectionString
-        {
-            get => inner.ConnectionString;
-            set => inner.ConnectionString = value;
-        }
-
-        public override string Database => inner.Database;
-        public override string DataSource => inner.DataSource;
-        public override string ServerVersion => inner.ServerVersion;
-        public override ConnectionState State => inner.State;
-
-        public override void ChangeDatabase(string databaseName) => inner.ChangeDatabase(databaseName);
-        public override void Close() => inner.Close();
-        public override void Open() => inner.Open();
-        public override Task OpenAsync(CancellationToken cancellationToken) => inner.OpenAsync(cancellationToken);
-
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
-            => inner.BeginTransaction(isolationLevel);
-
-        protected override ValueTask<DbTransaction> BeginDbTransactionAsync(
-            IsolationLevel isolationLevel,
-            CancellationToken cancellationToken)
-            => inner.BeginTransactionAsync(isolationLevel, cancellationToken);
-
-        protected override DbCommand CreateDbCommand() => new TrackingDbCommand(inner.CreateCommand(), this, commands);
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                inner.Dispose();
-                MarkClosed();
-            }
-
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await inner.DisposeAsync();
-            MarkClosed();
-            await base.DisposeAsync();
-            GC.SuppressFinalize(this);
-        }
-
-        private void MarkClosed()
-        {
-            if (Interlocked.Exchange(ref _closed, 1) == 0)
-            {
-                onClose();
-            }
-        }
-    }
-
-    private sealed class TrackingDbCommand(DbCommand inner, DbConnection connection, ConcurrentQueue<string> commands) : DbCommand
-    {
-        [AllowNull]
-        public override string CommandText
-        {
-            get => inner.CommandText;
-            set => inner.CommandText = value;
-        }
-
-        public override int CommandTimeout
-        {
-            get => inner.CommandTimeout;
-            set => inner.CommandTimeout = value;
-        }
-
-        public override CommandType CommandType
-        {
-            get => inner.CommandType;
-            set => inner.CommandType = value;
-        }
-
-        public override bool DesignTimeVisible
-        {
-            get => inner.DesignTimeVisible;
-            set => inner.DesignTimeVisible = value;
-        }
-
-        public override UpdateRowSource UpdatedRowSource
-        {
-            get => inner.UpdatedRowSource;
-            set => inner.UpdatedRowSource = value;
-        }
-
-        protected override DbConnection? DbConnection
-        {
-            get => connection;
-            set => inner.Connection = value;
-        }
-
-        protected override DbParameterCollection DbParameterCollection => inner.Parameters;
-
-        protected override DbTransaction? DbTransaction
-        {
-            get => inner.Transaction;
-            set => inner.Transaction = value;
-        }
-
-        public override void Cancel() => inner.Cancel();
-        public override void Prepare() => inner.Prepare();
-        protected override DbParameter CreateDbParameter() => inner.CreateParameter();
-
-        public override int ExecuteNonQuery()
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteNonQuery();
-        }
-
-        public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        public override object? ExecuteScalar()
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteScalar();
-        }
-
-        public override Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteScalarAsync(cancellationToken);
-        }
-
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteReader(behavior);
-        }
-
-        protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
-        {
-            commands.Enqueue(inner.CommandText);
-            return inner.ExecuteReaderAsync(behavior, cancellationToken);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await inner.DisposeAsync();
-            await base.DisposeAsync();
-            GC.SuppressFinalize(this);
-        }
     }
 }
