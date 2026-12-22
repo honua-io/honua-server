@@ -134,9 +134,10 @@ public sealed class PublicationFilterAdminEndpointTests
         var anonymousClient = fixture.CreateClient();
         var (publicationId, collectionId) = await FindOgcCollectionTargetAsync(fixture);
         var layerPath = $"{BasePath}/{Uri.EscapeDataString(publicationId)}/filter";
-        var itemsPath = $"/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/items?limit=100";
-
-        var baselineCount = await QueryFeatureCountAsync(anonymousClient, itemsPath);
+        var collectionPath = $"/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/items";
+        var itemsPath = $"{collectionPath}?limit=100";
+        var (baselineCount, excludedId) = await ReadUnfilteredItemsAsync(anonymousClient, itemsPath);
+        var itemPath = $"{collectionPath}/{Uri.EscapeDataString(excludedId)}";
         baselineCount.Should().BeGreaterThan(3);
 
         try
@@ -154,6 +155,8 @@ public sealed class PublicationFilterAdminEndpointTests
             features.Should().HaveCount(3);
             features.Select(f => f.GetProperty("properties").GetProperty("category").GetString())
                 .Should().OnlyContain(c => c == "test");
+            using var excluded = await anonymousClient.GetAsync(itemPath);
+            excluded.StatusCode.Should().Be(HttpStatusCode.NotFound);
         }
         finally
         {
@@ -162,6 +165,19 @@ public sealed class PublicationFilterAdminEndpointTests
         }
 
         (await QueryFeatureCountAsync(anonymousClient, itemsPath)).Should().Be(baselineCount);
+        using var restored = await anonymousClient.GetAsync(itemPath);
+        restored.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private static async Task<(int Count, string ExcludedId)> ReadUnfilteredItemsAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var features = doc.RootElement.GetProperty("features");
+        var excluded = features.EnumerateArray().First(feature =>
+            feature.GetProperty("properties").TryGetProperty("category", out var value) && value.GetString() != "test");
+        return (features.GetArrayLength(), excluded.GetProperty("id").ToString());
     }
 
     private static async Task PutAndAssertFilterAsync(

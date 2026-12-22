@@ -9,6 +9,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -123,10 +124,17 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
             ? Feature.Create(1, null, attributes.SetItem("id", lookupId))
             : Feature.Create(1, null, attributes.Remove("name"));
         var pages = (IPagedFeatureReader)reader;
+        var publications = new List<string?>();
+        T RecordRead<T>(T row)
+        {
+            publications.Add(LayerDefinitionFilterScope.Current?.Metadata.Id);
+            return row;
+        }
+
         pages.ReturnsStorageSnapshots(Arg.Any<FeatureQuery>()).Returns(returnsSnapshots);
         pages.QueryPageAsync(StringIdLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(PagedQueryResult<Feature>.Create([lookup]));
-        reader.GetAsync(StringIdLayerId, 1, Arg.Any<CancellationToken>()).Returns(snapshot);
+            .Returns(_ => RecordRead(PagedQueryResult<Feature>.Create([lookup])));
+        reader.GetAsync(StringIdLayerId, 1, Arg.Any<CancellationToken>()).Returns(_ => RecordRead(snapshot));
         using var factory = CreateFactory(reader);
         using var client = factory.CreateClient();
 
@@ -135,6 +143,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
         response.Be200Ok();
         var gml = await response.Content.ReadAsStringAsync();
         gml.Should().Contain("alpha-1").And.Contain("String ID Alpha");
+        publications.Should().HaveCount(1 + expectedGets).And.OnlyContain(id => id == "pub-string-id-layer");
         await pages.Received(1).QueryPageAsync(StringIdLayerId,
             Arg.Is<FeatureQuery>(query => query.Limit == 1 && query.SqlFilter != null), Arg.Any<CancellationToken>());
         await reader.DidNotReceive().QueryAsync(StringIdLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());

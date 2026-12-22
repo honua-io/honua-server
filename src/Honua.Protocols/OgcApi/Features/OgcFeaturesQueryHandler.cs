@@ -660,6 +660,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 }
             }
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var featureReader = await ResolveReaderAsync(
                 snapshot,
                 service,
@@ -735,7 +736,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemQueryStarted(_logger, collectionId, featureId);
             var stopwatch = Stopwatch.StartNew();
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
             var resourceSrid = resource.ReadSrid() ?? 4326;
             var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);
