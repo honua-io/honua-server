@@ -1,0 +1,174 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+
+namespace Honua.Analyzers;
+
+// Discovers concrete, accessible [Plugin]-attributed types in a compilation and emits an
+// AOT-safe extension method registering each type on IHonuaPluginBuilder.
+[Generator(LanguageNames.CSharp)]
+public sealed class PluginRegistrationGenerator : IIncrementalGenerator
+{
+    private const string PluginAttributeMetadataName = "Honua.Plugins.Abstractions.PluginAttribute";
+    private const string PluginBuilderMetadataName = "Honua.Plugins.IHonuaPluginBuilder";
+
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var pluginTypeNames = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                PluginAttributeMetadataName,
+                predicate: static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
+                transform: TransformPluginCandidate)
+            .Where(static name => name is not null)
+            .Select(static (name, _) => name!)
+            .Collect();
+
+        var hasPluginBuilder = context.CompilationProvider
+            .Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName(PluginAttributeMetadataName) is not null
+                && compilation.GetTypeByMetadataName(PluginBuilderMetadataName) is not null);
+
+        var generationInput = hasPluginBuilder.Combine(pluginTypeNames);
+        context.RegisterSourceOutput(generationInput, static (spc, input) =>
+        {
+            if (!input.Left)
+            {
+                return;
+            }
+
+            EmitRegistrations(spc, input.Right);
+        });
+    }
+
+    private static string? TransformPluginCandidate(
+        GeneratorAttributeSyntaxContext context,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (context.TargetSymbol is not INamedTypeSymbol symbol)
+        {
+            return null;
+        }
+
+        if (symbol.TypeKind != TypeKind.Class
+            || symbol.IsAbstract
+            || symbol.IsStatic
+            || HasGenericTypeInChain(symbol)
+            || IsFileLocal(symbol)
+            || !IsAccessibleFromGeneratedCode(symbol))
+        {
+            return null;
+        }
+
+        return symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+    }
+
+    private static bool HasGenericTypeInChain(INamedTypeSymbol symbol)
+    {
+        for (INamedTypeSymbol? current = symbol; current is not null; current = current.ContainingType)
+        {
+            if (current.IsGenericType || current.Arity > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsFileLocal(INamedTypeSymbol symbol)
+    {
+        for (INamedTypeSymbol? current = symbol; current is not null; current = current.ContainingType)
+        {
+            foreach (var syntaxRef in current.DeclaringSyntaxReferences)
+            {
+                if (syntaxRef.GetSyntax() is TypeDeclarationSyntax declaration
+                    && declaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.FileKeyword)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAccessibleFromGeneratedCode(INamedTypeSymbol symbol)
+    {
+        INamedTypeSymbol? current = symbol;
+        while (current is not null)
+        {
+            if (current.DeclaredAccessibility is not (Accessibility.Public
+                or Accessibility.Internal
+                or Accessibility.ProtectedOrInternal))
+            {
+                return false;
+            }
+
+            current = current.ContainingType;
+        }
+
+        return true;
+    }
+
+    private static void EmitRegistrations(
+        SourceProductionContext context,
+        ImmutableArray<string> pluginTypeNames)
+    {
+        if (pluginTypeNames.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var ordered = pluginTypeNames
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        if (ordered.Length == 0)
+        {
+            return;
+        }
+
+        var source = BuildRegistrationSource(ordered);
+        context.AddSource("HonuaPlugins.g.cs", SourceText.From(source, Encoding.UTF8));
+    }
+
+    private static string BuildRegistrationSource(string[] ordered)
+    {
+        var source = new StringBuilder();
+        source.AppendLine("// <auto-generated/>");
+        source.AppendLine("#nullable enable");
+        source.AppendLine();
+        source.AppendLine("namespace Honua.Plugins.Generated;");
+        source.AppendLine();
+        source.AppendLine("internal static partial class GeneratedHonuaPlugins");
+        source.AppendLine("{");
+        source.AppendLine("    public static global::Honua.Plugins.IHonuaPluginBuilder AddDiscoveredPlugins(");
+        source.AppendLine("        this global::Honua.Plugins.IHonuaPluginBuilder builder)");
+        source.AppendLine("    {");
+        source.AppendLine("        global::System.ArgumentNullException.ThrowIfNull(builder);");
+
+        foreach (var typeName in ordered)
+        {
+            source.Append("        builder.Add<");
+            source.Append(typeName);
+            source.AppendLine(">();");
+        }
+
+        source.AppendLine("        return builder;");
+        source.AppendLine("    }");
+        source.AppendLine("}");
+        return source.ToString();
+    }
+}
