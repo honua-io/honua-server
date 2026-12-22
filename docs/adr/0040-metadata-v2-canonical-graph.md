@@ -98,7 +98,7 @@ semantic, format-specific, or pure derivation:
 ├─────────────────────────────────────────────────────────────────┤
 │ Layer 2 — Format-specific (Extensions["<format>:<key>"])        │
 │ Concepts that exist in one format's vocabulary. Stable          │
-│ namespaced keys. Examples: esri-templates, stac:eo, wms-render. │
+│ namespaced keys. Examples: stac:eo, wcs, wms-render.            │
 ├─────────────────────────────────────────────────────────────────┤
 │ Layer 1 — Shared semantic (typed V2 graph slots)                │
 │ Concepts that map to ≥2 standards with consistent meaning, OR   │
@@ -117,7 +117,7 @@ Promote a field from Extensions to a typed slot when **any** of:
 
 #### Stays L2 when
 
-1. Named after one protocol (`Esri*`, `stac:*`, `wms:*`).
+1. Named after one protocol (a GeoServices type name, `stac:*`, `wms:*`).
 2. Encodes one format's response *shape* rather than the underlying concept.
 3. Only one cluster's projection code consumes it.
 
@@ -129,7 +129,7 @@ Documented in `MetadataV2Object.Extensions` / `MetadataV2Service.Extensions` /
 | Key prefix | Owner |
 |---|---|
 | `stac`, `stac:<ext>` | STAC ecosystem (eo, sar, view, proj, raster, processing, mlm, web-map-links, …) |
-| `esri-<aspect>` | GeoServices runtime fields (esri-popup, esri-templates, esri-subtypes, esri-sync, esri-render, esri-time, esri-document-info, esri-paging, esri-runtime) |
+| GeoServices vendor prefix, `<prefix>-<aspect>` | GeoServices runtime fields (popup, templates, subtypes, sync, render, time, document-info, paging, runtime) |
 | `wms-render` | WMS render flags (opaque, fixedWidth, fixedHeight, noSubsets) |
 | `wcs` | WCS XML encoding hints |
 | `odata-annotations` | OData annotations that aren't derivable |
@@ -206,7 +206,7 @@ problems (Principles 1–4) would persist in the adapter outputs, propagating
 through every cluster handler.
 
 ### Alternative B: Per-protocol metadata classes
-`EsriLayerDefinition`, `StacCollection`, `OgcApiFeatureCollection`, etc. — each
+`GeoServicesLayerDefinition`, `StacCollection`, `OgcApiFeatureCollection`, etc. — each
 cluster gets its own typed shape.
 
 **Rejected because**: shared concepts (license, attribution, spatial extent,
@@ -222,7 +222,7 @@ specs, vendor-specific GeoServices fields evolve faster than canonical type can 
 updated). Extensions bag with documented vocabulary is the right escape hatch.
 
 ### Alternative D: Inline storage of every format's payload
-`Resource.Esri = <EsriJson>`, `Resource.Stac = <StacItem>`, etc. — store the
+`Resource.GeoServices = <GeoServicesJson>`, `Resource.Stac = <StacItem>`, etc. — store the
 literal projection alongside the canonical form.
 
 **Rejected because**: storage explodes, sync drift between canonical and

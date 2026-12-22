@@ -179,8 +179,8 @@ parseable-but-unsupported request:
 
 ### 7. Shadow-based height mensuration (second slice)
 
-`esriMensurationHeightFromBaseAndTopShadow` and
-`esriMensurationHeightFromTopAndTopShadow` are computed on the existing `measure`
+The two shadow-based height operations (base to top shadow, and top to top
+shadow) are computed on the existing `measure`
 route from the **measured ground shadow length** and the raster's **sun
 elevation**: `height = shadowLength · tan(sunElevation)`. Both variants use the
 same formula — the operator measures the object-to-shadow-tip length, and the
@@ -244,7 +244,7 @@ integrating over the DEM pixels inside each area-of-interest.
 
 - **Automatic feature-matching tie-point computation** — permanently out of the
   in-process engine (§2); only ever a future cloud-delegated lane.
-- **Pure-3D height mensuration** (`esriMensuration*3d`) — still `501`; needs full
+- **Pure-3D height mensuration** (the `*3d` mensuration operations) — still `501`; needs full
   exterior orientation / a stereo model. Shadow-based height (`*Shadow`) is now
   implemented (§7).
 - **`calculateVolume` base surfaces other than the constant plane** (`baseType`
