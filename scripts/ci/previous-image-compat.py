@@ -128,7 +128,8 @@ def pull_previous(previous):
     digests = image.get("RepoDigests") or []
     pinned_image = previous["image"]
     if "@sha256:" not in pinned_image:
-        repository = pinned_image.split(":", 1)[0]
+        name_part = pinned_image.rsplit("/", 1)[-1]
+        repository = pinned_image.rsplit(":", 1)[0] if ":" in name_part else pinned_image
         matching = next((digest for digest in digests if re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", digest)), None)
         if matching:
             pinned_image = matching
@@ -180,13 +181,10 @@ def server_settings(connection):
     }
 
 
-def migrate_with_previous(database, network, image, output):
+def migrate_with_previous(database, network, image):
     environment = [argument for key, value in server_settings(f"Host={database}").items() for argument in ("-e", f"{key}={value}")]
-    result = run(["docker", "run", "--rm", "--network", network, "--memory", "2g",
-                  *environment, "-e", "HONUA_MIGRATE_ONLY=true", image], check=False, timeout=900)
-    (output / "previous-migrate.log").write_text(result.stdout + result.stderr, encoding="utf-8")
-    if result.returncode:
-        raise Incompatible(f"the previous image migration run exited {result.returncode}; see previous-migrate.log")
+    return run(["docker", "run", "--rm", "--network", network, "--memory", "2g",
+                *environment, "-e", "HONUA_MIGRATE_ONLY=true", image], check=False, timeout=900)
 
 
 def migrate_with_candidate(dll, port, output):
@@ -261,7 +259,12 @@ def gather_evidence(arguments, receipt):
     try:
         docker("network", "create", network)
         start_postgis(database, network, database_port)
-        migrate_with_previous(database, network, receipt["previous"]["image"], arguments.output)
+        previous_migration = migrate_with_previous(database, network, receipt["previous"]["image"])
+        (arguments.output / "previous-migrate.log").write_text(
+            previous_migration.stdout + previous_migration.stderr, encoding="utf-8"
+        )
+        if previous_migration.returncode:
+            raise Incompatible(f"the previous image migration run exited {previous_migration.returncode}; see previous-migrate.log")
         psql(database, (REPO_ROOT / SEED_SQL).read_text(encoding="utf-8"), timeout=600)
         migrate_with_candidate(arguments.candidate_dll.resolve(), database_port, arguments.output)
         receipt["journal"] = journal_of(database)

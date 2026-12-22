@@ -124,7 +124,7 @@ internal sealed partial class MigrationNarrowingAnalyzer
             'C' or 'c' => AcceptsPreviousWrites(table, FirstGroup(definition)),
             'P' or 'p' => KeyElements(definition).Any(element => KeyColumn(table, element) is { IsUniquePerRow: true }),
             'F' or 'f' => KeyElements(definition).Any(element => KeyColumn(table, element) is { HasValueInExistingRows: false })
-                && !ReferencesExistingTableBlockingDelete(definition),
+                && !ReferencesExistingTableBlockingDelete(definition, static _ => false),
             _ => KeyAcceptsExistingRows(table, definition),
         };
         return accepted ? null : ConstrainsExistingColumns;
@@ -135,16 +135,19 @@ internal sealed partial class MigrationNarrowingAnalyzer
         var accepted = InlineCheck().Matches(action.Text)
                 .All(check => AcceptsPreviousWrites(action.Table, FirstGroup(check.Groups["definition"].Value)))
             && (!InlineKey().IsMatch(action.Text) || KeyAcceptsExistingRows(action.Table, $"({column})"))
-            && !ReferencesExistingTableBlockingDelete(action.Text);
+            && !ReferencesExistingTableBlockingDelete(
+                action.Text,
+                match => !RequiredColumn().IsMatch(ReadPrecedingClause(action.Text, match.Index)));
         return accepted ? null : ConstrainsExistingColumns;
     }
 
     private IEnumerable<string> ForeignKeysReferencingExistingTables()
         => _statements
-            .Where(statement => CreateTable().IsMatch(statement) && ReferencesExistingTableBlockingDelete(statement))
+            .Where(statement => CreateTable().IsMatch(statement)
+                && ReferencesExistingTableBlockingDelete(statement, match => TableSetNullColumnsAreNullable(statement, match)))
             .Select(_ => ConstrainsExistingColumns);
 
-    private bool ReferencesExistingTableBlockingDelete(string sql)
+    private bool ReferencesExistingTableBlockingDelete(string sql, Func<Match, bool> setNullPermitted)
         => ForeignKeyReference().Matches(sql).Any(match =>
         {
             if (IsCreatedHere(ReadTable(match)))
@@ -158,18 +161,117 @@ internal sealed partial class MigrationNarrowingAnalyzer
                 return false;
             }
 
-            if (OnDeleteSetNull().IsMatch(tail))
+            return !OnDeleteSetNull().IsMatch(tail) || !setNullPermitted(match);
+        });
+
+    private static bool TableSetNullColumnsAreNullable(string statement, Match referenceMatch)
+    {
+        var clause = ReadPrecedingClause(statement, referenceMatch.Index);
+        var foreignKey = ForeignKeyKeyword().Match(clause);
+        if (!foreignKey.Success)
+        {
+            return !RequiredColumn().IsMatch(clause);
+        }
+
+        var createMatch = CreateTable().Match(statement);
+        var body = createMatch.Success ? FirstGroup(statement[createMatch.Index..]) : string.Empty;
+        if (body.Length < 2)
+        {
+            return false;
+        }
+
+        var (defined, required) = ReadTableColumnNullability(body);
+        var targetColumns = ReadSetNullTargetColumns(clause[foreignKey.Index..], referenceMatch.Groups["tail"].Value);
+        return targetColumns.Length > 0
+            && targetColumns.All(column => defined.Contains(column) && !required.Contains(column));
+    }
+
+    private static (HashSet<string> Defined, HashSet<string> Required) ReadTableColumnNullability(string body)
+    {
+        var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var element in SplitTopLevel(body[1..^1], Comma()))
+        {
+            if (TableConstraintPrefix().Match(element) is { Success: true } constraint)
             {
-                var segmentStart = Math.Max(sql.LastIndexOf(',', match.Index), sql.LastIndexOf('(', match.Index)) + 1;
-                var columnClause = sql[segmentStart..match.Index];
-                if (!ForeignKeyKeyword().IsMatch(columnClause) && !RequiredColumn().IsMatch(columnClause))
+                if (constraint.Groups["pk"].Success)
                 {
-                    return false;
+                    AddColumnNames(required, constraint.Groups["pk"].Value);
                 }
+                else if (constraint.Groups["nn"].Success)
+                {
+                    required.Add(constraint.Groups["nn"].Value.Trim('"'));
+                }
+
+                continue;
             }
 
-            return true;
-        });
+            if (ColumnDefinition().Match(element) is not { Success: true } column)
+            {
+                continue;
+            }
+
+            var name = column.Groups["column"].Value.Trim('"');
+            defined.Add(name);
+            if (RequiredColumn().IsMatch(element))
+            {
+                required.Add(name);
+            }
+        }
+
+        return (defined, required);
+    }
+
+    private static string[] ReadSetNullTargetColumns(string foreignKeyClause, string tail)
+    {
+        var setNull = OnDeleteSetNull().Match(tail);
+        var columnList = setNull.Groups["columns"].Success
+            ? $"({setNull.Groups["columns"].Value})"
+            : FirstGroup(foreignKeyClause);
+        var elements = KeyElements(columnList).ToArray();
+        var matches = elements.Select(element => KeyElement().Match(element)).ToArray();
+        return matches.Length > 0 && matches.All(match => match.Success)
+            ? matches.Select(match => match.Groups["column"].Value.Trim('"')).ToArray()
+            : [];
+    }
+
+    private static void AddColumnNames(HashSet<string> target, string columnList)
+    {
+        foreach (var element in KeyElements(columnList))
+        {
+            if (KeyElement().Match(element) is { Success: true } key)
+            {
+                target.Add(key.Groups["column"].Value.Trim('"'));
+            }
+        }
+    }
+
+    private static string ReadPrecedingClause(string sql, int endIndex)
+    {
+        var depth = 0;
+        for (var i = endIndex - 1; i >= 0; i--)
+        {
+            if (sql[i] == ')')
+            {
+                depth++;
+            }
+            else if (sql[i] == '(')
+            {
+                if (depth == 0)
+                {
+                    return sql[(i + 1)..endIndex];
+                }
+
+                depth--;
+            }
+            else if (sql[i] == ',' && depth == 0)
+            {
+                return sql[(i + 1)..endIndex];
+            }
+        }
+
+        return sql[..endIndex];
+    }
 
     // The previous release leaves an added column at its default, or at NULL, which satisfies a CHECK unless it is tested for.
     private bool AcceptsPreviousWrites(TableName table, string condition)
@@ -301,17 +403,23 @@ internal sealed partial class MigrationNarrowingAnalyzer
     [GeneratedRegex(@"\bCREATE\s+(?:UNLOGGED\s+|(?<temp>(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+))?TABLE\s+(?<ifNotExists>IF\s+NOT\s+EXISTS\s+)?" + Table, Sql)]
     private static partial Regex CreateTable();
 
-    [GeneratedRegex(@"\bREFERENCES\s+" + Table + @"(?:\s*\([^)]*\))?(?<tail>[^,)]*)", Sql)]
+    [GeneratedRegex(@"\bREFERENCES\s+" + Table + @"(?:\s*\([^)]*\))?(?<tail>(?:[^,()]|\([^)]*\))*)", Sql)]
     private static partial Regex ForeignKeyReference();
 
     [GeneratedRegex(@"\bON\s+DELETE\s+CASCADE\b", Sql)]
     private static partial Regex OnDeleteCascade();
 
-    [GeneratedRegex(@"\bON\s+DELETE\s+SET\s+NULL\b", Sql)]
+    [GeneratedRegex(@"\bON\s+DELETE\s+SET\s+NULL(?:\s*\((?<columns>[^)]*)\))?", Sql)]
     private static partial Regex OnDeleteSetNull();
 
     [GeneratedRegex(@"\bFOREIGN\s+KEY\b", Sql)]
     private static partial Regex ForeignKeyKeyword();
+
+    [GeneratedRegex(@"^(?:CONSTRAINT\s+" + Name + @"\s+)?(?:PRIMARY\s+KEY\s*(?<pk>\([^)]*\))|NOT\s+NULL\s+(?<nn>" + Name + @")|(?:CHECK|UNIQUE|EXCLUDE|FOREIGN\s+KEY)\b)", Sql)]
+    private static partial Regex TableConstraintPrefix();
+
+    [GeneratedRegex(@"^(?<column>" + Name + @")\s+", Sql)]
+    private static partial Regex ColumnDefinition();
 
     [GeneratedRegex(@"\bALTER\s+(?:FOREIGN\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?" + Table + @"\s*\*?\s+(?<actions>.+)", Sql)]
     private static partial Regex AlterTable();
