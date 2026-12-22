@@ -522,7 +522,7 @@ internal static partial class ScimEndpoints
 
         if (!TryResolveMemberPatch(patch, out var change))
         {
-            return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'members' attribute is patchable.", "invalidValue");
+            return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'members' attribute is patchable, and each member needs a 'value'.", "invalidValue");
         }
 
         if (ValidateGroupMembers([.. change.Add, .. change.Remove]) is { } validationError)
@@ -785,7 +785,11 @@ internal static partial class ScimEndpoints
                 return Fail(out change);
             }
 
-            var ids = ReadMemberValues(op.Value.Value);
+            if (ReadMemberValues(op.Value.Value) is not { } ids)
+            {
+                return Fail(out change);
+            }
+
             switch (verb)
             {
                 case "add":
@@ -811,36 +815,19 @@ internal static partial class ScimEndpoints
         }
     }
 
-    private static List<string> ReadMemberValues(JsonElement value)
+    private static List<string>? ReadMemberValues(JsonElement value)
     {
-        var ids = new List<string>();
-        if (value.ValueKind != JsonValueKind.Array)
-        {
-            return ids;
-        }
+        IEnumerable<JsonElement> members = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+        var ids = members.Select(ReadMemberId).ToList();
+        return ids.Contains(null) ? null : ids.OfType<string>().ToList();
+    }
 
-        foreach (var element in value.EnumerateArray())
-        {
-            if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("value", out var v) &&
-                v.ValueKind == JsonValueKind.String)
-            {
-                var id = v.GetString();
-                if (!string.IsNullOrWhiteSpace(id))
-                {
-                    ids.Add(id.Trim());
-                }
-            }
-            else if (element.ValueKind == JsonValueKind.String)
-            {
-                var id = element.GetString();
-                if (!string.IsNullOrWhiteSpace(id))
-                {
-                    ids.Add(id.Trim());
-                }
-            }
-        }
-
-        return ids;
+    private static string? ReadMemberId(JsonElement member)
+    {
+        var id = member.ValueKind == JsonValueKind.Object && member.TryGetProperty("value", out var value) ? value : member;
+        return id.ValueKind == JsonValueKind.String && id.GetString() is { } text && !string.IsNullOrWhiteSpace(text)
+            ? text.Trim()
+            : null;
     }
 
     // ---- Request parsing & responses --------------------------------------------------
