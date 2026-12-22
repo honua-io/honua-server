@@ -19,9 +19,7 @@ internal sealed partial class PostgresRasterStore
     }
 
     private async Task<RasterHistogram[]> GetHistogramsOnConnectionAsync(
-        DbConnection connection,
-        SingleRasterHistogramRead request,
-        CancellationToken cancellationToken)
+        DbConnection connection, SingleRasterHistogramRead request, CancellationToken cancellationToken)
     {
         var effectiveBands = await ResolveSingleRasterBandsAsync(connection, request, cancellationToken).ConfigureAwait(false);
         if (effectiveBands.Length == 0)
@@ -40,21 +38,15 @@ internal sealed partial class PostgresRasterStore
         var results = new List<RasterHistogram>(effectiveBands.Length);
         foreach (var band in effectiveBands)
         {
-            results.Add(await ReadSingleBandHistogramAsync(
-                connection,
-                new BandHistogramQuery
-                {
-                    Sql = sql,
-                    Band = band,
-                    BinCount = request.BinCount,
-                    BindParameters = cmd =>
-                    {
-                        AddParameter(cmd, "@layerId", request.LayerId);
-                        AddParameter(cmd, "@rasterId", request.RasterId);
-                    },
-                    LogTarget = (request.LayerId, request.RasterId)
-                },
-                cancellationToken).ConfigureAwait(false));
+            var query = new BandHistogramQuery
+            {
+                Sql = sql,
+                Band = band,
+                BinCount = request.BinCount,
+                BindParameters = cmd => { AddParameter(cmd, "@layerId", request.LayerId); AddParameter(cmd, "@rasterId", request.RasterId); },
+                LogTarget = (request.LayerId, request.RasterId)
+            };
+            results.Add(await ReadSingleBandHistogramAsync(connection, query, cancellationToken).ConfigureAwait(false));
         }
 
         return results.ToArray();
@@ -201,14 +193,10 @@ internal sealed partial class PostgresRasterStore
     }
 
     private static async Task<RasterHistogram> ReadHistogramBinsAsync(
-        DbCommand cmd,
-        BandHistogramQuery query,
-        CancellationToken cancellationToken)
+        DbCommand cmd, BandHistogramQuery query, CancellationToken cancellationToken)
     {
         var counts = new long[query.BinCount];
-        var overallMin = double.NaN;
-        var overallMax = double.NaN;
-        var index = 0;
+        var (overallMin, overallMax, index) = (double.NaN, double.NaN, 0);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -239,8 +227,7 @@ internal sealed partial class PostgresRasterStore
 
         return new RasterHistogram
         {
-            Band = query.Band,
-            BinCount = counts.Length,
+            Band = query.Band, BinCount = counts.Length,
             Min = double.IsNaN(overallMin) ? 0 : overallMin,
             Max = double.IsNaN(overallMax) ? 0 : overallMax,
             Counts = counts
