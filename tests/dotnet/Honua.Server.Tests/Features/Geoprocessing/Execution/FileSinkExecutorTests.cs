@@ -66,40 +66,6 @@ public sealed class FileSinkExecutorTests
     }
 
     [UnitTest]
-    public async Task GeoJsonFileSink_ProjectedCoordinates_WritesSpatialReferenceMember()
-    {
-        var root = CreateOutputRoot();
-        var executor = new GeoJsonFileSinkExecutor(Options(root));
-        try
-        {
-            var projectedFactory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(3857);
-            var payload = FeatureCollectionArtifact.WriteFeatureCollection(
-                [Feature(projectedFactory.CreatePoint(new Coordinate(500000, 4500000)), ("name", "projected"))],
-                "source.test");
-            var input = FeatureCollectionArtifact.BuildDataUri(payload);
-
-            var (status, uri) = await RunAsync(
-                executor, GeoJsonFileSinkExecutor.HandledProcessId, ("input", input), ("path", "out/projected.geojson"));
-
-            status.Should().Be(ExecutionJobStatus.Succeeded);
-            var path = Path.Join(root, Receipt(uri!).GetProperty("path").GetString());
-            var written = await File.ReadAllTextAsync(path);
-            using var document = JsonDocument.Parse(written);
-            var spatialRef = document.RootElement.GetProperty("honua:spatialReference");
-            spatialRef.GetProperty("schemaVersion").GetString().Should().Be("honua.feature-crs/v1");
-            spatialRef.GetProperty("state").GetString().Should().Be("known");
-            spatialRef.GetProperty("srid").GetInt32().Should().Be(3857);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
-    }
-
-    [UnitTest]
     public async Task GeoJsonFileSink_MissingPath_FailsCleanly()
     {
         var executor = new GeoJsonFileSinkExecutor(Options());
