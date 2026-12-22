@@ -131,7 +131,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         var activeJobs = await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        EvaluateStuckJobs(now, options, activeJobs, findings);
+        EvaluateStuckJobs(new(now, options, activeJobs), findings);
         await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);

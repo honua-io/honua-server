@@ -12,25 +12,28 @@ internal sealed partial class OpsFindingsService
 {
     internal const string RuleStuckExecutionJob = "execution-job-stuck";
 
+    private readonly record struct StuckJobEvaluationContext(
+        DateTimeOffset Now,
+        OpsFindingsOptions Options,
+        IReadOnlyList<ExecutionJobRecord> ActiveJobs);
+
     private static void EvaluateStuckJobs(
-        DateTimeOffset now,
-        OpsFindingsOptions options,
-        IReadOnlyList<ExecutionJobRecord> activeJobs,
+        StuckJobEvaluationContext context,
         List<OpsFinding> findings)
     {
         var policy = new StuckJobRequeuePolicy(
-            TimeSpan.FromMinutes(Math.Max(1, options.StuckJobGraceMinutes)),
-            Math.Max(1, options.StuckJobMaxRequeueAttempts));
+            TimeSpan.FromMinutes(Math.Max(1, context.Options.StuckJobGraceMinutes)),
+            Math.Max(1, context.Options.StuckJobMaxRequeueAttempts));
 
-        foreach (var job in activeJobs)
+        foreach (var job in context.ActiveJobs)
         {
-            var decision = StuckJobRequeueGuard.Evaluate(job, now, policy);
+            var decision = StuckJobRequeueGuard.Evaluate(job, context.Now, policy);
             if (!decision.IsStuck)
             {
                 continue;
             }
 
-            findings.Add(BuildStuckJobFinding(now, job, decision));
+            findings.Add(BuildStuckJobFinding(context.Now, job, decision));
         }
     }
 
@@ -44,20 +47,6 @@ internal sealed partial class OpsFindingsService
             OperationId = job.OperationId,
             WorkloadId = job.Spec.WorkloadName,
         };
-
-        var action = decision.IsEligible
-            ? new OpsFindingRecommendedAction
-            {
-                Kind = OperationClass.AdminConfigChange,
-                ActionDiscriminator = OpsActionNames.RequeueStuckJob,
-                AutoSafe = false,
-                BlastRadius = 1,
-                Summary = $"Requeue stuck execution job '{job.OperationId}'.",
-                Reason = $"Execution job '{job.OperationId}' exceeded its heartbeat window and grace period.",
-                ExecutionPayload = OpsActionExecutionPayloads.RequeueStuckJob(job.OperationId),
-            }
-            : null;
-
         var explanation = decision.IsEligible
             ? $"Execution job '{job.OperationId}' ({job.Spec.WorkloadName}) has an expired heartbeat past the grace period on attempt {job.AttemptCount}/{decision.MaxAttempts}. Requeueing returns it to Queued with cleared claim fields."
             : $"Execution job '{job.OperationId}' ({job.Spec.WorkloadName}) appears stuck, but automatic requeue is refused ({decision.Reason}). Investigate before intervening manually.";
@@ -74,7 +63,19 @@ internal sealed partial class OpsFindingsService
             DetectedAt = now,
             Subject = subject,
             EvidenceRefs = [$"execution-job:{job.OperationId}"],
-            RecommendedAction = action,
+            RecommendedAction = decision.IsEligible ? BuildStuckJobAction(job) : null,
         };
     }
+
+    private static OpsFindingRecommendedAction BuildStuckJobAction(ExecutionJobRecord job)
+        => new()
+        {
+            Kind = OperationClass.AdminConfigChange,
+            ActionDiscriminator = OpsActionNames.RequeueStuckJob,
+            AutoSafe = false,
+            BlastRadius = 1,
+            Summary = $"Requeue stuck execution job '{job.OperationId}'.",
+            Reason = $"Execution job '{job.OperationId}' exceeded its heartbeat window and grace period.",
+            ExecutionPayload = OpsActionExecutionPayloads.RequeueStuckJob(job.OperationId),
+        };
 }

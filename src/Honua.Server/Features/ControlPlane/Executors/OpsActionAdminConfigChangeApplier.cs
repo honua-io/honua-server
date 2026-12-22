@@ -7,6 +7,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin;
@@ -44,7 +45,7 @@ internal sealed partial class OpsActionAdminConfigChangeApplier(
         var outcome = request.Name switch
         {
             OpsActionNames.RedriveDeadLetters => await RedriveDeadLettersAsync(services, request, now, cancellationToken).ConfigureAwait(false),
-            OpsActionNames.RequeueStuckJob => await RequeueStuckJobAsync(services, request, now, cancellationToken).ConfigureAwait(false),
+            OpsActionNames.RequeueStuckJob => await RequeueStuckJobAsync(new(services, request, now), cancellationToken).ConfigureAwait(false),
             OpsActionNames.PauseChannel => await SetChannelPausedAsync(services, request, paused: true, now, cancellationToken).ConfigureAwait(false),
             OpsActionNames.ResumeChannel => await SetChannelPausedAsync(services, request, paused: false, now, cancellationToken).ConfigureAwait(false),
             OpsActionNames.TuneBoundedAdmission => TuneBoundedAdmission(services, request),
@@ -77,47 +78,57 @@ internal sealed partial class OpsActionAdminConfigChangeApplier(
             $"Redrove {count.ToString(CultureInfo.InvariantCulture)} dead-lettered alert dispatch row(s).");
     }
 
+    private readonly record struct RequeueJobContext(IServiceProvider Services, OpsActionRequest Request, DateTimeOffset Now);
+
     private static async Task<OpsActionOutcome> RequeueStuckJobAsync(
-        IServiceProvider services,
-        OpsActionRequest request,
-        DateTimeOffset now,
+        RequeueJobContext context,
         CancellationToken cancellationToken)
     {
-        var operationId = ResolveValidatedJobOperationId(request);
-        var jobStore = services.GetService<IExecutionJobStore>()
+        var operationId = ResolveValidatedJobOperationId(context.Request);
+        var jobStore = context.Services.GetService<IExecutionJobStore>()
             ?? throw new OpsActionException("The execution job store is unavailable for the active data provider.");
-        var jobQueue = services.GetService<IJobQueue>()
+        var jobQueue = context.Services.GetService<IJobQueue>()
             ?? throw new OpsActionException("The execution job queue is unavailable for the active data provider.");
 
-        var currentOptions = services.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions();
+        var currentOptions = context.Services.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions();
         var policy = new StuckJobRequeuePolicy(
             TimeSpan.FromMinutes(Math.Max(1, currentOptions.StuckJobGraceMinutes)),
             Math.Max(1, currentOptions.StuckJobMaxRequeueAttempts));
 
         var current = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-        var decision = StuckJobRequeueGuard.Evaluate(current, now, policy);
+        var decision = StuckJobRequeueGuard.Evaluate(current, context.Now, policy);
         if (!decision.IsEligible)
         {
             throw new OpsActionException($"The execution job '{operationId}' cannot be requeued ({decision.Reason}).");
         }
 
-        var requeued = StuckJobRequeueGuard.BuildRequeuedRecord(current!, now, decision);
-        if (!await jobStore.TrySetAsync(requeued, cancellationToken: cancellationToken).ConfigureAwait(false))
+        return await CommitAndEnqueueRequeueAsync(context, (jobStore, jobQueue, current!, decision), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<OpsActionOutcome> CommitAndEnqueueRequeueAsync(
+        RequeueJobContext context,
+        (IExecutionJobStore Store, IJobQueue Queue, ExecutionJobRecord Current, StuckJobRequeueDecision Decision) plan,
+        CancellationToken cancellationToken)
+    {
+        var operationId = plan.Current.OperationId;
+        var requeued = StuckJobRequeueGuard.BuildRequeuedRecord(plan.Current, context.Now, plan.Decision);
+        if (!await plan.Store.TrySetAsync(requeued, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             throw new OpsActionException($"The execution job '{operationId}' changed concurrently and was not requeued.");
         }
 
-        services.GetService<ExecutionJobCancellationTokens>()?.Revoke(current!.OperationId, current.ClaimedBy!);
-        await jobQueue.RequeueAsync(
+        context.Services.GetService<ExecutionJobCancellationTokens>()?.Revoke(operationId, plan.Current.ClaimedBy!);
+        await plan.Queue.RequeueAsync(
             requeued.OperationId,
             requeued.Priority,
-            decision.RetryDelay > TimeSpan.Zero ? decision.RetryDelay : null,
+            plan.Decision.RetryDelay > TimeSpan.Zero ? plan.Decision.RetryDelay : null,
             cancellationToken).ConfigureAwait(false);
 
         return new OpsActionOutcome(
             "execution-job",
             operationId,
-            $"Requeued stuck execution job '{operationId}' for attempt {(current!.AttemptCount + 1).ToString(CultureInfo.InvariantCulture)}/{decision.MaxAttempts.ToString(CultureInfo.InvariantCulture)}.");
+            $"Requeued stuck execution job '{operationId}' for attempt {(plan.Current.AttemptCount + 1).ToString(CultureInfo.InvariantCulture)}/{plan.Decision.MaxAttempts.ToString(CultureInfo.InvariantCulture)}.");
     }
 
     private static string ResolveValidatedJobOperationId(OpsActionRequest request)

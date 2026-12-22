@@ -47,19 +47,18 @@ public sealed class StuckJobRequeueCandidateTests
     }
 
     [UnitTheory]
-    [InlineData(ExecutionJobStatus.Queued, false, "job-not-active")]
-    [InlineData(ExecutionJobStatus.Succeeded, false, "job-not-active")]
-    [InlineData(ExecutionJobStatus.Failed, false, "job-not-active")]
-    [InlineData(ExecutionJobStatus.Cancelled, false, "job-not-active")]
+    [InlineData(ExecutionJobStatus.Queued, "job-not-active")]
+    [InlineData(ExecutionJobStatus.Succeeded, "job-not-active")]
+    [InlineData(ExecutionJobStatus.Failed, "job-not-active")]
+    [InlineData(ExecutionJobStatus.Cancelled, "job-not-active")]
     public void Evaluate_InactiveOrAlreadyQueuedJob_Refuses(
         ExecutionJobStatus status,
-        bool expectedStuck,
         string expectedReason)
     {
         var decision = StuckJobRequeueGuard.Evaluate(StuckJob(status: status), Now, Policy);
 
         decision.IsEligible.Should().BeFalse();
-        decision.IsStuck.Should().Be(expectedStuck);
+        decision.IsStuck.Should().BeFalse();
         decision.Reason.Should().Be(expectedReason);
     }
 
@@ -83,8 +82,8 @@ public sealed class StuckJobRequeueCandidateTests
             (StuckJob() with { LastHeartbeatAt = Now.AddMinutes(-2) }, "heartbeat-not-stuck", false),
             (StuckJob() with { LastHeartbeatAt = Now.AddMinutes(-7) }, "heartbeat-not-stuck", false),
             (StuckJob() with { CancellationRequestedAt = Now.AddMinutes(-1) }, "cancellation-requested", true),
-            (StuckJob(kind: ExecutionJobKind.GeoservicesImport, attemptCount: 1), "commit-recovery-required", true),
-            (StuckJob(backend: "honua-aws-batch") with { ProviderOperationId = "batch-arn-123" }, "provider-owned", true),
+            (StuckJob(attemptCount: 1) with { Spec = StuckJob().Spec with { Kind = ExecutionJobKind.GeoservicesImport } }, "commit-recovery-required", true),
+            (StuckJob() with { Spec = StuckJob().Spec with { Backend = "honua-aws-batch" }, ProviderOperationId = "batch-arn-123" }, "provider-owned", true),
             (StuckJob() with { TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromMinutes(10) } }, "timeout-expired", true),
             (StuckJob(attemptCount: 3), "retry-budget-exhausted", true),
             (StuckJob(attemptCount: 2) with { RetryPolicy = new JobRetryPolicy { MaxAttempts = 5 } }, "eligible", true),
@@ -201,9 +200,7 @@ public sealed class StuckJobRequeueCandidateTests
     internal static ExecutionJobRecord StuckJob(
         string operationId = "job-1",
         ExecutionJobStatus status = ExecutionJobStatus.Running,
-        int attemptCount = 1,
-        ExecutionJobKind kind = ExecutionJobKind.Geoprocessing,
-        string backend = LocalBatchComputeBackend.BackendId)
+        int attemptCount = 1)
         => new()
         {
             OperationId = operationId,
@@ -221,8 +218,8 @@ public sealed class StuckJobRequeueCandidateTests
             Spec = new ExecutionJobSpec
             {
                 TargetKind = BatchComputeTargetKind.LocalProcess,
-                Kind = kind,
-                Backend = backend,
+                Kind = ExecutionJobKind.Geoprocessing,
+                Backend = LocalBatchComputeBackend.BackendId,
                 WorkloadName = "buffer",
             },
         };

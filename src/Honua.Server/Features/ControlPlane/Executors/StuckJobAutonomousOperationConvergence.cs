@@ -41,10 +41,22 @@ internal sealed class StuckJobAutonomousOperationConvergence(
                 "The stuck-job requeue payload did not specify an operation id.");
         }
 
-        ExecutionJobRecord? job;
+        var (job, failure) = await ReadJobAsync(operationId, cancellationToken).ConfigureAwait(false);
+        return failure ?? EvaluateJobState(job!, timeProvider.GetUtcNow(), options.CurrentValue);
+    }
+
+    private async Task<(ExecutionJobRecord? Job, AutonomousVerificationResult? Failure)> ReadJobAsync(
+        string operationId,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            return job is null
+                ? (null, new AutonomousVerificationResult(
+                    AutonomousVerificationState.Indeterminate,
+                    $"Execution job '{operationId}' could not be found during verification."))
+                : (job, null);
         }
         catch (OperationCanceledException)
         {
@@ -52,19 +64,10 @@ internal sealed class StuckJobAutonomousOperationConvergence(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return new AutonomousVerificationResult(
+            return (null, new AutonomousVerificationResult(
                 AutonomousVerificationState.Indeterminate,
-                $"Execution job observation could not complete ({ex.GetType().Name}).");
+                $"Execution job observation could not complete ({ex.GetType().Name})."));
         }
-
-        if (job is null)
-        {
-            return new AutonomousVerificationResult(
-                AutonomousVerificationState.Indeterminate,
-                $"Execution job '{operationId}' could not be found during verification.");
-        }
-
-        return EvaluateJobState(job, timeProvider.GetUtcNow(), options.CurrentValue);
     }
 
     public Task<AutonomousCompensationResult> CompensateAsync(

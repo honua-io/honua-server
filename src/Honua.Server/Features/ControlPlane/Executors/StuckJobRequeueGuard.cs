@@ -7,22 +7,29 @@ namespace Honua.ControlPlane.Executors;
 
 internal readonly record struct StuckJobRequeuePolicy(TimeSpan GracePeriod, int MaxRequeueAttempts);
 
+internal enum StuckJobRequeueStatus { NotStuck, Refused, Eligible }
+
 internal readonly record struct StuckJobRequeueDecision(
-    bool IsEligible,
-    bool IsStuck,
+    StuckJobRequeueStatus Status,
     string Reason,
-    TimeSpan RetryDelay,
-    int MaxAttempts)
+    StuckJobRetryPlan Retry)
 {
+    public bool IsStuck => Status != StuckJobRequeueStatus.NotStuck;
+    public bool IsEligible => Status == StuckJobRequeueStatus.Eligible;
+    public TimeSpan RetryDelay => Retry.Delay;
+    public int MaxAttempts => Retry.MaxAttempts;
+
     public static StuckJobRequeueDecision NotStuck(string reason)
-        => new(false, false, reason, TimeSpan.Zero, 0);
+        => new(StuckJobRequeueStatus.NotStuck, reason, default);
 
     public static StuckJobRequeueDecision Refused(string reason)
-        => new(false, true, reason, TimeSpan.Zero, 0);
+        => new(StuckJobRequeueStatus.Refused, reason, default);
 
     public static StuckJobRequeueDecision Eligible(TimeSpan retryDelay, int maxAttempts)
-        => new(true, true, "eligible", retryDelay, maxAttempts);
+        => new(StuckJobRequeueStatus.Eligible, "eligible", new StuckJobRetryPlan(retryDelay, maxAttempts));
 }
+
+internal readonly record struct StuckJobRetryPlan(TimeSpan Delay, int MaxAttempts);
 
 internal static class StuckJobRequeueGuard
 {
