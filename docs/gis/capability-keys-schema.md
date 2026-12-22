@@ -192,8 +192,7 @@ There are exactly two levers, and they answer different questions:
    `CapabilityKeyDriftTests` fails the build on a row that promotes, matches no catalog
    entry, or is not reflected in the committed catalog.
 
-This second lever exists because
-[`capability-ga-regrade-2026-07.md`](capability-ga-regrade-2026-07.md) had to record its
+This second lever exists because the July 2026 capability re-grade had to record its
 `scene.catalog` demotion as documentation-only: the decision was made, and nothing in the
 generated evidence could express it. A documented demotion that the capability matrix
 still reports as `implemented` is invisible to
@@ -206,10 +205,6 @@ means "has no distinct catalogued route of its own", and
 `NoSurfaceAllowlist_DoesNotListCapabilitiesThatActuallyHaveEntries` fails the build for a
 key that does. Using it to dodge an evidence floor is precisely the dishonesty the GA-surface
 gate exists to catch.
-
-See
-[`capability-ga-regrade-2026-07.md`](capability-ga-regrade-2026-07.md) for the full
-per-key re-grade decision record produced by applying this bar (#2946).
 
 ## Drift gates
 
