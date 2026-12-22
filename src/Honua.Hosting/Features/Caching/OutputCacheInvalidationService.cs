@@ -353,7 +353,7 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
         {
             tags.Add($"scene:{sceneId.Trim().ToLowerInvariant()}");
         }
-        return Task.WhenAll(EvictTagsAsync(tags, cancellationToken), InvalidateCdnForAdministrativeChangeAsync(cancellationToken));
+        return Task.WhenAll(EvictTagsAsync(tags, cancellationToken), InvalidateCdnForSceneAsync(sceneId, cancellationToken));
     }
 
     private async Task NotifyPublicExportAccessChangeAsync(
