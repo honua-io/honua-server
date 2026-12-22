@@ -61,6 +61,7 @@ public sealed partial class AdminOperationRequestContractTests
         var status = await ReadExportStatusAsync(jobs);
 
         status.Status.Should().Be(expected);
+        status.Result!.Summary.Should().EndWith($"{expected}.");
         status.Reason.Should().Be(job == InfrastructureStatus.Failed ? "The export ran out of disk." : null);
     }
 

@@ -131,7 +131,7 @@ internal sealed partial class PlannedProposalReconciler(
         {
             Timestamp = clock.GetUtcNow(),
             EventType = AuditEventType.AdminAction,
-            Actor = "operation-proposal-janitor",
+            Actor = ApprovedProposalReconciliation.Actor,
             ActorType = AuditActorType.System,
             ResourceType = "operation_proposal",
             ResourceId = proposal.ProposalId,
@@ -154,7 +154,7 @@ internal sealed partial class PlannedProposalReconciler(
             Audit = proposal.Audit with { AuditId = auditId },
             UpdatedAt = now,
             ResolvedAt = now,
-            ResolvedBy = "operation-proposal-janitor",
+            ResolvedBy = ApprovedProposalReconciliation.Actor,
             ResolutionReason = "Proposal remained Planned beyond the durable acceptance window.",
         };
         if (await proposalStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
@@ -165,7 +165,7 @@ internal sealed partial class PlannedProposalReconciler(
 
     private static partial class Log
     {
-        [LoggerMessage(7422, LogLevel.Warning, "Planned proposal janitor sweep failed")]
+        [LoggerMessage(7422, LogLevel.Warning, "Proposal janitor sweep failed")]
         public static partial void SweepFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(7423, LogLevel.Error, "Planned proposal '{ProposalId}' audit did not return an identity")]
@@ -177,7 +177,7 @@ internal sealed partial class PlannedProposalReconciler(
         [LoggerMessage(7431, LogLevel.Warning, "Proposal reconciliation failed for '{ProposalId}'; continuing sweep")]
         public static partial void ProposalCompensationFailed(ILogger logger, string proposalId, Exception exception);
 
-        [LoggerMessage(7432, LogLevel.Warning, "Planned proposal janitor lost its lease during sweep; remaining proposals deferred")]
+        [LoggerMessage(7432, LogLevel.Warning, "Proposal janitor lost its lease during sweep; remaining proposals deferred")]
         public static partial void SweepLeaseLost(ILogger logger);
     }
 }

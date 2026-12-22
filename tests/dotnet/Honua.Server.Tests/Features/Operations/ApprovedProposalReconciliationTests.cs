@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using IOperationExecutor = Honua.Core.Features.Operations.Abstractions.IOperationExecutor;
+using LegacyExecutor = Honua.Core.Features.ControlPlane.Abstractions.IOperationExecutor;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -106,6 +107,33 @@ public sealed class ApprovedProposalReconciliationTests
         _written.ExecutionOperationId.Should().Be(JobId);
     }
 
+    [UnitTest]
+    public async Task Sweep_JustClaimedProposalWithAnOlderEndedOperation_IsLeftAlone()
+    {
+        await SweepAsync(Proposal(OperationProposalStatus.Executing, Now), Instance(OperationHandleStatus.Cancelled));
+
+        _written.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData(OperationBackendState.Queued)]
+    [InlineData(OperationBackendState.Running)]
+    [InlineData(OperationBackendState.Failed)]
+    public async Task Sweep_DeployJobInTheRealAdapter_IsTrackedAgain(OperationBackendState state)
+    {
+        var backend = Substitute.For<LegacyExecutor>();
+        backend.OperationClass.Returns(OperationClass.Deploy);
+        backend.GetBackendStatusAsync(JobId, Arg.Any<CancellationToken>()).Returns(new OperationBackendStatus { State = state });
+
+        await SweepAsync(
+            Proposal(OperationProposalStatus.Submitted, LongAgo),
+            Instance(OperationHandleStatus.Accepted),
+            new LegacyGatewayOperationAdapter(backend));
+
+        _written.Should().BeNull();
+        (await _instances.GetAsync(InstanceId))!.JobId.Should().Be(JobId);
+    }
+
     [UnitTheory]
     [InlineData(OperationProposalStatus.Executing)]
     [InlineData(OperationProposalStatus.Submitted)]
@@ -152,7 +180,7 @@ public sealed class ApprovedProposalReconciliationTests
                 UpdatedAt = LongAgo,
             });
 
-    private async Task SweepAsync(OperationProposal proposal, OperationHandle? instance)
+    private async Task SweepAsync(OperationProposal proposal, OperationHandle? instance, IOperationExecutor? executor = null)
     {
         if (instance is not null)
         {
@@ -172,7 +200,7 @@ public sealed class ApprovedProposalReconciliationTests
         await using var services = new ServiceCollection()
             .AddSingleton<IOperationInstanceStore>(_instances)
             .AddScoped(_ => audit)
-            .AddScoped(_ => _executor)
+            .AddScoped(_ => executor ?? _executor)
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var reconciler = new PlannedProposalReconciler(
             proposals, services.GetRequiredService<IServiceScopeFactory>(), new FixedTimeProvider(), NullLogger<PlannedProposalReconciler>.Instance);

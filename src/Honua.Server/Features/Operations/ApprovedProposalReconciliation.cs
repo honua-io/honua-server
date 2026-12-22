@@ -5,6 +5,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -29,7 +30,7 @@ internal sealed partial class ApprovedProposalReconciliation(
     internal const string OutcomeUnknown =
         "The server lost track of this approved change, so its outcome is unknown. Check the affected resources before proposing it again.";
 
-    private const string Actor = "operation-proposal-janitor";
+    internal const string Actor = "operation-proposal-janitor";
 
     internal static bool Applies(OperationProposal proposal)
         => proposal.Status is OperationProposalStatus.Executing
@@ -51,26 +52,42 @@ internal sealed partial class ApprovedProposalReconciliation(
         var instance = proposal.Audit.OperationInstanceId is { Length: > 0 } instanceId
             ? await instances.GetAsync(instanceId, cancellationToken).ConfigureAwait(false)
             : null;
-        var now = clock.GetUtcNow();
-        var abandoned = proposal.UpdatedAt <= now - AbandonedAge;
         if (instance is not null && SettledStatus(instance.Status) is { } settled)
         {
-            if (proposal.Status != OperationProposalStatus.Executing || instance.UpdatedAt <= now - ApprovalWriteGrace)
-            {
-                await WriteAsync(Settle(
-                    proposal with { ExecutionOperationId = instance.JobId ?? proposal.ExecutionOperationId },
-                    settled,
-                    FailureReason(instance)), services, cancellationToken).ConfigureAwait(false);
-            }
-
-            return;
+            await SettleFromInstanceAsync(proposal, (instance, settled), services, cancellationToken).ConfigureAwait(false);
         }
+        else if (proposal.UpdatedAt <= clock.GetUtcNow() - AbandonedAge)
+        {
+            await RecoverAsync(proposal, instance, services, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
-        if (!abandoned)
+    private async Task SettleFromInstanceAsync(
+        OperationProposal proposal,
+        (OperationHandle Instance, OperationProposalStatus Status) outcome,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        var graceStart = clock.GetUtcNow() - ApprovalWriteGrace;
+        if (proposal.Status == OperationProposalStatus.Executing
+            && (proposal.UpdatedAt > graceStart || outcome.Instance.UpdatedAt > graceStart))
         {
             return;
         }
 
+        var settled = Settle(proposal, outcome.Status, FailureReason(outcome.Instance)) with
+        {
+            ExecutionOperationId = outcome.Instance.JobId ?? proposal.ExecutionOperationId,
+        };
+        await WriteAsync(settled, services, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RecoverAsync(
+        OperationProposal proposal,
+        OperationHandle? instance,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
         var tracked = instance is null
             ? null
             : await TrackBackendJobAsync(proposal, instance, services, cancellationToken).ConfigureAwait(false);
@@ -80,15 +97,13 @@ internal sealed partial class ApprovedProposalReconciliation(
         }
         else if (proposal.Status == OperationProposalStatus.Executing)
         {
-            await WriteAsync(
-                proposal with
-                {
-                    Status = OperationProposalStatus.Submitted,
-                    ExecutionOperationId = tracked.JobId,
-                    ResolvedAt = proposal.ResolvedAt ?? now,
-                },
-                services,
-                cancellationToken).ConfigureAwait(false);
+            var submitted = proposal with
+            {
+                Status = OperationProposalStatus.Submitted,
+                ExecutionOperationId = tracked.JobId,
+                ResolvedAt = proposal.ResolvedAt ?? clock.GetUtcNow(),
+            };
+            await WriteAsync(submitted, services, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -105,9 +120,11 @@ internal sealed partial class ApprovedProposalReconciliation(
             return instance;
         }
 
+        // A deploy records its id before it starts, so only the backend can say whether that job exists.
         if (string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
-            || !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, services, cancellationToken)
-                .ConfigureAwait(false))
+            || (proposal.Kind == OperationClass.Deploy
+                && !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, services, cancellationToken)
+                    .ConfigureAwait(false)))
         {
             return null;
         }

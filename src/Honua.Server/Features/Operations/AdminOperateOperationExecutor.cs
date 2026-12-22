@@ -546,25 +546,30 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         }.Uri;
     }
 
-    private async Task<(OperationHandleStatus Status, string? Reason)> ReadJobStatusAsync(
+    // The handle as its background job stands now; a handle that follows no job is returned unchanged.
+    private async Task<OperationHandle> FollowJobAsync(
         OperationHandle handle, CancellationToken cancellationToken)
     {
         if (ExportJobs is null || string.IsNullOrWhiteSpace(handle.JobId)
             || handle.Status is not (OperationHandleStatus.Queued or OperationHandleStatus.Running))
         {
-            return (handle.Status, handle.Reason);
+            return handle;
         }
 
         var job = await ExportJobs.GetAsync(handle.JobId, cancellationToken).ConfigureAwait(false);
-        return job is null
-            ? (OperationHandleStatus.Indeterminate, "The queued job is no longer present.")
-            : (LayerPublishJobStatusProjection.MapStatus(job.Status), job.ErrorMessage ?? handle.Reason);
+        var status = job is null ? OperationHandleStatus.Indeterminate : LayerPublishJobStatusProjection.MapStatus(job.Status);
+        return handle with
+        {
+            Status = status,
+            Reason = job is null ? "The queued job is no longer present." : job.ErrorMessage ?? handle.Reason,
+            Result = handle.Result is null ? null : handle.Result with { Summary = $"{_definition.Title}: {status}." },
+        };
     }
 
     public async Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(handle);
-        var (status, reason) = await ReadJobStatusAsync(handle, cancellationToken).ConfigureAwait(false);
+        handle = await FollowJobAsync(handle, cancellationToken).ConfigureAwait(false);
         return new OperationStatus
         {
             OperationInstanceId = handle.OperationInstanceId,
@@ -576,12 +581,12 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
             UpdatedAt = handle.UpdatedAt,
             AuthorizationOutcome = handle.AuthorizationOutcome,
             PolicyDecision = handle.PolicyDecision,
-            Status = status,
+            Status = handle.Status,
             Result = handle.Result,
             JobId = handle.JobId,
             ApprovalLane = handle.ApprovalLane,
             MetadataRevision = handle.MetadataRevision,
-            Reason = reason,
+            Reason = handle.Reason,
             ResourceIds = handle.ResourceIds,
             EvidenceRefs = handle.EvidenceRefs,
         };

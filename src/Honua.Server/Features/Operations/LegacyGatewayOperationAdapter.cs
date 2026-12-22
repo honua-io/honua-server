@@ -145,6 +145,7 @@ internal sealed class LegacyGatewayOperationAdapter : TypedExecutor
                 OperationBackendState.Cancelled => OperationHandleStatus.Cancelled,
                 OperationBackendState.Indeterminate => OperationHandleStatus.Indeterminate,
                 OperationBackendState.Running => OperationHandleStatus.Running,
+                OperationBackendState.Queued when handle.Status != OperationHandleStatus.Running => OperationHandleStatus.Queued,
                 _ => handle.Status,
             },
             Result = handle.Result,
