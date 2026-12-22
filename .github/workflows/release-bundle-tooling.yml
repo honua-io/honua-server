@@ -50,5 +50,15 @@ jobs:
       - name: Manifest generator smoke
         run: ./scripts/release/smoke-build-release-manifest.sh
 
+      - name: Checkout honua-release (validator)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: honua-io/honua-release
+          ref: fc208ae91ff61a2f161532f0c615df791c048543
+          path: .honua-release
+          persist-credentials: false
+
       - name: Release-bundle pipeline smoke
+        env:
+          RELEASE_TRAIN_VALIDATOR: .honua-release/tools/release_train_validation.py
         run: ./scripts/release/smoke-release-bundle-pipeline.sh

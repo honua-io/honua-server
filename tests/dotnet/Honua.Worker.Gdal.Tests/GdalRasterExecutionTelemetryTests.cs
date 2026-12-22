@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -88,6 +90,93 @@ public sealed class GdalRasterExecutionTelemetryTests
         var act = () => executor.ExecuteAsync(CreateJob("raster.test.echo", "tenant-1"), context, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("handler-boom");
+    }
+
+    [UnitTest]
+    public async Task EmitAsync_RecordsBoundedMetricsAndPlacementTraceTags()
+    {
+        var capture = new TelemetryCapture();
+        using var meterListener = capture.CreateMeterListener();
+        using var activityListener = capture.CreateActivityListener();
+        ActivitySource.AddActivityListener(activityListener);
+
+        var context = new RecordingJobExecutionContext("op-refused-secret");
+        var observation = new DispatchTelemetryObservation
+        {
+            StartTimestamp = Stopwatch.GetTimestamp(),
+            HydratedSourceCount = 1,
+            Admission = RasterTelemetryAdmissionClass.Input,
+            Outcome = RasterTelemetryOutcome.Refused,
+            ReasonCode = "staged-input-invalid",
+        };
+
+        await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None);
+
+        capture.PhaseDurationRecorded.Should().BeTrue();
+        capture.RejectionRecorded.Should().BeTrue();
+        capture.RecordedTags.Should().NotBeEmpty();
+        capture.RecordedTags.Should().OnlyContain(tag => RasterExecutionTelemetry.IsAllowedMetricDimension(tag.Key));
+        capture.CapturedActivity.Should().NotBeNull();
+        capture.CapturedActivity!.OperationName.Should().Be(RasterExecutionTelemetry.Activities.Run);
+        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Placement).Should().Be("local");
+        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.WorkerVersion).Should().NotBeNull();
+        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Outcome).Should().Be("refused");
+        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.ReasonCode).Should().Be("staged-input-invalid");
+    }
+
+    private sealed class TelemetryCapture
+    {
+        public List<KeyValuePair<string, object?>> RecordedTags { get; } = [];
+        public bool PhaseDurationRecorded { get; private set; }
+        public bool RejectionRecorded { get; private set; }
+        public Activity? CapturedActivity { get; private set; }
+
+        public MeterListener CreateMeterListener()
+        {
+            var listener = new MeterListener
+            {
+                InstrumentPublished = static (instrument, active) =>
+                {
+                    if (instrument.Meter.Name == GdalRasterExecutionTelemetry.TelemetrySourceName)
+                    {
+                        active.EnableMeasurementEvents(instrument);
+                    }
+                },
+            };
+            listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) =>
+            {
+                if (instrument.Name == RasterExecutionTelemetry.Metrics.PhaseDuration)
+                {
+                    PhaseDurationRecorded = true;
+                    AddTags(tags);
+                }
+            });
+            listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+            {
+                if (instrument.Name == RasterExecutionTelemetry.Metrics.AdmissionRejections && value == 1)
+                {
+                    RejectionRecorded = true;
+                    AddTags(tags);
+                }
+            });
+            listener.Start();
+            return listener;
+        }
+
+        public ActivityListener CreateActivityListener() => new()
+        {
+            ShouldListenTo = static source => source.Name == GdalRasterExecutionTelemetry.TelemetrySourceName,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => CapturedActivity = activity,
+        };
+
+        private void AddTags(ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            foreach (var tag in tags)
+            {
+                RecordedTags.Add(tag);
+            }
+        }
     }
 
     private static GdalDispatchJobExecutor CreateExecutor(JobExecutionResult result)

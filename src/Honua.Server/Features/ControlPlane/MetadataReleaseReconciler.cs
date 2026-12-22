@@ -69,7 +69,8 @@ internal sealed partial class MetadataReleaseReconciler(
                 ? await ExecuteRollbackAsync(operation, token).ConfigureAwait(false)
                 : await AdvanceForwardAsync(operation, token).ConfigureAwait(false);
 
-            if (!ReferenceEquals(updated, operation) && !Equals(updated, operation))
+            updated = updated with { TransientFailureSince = null };
+            if (!Equals(updated, operation))
             {
                 await PersistReconciledReleaseAsync(updated, token).ConfigureAwait(false);
             }
@@ -77,9 +78,27 @@ internal sealed partial class MetadataReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
+            var deferred = await TryDeferOrFailAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
+            if (deferred) Log.MetadataReleaseDeferred(logger, operationId, ex.GetType().Name);
             throw;
         }
+    }
+
+    private async Task<bool> TryDeferOrFailAsync(
+        WorkflowOperationRecord? operation,
+        Exception ex,
+        CancellationTokenSource reconciliationCancellation)
+    {
+        if (ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
+        {
+            await ReleaseReconciliationTransientErrors
+                .RecordDeferralAsync(workflowStore, operation, reconciliationCancellation.Token)
+                .ConfigureAwait(false);
+            return true;
+        }
+
+        await MarkFailedAsync(operation, ex, reconciliationCancellation).ConfigureAwait(false);
+        return false;
     }
 
     private async Task PersistReconciledReleaseAsync(
@@ -149,87 +168,16 @@ internal sealed partial class MetadataReleaseReconciler(
                 return await PrepareCandidateAsync(operation, plan, cancellationToken).ConfigureAwait(false);
 
             case MetadataReleaseStage.ServicePublication:
-                {
-                    // Qualified additive ETL runs before activation: it only writes the new nullable
-                    // fields (enforced at Preflight), which the active revision does not expose.
-                    bool dispatched;
-                    try
-                    {
-                        dispatched = await dataJobDispatcher.DispatchAndAwaitAsync(plan, operation.OperationId, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        return await AbandonCandidateAsync(
-                            operation,
-                            $"Data-populate job failed before activation ({ex.GetType().Name}).",
-                            "metadata-release-etl-failed",
-                            cancellationToken).ConfigureAwait(false);
-                    }
-
-                    return Advance(
-                        operation,
-                        MetadataReleaseStage.Smoke,
-                        dispatched
-                            ? $"Data-populate job '{plan.DataPopulateWorkloadId}' completed before activation."
-                            : "No data-populate workload declared; skipping ETL populate.");
-                }
+                return await RunServicePublicationAsync(operation, plan, cancellationToken).ConfigureAwait(false);
 
             case MetadataReleaseStage.Smoke:
-                {
-                    var smoke = await smokeChecker.RunAsync(
-                            plan,
-                            new MetadataReleaseSmokeRequest
-                            {
-                                Phase = MetadataReleaseSmokePhase.Candidate,
-                                Revision = release.CandidateRevision!.Value,
-                                BaselineRevision = release.PriorRevision,
-                                ExpectNewField = true
-                            },
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    var withEvidence = WithEvidence(operation, "smoke-candidate");
-                    if (!smoke.Passed)
-                    {
-                        return await AbandonCandidateAsync(
-                            withEvidence,
-                            $"Candidate smoke check failed: {smoke.Message}",
-                            "metadata-release-candidate-smoke-failed",
-                            cancellationToken).ConfigureAwait(false);
-                    }
-
-                    return Advance(
-                        withEvidence,
-                        MetadataReleaseStage.MetadataApply,
-                        $"Candidate revision {release.CandidateRevision} passed smoke before activation: {smoke.Message}");
-                }
+                return await RunCandidateSmokeAsync(operation, plan, cancellationToken).ConfigureAwait(false);
 
             case MetadataReleaseStage.MetadataApply:
                 return await ActivateCandidateAsync(operation, cancellationToken).ConfigureAwait(false);
 
             case MetadataReleaseStage.SloWatch:
-                {
-                    var live = await activator.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-                    var smoke = await smokeChecker.RunAsync(
-                            plan,
-                            new MetadataReleaseSmokeRequest
-                            {
-                                Phase = MetadataReleaseSmokePhase.Activated,
-                                Revision = live.Revision,
-                                BaselineRevision = release.PriorRevision,
-                                ExpectNewField = true
-                            },
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    var withEvidence = WithEvidence(operation, "smoke");
-                    if (smoke.Passed)
-                    {
-                        return Complete(withEvidence, $"Smoke check passed on live revision {live.Revision}: {smoke.Message}");
-                    }
-
-                    // Post-activation regression: hand off to the verified rollback on the next cycle.
-                    Log.MetadataReleaseSmokeFailed(logger, operation.OperationId, smoke.Message);
-                    return RequestRollback(withEvidence, $"Smoke check failed after activation of revision {live.Revision}: {smoke.Message}");
-                }
+                return await RunSloWatchAsync(operation, plan, cancellationToken).ConfigureAwait(false);
 
             default:
                 return operation;
@@ -743,6 +691,9 @@ internal sealed partial class MetadataReleaseReconciler(
 
         [LoggerMessage(9126, LogLevel.Warning, "Metadata release {OperationId} lost activation to a concurrent update: expected prior revision {PriorRevision}, found revision {CurrentRevision}")]
         public static partial void MetadataReleaseActivationConflict(ILogger logger, string operationId, long priorRevision, long currentRevision);
+
+        [LoggerMessage(9127, LogLevel.Warning, "Metadata release reconciliation for operation {OperationId} hit a transient failure ({ExceptionType}); deferring to the next cycle.")]
+        public static partial void MetadataReleaseDeferred(ILogger logger, string operationId, string exceptionType);
     }
 
     internal static partial class BackgroundLog

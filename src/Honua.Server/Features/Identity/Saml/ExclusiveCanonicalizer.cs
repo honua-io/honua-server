@@ -19,7 +19,10 @@ internal static class ExclusiveCanonicalizer
         ArgumentNullException.ThrowIfNull(element);
 
         var builder = new StringBuilder(1024);
-        var inclusive = new HashSet<string>(inclusivePrefixes ?? [], StringComparer.Ordinal);
+        var inclusive = new HashSet<string>(
+            (inclusivePrefixes ?? []).Select(static prefix =>
+                string.Equals(prefix, "#default", StringComparison.Ordinal) ? string.Empty : prefix),
+            StringComparer.Ordinal);
 
         var state = new CanonicalizeState(builder, inclusive, Depth: 0);
 
@@ -81,6 +84,14 @@ internal static class ExclusiveCanonicalizer
                 var uri = ResolveInScopeNamespace(element, prefix);
                 if (uri is null)
                 {
+                    if (prefix.Length == 0 &&
+                        localRendered.TryGetValue(string.Empty, out var renderedDefault) &&
+                        renderedDefault.Length != 0)
+                    {
+                        namespacesToOutput[string.Empty] = string.Empty;
+                        localRendered[string.Empty] = string.Empty;
+                    }
+
                     continue;
                 }
 
