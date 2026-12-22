@@ -75,6 +75,187 @@ public sealed class MetadataReleaseLifecycleFixTests
             .WithMessage($"*'{idempotencyKey}'*");
     }
 
+    [Theory]
+    [InlineData("data-populate-fields")]
+    [InlineData("data-populate-fields-order")]
+    [InlineData("inverse-operations")]
+    public async Task MetadataRelease_CreateAsync_IdempotencyKeyReusedWithMutatedExecutionPlan_ThrowsConflict(string mutation)
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var service = new MetadataReleaseControlService(new[] { (IWorkflowOperationStore)store });
+        const string idempotencyKey = "metadata-replay-mutation";
+
+        var baseline = CreatePlan() with
+        {
+            DataPopulateFields = ["col_a", "col_b"],
+            Script = CreatePlan().Script with
+            {
+                InverseOperations =
+                [
+                    new MetadataReleaseScriptOperation
+                    {
+                        Kind = MetadataReleaseScriptOperationKind.DropColumn,
+                        ResourceSemanticId = "parcels",
+                        FieldName = "owner_email",
+                        FieldType = "String",
+                        Nullable = true
+                    }
+                ]
+            }
+        };
+
+        var created = await service.CreateAsync(baseline, requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+        var replay = await service.CreateAsync(baseline, requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+        replay.OperationId.Should().Be(created.OperationId);
+
+        var mutated = mutation switch
+        {
+            "data-populate-fields" => baseline with { DataPopulateFields = ["col_a", "col_c"] },
+            "data-populate-fields-order" => baseline with { DataPopulateFields = ["col_b", "col_a"] },
+            "inverse-operations" => baseline with
+            {
+                Script = baseline.Script with
+                {
+                    InverseOperations =
+                    [
+                        new MetadataReleaseScriptOperation
+                        {
+                            Kind = MetadataReleaseScriptOperationKind.DropColumn,
+                            ResourceSemanticId = "parcels",
+                            FieldName = "other_column",
+                            FieldType = "String",
+                            Nullable = true
+                        }
+                    ]
+                }
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation))
+        };
+
+        var act = async () => await service.CreateAsync(
+            mutated, requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+
+        await act.Should().ThrowAsync<ResourceConflictException>()
+            .WithMessage($"*'{idempotencyKey}'*");
+    }
+
+    [Theory]
+    [InlineData("current-image")]
+    [InlineData("requires-approval")]
+    [InlineData("plan-environment")]
+    [InlineData("data-populate-workload")]
+    [InlineData("data-populate-fields")]
+    [InlineData("script-reversible")]
+    [InlineData("forward-field-type")]
+    [InlineData("forward-nullable")]
+    [InlineData("forward-extra-op")]
+    [InlineData("inverse-operations")]
+    public async Task CoordinatedRelease_CreateAsync_IdempotencyKeyReusedWithMutatedPayload_ThrowsConflict(string mutation)
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var service = new CoordinatedReleaseControlService(new[] { (IWorkflowOperationStore)store });
+        const string idempotencyKey = "coordinated-replay-mutation";
+
+        var baseContainer = new CoordinatedReleaseContainerSpec
+        {
+            TargetId = "ecs-prod",
+            CurrentImage = "ghcr.io/honua-io/honua-server:1.0.0",
+            DesiredImage = "ghcr.io/honua-io/honua-server:1.1.0",
+            RequiresExplicitApproval = true
+        };
+
+        var basePlan = CreatePlan() with
+        {
+            DataPopulateFields = ["owner_email"],
+            Script = CreatePlan().Script with
+            {
+                InverseOperations =
+                [
+                    new MetadataReleaseScriptOperation
+                    {
+                        Kind = MetadataReleaseScriptOperationKind.DropColumn,
+                        ResourceSemanticId = "parcels",
+                        FieldName = "owner_email",
+                        FieldType = "String",
+                        Nullable = true
+                    }
+                ]
+            }
+        };
+
+        var created = await service.CreateAsync(
+            baseContainer, basePlan, "production", requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+        var replay = await service.CreateAsync(
+            baseContainer, basePlan, "production", requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+        replay.OperationId.Should().Be(created.OperationId);
+
+        var (mutatedContainer, mutatedPlan) = mutation switch
+        {
+            "current-image" => (baseContainer with { CurrentImage = "ghcr.io/honua-io/honua-server:0.9.0" }, basePlan),
+            "requires-approval" => (baseContainer with { RequiresExplicitApproval = false }, basePlan),
+            "plan-environment" => (baseContainer, basePlan with { TargetEnvironment = "staging" }),
+            "data-populate-workload" => (baseContainer, basePlan with { DataPopulateWorkloadId = "populate-other" }),
+            "data-populate-fields" => (baseContainer, basePlan with { DataPopulateFields = ["owner_phone"] }),
+            "script-reversible" => (baseContainer, basePlan with { Script = basePlan.Script with { Reversible = false } }),
+            "forward-field-type" => (baseContainer, basePlan with
+            {
+                Script = basePlan.Script with
+                {
+                    ForwardOperations = [basePlan.Script.ForwardOperations[0] with { FieldType = "Integer" }]
+                }
+            }),
+            "forward-nullable" => (baseContainer, basePlan with
+            {
+                Script = basePlan.Script with
+                {
+                    ForwardOperations = [basePlan.Script.ForwardOperations[0] with { Nullable = false }]
+                }
+            }),
+            "forward-extra-op" => (baseContainer, basePlan with
+            {
+                Script = basePlan.Script with
+                {
+                    ForwardOperations =
+                    [
+                        basePlan.Script.ForwardOperations[0],
+                        new MetadataReleaseScriptOperation
+                        {
+                            Kind = MetadataReleaseScriptOperationKind.AddColumn,
+                            ResourceSemanticId = "parcels",
+                            FieldName = "extra_col",
+                            FieldType = "String",
+                            Nullable = true
+                        }
+                    ]
+                }
+            }),
+            "inverse-operations" => (baseContainer, basePlan with
+            {
+                Script = basePlan.Script with
+                {
+                    InverseOperations =
+                    [
+                        new MetadataReleaseScriptOperation
+                        {
+                            Kind = MetadataReleaseScriptOperationKind.DropColumn,
+                            ResourceSemanticId = "parcels",
+                            FieldName = "different_col",
+                            FieldType = "String",
+                            Nullable = true
+                        }
+                    ]
+                }
+            }),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation))
+        };
+
+        var act = async () => await service.CreateAsync(
+            mutatedContainer, mutatedPlan, "production", requestedBy: "tester", reason: null, idempotencyKey, correlationId: null);
+
+        await act.Should().ThrowAsync<ResourceConflictException>()
+            .WithMessage($"*'{idempotencyKey}'*");
+    }
+
     private static MetadataReleaseExecutionPlan CreatePlan(
         string packageId = "pkg-demo-b",
         string targetEnvironment = "production",

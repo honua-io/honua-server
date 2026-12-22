@@ -200,6 +200,34 @@ public sealed class OpsControlPlaneHardeningTests
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("fe80::1") }),
             CancellationToken.None);
         ipv6LinkLocal.IsValid.Should().BeFalse();
+
+        var ipv6MetadataLiteral = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd00:ec2::254]/latest/meta-data/",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
+            CancellationToken.None);
+        ipv6MetadataLiteral.IsValid.Should().BeFalse();
+
+        var ipv6MetadataExpanded = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
+            CancellationToken.None);
+        ipv6MetadataExpanded.IsValid.Should().BeFalse();
+
+        var ipv6MetadataResolved = await DeployProbeUrlPolicy.ValidateAsync(
+            "https://rebind-v6.internal/healthz",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("fd00:ec2::254") }),
+            CancellationToken.None);
+        ipv6MetadataResolved.IsValid.Should().BeFalse();
+
+        var ipv6PrivateAllowed = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd00:1234::10]/healthz/ready",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("fd00:1234::10") }),
+            CancellationToken.None);
+        ipv6PrivateAllowed.IsValid.Should().BeTrue();
     }
 
     [UnitTest]

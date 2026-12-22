@@ -127,34 +127,67 @@ internal sealed partial class MetadataReleaseControlService(
     private static string CreateRequestFingerprint(MetadataReleaseExecutionPlan plan, string? rootProvisioningOperationId)
     {
         var builder = new StringBuilder();
-        builder.Append("package=").Append(plan.PackageId.Trim()).Append('\n');
-        builder.Append("environment=").Append(plan.TargetEnvironment.Trim()).Append('\n');
-        builder.Append("resource=").Append(plan.ResourceSemanticId.Trim()).Append('\n');
-        builder.Append("field=").Append(plan.NewFieldName.Trim()).Append('\n');
-        builder.Append("dataPopulate=").Append(plan.DataPopulateWorkloadId?.Trim() ?? string.Empty).Append('\n');
-        builder.Append("scriptId=").Append(plan.Script.ScriptId.Trim()).Append('\n');
-        builder.Append("scriptReversible=").Append(plan.Script.Reversible ? "1" : "0").Append('\n');
+        AppendPlanFingerprintFields(builder, plan);
         if (rootProvisioningOperationId is not null)
         {
-            builder.Append("root=").Append(rootProvisioningOperationId).Append('\n');
+            AppendFingerprintField(builder, "root", rootProvisioningOperationId);
         }
 
-        foreach (var op in plan.Script.ForwardOperations)
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+    }
+
+    internal static void AppendFingerprintField(StringBuilder builder, string name, string? value)
+    {
+        var normalized = value?.Trim() ?? string.Empty;
+        builder.Append(name)
+            .Append('=')
+            .Append(normalized.Length)
+            .Append(':')
+            .Append(normalized)
+            .Append('\n');
+    }
+
+    internal static void AppendPlanFingerprintFields(StringBuilder builder, MetadataReleaseExecutionPlan plan)
+    {
+        AppendFingerprintField(builder, "package", plan.PackageId);
+        AppendFingerprintField(builder, "environment", plan.TargetEnvironment);
+        AppendFingerprintField(builder, "resource", plan.ResourceSemanticId);
+        AppendFingerprintField(builder, "field", plan.NewFieldName);
+        AppendFingerprintField(builder, "dataPopulate", plan.DataPopulateWorkloadId);
+
+        var dataPopulateFields = plan.DataPopulateFields ?? [];
+        AppendFingerprintField(
+            builder,
+            "dataPopulateFieldsCount",
+            dataPopulateFields.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var field in dataPopulateFields)
         {
-            builder.Append("op=")
-                .Append(op.Kind)
-                .Append(':')
-                .Append(op.ResourceSemanticId.Trim())
-                .Append(':')
-                .Append(op.FieldName.Trim())
-                .Append(':')
-                .Append(op.FieldType?.Trim() ?? string.Empty)
-                .Append(':')
-                .Append(op.Nullable ? "1" : "0")
-                .Append('\n');
+            AppendFingerprintField(builder, "dataPopulateField", field);
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
+        AppendFingerprintField(builder, "scriptId", plan.Script.ScriptId);
+        AppendFingerprintField(builder, "scriptReversible", plan.Script.Reversible ? "1" : "0");
+        AppendScriptOperations(builder, "forwardOp", plan.Script.ForwardOperations ?? []);
+        AppendScriptOperations(builder, "inverseOp", plan.Script.InverseOperations ?? []);
+    }
+
+    private static void AppendScriptOperations(
+        StringBuilder builder,
+        string prefix,
+        IReadOnlyList<MetadataReleaseScriptOperation> operations)
+    {
+        AppendFingerprintField(
+            builder,
+            $"{prefix}Count",
+            operations.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var op in operations)
+        {
+            AppendFingerprintField(builder, $"{prefix}.kind", op.Kind.ToString());
+            AppendFingerprintField(builder, $"{prefix}.resource", op.ResourceSemanticId);
+            AppendFingerprintField(builder, $"{prefix}.field", op.FieldName);
+            AppendFingerprintField(builder, $"{prefix}.type", op.FieldType);
+            AppendFingerprintField(builder, $"{prefix}.nullable", op.Nullable ? "1" : "0");
+        }
     }
 
     public async Task<WorkflowOperationRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)

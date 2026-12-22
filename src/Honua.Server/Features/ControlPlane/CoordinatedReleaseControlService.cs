@@ -280,15 +280,17 @@ internal sealed partial class CoordinatedReleaseControlService(
         string targetEnvironment)
     {
         var builder = new StringBuilder();
-        builder.Append("environment=").Append(targetEnvironment.Trim()).Append('\n');
-        builder.Append("package=").Append(plan.PackageId.Trim()).Append('\n');
-        builder.Append("containerTarget=").Append(container.TargetId.Trim()).Append('\n');
-        builder.Append("containerImage=").Append(container.DesiredImage.Trim()).Append('\n');
-        builder.Append("resource=").Append(plan.ResourceSemanticId.Trim()).Append('\n');
-        builder.Append("field=").Append(plan.NewFieldName.Trim()).Append('\n');
-        builder.Append("scriptId=").Append(plan.Script.ScriptId.Trim()).Append('\n');
+        MetadataReleaseControlService.AppendFingerprintField(builder, "requestedEnvironment", targetEnvironment);
+        MetadataReleaseControlService.AppendFingerprintField(builder, "containerTarget", container.TargetId);
+        MetadataReleaseControlService.AppendFingerprintField(builder, "containerCurrentImage", container.CurrentImage);
+        MetadataReleaseControlService.AppendFingerprintField(builder, "containerImage", container.DesiredImage);
+        MetadataReleaseControlService.AppendFingerprintField(
+            builder,
+            "containerRequiresApproval",
+            container.RequiresExplicitApproval ? "1" : "0");
+        MetadataReleaseControlService.AppendPlanFingerprintFields(builder, plan);
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
     }
 
     internal static string CreateOperationId(string packageId, string? idempotencyKey)

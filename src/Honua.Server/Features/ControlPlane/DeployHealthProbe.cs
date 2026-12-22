@@ -302,6 +302,13 @@ internal static class DeployProbeUrlPolicy
     internal const string AllowPrivateNetworksEnvVar = "HONUA_DEPLOY_PROBE_ALLOW_PRIVATE_NETWORKS";
     private const string LinkLocalBlockedMessage =
         "resolves to a link-local or instance-metadata address, which is unconditionally blocked.";
+    private static ReadOnlySpan<byte> InstanceMetadataIpv6Bytes =>
+    [
+        0xfd, 0x00, 0x0e, 0xc2,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x02, 0x54
+    ];
 
     public static Task<OutboundHttpUrlValidationResult> ValidateAsync(string url, CancellationToken cancellationToken)
         => ValidateAsync(url, allowPrivateNetworks: false, cancellationToken);
@@ -342,7 +349,7 @@ internal static class DeployProbeUrlPolicy
         Func<string, CancellationToken, Task<IPAddress[]>> hostAddressResolver,
         CancellationToken cancellationToken)
     {
-        if (IPAddress.TryParse(uri.Host, out var literalAddress))
+        if (IPAddress.TryParse(uri.DnsSafeHost, out var literalAddress))
         {
             return IsLinkLocalAddress(literalAddress)
                 ? OutboundHttpUrlValidationResult.Failure(LinkLocalBlockedMessage, OutboundHttpUrlFailureReason.DisallowedAddress)
@@ -394,6 +401,11 @@ internal static class DeployProbeUrlPolicy
         {
             var bytes = address.GetAddressBytes();
             if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80)
+            {
+                return true;
+            }
+
+            if (bytes.AsSpan().SequenceEqual(InstanceMetadataIpv6Bytes))
             {
                 return true;
             }

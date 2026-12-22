@@ -1140,12 +1140,14 @@ internal sealed partial class JobExecutionService : BackgroundService
         // Both catches below are deliberately broad: the durable job record already
         // transitioned to its terminal state above, so a queue/log-store failure here
         // is best-effort cleanup that must not fail finalization — the stale-claim
-        // reconciler and log TTL cover the recovery path.
+        // reconciler and log TTL cover the recovery path. Caller-requested cancellation
+        // still propagates so expiry handlers can scrub a late success.
         try
         {
             await jobQueue.RemoveAsync(operationId, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException &&
+            !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             Log.QueueRemovalFailed(logger, operationId, ex);
         }
@@ -1156,13 +1158,16 @@ internal sealed partial class JobExecutionService : BackgroundService
             {
                 await logStore.SetRetentionAsync(operationId, LogRetention, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException &&
+                !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
             {
                 Log.LogRetentionFailed(logger, operationId, ex);
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         await NotifyTerminalAsync(final, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         Log.JobExecutionCompleted(logger, operationId, effectiveStatus.ToString());
         return true;
     }
@@ -1474,11 +1479,13 @@ internal sealed partial class JobExecutionService : BackgroundService
             {
                 await callback.OnTerminalAsync(job, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException &&
+                !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
             {
                 // Deliberately broad: one misbehaving terminal callback must not stop the
                 // remaining callbacks from running, and the job's own terminal transition
-                // already persisted before this notification fan-out.
+                // already persisted before this notification fan-out. Caller-requested
+                // cancellation still propagates so expiry handlers can scrub a late success.
                 Log.TerminalCallbackFailed(logger, job.OperationId, ex);
             }
         }
