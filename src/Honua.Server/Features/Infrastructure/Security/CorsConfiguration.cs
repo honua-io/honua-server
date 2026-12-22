@@ -25,7 +25,7 @@ public static class CorsConfiguration
         "X-Grpc-Web", "X-User-Agent", "Grpc-Timeout", "Cache-Control", "Pragma", "Range", "If-Range",
         "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since",
         "Prefer", "X-Honua-Embed-Key", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id",
-        "Idempotency-Key"
+        "Idempotency-Key", "Content-Digest"
     ];
 
     private static readonly string[] BrowserExposedHeaders =

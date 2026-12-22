@@ -31,7 +31,9 @@ internal static class StreamingOperationsEndpoints
         group.MapGet("/subscribers", HandleListSubscribers)
             .WithDisplayName("List Streaming Subscribers")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
-            .Produces<ApiResponse<SubscriberListResponse>>();
+            .RefuseWhenAlwaysProcessLocalOnSeveralTasks("Streaming alert subscriber state")
+            .Produces<ApiResponse<SubscriberListResponse>>()
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapGet("/alerts", HandleAlertStream)
             .AddEndpointFilter<LiveStreamAuthorizationFilter>()
@@ -44,8 +46,10 @@ internal static class StreamingOperationsEndpoints
         group.MapDelete("/subscribers/{subscriberId:guid}", HandleDisconnectSubscriber)
             .WithDisplayName("Disconnect Streaming Subscriber")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Delete }))
+            .RefuseWhenAlwaysProcessLocalOnSeveralTasks("Streaming alert subscriber state")
             .Produces<ApiResponse<object>>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 
     private static IResult HandleListSubscribers(

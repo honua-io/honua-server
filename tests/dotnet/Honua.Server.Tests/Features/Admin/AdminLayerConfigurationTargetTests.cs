@@ -73,6 +73,19 @@ public sealed class AdminLayerConfigurationTargetTests
     }
 
     [UnitTest]
+    public void ResolveServedOrNot_ServedAndRetiredResources_IsAmbiguous()
+    {
+        var snapshot = Graph(
+            Layer("res-served", "svc-a", "parcels", layerIndex: 0),
+            Layer("res-retired", "svc-b", "twin", layerIndex: 0, retired: true));
+
+        var target = AdminLayerConfigurationTargets.ResolveServedOrNot(snapshot, StorageLayerId);
+
+        target.IsAmbiguous.Should().BeTrue();
+        target.Resource.Should().BeNull();
+    }
+
+    [UnitTest]
     public void Resolve_LegacyPublicationWithoutIdentifier_MatchesStorageLayerId()
     {
         var snapshot = Graph(Layer("res-legacy", "svc-a", "parcels", layerIndex: 4, legacyIdentifier: true));

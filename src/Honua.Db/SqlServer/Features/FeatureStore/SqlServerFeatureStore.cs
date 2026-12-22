@@ -102,7 +102,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
             Limit = 1
         };
 
-        query = PrepareQuery(query, mapping);
+        query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
         var sql = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
         return features.Length == 0 ? null : features[0];
@@ -112,7 +112,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        query = PrepareQuery(query, mapping);
+        query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
 
         var requestedLimit = query.Limit;
         var probeQuery = FeatureQueryPageProbe.WithProbeRow(query);
@@ -145,7 +145,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        query = PrepareQuery(query, mapping);
+        query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
         if (query.Limit is <= 0)
         {
             // Validate query filters/constraints, then short-circuit: SQL Server rejects FETCH NEXT 0 ROWS ONLY (Error 10744).
@@ -161,7 +161,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        query = PrepareQuery(query, mapping);
+        query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
         var sql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
         return await _dataAccess.ExecuteCountAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
@@ -170,7 +170,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        query = PrepareQuery(query ?? new FeatureQuery(), mapping);
+        query = await PrepareQueryAsync(query ?? new FeatureQuery(), mapping, cancellationToken).ConfigureAwait(false);
         var sql = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query, attributeColumns);
         return await _dataAccess.ExecuteExtentAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
@@ -188,7 +188,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
-        var emptyQuery = PrepareQuery(new FeatureQuery(), mapping);
+        var emptyQuery = await PrepareQueryAsync(new FeatureQuery(), mapping, cancellationToken).ConfigureAwait(false);
         var countSql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns);
         if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
         {
@@ -280,12 +280,16 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         return Task.FromResult<(SqlServerLayerMapping, IReadOnlyList<string>)>((mapping, attributeColumns));
     }
 
-    private FeatureQuery PrepareQuery(FeatureQuery query, SqlServerLayerMapping mapping)
+    private async Task<FeatureQuery> PrepareQueryAsync(
+        FeatureQuery query,
+        SqlServerLayerMapping mapping,
+        CancellationToken cancellationToken)
     {
         var resource = _binding!.Resource;
+        var target = await LayerReadSecurityTarget.ResolveAsync(_v2Provider, resource, cancellationToken).ConfigureAwait(false);
         var prepared = NonPostgresObjectIdConstraintNormalizer.Prepare(
             query, SqlServerFeatureQueryBuilder.ProviderLabel, mapping.PrimaryKeyColumn, _filterExpressions, resource);
-        var policy = PermanentFilterResolver.ParseSavedExpression(resource, _filterExpressions);
+        var policy = LayerReadSecurityResolver.RequirePermanentFilterExpression(target, _filterExpressions);
         if (prepared.EnforcedSqlFilter is { } enforced)
         {
             var source = enforced.SourceExpression ?? throw new NotSupportedException(

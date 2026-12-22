@@ -77,7 +77,7 @@ internal static class ObservabilityAuditEndpoints
         return Results.Json(response, ObservabilityJsonContext.Default.ObservabilityAuditPageResponse);
     }
 
-    private static async Task<IResult> HandleExport(
+    internal static async Task<IResult> HandleExport(
         HttpContext context,
         [FromServices] IAuditLogExporter exporter,
         [FromServices] IAuditLog auditLog,
@@ -95,6 +95,14 @@ internal static class ObservabilityAuditEndpoints
         var formatLabel = isCef ? "cef" : "jsonl";
         var summary = new AuditExportSummary { FormatLabel = formatLabel };
         var supportsTrailers = PrepareTruncationTrailer(context.Response);
+        if (!supportsTrailers)
+        {
+            var truncated = await exporter.CheckTruncatedAsync(filter, cancellationToken).ConfigureAwait(false);
+            if (truncated.HasValue)
+            {
+                context.Response.Headers[TruncatedTrailerHeader] = truncated.Value ? "true" : "false";
+            }
+        }
         try
         {
             await StreamExportLinesAsync(

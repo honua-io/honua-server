@@ -34,6 +34,22 @@ internal static class OgcCoreMetadataUtilities
         return true;
     }
 
+    public static IResult? ValidateJsonOnlyRequest(
+        HttpContext context,
+        string? f,
+        IReadOnlySet<string> allowedQueryParameters)
+    {
+        var validationError = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedQueryParameters);
+        if (validationError is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+        }
+
+        return string.IsNullOrWhiteSpace(f) || string.Equals(f, "json", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : StandardErrorHelpers.CreateBadRequest(context, $"Unsupported format '{f}'. Supported formats: json.");
+    }
+
     public static ImmutableArray<Link>.Builder BuildLandingPageLinks(
         HttpContext context,
         string basePath,

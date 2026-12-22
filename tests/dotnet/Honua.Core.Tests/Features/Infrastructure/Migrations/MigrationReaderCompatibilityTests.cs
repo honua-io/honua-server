@@ -206,6 +206,51 @@ public sealed class MigrationReaderCompatibilityTests
         MigrationReaderCompatibility.Verify(declaration, Name, Reader).RefusalReason.Should().Contain("declared contract");
     }
 
+    private const string ContractStep =
+        "-- honua:contract-completes migration=130_AddTitle.sql\nALTER TABLE honua.layers DROP COLUMN legacy_name;";
+
+    private static MigrationReader ReaderShipping(params string[] scripts) => new(Reader, scripts.ToHashSet(StringComparer.Ordinal));
+
+    [UnitTest]
+    public void Verify_ContractStepWhoseExpandThisReaderShips_IsAccepted()
+    {
+        var declaration = MigrationReaderCompatibility.Declare(Name, ContractStep);
+
+        declaration.Classification.Should().Be(MigrationReaderCompatibilityClassification.Contract);
+        MigrationReaderCompatibility.Verify(declaration, Name, ReaderShipping("Honua.Server.Migrations.130_AddTitle.sql"))
+            .Accepted.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("Honua.Server.Migrations.129_Other.sql")]
+    [InlineData("Honua.Postgres.Migrations.130_AddTitle.sql")]
+    public void Verify_ContractStepWhoseExpandThisReaderLacks_IsRefused(string shipped)
+        => MigrationReaderCompatibility.Verify(
+                MigrationReaderCompatibility.Declare(Name, ContractStep), Name, ReaderShipping(shipped))
+            .RefusalReason.Should().Contain("declared contract");
+
+    [UnitTheory]
+    [InlineData("-- honua:reader-incompatible reason=older readers misread it\n")]
+    [InlineData("-- honua:contract-completes migration=131_Other.sql\n")]
+    public void Verify_ContractStepWithAConflictingMarker_IsRefused(string marker)
+        => MigrationReaderCompatibility.Verify(
+                MigrationReaderCompatibility.Declare(Name, marker + ContractStep), Name,
+                ReaderShipping("Honua.Server.Migrations.130_AddTitle.sql"))
+            .Accepted.Should().BeFalse();
+
+    [UnitTest]
+    public void Verify_ForgedContractOverAnExcludedReader_IsRefused()
+    {
+        var forged = MigrationReaderCompatibility.Declare(
+            Name, "-- honua:reader-incompatible reason=older readers misread it\n" + ContractStep) with
+        {
+            Classification = MigrationReaderCompatibilityClassification.Contract,
+        };
+
+        MigrationReaderCompatibility.Verify(forged, Name, ReaderShipping("Honua.Server.Migrations.130_AddTitle.sql"))
+            .RefusalReason.Should().Contain("this reader classifies the recorded script as reader-incompatible");
+    }
+
     [UnitTheory]
     [InlineData("-- honua:reader-incompatible reason=older readers reject the new enum value\nALTER TYPE honua.k ADD VALUE 'x';")]
     [InlineData("  --honua:READER-INCOMPATIBLE\nCREATE TABLE honua.t (id int);")]

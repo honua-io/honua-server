@@ -491,17 +491,19 @@ internal sealed class ImageServerRasterFunctionPlanner
         return RenderingRuleMapping.Executable(null, null, null, null, null, terrain);
     }
 
-    // GSR esriBandArithmeticMethod integer values for the supported indices.
-    private const int BandArithmeticMethodNdvi = 3;
-    private const int BandArithmeticMethodSavi = 5;
-    private const int BandArithmeticMethodNdwi = 9;
+    // GSR BandArithmetic Method values for the supported indices.
+    private const int BandArithmeticMethodNdvi = 1;
+    private const int BandArithmeticMethodSavi = 2;
+    private const int BandArithmeticMethodNdwi = 18;
 
-    // BandArithmetic derives a single analytic band from two source bands. GSR encodes the
-    // two operands as a BandIndexes (or BandIDs) array of 0-based band indices and selects the
-    // formula with Method (NDVI = 3, SAVI = 5, NDWI = 9). The canonical raster pipeline uses
-    // 1-based bands, so each index is shifted by one. Exactly two band indices are required.
-    // Each supported method maps to a vetted hardcoded formula in the store; other GSR
-    // band-arithmetic methods surface a clean not-implemented result.
+    // The store's SAVI formula is fixed at this soil-brightness factor.
+    private const double SaviSoilFactor = 0.5;
+
+    private const string BandIndexesFormat =
+        "a space-delimited string of 1-based band numbers: \"NIR Red\" for NDVI, \"NIR Red L\" for SAVI, \"NIR Green\" for NDWI";
+
+    // BandArithmetic derives a single analytic band from two source bands. Each supported method maps to
+    // a vetted hardcoded formula in the store; other GSR methods surface a clean not-implemented result.
     private static RenderingRuleMapping MapBandArithmeticArguments(Dictionary<string, object?> arguments)
     {
         // Default to NDVI when omitted so a bare BandArithmetic with band indices behaves as the
@@ -512,9 +514,6 @@ internal sealed class ImageServerRasterFunctionPlanner
             method = parsedMethod;
         }
 
-        // The operand ordering convention differs per index. By GSR convention BandIndexes for
-        // NDVI/SAVI is [visible, infrared]; for NDWI (McFeeters) it is [green, NIR]. The store
-        // maps InfraredBand -> first operand (rast1), VisibleBand -> second operand (rast2).
         RasterBandArithmeticMethod resolvedMethod;
         switch (method)
         {
@@ -529,58 +528,52 @@ internal sealed class ImageServerRasterFunctionPlanner
                 break;
             default:
                 return RenderingRuleMapping.NotImplemented(
-                    $"BandArithmetic Method {method.ToString(CultureInfo.InvariantCulture)} is not implemented on this service. Supported methods: NDVI (3), SAVI (5), NDWI (9).");
+                    $"BandArithmetic Method {method.ToString(CultureInfo.InvariantCulture)} is not implemented on this service. Supported methods: NDVI (1), SAVI (2), NDWI (18).");
         }
 
-        if (!TryGetBandArithmeticIndexes(arguments, out var element))
+        if (!TryGetBandArithmeticIndexes(arguments, out var element) || element.ValueKind != JsonValueKind.String)
         {
-            return RenderingRuleMapping.Invalid(
-                "BandArithmetic raster function requires a BandIndexes array of 0-based band indices.");
+            return RenderingRuleMapping.Invalid($"BandArithmetic BandIndexes must be {BandIndexesFormat}.");
         }
 
-        if (element.ValueKind != JsonValueKind.Array)
+        var tokens = element.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (resolvedMethod == RasterBandArithmeticMethod.Savi && tokens.Length == 3)
         {
-            return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes must be an array of 0-based band indices.");
-        }
-
-        var indices = new List<int>(element.GetArrayLength());
-        foreach (var entry in element.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out var zeroBased) || zeroBased < 0 || zeroBased == int.MaxValue)
+            if (!double.TryParse(tokens[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var soilFactor) || !double.IsFinite(soilFactor))
             {
-                return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes entries must be valid non-negative integers.");
+                return RenderingRuleMapping.Invalid("BandArithmetic SAVI L must be a finite number.");
             }
 
-            indices.Add(zeroBased + 1);
+            if (Math.Abs(soilFactor - SaviSoilFactor) > double.Epsilon)
+            {
+                return RenderingRuleMapping.NotImplemented("BandArithmetic SAVI is implemented for L = 0.5 only.");
+            }
+
+            tokens = tokens[..2];
         }
 
-        if (indices.Count != 2)
+        if (tokens.Length != 2)
         {
             return RenderingRuleMapping.Invalid(
-                "BandArithmetic requires exactly two band indices.");
+                $"BandArithmetic requires exactly two band numbers. BandIndexes must be {BandIndexesFormat}.");
         }
 
-        // indices[0] is the first listed operand (visible/green), indices[1] the second
-        // (infrared/NIR). The store's formulas read InfraredBand as the first operand (rast1)
-        // and VisibleBand as the second (rast2):
-        //   NDVI = (NIR - VIS)/(NIR + VIS): rast1 = NIR = indices[1], rast2 = VIS = indices[0]
-        //   NDWI = (GREEN - NIR)/(GREEN + NIR): rast1 = GREEN = indices[0], rast2 = NIR = indices[1]
+        if (ParseBandNumber(tokens[0]) is not { } nearInfraredBand || ParseBandNumber(tokens[1]) is not { } visibleBand)
+        {
+            return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes entries must be whole band numbers of 1 or more.");
+        }
+
+        // The store reads InfraredBand as the first operand and VisibleBand as the second. NDWI is
+        // (Green - NIR) / (Green + NIR), so its green band is the first operand.
         var bandArithmetic = resolvedMethod == RasterBandArithmeticMethod.Ndwi
-            ? new RasterBandArithmetic
-            {
-                InfraredBand = indices[0], // GREEN -> rast1
-                VisibleBand = indices[1],  // NIR   -> rast2
-                Method = resolvedMethod,
-            }
-            : new RasterBandArithmetic
-            {
-                VisibleBand = indices[0],  // VIS -> rast2
-                InfraredBand = indices[1], // NIR -> rast1
-                Method = resolvedMethod,
-            };
+            ? new RasterBandArithmetic { InfraredBand = visibleBand, VisibleBand = nearInfraredBand, Method = resolvedMethod }
+            : new RasterBandArithmetic { InfraredBand = nearInfraredBand, VisibleBand = visibleBand, Method = resolvedMethod };
 
         return RenderingRuleMapping.Executable(null, null, null, null, bandArithmetic);
     }
+
+    private static int? ParseBandNumber(string token)
+        => int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var band) && band >= 1 ? band : null;
 
     private static bool TryGetBandArithmeticIndexes(Dictionary<string, object?> arguments, out JsonElement element)
     {

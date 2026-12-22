@@ -222,6 +222,51 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_SetsTruncationTrailer_WhenTrailersSupported()
+    {
+        _auditExporter.Records = [ExportRecord(1, "a1"), ExportRecord(2, "a2"), ExportRecord(3, "a3")];
+
+        var truncated = await _client.GetAsync("/api/v1/admin/observability/audit/export?limit=2");
+        truncated.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await truncated.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(2);
+        truncated.TrailingHeaders.GetValues("X-Audit-Export-Truncated").Should().ContainSingle().Which.Should().Be("true");
+
+        var complete = await _client.GetAsync("/api/v1/admin/observability/audit/export?limit=3");
+        complete.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await complete.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(3);
+        complete.TrailingHeaders.GetValues("X-Audit-Export-Truncated").Should().ContainSingle().Which.Should().Be("false");
+    }
+
+    [UnitTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_SetsTruncationHeader_WhenTrailersUnsupported()
+    {
+        var exporter = new StubAuditExporter
+        {
+            Records = [ExportRecord(1, "a1"), ExportRecord(2, "a2"), ExportRecord(3, "a3")]
+        };
+
+        var truncatedContext = CreateHttp1ExportContext("?limit=2");
+        await Honua.Server.Features.Admin.ObservabilityAuditEndpoints.HandleExport(
+            truncatedContext, exporter, new StubAuditLog(), CancellationToken.None);
+        truncatedContext.Response.Headers["X-Audit-Export-Truncated"].ToString().Should().Be("true");
+
+        var completeContext = CreateHttp1ExportContext("?limit=3");
+        await Honua.Server.Features.Admin.ObservabilityAuditEndpoints.HandleExport(
+            completeContext, exporter, new StubAuditLog(), CancellationToken.None);
+        completeContext.Response.Headers["X-Audit-Export-Truncated"].ToString().Should().Be("false");
+    }
+
+    private static Microsoft.AspNetCore.Http.DefaultHttpContext CreateHttp1ExportContext(string queryString)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString(queryString);
+        context.Response.Body = new MemoryStream();
+        return context;
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
     public async Task ExportAudit_RejectsUnknownFormat()
     {
         var response = await _client.GetAsync("/api/v1/admin/observability/audit/export?format=xml");
@@ -383,19 +428,40 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
     private sealed class StubAuditExporter : IAuditLogExporter
     {
-        public IReadOnlyList<AuditEventRecord> Records { get; set; } = Array.Empty<AuditEventRecord>();
+        public AuditEventRecord[] Records { get; set; } = [];
         public AuditExportFilter? LastFilter { get; private set; }
         public bool ThrowAfterFirst { get; set; }
 
+        public Task<bool?> CheckTruncatedAsync(
+            AuditExportFilter filter,
+            CancellationToken cancellationToken = default)
+        {
+            var limit = filter.Limit ?? AuditExportLimits.MaxRows;
+            return Task.FromResult<bool?>(Records.Length > limit);
+        }
+
+        public IAsyncEnumerable<AuditEventRecord> ExportAsync(
+            AuditExportFilter filter,
+            CancellationToken cancellationToken = default)
+            => ExportAsync(filter, new AuditExportStatus(), cancellationToken);
+
         public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
             AuditExportFilter filter,
+            AuditExportStatus status,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastFilter = filter;
+            var limit = filter.Limit ?? AuditExportLimits.MaxRows;
             var emitted = 0;
             foreach (var record in Records)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (emitted >= limit)
+                {
+                    status.Truncated = true;
+                    yield break;
+                }
+
                 yield return record;
                 emitted++;
                 if (ThrowAfterFirst && emitted == 1)

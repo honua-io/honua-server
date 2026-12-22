@@ -24,6 +24,11 @@ public interface IAuditLogExporter
         AuditExportStatus status,
         CancellationToken cancellationToken = default)
         => ExportAsync(filter, cancellationToken);
+
+    Task<bool?> CheckTruncatedAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<bool?>(null);
 }
 
 public sealed record AuditExportFilter

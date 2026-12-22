@@ -13,7 +13,6 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -153,7 +152,6 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(40, "Encoding features", cancellationToken).ConfigureAwait(false);
 
-        var wkbWriter = new WKBWriter();
         var rows = new List<HonuaLayerSinkRow>();
         long rejected = 0;
         var maxFeatures = _options.CurrentValue.MaxSinkFeatureCount;
@@ -178,7 +176,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
             }
 
             rows.Add(new HonuaLayerSinkRow(
-                wkbWriter.Write(feature.Geometry),
+                SinkFeatureEncoder.WriteWkb(feature.Geometry),
                 SinkFeatureEncoder.RequireSourceSrid(feature.Geometry),
                 SinkFeatureEncoder.BuildAttributesJson(feature, batchId)));
         }
@@ -323,12 +321,11 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 
     private sealed record SinkDestination(string Schema, string Table, HonuaLayerLoadMode LoadMode);
 
-    // An upsert deletes every row that matches an incoming key before it inserts, so it needs delete as well as update.
     private static AuthorizationOperation[] RequiredOperations(HonuaLayerLoadMode loadMode) => loadMode switch
     {
         HonuaLayerLoadMode.Append => [AuthorizationOperation.Insert],
         HonuaLayerLoadMode.Replace => [AuthorizationOperation.Insert, AuthorizationOperation.Delete],
-        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete],
+        _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update],
     };
 
     private static HonuaLayerLoadMode ParseLoadMode(string raw) => raw.Trim().ToLowerInvariant() switch

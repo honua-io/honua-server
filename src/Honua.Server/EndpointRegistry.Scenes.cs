@@ -28,6 +28,13 @@ public static partial class EndpointRegistry
         new("GET", "/api/scenes/{sceneId}"),
         new("GET", "/api/scenes/{sceneId}/resolve"),
 
+        // OGC API - 3D GeoVolumes discovery over the same scene catalog.
+        new("GET", "/ogc/geovolumes"),
+        new("GET", "/ogc/geovolumes/openapi.json"),
+        new("GET", "/ogc/geovolumes/conformance"),
+        new("GET", "/ogc/geovolumes/collections"),
+        new("GET", "/ogc/geovolumes/collections/{collectionId}"),
+
         // Hosted 3D Tiles scene serving.
         new("POST", "/scenes/{sceneId}/access-envelope"),
         new("GET", "/scenes/{sceneId}/exports/openusd/stage.usda"),
@@ -91,6 +98,9 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/scenes/assets"),
         new("GET", "/api/v1/admin/scenes/assets/{sceneId}"),
 
+        // Scene job limits, capacity in use and stored scene bytes.
+        new("GET", "/api/v1/admin/scenes/usage"),
+
         // Network-dataset registry editing admin endpoints.
         new("GET", "/api/v1/admin/network-datasets"),
         new("POST", "/api/v1/admin/network-datasets"),
@@ -123,6 +133,7 @@ public static partial class EndpointRegistry
         new("POST", "/elevation/{datasetId}/viewshed"),
 
         new("GET", "/api/styles/{layerId}.json"),
+        new("GET", "/api/styles/glyphs/{fontstack}/{range}.pbf"),
 
         // Durable PMTiles publish range proxy.
         new("GET", "/api/v1/tiles/pmtiles/{*artifactId}"),

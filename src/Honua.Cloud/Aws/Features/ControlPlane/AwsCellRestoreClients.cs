@@ -231,7 +231,8 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
             var snapshotResponse = await _client.Value.DescribeDBSnapshotsAsync(
                     new DescribeDBSnapshotsRequest { DBSnapshotIdentifier = snapshotId }, cancellationToken)
                 .ConfigureAwait(false);
-            var sourceInstanceId = snapshotResponse?.DBSnapshots?.FirstOrDefault()?.DBInstanceIdentifier;
+            var snapshot = snapshotResponse?.DBSnapshots?.FirstOrDefault();
+            var sourceInstanceId = snapshot?.DBInstanceIdentifier;
             if (string.IsNullOrWhiteSpace(sourceInstanceId))
             {
                 return null;
@@ -240,7 +241,19 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
             var instanceResponse = await _client.Value.DescribeDBInstancesAsync(
                     new DescribeDBInstancesRequest { DBInstanceIdentifier = sourceInstanceId }, cancellationToken)
                 .ConfigureAwait(false);
-            return MapSourceInstanceSettings(instanceResponse?.DBInstances?.FirstOrDefault());
+            var source = instanceResponse?.DBInstances?.FirstOrDefault();
+            if (source is null)
+            {
+                return null;
+            }
+
+            var candidateGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName;
+            var compatibleGroupName = await IsParameterGroupCompatibleWithSnapshotAsync(
+                    snapshot!, candidateGroupName, cancellationToken)
+                .ConfigureAwait(false)
+                ? candidateGroupName
+                : null;
+            return MapSourceInstanceSettings(source, compatibleGroupName);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -248,16 +261,56 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         }
     }
 
-    private static AwsRdsSourceInstanceSettings? MapSourceInstanceSettings(DBInstance? source)
-        => source is null
-            ? null
-            : new AwsRdsSourceInstanceSettings
+    private async Task<bool> IsParameterGroupCompatibleWithSnapshotAsync(
+        DBSnapshot snapshot,
+        string? parameterGroupName,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(parameterGroupName)
+            || string.IsNullOrWhiteSpace(snapshot.Engine)
+            || string.IsNullOrWhiteSpace(snapshot.EngineVersion))
+        {
+            return false;
+        }
+
+        try
+        {
+            var groupResponse = await _client.Value.DescribeDBParameterGroupsAsync(
+                    new DescribeDBParameterGroupsRequest { DBParameterGroupName = parameterGroupName },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            var groupFamily = groupResponse?.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupFamily;
+            if (string.IsNullOrWhiteSpace(groupFamily))
             {
-                DeletionProtection = source.DeletionProtection,
-                MultiAZ = source.MultiAZ,
-                DBParameterGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName,
-                LogExports = source.EnabledCloudwatchLogsExports ?? [],
-            };
+                return false;
+            }
+
+            var versionResponse = await _client.Value.DescribeDBEngineVersionsAsync(
+                    new DescribeDBEngineVersionsRequest
+                    {
+                        Engine = snapshot.Engine,
+                        EngineVersion = snapshot.EngineVersion,
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            var snapshotFamily = versionResponse?.DBEngineVersions?.FirstOrDefault()?.DBParameterGroupFamily;
+            return !string.IsNullOrWhiteSpace(snapshotFamily)
+                && string.Equals(groupFamily, snapshotFamily, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static AwsRdsSourceInstanceSettings MapSourceInstanceSettings(DBInstance source, string? parameterGroupName)
+        => new()
+        {
+            DeletionProtection = source.DeletionProtection,
+            MultiAZ = source.MultiAZ,
+            DBParameterGroupName = parameterGroupName,
+            LogExports = source.EnabledCloudwatchLogsExports ?? [],
+        };
 
     // RDS validates a restore request before creating anything, so a caller-side rejection proves no
     // instance exists. An existing instance with the same name may be an earlier attempt and stays unconfirmed.

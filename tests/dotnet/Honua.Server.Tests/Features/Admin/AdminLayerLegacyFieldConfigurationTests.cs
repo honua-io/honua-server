@@ -155,6 +155,24 @@ public sealed class AdminLayerLegacyFieldConfigurationTests
     }
 
     [UnitTest]
+    public async Task ApplyFields_LastGraphSettingCleared_DoesNotReviveStoredSettingsTheGraphNeverServed()
+    {
+        var store = new RecordingGraphStore(LegacySnapshot(layerIndex: 4));
+        var unserved = new MetadataV2FieldDomain { Name = "old", Type = "codedValue" };
+        var fields = new RecordingFieldStore(store)
+        {
+            Existing = [new LayerFieldConfiguration("notes", Alias: "Old notes", Domain: unserved, Hidden: true)],
+        };
+
+        var applied = await AdminLayerFieldConfigurationEndpoints.ApplyUpdatedFieldConfigurationsAsync(
+            new FieldConfigurationStores(store, fields),
+            new FieldConfigurationSave(4, [new LayerFieldConfigurationUpdate("notes", null, null, null) { KeepsDomain = true }]),
+            CancellationToken.None);
+
+        applied.Configurations.Single().Should().Be(new LayerFieldConfiguration("notes", null, null, false));
+    }
+
+    [UnitTest]
     public async Task ApplyFields_AmbiguousLayerIndex_DoesNotTouchTheFieldStore()
     {
         var store = new RecordingGraphStore(new MetadataV2GraphSnapshot(

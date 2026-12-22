@@ -11,6 +11,8 @@ namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
 public sealed class ScenePublishSharedHelpersTests
 {
+    private static readonly SceneExtent PublishedExtent = new(-122.5, 37.7, -122.4, 37.8, ZMin: 3.5, ZMax: 88.25);
+
     [UnitTest]
     public void ValidateOptions_ValidArguments_DoesNotThrow()
     {
@@ -40,7 +42,7 @@ public sealed class ScenePublishSharedHelpersTests
                 OutputDirectory = "/tmp/scene-null",
                 AssetStoragePrefix = null,
                 ContentKind = SceneContentKind.PointCloud,
-                Bounds = [-122.5, 37.7, -122.4, 37.8],
+                Extent = PublishedExtent,
                 CacheMaxAgeSeconds = 3600,
                 EditionGate = null,
                 RequiresAuth = false,
@@ -65,6 +67,7 @@ public sealed class ScenePublishSharedHelpersTests
         record.ContentKind.Should().Be(SceneContentKind.PointCloud);
         record.ServingFormat.Should().Be(SceneServingFormat.ThreeDTiles);
         record.Crs.Should().Be("EPSG:4979");
+        record.Extent.Should().Be(PublishedExtent);
         record.RequiresAuth.Should().BeTrue();
         record.IsPublic.Should().BeFalse();
 
@@ -87,7 +90,7 @@ public sealed class ScenePublishSharedHelpersTests
                 OutputDirectory = "/tmp/pc-scene",
                 AssetStoragePrefix = "prefix/pc-scene",
                 ContentKind = SceneContentKind.PointCloud,
-                Bounds = [-122.5, 37.7, -122.4, 37.8],
+                Extent = PublishedExtent,
                 CacheMaxAgeSeconds = 1800,
                 EditionGate = "pro",
                 RequiresAuth = true,
@@ -107,7 +110,7 @@ public sealed class ScenePublishSharedHelpersTests
                 OutputDirectory = "/tmp/pc-scene",
                 AssetStoragePrefix = null,
                 ContentKind = SceneContentKind.Buildings,
-                Bounds = [-122.5, 37.7, -122.4, 37.8],
+                Extent = PublishedExtent,
                 CacheMaxAgeSeconds = 1800,
                 EditionGate = null,
                 RequiresAuth = false,

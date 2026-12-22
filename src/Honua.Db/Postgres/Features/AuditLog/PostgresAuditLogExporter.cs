@@ -29,6 +29,29 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
         CancellationToken cancellationToken = default)
         => ExportAsync(filter, new AuditExportStatus(), cancellationToken);
 
+    public async Task<bool?> CheckTruncatedAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var limit = ClampLimit(filter.Limit);
+        var sql = new StringBuilder();
+        sql.Append("SELECT EXISTS (SELECT 1 FROM ").Append(_table).Append(" WHERE 1=1");
+
+        await using var connection = await _connectionProvider
+            .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand { Connection = connection };
+
+        AppendFilterClauses(sql, command, filter);
+        sql.Append(" ORDER BY audit_id ASC OFFSET @limit LIMIT 1)");
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit);
+        command.CommandText = sql.ToString();
+
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is true;
+    }
+
     public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
         AuditExportFilter filter,
         AuditExportStatus status,
@@ -48,6 +71,28 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand { Connection = connection };
 
+        AppendFilterClauses(sql, command, filter);
+        sql.Append(" ORDER BY audit_id ASC LIMIT @limit");
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit + 1);
+        command.CommandText = sql.ToString();
+
+        var emitted = 0;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (emitted >= limit)
+            {
+                status.Truncated = true;
+                yield break;
+            }
+
+            emitted++;
+            yield return ReadAuditRecord(reader);
+        }
+    }
+
+    private static void AppendFilterClauses(StringBuilder sql, NpgsqlCommand command, AuditExportFilter filter)
+    {
         if (filter.From is { } from)
         {
             sql.Append(" AND timestamp >= @from");
@@ -87,24 +132,6 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
         {
             sql.Append(" AND action = @action");
             command.Parameters.AddWithValue("action", NpgsqlDbType.Text, filter.Action);
-        }
-
-        sql.Append(" ORDER BY audit_id ASC LIMIT @limit");
-        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit + 1);
-        command.CommandText = sql.ToString();
-
-        var emitted = 0;
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            if (emitted >= limit)
-            {
-                status.Truncated = true;
-                yield break;
-            }
-
-            emitted++;
-            yield return ReadAuditRecord(reader);
         }
     }
 

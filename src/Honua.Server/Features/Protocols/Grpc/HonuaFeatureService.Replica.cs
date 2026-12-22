@@ -113,7 +113,8 @@ internal sealed partial class HonuaFeatureService
     {
         if (layer.Snapshot is null ||
             !FieldNames.ObjectId.Equals(layer.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase) ||
-            !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression))
+            !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression) ||
+            !string.IsNullOrWhiteSpace(layer.Publication.PermanentFilter?.Expression))
         {
             throw UnsupportedReplicaLayer();
         }

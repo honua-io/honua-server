@@ -9,6 +9,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.AuditLog;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Honua.Core.Features.AuditLog;
@@ -178,15 +179,32 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         await KeyedSink(schema).RecordAsync(Event("corr-6", "auth.success"));
     }
 
-    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous);
+    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous)
+    {
+        public byte[]? Key { get; init; }
+    }
 
     // Rows from a release that hashed rows but did not number them.
     private async Task<string> InsertUnnumberedRowAsync(string schema, UnnumberedRow row)
     {
         var (correlationId, at, previous) = row;
-        var hash = AuditEntryHasher.ComputeEntryHash(
-            previous, at, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
-            "/api/v1/admin/x", "auth.success", AuditOutcome.Success, correlationId, "10.0.0.1", "agent/1.0", "{}");
+        var entry = new AuditEntryHashInput
+        {
+            PreviousHash = previous,
+            Timestamp = at,
+            EventType = AuditEventType.Authentication,
+            Actor = "user-1",
+            ActorType = AuditActorType.UserId,
+            ResourceType = "http",
+            ResourceId = "/api/v1/admin/x",
+            Action = "auth.success",
+            Outcome = AuditOutcome.Success,
+            CorrelationId = correlationId,
+            RemoteIp = "10.0.0.1",
+            UserAgent = "agent/1.0",
+            Details = "{}",
+        };
+        var hash = row.Key is null ? AuditEntryHasher.ComputeEntryHash(entry) : AuditEntryHasher.ComputeEntryMac(row.Key, entry);
         var previousLiteral = previous is null ? "NULL" : $"'{previous}'";
         var timestamp = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         await ExecuteAsync(schema, $$"""
@@ -547,7 +565,7 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
     [Operation(Operations.Query)]
     public async Task Export_SetsTruncatedStatus_OnlyWhenAdditionalRowsExist()
     {
-        var schema = UniqueSchema("export_trunc");
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
         try
         {
             await EnsureAuditLogTableAsync(schema);
@@ -558,6 +576,9 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
             await sink.RecordAsync(Event("c2", "a2") with { Timestamp = t0.AddHours(2) });
 
             var exporter = new PostgresAuditLogExporter(Provider(schema), schema);
+            (await exporter.CheckTruncatedAsync(new AuditExportFilter { Limit = 2 })).Should().BeTrue();
+            (await exporter.CheckTruncatedAsync(new AuditExportFilter { Limit = 3 })).Should().BeFalse();
+
             var truncatedStatus = new AuditExportStatus();
             var limited = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Limit = 2 }, truncatedStatus));
             limited.Select(r => r.CorrelationId).Should().ContainInOrder("c0", "c1");

@@ -196,6 +196,11 @@ src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/ogc/wcs/{service
 src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/rest/services/{id:int}/ImageServer/WCS"
 src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/rest/services/{serviceId}/ImageServer/WCS"
 src/Honua.Protocols/OgcClassic/Wfs20/Wfs20DispatcherEndpoint.cs MapMethods "/wfs"
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet CollectionPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet CollectionsPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet ConformancePath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet OpenApiPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet RootPath
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer"
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer/layers/{layerId:int}"
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer/layers/{layerId:int}/nodepages/{pageId:int}"
@@ -298,7 +303,9 @@ src/Honua.Server/Features/Protocols/Terrain/TerrainEndpoints.cs MapGet "/terrain
 src/Honua.Server/Features/Protocols/Terrain/TerrainEndpoints.cs MapGet "/terrain/{datasetId}/{z:int}/{x:int}/{y:int}.png"
 src/Honua.Server/Features/Protocols/Tiles/PMTilesProxy/PMTilesProxyEndpoints.cs MapMethods "/api/v1/tiles/pmtiles/{*artifactId}"
 src/Honua.Server/Features/Protocols/Tiles/TileJsonEndpoints.cs MapGet "/tiles/{layerId:int}/tile.json"
+src/Honua.Server/Features/Protocols/Zarr/ZarrEndpoints.cs MapGet "/plan"
 src/Honua.Server/Features/Protocols/Zarr/ZarrEndpoints.cs MapGet "/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}"
+src/Honua.Server/Features/Protocols/Zarr/ZarrEndpoints.cs MapGet "/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}/plan"
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/bbox/{bbox}/{dimensions}.{format}"
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/{center}/{dimensions}.{format}"
 src/Honua.Server/Features/Styling/StyleEndpoints.cs MapGet "/api/styles/{layerId}.json"

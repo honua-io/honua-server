@@ -247,6 +247,11 @@
     },
     {
       "family": "Admin API",
+      "routePrefix": "/api/v1/admin/scenes/usage",
+      "capability": "serve.3d-tiles-scene"
+    },
+    {
+      "family": "Admin API",
       "routePrefix": "/api/v1/admin/scenes",
       "capability": "scene.catalog"
     },
@@ -268,6 +273,11 @@
     {
       "family": "Admin API",
       "routePrefix": "/api/v1/admin/import/",
+      "capability": "import.file"
+    },
+    {
+      "family": "Admin API",
+      "routePrefix": "/api/v1/admin/upload-sessions",
       "capability": "import.file"
     },
     {
@@ -515,6 +525,10 @@
     {
       "family": "OGC API Features",
       "capability": "serve.ogc-api-features"
+    },
+    {
+      "family": "OGC API 3D GeoVolumes",
+      "capability": "serve.3d-geovolumes"
     },
     {
       "family": "OGC API Maps",

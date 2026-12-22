@@ -57,6 +57,7 @@ public sealed class ModelScenePublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             options,
             NullLogger<ModelScenePublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 

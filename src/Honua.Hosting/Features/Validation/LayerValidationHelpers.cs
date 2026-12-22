@@ -411,7 +411,7 @@ internal static partial class LayerValidationHelpers
         return bestEnabled ?? firstVisible;
     }
 
-    private static bool MatchesCollectionCandidate(
+    public static bool MatchesCollectionCandidate(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
         string collectionId)
@@ -842,10 +842,6 @@ internal static partial class LayerValidationHelpers
             ? service
             : null;
     }
-
-    // A retired publication is missing, so a disabled layer answers 404 instead of being served.
-    internal static bool IsRetired(MetadataV2Object resource)
-        => resource.Status.Lifecycle == MetadataV2LifecycleStatus.Retired;
 
     private static async Task<MetadataV2GraphSnapshot> GetV2SnapshotAsync(
         HttpContext context,

@@ -528,7 +528,10 @@ public class RedshiftFeatureQueryBuilderTests
 
         var result = RedshiftFeatureQueryBuilder.BuildStatistics(Mapping(), query);
 
-        Assert.Contains($"{sqlFunction}(\"area\") AS \"area_stat\"", result.Sql, StringComparison.Ordinal);
+        var expectedExpr = statisticType == StatisticType.Avg
+            ? "AVG(CAST(\"area\" AS DOUBLE PRECISION)) AS \"area_stat\""
+            : $"{sqlFunction}(\"area\") AS \"area_stat\"";
+        Assert.Contains(expectedExpr, result.Sql, StringComparison.Ordinal);
         Assert.Contains("FROM \"honua\".\"parcels\"", result.Sql, StringComparison.Ordinal);
         Assert.Contains("WHERE 1=1", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("GROUP BY", result.Sql, StringComparison.Ordinal);
@@ -689,8 +692,8 @@ public class RedshiftFeatureQueryBuilderTests
 
         var result = RedshiftFeatureQueryBuilder.BuildStatistics(Mapping(), query);
 
-        Assert.DoesNotContain("ORDER BY", result.Sql, StringComparison.Ordinal);
-        Assert.EndsWith("OFFSET @p0", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"n\" OFFSET @p0", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ORDER BY \"id\"", result.Sql, StringComparison.Ordinal);
         Assert.Equal(new object[] { 4 }, result.WhereParameters.ToArray());
     }
 
