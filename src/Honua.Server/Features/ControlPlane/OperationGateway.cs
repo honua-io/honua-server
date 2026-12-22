@@ -352,7 +352,12 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         // throw, preventing double-execution of non-idempotent operations (BH4-031).
         proposal = await ClaimForExecutionAsync(proposal, approval, cancellationToken).ConfigureAwait(false);
 
-        var request = RebuildRequest(proposal) with { ApprovedBy = approvedBy, ApprovedProposalId = proposal.ProposalId };
+        var request = RebuildRequest(proposal) with
+        {
+            ApprovedBy = approvedBy,
+            ApprovedProposalId = proposal.ProposalId,
+            IdempotencyKey = ExecutionKey(proposal),
+        };
         string? executionOperationId = null;
         var status = OperationProposalStatus.Failed;
         string? failureMessage = null;
@@ -1191,6 +1196,11 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
 
     private static bool IsFindingProposal(OperationProposal proposal)
         => !string.IsNullOrWhiteSpace(proposal.AutonomyMetadata?.FindingId);
+
+    // A finding keeps its key while its condition lasts, so each approved proposal executes under a key of its
+    // own. Otherwise the backend answers a repeated fix with the earlier, finished operation.
+    private static string? ExecutionKey(OperationProposal proposal)
+        => IsFindingProposal(proposal) ? proposal.ProposalId : proposal.Audit.IdempotencyKey;
 
     private static bool IsFinished(OperationProposalStatus status) => status is OperationProposalStatus.Succeeded
         or OperationProposalStatus.Failed
