@@ -156,8 +156,8 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         }
 
         var append = PostUpsertAsync(WithPoint(key));
-        await Task.WhenAny(append, Task.Delay(TimeSpan.FromSeconds(2)));
-        append.IsCompleted.Should().BeFalse("the other server has not finished");
+        await append.Awaiting(static task => task.WaitAsync(TimeSpan.FromSeconds(2)))
+            .Should().ThrowAsync<TimeoutException>("the other server has not finished");
         await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, key);
         await otherUpsert.CommitAsync();
 
