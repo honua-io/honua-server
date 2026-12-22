@@ -263,11 +263,18 @@ extract_uncounted_ctl_failures() {
 
 UNCOUNTED_FAILED=0
 UNCOUNTED_FAILURE_NAMES=""
+IGNORED=0
 if [ -n "$TESTNG_RESULTS" ] && [ -f "$TESTNG_RESULTS" ]; then
+    TOTAL=$(extract_count "total" "$TESTNG_RESULTS")
     PASSED=$(extract_count "passed" "$TESTNG_RESULTS")
     FAILED=$(extract_count "failed" "$TESTNG_RESULTS")
     SKIPPED=$(extract_count "skipped" "$TESTNG_RESULTS")
-    TOTAL=$((PASSED + FAILED + SKIPPED))
+    IGNORED=$(extract_count "ignored" "$TESTNG_RESULTS")
+    SUM=$((PASSED + FAILED + SKIPPED + IGNORED))
+    if [ "$SUM" -ne "$TOTAL" ]; then
+        echo -e "${RED}Inconsistent TestNG counts: total=${TOTAL} != passed(${PASSED}) + failed(${FAILED}) + skipped(${SKIPPED}) + ignored(${IGNORED})${NC}"
+        exit 2
+    fi
 else
     set -- $(extract_ctl_counts "$TE_BASE_DIR/users/cite/logs" "$CTL_RESULT_PREFIX")
     PASSED=$1
@@ -290,6 +297,7 @@ echo -e "${BLUE}Parsing CITE test results...${NC}"
 echo "CITE Tests Passed: $PASSED"
 echo "CITE Tests Failed: $FAILED"
 echo "CITE Tests Skipped: $SKIPPED"
+echo "CITE Tests Ignored: $IGNORED"
 echo "Total CITE Tests: $TOTAL"
 echo "Uncounted CITE Tests Failed: $UNCOUNTED_FAILED"
 if [ "$UNCOUNTED_FAILED" -gt 0 ]; then
@@ -302,7 +310,7 @@ if [ "$TOTAL" -le 0 ]; then
     exit 1
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$UNCOUNTED_FAILED" -eq 0 ]; then
+if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$UNCOUNTED_FAILED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ] && [ "$TEST_EXIT_CODE" -eq 0 ]; then
     COMPLIANCE_STATUS="COMPLIANT"
 elif [ "$PASSED" -gt 0 ]; then
     COMPLIANCE_STATUS="PARTIAL"
@@ -318,6 +326,7 @@ cat > "$RESULTS_DIR/cite-compliance-report.xml" << EOF_REPORT
         <testsPassed>$PASSED</testsPassed>
         <testsFailed>$FAILED</testsFailed>
         <testsSkipped>$SKIPPED</testsSkipped>
+        <testsIgnored>$IGNORED</testsIgnored>
         <uncountedTestsFailed>$UNCOUNTED_FAILED</uncountedTestsFailed>
         <profile>$TEST_PROFILE</profile>
         <timestamp>$(date -Iseconds)</timestamp>
@@ -335,6 +344,7 @@ cat > "$RESULTS_DIR/$SUMMARY_FILE" << EOF_SUMMARY
 - **Passed**: $PASSED
 - **Failed**: $FAILED
 - **Skipped**: $SKIPPED
+- **Ignored**: $IGNORED
 - **CantTell**: 0
 - **Uncounted Failed**: $UNCOUNTED_FAILED
 - **Success Rate**: $SUCCESS_RATE%
@@ -348,14 +358,15 @@ if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
     chown -R "$HOST_UID:$HOST_GID" "$RESULTS_DIR" 2>/dev/null || true
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$UNCOUNTED_FAILED" -eq 0 ]; then
-    echo -e "${GREEN}${SUITE_LABEL} CITE gate passed with no failed tests${NC}"
+if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$UNCOUNTED_FAILED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ] && [ "$TEST_EXIT_CODE" -eq 0 ]; then
+    echo -e "${GREEN}${SUITE_LABEL} CITE gate passed with no failed, skipped, or ignored tests${NC}"
     exit 0
 fi
 
-echo -e "${RED}${SUITE_LABEL} CITE compliance tests failed${NC}"
+echo -e "${RED}${SUITE_LABEL} CITE compliance tests failed, skipped, ignored, or exited non-zero${NC}"
 if [ "$TEST_EXIT_CODE" -ne 0 ]; then
     exit "$TEST_EXIT_CODE"
 fi
+exit 1
 
 exit 1

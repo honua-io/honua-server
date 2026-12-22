@@ -330,15 +330,23 @@ extract_count() {
     fi
 }
 
+IGNORED=0
 if [ -n "$TESTNG_RESULTS" ] && [ -f "$TESTNG_RESULTS" ]; then
+    TOTAL=$(extract_count "total" "$TESTNG_RESULTS")
     PASSED=$(extract_count "passed" "$TESTNG_RESULTS")
     FAILED=$(extract_count "failed" "$TESTNG_RESULTS")
     SKIPPED=$(extract_count "skipped" "$TESTNG_RESULTS")
-    TOTAL=$((PASSED + FAILED + SKIPPED))
+    IGNORED=$(extract_count "ignored" "$TESTNG_RESULTS")
+    SUM=$((PASSED + FAILED + SKIPPED + IGNORED))
+    if [ "$SUM" -ne "$TOTAL" ]; then
+        echo -e "${RED}Inconsistent TestNG counts: total=${TOTAL} != passed(${PASSED}) + failed(${FAILED}) + skipped(${SKIPPED}) + ignored(${IGNORED})${NC}"
+        exit 2
+    fi
 else
     PASSED=0
     FAILED=0
     SKIPPED=0
+    IGNORED=0
     TOTAL=0
 fi
 
@@ -346,6 +354,7 @@ echo -e "${BLUE}📊 Parsing CITE test results...${NC}"
 echo "CITE Tests Passed: $PASSED"
 echo "CITE Tests Failed: $FAILED"
 echo "CITE Tests Skipped: $SKIPPED"
+echo "CITE Tests Ignored: $IGNORED"
 echo "Total CITE Tests: $TOTAL"
 
 if [ "$TOTAL" -le 0 ]; then
@@ -353,7 +362,7 @@ if [ "$TOTAL" -le 0 ]; then
     exit 1
 fi
 
-if [ "$FAILED" -eq 0 ]; then
+if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ]; then
     COMPLIANCE_STATUS="COMPLIANT"
 elif [ "$PASSED" -gt 0 ]; then
     COMPLIANCE_STATUS="PARTIAL"
@@ -369,6 +378,7 @@ cat > "$RESULTS_DIR/cite-compliance-report.xml" << EOF_REPORT
         <testsPassed>$PASSED</testsPassed>
         <testsFailed>$FAILED</testsFailed>
         <testsSkipped>$SKIPPED</testsSkipped>
+        <testsIgnored>$IGNORED</testsIgnored>
         <profile>$TEST_PROFILE</profile>
         <timestamp>$(date -Iseconds)</timestamp>
     </summary>
@@ -382,14 +392,14 @@ if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
     chown -R "$HOST_UID:$HOST_GID" "$RESULTS_DIR" 2>/dev/null || true
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ]; then
     echo -e "${GREEN}🎉 WFS 2.0 CITE gate passed with 100% passed tests${NC}"
     exit 0
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -gt 0 ]; then
-    echo -e "${YELLOW}⚠️ WFS 2.0 CITE run has skipped tests${NC}"
-    echo "Skipped tests do not satisfy the strict 100% passed evidence gate."
+if [ "$FAILED" -eq 0 ] && { [ "$SKIPPED" -gt 0 ] || [ "$IGNORED" -gt 0 ]; }; then
+    echo -e "${YELLOW}⚠️ WFS 2.0 CITE run has skipped or ignored tests${NC}"
+    echo "Skipped and ignored tests do not satisfy the strict 100% passed evidence gate."
     exit 1
 fi
 

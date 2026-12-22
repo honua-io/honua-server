@@ -1,0 +1,174 @@
+"""Regression tests for CITE docker execute-* runner scripts."""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPTS_DIR = REPO_ROOT / "docker/cite/shared/scripts"
+
+
+def _extract_section(path: Path, start_marker: str, end_marker: str | None = None) -> str:
+    text = path.read_text(encoding="utf-8")
+    start = text.index(start_marker)
+    if end_marker is None:
+        return text[start:]
+    return text[start:text.index(end_marker, start)]
+
+
+def _testng(total: int, passed: int, failed: int, skipped: int, ignored: int | None = None) -> str:
+    extra = f' ignored="{ignored}"' if ignored is not None else ""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<testng-results total="{total}" passed="{passed}" failed="{failed}" skipped="{skipped}"{extra}>\n'
+        "</testng-results>\n"
+    )
+
+
+class ExecuteWcs20RunnerTests(unittest.TestCase):
+    """U5-15 & U5-17: execute-wcs20-tests.sh must exit non-zero and parse ignored=."""
+
+    def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> subprocess.CompletedProcess[str]:
+        section = _extract_section(SCRIPTS_DIR / "execute-wcs20-tests.sh", "extract_count() {")
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            testng = results_dir / "testng-results.xml"
+            testng.write_text(xml, encoding="utf-8")
+            preamble = (
+                "set -euo pipefail\n"
+                'BLUE=""; RED=""; GREEN=""; YELLOW=""; NC=""\n'
+                f'TESTNG_RESULTS="{testng}"\n'
+                f'RESULTS_DIR="{results_dir}"\n'
+                f'TEST_EXIT_CODE={test_exit_code}\n'
+                'TEST_PROFILE="default"\n'
+                'EXECUTION_TIME=1\n'
+            )
+            return subprocess.run(
+                ["bash", "-c", preamble + section],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_passing_run_exits_zero(self) -> None:
+        proc = self._run_parse_and_gate(_testng(4, 4, 0, 0, 0), test_exit_code=0)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_failures_skips_ignored_and_nonzero_exit_fail(self) -> None:
+        cases = [
+            ("failed", _testng(4, 3, 1, 0, 0), 0),
+            ("skipped", _testng(4, 3, 0, 1, 0), 0),
+            ("ignored", _testng(4, 3, 0, 0, 1), 0),
+            ("runner_exit", _testng(4, 4, 0, 0, 0), 1),
+            ("total_mismatch", _testng(5, 4, 0, 0, 0), 0),
+        ]
+        for label, xml, exit_code in cases:
+            with self.subTest(case=label):
+                proc = self._run_parse_and_gate(xml, test_exit_code=exit_code)
+                self.assertNotEqual(proc.returncode, 0, f"{label} exited 0:\n{proc.stdout}\n{proc.stderr}")
+
+
+class ExecuteWfs1RunnerTests(unittest.TestCase):
+    """U5-16 & U5-17: execute-wfs1-tests.sh must gate on skipped, ignored, and runner exit code."""
+
+    def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> tuple[subprocess.CompletedProcess[str], str]:
+        script_path = SCRIPTS_DIR / "execute-wfs1-tests.sh"
+        helper = _extract_section(script_path, "extract_count() {", "extract_ctl_counts()")
+        body = _extract_section(script_path, "UNCOUNTED_FAILED=0")
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            testng = results_dir / "testng-results.xml"
+            testng.write_text(xml, encoding="utf-8")
+            preamble = (
+                "set -euo pipefail\n"
+                'BLUE=""; RED=""; GREEN=""; YELLOW=""; NC=""\n'
+                f'TESTNG_RESULTS="{testng}"\n'
+                f'RESULTS_DIR="{results_dir}"\n'
+                'TE_BASE_DIR="/nonexistent"\n'
+                'CTL_RESULT_PREFIX=""\n'
+                'SUITE_LABEL="WFS 1.1"\n'
+                'SUMMARY_FILE="summary.md"\n'
+                'WFS_CAPABILITIES_URL="http://example.invalid"\n'
+                f'TEST_EXIT_CODE={test_exit_code}\n'
+                'TEST_PROFILE="default"\n'
+            )
+            proc = subprocess.run(
+                ["bash", "-c", preamble + helper + "\n" + body],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            report = results_dir / "cite-compliance-report.xml"
+            report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
+            return proc, report_text
+
+    def test_passing_run_is_compliant_and_exits_zero(self) -> None:
+        proc, report = self._run_parse_and_gate(_testng(4, 4, 0, 0, 0), test_exit_code=0)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("<status>COMPLIANT</status>", report)
+
+    def test_skipped_ignored_runner_exit_and_mismatch_fail(self) -> None:
+        cases = [
+            ("skipped", _testng(4, 3, 0, 1, 0), 0),
+            ("ignored", _testng(4, 3, 0, 0, 1), 0),
+            ("runner_exit", _testng(4, 4, 0, 0, 0), 1),
+            ("total_mismatch", _testng(5, 4, 0, 0, 0), 0),
+        ]
+        for label, xml, exit_code in cases:
+            with self.subTest(case=label):
+                proc, report = self._run_parse_and_gate(xml, test_exit_code=exit_code)
+                self.assertNotEqual(proc.returncode, 0, f"{label} exited 0:\n{proc.stdout}\n{proc.stderr}")
+                self.assertNotIn("<status>COMPLIANT</status>", report)
+
+
+class ExecuteWfs20RunnerTests(unittest.TestCase):
+    """U5-17: execute-wfs20-tests.sh must parse ignored= and verify root total=."""
+
+    def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> tuple[subprocess.CompletedProcess[str], str]:
+        section = _extract_section(SCRIPTS_DIR / "execute-wfs20-tests.sh", "extract_count() {")
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            testng = results_dir / "testng-results.xml"
+            testng.write_text(xml, encoding="utf-8")
+            preamble = (
+                "set -euo pipefail\n"
+                'BLUE=""; RED=""; GREEN=""; YELLOW=""; NC=""\n'
+                f'TESTNG_RESULTS="{testng}"\n'
+                f'RESULTS_DIR="{results_dir}"\n'
+                f'TEST_EXIT_CODE={test_exit_code}\n'
+                'TEST_PROFILE="default"\n'
+            )
+            proc = subprocess.run(
+                ["bash", "-c", preamble + section],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            report = results_dir / "cite-compliance-report.xml"
+            report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
+            return proc, report_text
+
+    def test_passing_run_exits_zero(self) -> None:
+        proc, report = self._run_parse_and_gate(_testng(4, 4, 0, 0, 0), test_exit_code=0)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("<status>COMPLIANT</status>", report)
+
+    def test_ignored_and_total_mismatch_fail(self) -> None:
+        for label, xml in [
+            ("ignored", _testng(4, 3, 0, 0, 1)),
+            ("total_mismatch", _testng(5, 4, 0, 0, 0)),
+        ]:
+            with self.subTest(case=label):
+                proc, report = self._run_parse_and_gate(xml)
+                self.assertNotEqual(proc.returncode, 0, f"{label} exited 0:\n{proc.stdout}\n{proc.stderr}")
+                self.assertNotIn("<status>COMPLIANT</status>", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

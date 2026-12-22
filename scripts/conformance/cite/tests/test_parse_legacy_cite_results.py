@@ -223,6 +223,42 @@ class LegacyCiteParserTests(unittest.TestCase):
             (results / "testng-results.xml").write_text(_testng_xml((0, 0, 0, 0)), encoding="utf-8")
             self.assertEqual(2, _run_parser(results, "features")[0].returncode)
 
+    def test_testng_ignored_attribute_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            results.mkdir()
+            (results / "testng-results.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<testng-results total="5" passed="4" failed="0" skipped="0" ignored="1">\n'
+                "</testng-results>\n",
+                encoding="utf-8",
+            )
+            proc, env = _run_parser(results, "features")
+            self.assertEqual(1, proc.returncode, proc.stdout + proc.stderr)
+            self.assertEqual("1", env.get("IGNORED_TESTS"))
+            self.assertNotEqual("COMPLIANT", env.get("COMPLIANCE_STATUS"))
+
+            (results / "testng-results.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<testng-results total="5" passed="5" failed="0" skipped="0" ignored="1">\n'
+                "</testng-results>\n",
+                encoding="utf-8",
+            )
+            proc, env = _run_parser(results, "features")
+            self.assertEqual(2, proc.returncode, proc.stdout + proc.stderr)
+            self.assertEqual("true", env.get("PARSE_ERROR"))
+
+            (results / "testng-results.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<testng-results total="5" passed="5" failed="0" skipped="0" ignored="0">\n'
+                "</testng-results>\n",
+                encoding="utf-8",
+            )
+            proc, env = _run_parser(results, "features")
+            self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+            self.assertEqual("0", env.get("IGNORED_TESTS"))
+            self.assertEqual("COMPLIANT", env.get("COMPLIANCE_STATUS"))
+
 
 if __name__ == "__main__":
     unittest.main()
