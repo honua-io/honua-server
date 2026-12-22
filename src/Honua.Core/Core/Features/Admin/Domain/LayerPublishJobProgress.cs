@@ -47,7 +47,6 @@ public sealed record LayerPublishJobProgress : IOperationProgress, ITenantOwnedP
 
     public OperationType Type => OperationType.Publishing;
 
-    /// <summary>Returns this progress reset for another attempt at the same publish.</summary>
     public LayerPublishJobProgress AwaitingRetry(string? currentPhase)
         => this with
         {

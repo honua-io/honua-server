@@ -19,8 +19,8 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     {
         var (service, runs) = await RunnableSchedulesAsync("pub-run", "pub-other");
 
-        var first = await RunAsync(service, "pub-run", Caller("ana"), "key-1");
-        var retry = await RunAsync(service, "pub-run", Caller("ana"), "key-1");
+        var first = await RunAsync(service, new("pub-run", Caller("ana"), "key-1"));
+        var retry = await RunAsync(service, new("pub-run", Caller("ana"), "key-1"));
 
         Assert.Equal(first.WorkflowRunId, retry.WorkflowRunId);
         Assert.Single(runs.Snapshot);
@@ -31,11 +31,11 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     {
         var (service, runs) = await RunnableSchedulesAsync("pub-run", "pub-other");
 
-        await RunAsync(service, "pub-run", Caller("ana"), "key-1");
-        await RunAsync(service, "pub-run", Caller("ana"), "key-2");
-        await RunAsync(service, "pub-run", Caller("ben"), "key-1");
-        await RunAsync(service, "pub-run", Caller("ana"), null);
-        await RunAsync(service, "pub-run", Caller("ana"), null);
+        await RunAsync(service, new("pub-run", Caller("ana"), "key-1"));
+        await RunAsync(service, new("pub-run", Caller("ana"), "key-2"));
+        await RunAsync(service, new("pub-run", Caller("ben"), "key-1"));
+        await RunAsync(service, new("pub-run", Caller("ana"), null));
+        await RunAsync(service, new("pub-run", Caller("ana"), null));
 
         Assert.Equal(5, runs.Snapshot.Count);
     }
@@ -44,12 +44,12 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     public async Task RunPublication_KeyReusedForAnotherRequest_IsRefused()
     {
         var (service, runs) = await RunnableSchedulesAsync("pub-run", "pub-other");
-        await RunAsync(service, "pub-run", Caller("ana"), "key-1");
+        await RunAsync(service, new("pub-run", Caller("ana"), "key-1"));
 
         await Assert.ThrowsAsync<GeoprocessingIdempotencyConflictException>(
-            () => RunAsync(service, "pub-other", Caller("ana"), "key-1"));
+            () => RunAsync(service, new("pub-other", Caller("ana"), "key-1")));
         await Assert.ThrowsAsync<GeoprocessingIdempotencyConflictException>(
-            () => RunAsync(service, "pub-run", Caller("ana"), "key-1", ("region", "east")));
+            () => RunAsync(service, new("pub-run", Caller("ana"), "key-1") { Parameters = { ["region"] = "east" } }));
 
         Assert.Single(runs.Snapshot);
     }
@@ -58,10 +58,10 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     public async Task RunPublication_CallerWithoutADurableIdentity_CannotReplayAKey()
     {
         var (service, runs) = await RunnableSchedulesAsync("pub-run", "pub-other");
-        await RunAsync(service, "pub-run", Author(), "key-1");
+        await RunAsync(service, new("pub-run", Author(), "key-1"));
 
         await Assert.ThrowsAsync<GeoprocessingIdempotencyConflictException>(
-            () => RunAsync(service, "pub-run", Author(), "key-1"));
+            () => RunAsync(service, new("pub-run", Author(), "key-1")));
 
         Assert.Single(runs.Snapshot);
     }
@@ -132,20 +132,16 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         return (service, runs);
     }
 
-    private static Task<WorkflowPublicationRunResult> RunAsync(
-        WorkflowPackageService service,
-        string publicationId,
-        ClaimsPrincipal caller,
-        string? idempotencyKey,
-        params (string Name, string Value)[] parameters)
+    private sealed record RunRequest(string PublicationId, ClaimsPrincipal Caller, string? IdempotencyKey)
+    {
+        public Dictionary<string, string> Parameters { get; } = new(StringComparer.Ordinal);
+    }
+
+    private static Task<WorkflowPublicationRunResult> RunAsync(WorkflowPackageService service, RunRequest request)
         => service.RunPublicationAsync(
-            publicationId,
-            new RunWorkflowPublicationRequest
-            {
-                IdempotencyKey = idempotencyKey,
-                Parameters = parameters.ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal),
-            },
-            caller,
+            request.PublicationId,
+            new RunWorkflowPublicationRequest { IdempotencyKey = request.IdempotencyKey, Parameters = request.Parameters },
+            request.Caller,
             CancellationToken.None);
 
     private static ClaimsPrincipal Caller(string subject)
