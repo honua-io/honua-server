@@ -27,6 +27,7 @@ internal static class JsonSchemaShape
             .. MemberViolations(schema, payload, path),
             .. ItemViolations(schema, payload, path),
             .. AlternativeViolations(schema, payload, path),
+            .. ExclusionViolations(schema, payload, path),
         ];
     }
 
@@ -81,6 +82,11 @@ internal static class JsonSchemaShape
                 _ => [],
             };
         });
+
+    private static IEnumerable<string> ExclusionViolations(JsonElement schema, JsonElement payload, string path)
+        => schema.TryGetProperty("not", out var excluded) && Violations(excluded, payload, path).Count == 0
+            ? [$"{path} matches an excluded shape"]
+            : [];
 
     private static IEnumerable<string> AllowedTypes(JsonElement type)
         => type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Select(value => value.GetString()!) : [type.GetString()!];

@@ -136,6 +136,12 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
             anotherClash.Be400BadRequest();
         }
 
+        using (var duplicate = await PutRelationshipAsync(client, 1,
+            OriginRelationship(relatedLayer: 2, 0), OriginRelationship(relatedLayer: 2, 0, "duplicate")))
+        {
+            duplicate.Be400BadRequest();
+        }
+
         using (var repair = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 1)))
         {
             repair.Be200Ok();
@@ -177,10 +183,10 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         GeoServicesRelationshipId = geoServicesId,
     };
 
-    private static async Task<HttpResponseMessage> PutRelationshipAsync(HttpClient client, int layerId, LayerRelationshipUpdateItem item)
+    private static async Task<HttpResponseMessage> PutRelationshipAsync(HttpClient client, int layerId, params LayerRelationshipUpdateItem[] items)
     {
         using var content = JsonContent.Create(
-            new LayerRelationshipUpdateRequest { Relationships = [item] },
+            new LayerRelationshipUpdateRequest { Relationships = items },
             LayerAuthoringJsonContext.Default.LayerRelationshipUpdateRequest);
         return await client.PutAsync($"/api/v1/admin/metadata/layers/{layerId}/relationships", content);
     }

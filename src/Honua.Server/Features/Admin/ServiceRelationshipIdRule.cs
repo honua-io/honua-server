@@ -21,10 +21,9 @@ internal static class ServiceRelationshipIdRule
                 continue;
             }
 
-            var alreadyClashing = FeatureServerEndpoints.ResolveServiceRelationships(ServicePublications(service, current), current)
-                .Clashes.SelectMany(ClashingClasses).ToHashSet();
-            var introduced = FeatureServerEndpoints.ResolveServiceRelationships(publications, candidate)
-                .Clashes.FirstOrDefault(clash => !alreadyClashing.IsSupersetOf(ClashingClasses(clash)));
+            var existing = FeatureServerEndpoints.ResolveServiceRelationships(ServicePublications(service, current), current).Clashes;
+            var clashes = FeatureServerEndpoints.ResolveServiceRelationships(publications, candidate).Clashes;
+            var introduced = clashes.FirstOrDefault(clash => IsIntroduced(clash, clashes, existing));
             if (introduced is { } clash)
             {
                 var usedIds = publications.SelectMany(pair => pair.Resource.Relationships)
@@ -40,9 +39,17 @@ internal static class ServiceRelationshipIdRule
         return null;
     }
 
-    private static IEnumerable<(int Id, FeatureServerEndpoints.ServiceRelationshipClassIdentity Class)> ClashingClasses(
-        FeatureServerEndpoints.RelationshipIdClash clash)
-        => [(clash.Id, clash.Class), (clash.Id, clash.EstablishedClass)];
+    // Repairing one side of a clash can change which declarations are paired, so the relationships are compared, not the pairs.
+    private static bool IsIntroduced(
+        FeatureServerEndpoints.RelationshipIdClash clash,
+        IReadOnlyList<FeatureServerEndpoints.RelationshipIdClash> clashes,
+        IReadOnlyList<FeatureServerEndpoints.RelationshipIdClash> existing)
+    {
+        var existingWithId = existing.Where(other => other.Id == clash.Id).ToArray();
+        var knownClasses = existingWithId.SelectMany(other => new[] { other.Class, other.EstablishedClass }).ToHashSet();
+        return clashes.Count(other => other.Id == clash.Id) > existingWithId.Length
+            || !knownClasses.IsSupersetOf([clash.Class, clash.EstablishedClass]);
+    }
 
     private static (MetadataV2Layer Publication, MetadataV2Object Resource)[] ServicePublications(
         MetadataV2Service service, MetadataV2GraphSnapshot snapshot)
