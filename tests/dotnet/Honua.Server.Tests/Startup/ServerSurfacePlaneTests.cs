@@ -230,7 +230,7 @@ public sealed class ServerSurfacePlaneTests
     private static readonly string[] AdminGetPaths =
     [
         "/api/v1/admin/capabilities", "/api/v1/admin/version", "/api/v1/admin/config",
-        "/api/v1/admin/openapi.json", "/api/v1/admin/auth/config", "/api/v1/admin/connections//layers",
+        "/api/v1/admin/openapi.json", "/api/v1/admin/auth/config", "/api/v1/admin/connections/conn-1/layers",
         "/api/v1/admin/cloud-rasters", "/api/v1/admin/zarr-stores",
         "/admin/auth/callback", "/api/v1/console/session", "/api/v1/console/content",
         "/api/v1/console/share/link/test-token", "/scim/v2/ServiceProviderConfig", "/scim/v2/Users",

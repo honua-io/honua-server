@@ -40,6 +40,7 @@ public sealed class SceneTilesetEndpointTests : IAsyncLifetime
                 {
                     configBuilder.AddInMemoryCollection(new Dictionary<string, string?>
                     {
+                        [$"Cors:AllowedOrigins:0"] = "http://localhost:3000",
                         [$"Scenes:Datasets:0:Id"] = SceneFixturePaths.FixtureSceneId,
                         [$"Scenes:Datasets:0:Name"] = "Honua Fixture Tileset",
                         [$"Scenes:Datasets:0:Description"] = "Static 3D Tiles fixture used by tests",
@@ -69,12 +70,11 @@ public sealed class SceneTilesetEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        if (response.Headers.TryGetValues("Access-Control-Expose-Headers", out var exposedValues))
-        {
-            var combined = string.Join(',', exposedValues);
-            combined.Should().Contain("ETag");
-            combined.Should().Contain("Accept-Ranges");
-            combined.Should().Contain("Content-Length");
-        }
+        response.Headers.TryGetValues("Access-Control-Expose-Headers", out var exposedValues)
+            .Should().BeTrue("CORS response for browser origin must expose cache and range headers");
+        var combined = string.Join(',', exposedValues!);
+        combined.Should().Contain("ETag");
+        combined.Should().Contain("Accept-Ranges");
+        combined.Should().Contain("Content-Length");
     }
 }

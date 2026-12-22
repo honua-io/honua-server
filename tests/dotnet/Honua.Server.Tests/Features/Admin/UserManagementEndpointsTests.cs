@@ -159,6 +159,11 @@ public class UserManagementEndpointsTests : IAsyncLifetime
         Assert.NotNull(result.Data);
         Assert.Contains("admin", result.Data.Roles);
         Assert.Contains("editor", result.Data.Roles);
+
+        var fetched = await _client.GetFromJsonAsync<ApiResponse<UserResponse>>("/api/v1/admin/users/user-1", _jsonOptions);
+        Assert.NotNull(fetched?.Data);
+        Assert.Contains("admin", fetched!.Data!.Roles);
+        Assert.Contains("editor", fetched.Data.Roles);
     }
 
     [IntegrationTest]
@@ -238,7 +243,15 @@ public class UserManagementEndpointsTests : IAsyncLifetime
         Assert.NotNull(result);
         Assert.NotNull(result.Data);
         Assert.Equal("user-1", result.Data.UserId);
-        Assert.NotNull(result.Data.Permissions);
+        Assert.NotEmpty(result.Data.Permissions);
+        Assert.All(result.Data.Permissions, permission =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(permission.Service));
+            Assert.False(string.IsNullOrWhiteSpace(permission.Layer));
+            Assert.False(string.IsNullOrWhiteSpace(permission.Operation));
+        });
+        Assert.DoesNotContain(result.Data.Permissions, permission =>
+            string.Equals(permission.Operation, "admin:write", StringComparison.OrdinalIgnoreCase));
     }
 
     [IntegrationTest]
