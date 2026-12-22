@@ -68,6 +68,7 @@ internal sealed partial class TileOperationExecutionCore
         public required string ScopeKey { get; init; }
         public required int StorageLayerId { get; init; }
         public string? ResourceId { get; init; }
+        public string? StorageBindingId { get; init; }
         public required int Z { get; init; }
         public required int X { get; init; }
         public required int Y { get; init; }
@@ -197,6 +198,7 @@ internal sealed partial class TileOperationExecutionCore
             ScopeKey = cache.ScopeKey,
             StorageLayerId = unit.Source.StorageLayerId,
             ResourceId = unit.Source.Resource?.Metadata.Id,
+            StorageBindingId = unit.Source.StorageBindingId,
             Z = unit.Z,
             X = unit.X,
             Y = unit.Y,
@@ -213,7 +215,7 @@ internal sealed partial class TileOperationExecutionCore
                 MetadataEtag = parts.MetadataEtag,
                 Generation = parts.Generation,
                 ScopeKey = parts.ScopeKey,
-                LayerKey = MvtTileCacheAddress.LayerKey(parts.StorageLayerId, parts.ResourceId),
+                LayerKey = MvtTileCacheAddress.LayerKey(parts.StorageLayerId, parts.ResourceId, parts.StorageBindingId),
                 StorageLayerId = parts.StorageLayerId,
                 Z = parts.Z,
                 X = parts.X,
@@ -229,7 +231,8 @@ internal sealed partial class TileOperationExecutionCore
             .Add("operation", operation)
             .Add("protocol", "mvt")
             .Add("serviceId", MvtTileCacheAddress.ServiceKey)
-            .Add("layerId", MvtTileCacheAddress.LayerKey(unit.Source.StorageLayerId, unit.Source.Resource?.Metadata.Id))
+            .Add("layerId", MvtTileCacheAddress.LayerKey(
+                unit.Source.StorageLayerId, unit.Source.Resource?.Metadata.Id, unit.Source.StorageBindingId))
             .Add("tileMatrixSetId", cache.MatrixSetId)
             .Add("z", unit.Z.ToString(CultureInfo.InvariantCulture))
             .Add("x", unit.X.ToString(CultureInfo.InvariantCulture))

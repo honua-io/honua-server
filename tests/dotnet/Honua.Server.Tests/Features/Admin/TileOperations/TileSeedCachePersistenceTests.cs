@@ -93,7 +93,7 @@ public sealed class TileSeedCachePersistenceTests
 
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
         var result = await RequestTileAsync(
-            services, provider, snapshot.Index.ResourcesByStorageLayerId[41],
+            services, provider, SeededLayer(snapshot),
             new TileRouteAddress(routeServiceId, routeLayerId, tileMatrixSetId));
 
         result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray().Should().Equal(SampleMvt);
@@ -101,8 +101,10 @@ public sealed class TileSeedCachePersistenceTests
             default, default, default, default, default, default!, default!, default, default);
     }
 
-    [UnitTest]
-    public async Task ExecuteAsync_AnotherResourceWithTheSeededStorageLayerId_IsRenderedNotServedFromTheSeed()
+    [UnitTheory]
+    [InlineData("resource")]
+    [InlineData("storage binding")]
+    public async Task ExecuteAsync_AnotherLayerWithTheSeededStorageLayerId_IsRenderedNotServedFromTheSeed(string differingId)
     {
         var provider = CreateTileProvider(SampleMvt);
         var (storage, _) = CreateFakeStorage();
@@ -111,18 +113,27 @@ public sealed class TileSeedCachePersistenceTests
         provider.ClearReceivedCalls();
 
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
-        var seeded = snapshot.Index.ResourcesByStorageLayerId[41];
-        await RequestTileAsync(services, provider, seeded with { Metadata = seeded.Metadata with { Id = "other-connection-layer" } });
+        var seeded = SeededLayer(snapshot);
+        var requested = differingId == "resource"
+            ? seeded with { Resource = seeded.Resource with { Metadata = seeded.Resource.Metadata with { Id = "other-resource" } } }
+            : seeded with { StorageBindingId = "other-connection-binding" };
+        await RequestTileAsync(services, provider, requested);
 
         await provider.ReceivedWithAnyArgs(1).GetMvtTileAsync(
             default, default, default, default, default, default!, default!, default, default);
     }
 
+    private static TileLayerSource SeededLayer(MetadataV2GraphSnapshot snapshot)
+    {
+        var publication = snapshot.PublicationsForService("service").Single();
+        return TileLayerSource.For(snapshot, publication, snapshot.ResolveResource(publication)!);
+    }
+
     private static async Task<IResult> RequestTileAsync(
-        ServiceProvider services, ITileProvider provider, MetadataV2Object resource, TileRouteAddress route = default)
+        ServiceProvider services, ITileProvider provider, TileLayerSource layer, TileRouteAddress route = default)
     {
         var context = new DefaultHttpContext { RequestServices = services };
-        var query = await VectorTileQuery.ForLayerAsync(context, resource, VectorTileExecution.CreateQuery(4326));
+        var query = await VectorTileQuery.ForLayerAsync(context, layer, VectorTileExecution.CreateQuery(4326));
         return await VectorTileExecution.ExecuteAsync(
             context, provider, storageLayerId: 41, tileCol: 0, tileRow: 0, zoomLevel: 0, query,
             new TileOptions(), new TileLimits(), CancellationToken.None,

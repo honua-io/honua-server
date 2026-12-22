@@ -8,11 +8,11 @@ namespace Honua.Infrastructure.Caching;
 // Every vector tile route and the seed and warm jobs address a cached tile by the layer it was drawn
 // from. The bytes depend only on that layer and the key's options, so a route-specific name would keep
 // a seeded tile from ever being served. Storage layer ids can repeat across connections; the resource
-// id keeps those layers apart.
+// and storage binding ids keep those layers apart.
 internal static class MvtTileCacheAddress
 {
     internal const string ServiceKey = "layers";
 
-    internal static string LayerKey(int storageLayerId, string? resourceId)
-        => string.Create(CultureInfo.InvariantCulture, $"{storageLayerId}:{resourceId}");
+    internal static string LayerKey(int storageLayerId, string? resourceId, string? storageBindingId)
+        => string.Create(CultureInfo.InvariantCulture, $"{storageLayerId}:{resourceId}:{storageBindingId}");
 }

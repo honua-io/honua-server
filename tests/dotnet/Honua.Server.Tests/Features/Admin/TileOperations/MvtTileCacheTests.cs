@@ -60,7 +60,7 @@ public sealed class MvtTileCacheTests
                 MetadataEtag = "etag-1",
                 Generation = 7,
                 ScopeKey = scope,
-                LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null),
+                LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 StorageLayerId = 41,
                 Z = 2,
                 X = 1,
@@ -114,7 +114,7 @@ public sealed class MvtTileCacheTests
                 Z = 2,
                 Query = null,
                 ServiceId = MvtTileCacheAddress.ServiceKey,
-                LayerId = MvtTileCacheAddress.LayerKey(41, resourceId: null),
+                LayerId = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 TileMatrixSetId = "WebMercatorQuad"
             },
             CancellationToken.None);
@@ -134,7 +134,7 @@ public sealed class MvtTileCacheTests
             MetadataEtag = "etag-1",
             Generation = 7,
             ScopeKey = CloudTileCache.FormatScopeKey(null, null),
-            LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null),
+            LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
             StorageLayerId = 41,
             Z = 2,
             X = 1,
@@ -246,7 +246,7 @@ public sealed class MvtTileCacheTests
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(CancellationToken.None);
         var resource = snapshot.Index.ResourcesByStorageLayerId[41];
-        var query = await VectorTileQuery.ForLayerAsync(context, resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(resource, null), new FeatureQuery());
 
         var result = await VectorTileExecution.ExecuteAsync(
             context,

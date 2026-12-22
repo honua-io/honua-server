@@ -81,7 +81,7 @@ internal static partial class VectorTileExecution
         var responseContext = new TileResponseContext
         {
             HttpContext = context,
-            ResourceId = query.ResourceId,
+            Layer = query.Layer,
             Activity = activity,
             ServiceId = serviceId,
             LayerId = layerId,
@@ -134,7 +134,8 @@ internal static partial class VectorTileExecution
                 Z = request.Z,
                 Query = request.Query,
                 ServiceId = MvtTileCacheAddress.ServiceKey,
-                LayerId = MvtTileCacheAddress.LayerKey(request.LayerId, response.ResourceId),
+                LayerId = MvtTileCacheAddress.LayerKey(
+                    request.LayerId, response.Layer.Resource.Metadata.Id, response.Layer.StorageBindingId),
                 TileMatrixSetId = response.TileMatrixSetId,
                 Style = response.HttpContext.Request.Query["style"].ToString(),
                 TileOptions = request.TileOptions
@@ -317,7 +318,7 @@ internal static partial class VectorTileExecution
     private readonly record struct TileResponseContext
     {
         internal required HttpContext HttpContext { get; init; }
-        internal required string ResourceId { get; init; }
+        internal required TileLayerSource Layer { get; init; }
         internal Activity? Activity { get; init; }
         internal string? ServiceId { get; init; }
         internal string? LayerId { get; init; }
