@@ -87,7 +87,7 @@ public sealed partial class GrpcApplyEditsGateTests
                 {
                     Name = "calculate-size",
                     Type = MetadataV2AttributeRuleType.Calculation,
-                    TargetField = "size",
+                    FieldName = "size",
                     ScriptExpression = "'XL'",
                     IsEnabled = true,
                 },
