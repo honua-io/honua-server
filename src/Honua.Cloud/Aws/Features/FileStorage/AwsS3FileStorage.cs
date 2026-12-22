@@ -368,7 +368,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
             return false;
         }
 
-        var deleted = await DeleteObjectAsync(fileId, cancellationToken);
+        var deleted = await DeleteSingleObjectAsync(fileId, cancellationToken).ConfigureAwait(false);
         if (deleted)
         {
             FileStorageLog.FileDeleted(Logger, fileId);
@@ -988,7 +988,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         }
     }
 
-    private async Task<bool> DeleteObjectAsync(string fileId, CancellationToken cancellationToken)
+    private async Task<bool> DeleteSingleObjectAsync(string fileId, CancellationToken cancellationToken)
     {
         try
         {
@@ -998,6 +998,14 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
         {
             return false;
+        }
+    }
+
+    private async Task<bool> DeleteObjectAsync(string fileId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DeleteSingleObjectAsync(fileId, cancellationToken).ConfigureAwait(false);
         }
         // Intentionally generic: covers transport/auth/throttling failures beyond
         // AmazonS3Exception so a single delete failure never aborts batch cleanup;

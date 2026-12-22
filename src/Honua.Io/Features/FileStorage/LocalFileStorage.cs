@@ -446,6 +446,19 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
             // Re-add to index since deletion failed
             _ = _fileIndex.TryAdd(fileId, cloudFile);
+            throw;
+        }
+    }
+
+    protected override async Task<bool> DeleteBatchFileAsync(string fileId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DeleteAsync(fileId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            // Logged by DeleteRemovedFileAsync; keep batch deletes best-effort.
             return false;
         }
     }
@@ -587,10 +600,19 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         // codeql[cs/linq/missed-where]: awaits a delete for every expired file, so the count is not a pure filter
         foreach (var file in expiredFiles)
         {
-            if (!string.IsNullOrWhiteSpace(file.ETag))
+            if (string.IsNullOrWhiteSpace(file.ETag))
+            {
+                continue;
+            }
+
+            try
             {
                 cleanedCount += await DeleteIfMatchAsync(file.FileId, file.ETag, cancellationToken)
                     .ConfigureAwait(false) ? 1 : 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                // Logged by DeleteRemovedFileAsync; continue cleaning remaining expired files.
             }
         }
 

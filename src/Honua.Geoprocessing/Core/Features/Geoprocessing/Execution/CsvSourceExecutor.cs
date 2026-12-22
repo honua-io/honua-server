@@ -175,6 +175,12 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                     }
                 }
 
+                if (lonIndex is null || latIndex is null)
+                {
+                    lonIndex = null;
+                    latIndex = null;
+                }
+
                 continue;
             }
 

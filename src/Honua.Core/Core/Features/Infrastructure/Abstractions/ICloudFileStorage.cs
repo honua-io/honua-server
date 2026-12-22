@@ -42,6 +42,8 @@ public interface ICloudFileStorage
 
     Task<byte[]?> DownloadBytesAsync(string fileId, CancellationToken cancellationToken = default);
 
+    // Returns true when deleted, false when absent or refused by policy.
+    // Throws on storage, transport, or authorization failures.
     Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default);
 
     Task<bool> DeleteIfMatchAsync(
