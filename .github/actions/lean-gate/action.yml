@@ -373,8 +373,7 @@ runs:
     # Fast unit smoke. The [UnitTest] tests in Server.Tests use NSubstitute /
     # NullLogger / in-memory caches and do NOT require the PostgreSQL service —
     # that is what keeps this step to a few minutes and this job to a single
-    # service-free runner. Coverage-free on purpose (the Coverlet collector adds
-    # ~20m of teardown on Honua.Server.dll and would destroy the "cheap" budget).
+    # service-free runner.
     - name: Run .NET Tests (Server Fast Tier)
       if: inputs.phase != 'build' && contains(fromJSON('["all","server-fast"]'), inputs.test-group)
       shell: bash
