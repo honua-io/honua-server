@@ -1930,68 +1930,49 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
     public async Task Sse_FreshConnect_DeliversFirstLiveEvent()
     {
         await StartDefaultApplicationAsync();
-        var uniqueId = Guid.NewGuid().ToString("N")[..8];
-        const string serviceId = "test";
-
-        // Open SSE connection without a cursor (pure live stream).
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/streaming/features");
-        request.Headers.Accept.Add(
-            new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
-
+        request.Headers.Accept.ParseAdd("text/event-stream");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        // Publish a live event while connected.
-        await _fixture.AppendChangeAsync(new FeatureChangeEventRequest
+        await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var connected = await ReadNextSseEventAsync(reader, cts.Token);
+        connected.EventName.Should().Be("status");
+        connected.Data.GetProperty("status").GetString().Should().Be("connected");
+        var published = await _fixture.AppendChangeAsync(new FeatureChangeEventRequest
         {
-            ServiceId = serviceId,
+            ServiceId = "test",
             LayerId = 0,
             ObjectId = 1,
             Operation = "create",
             Protocol = "rest",
-            RequestId = $"req-{uniqueId}"
-        });
+            RequestId = $"req-{Guid.NewGuid().ToString("N")[..8]}"
+        }, cts.Token);
+        var receivedCursor = await ReadUntilPublishedEventAsync(reader, published, cts.Token);
+        receivedCursor.Should().Be(published.Cursor, "the first live event should be delivered on a fresh connection");
+    }
 
-        // Read SSE stream and verify the event arrives.
-        using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-
-        long? receivedCursor = null;
-        try
+    private static async Task<long> ReadUntilPublishedEventAsync(
+        StreamReader reader,
+        FeatureChangeEvent published,
+        CancellationToken cancellationToken)
+    {
+        while (true)
         {
-            while (!cts.Token.IsCancellationRequested)
+            var sseEvent = await ReadNextSseEventAsync(reader, cancellationToken);
+            if (sseEvent.EventName != "feature-change")
             {
-                var line = await reader.ReadLineAsync(cts.Token);
-                if (line is null)
-                {
-                    break;
-                }
+                continue;
+            }
 
-                if (line.StartsWith("data: ", StringComparison.Ordinal))
-                {
-                    var json = line["data: ".Length..];
-                    using var doc = JsonDocument.Parse(json);
-                    if (!IsFeatureChangeFrame(doc.RootElement))
-                    {
-                        continue;
-                    }
-
-                    var sid = doc.RootElement.GetProperty("serviceId").GetString();
-                    if (sid == serviceId)
-                    {
-                        receivedCursor = doc.RootElement.GetProperty("cursor").GetInt64();
-                        break;
-                    }
-                }
+            var eventId = sseEvent.Data.GetProperty("eventId").GetString();
+            var cursor = sseEvent.Data.GetProperty("cursor").GetInt64();
+            if (eventId == published.EventId && cursor == published.Cursor)
+            {
+                return cursor;
             }
         }
-        catch (OperationCanceledException)
-        {
-            // Timeout — assert below.
-        }
-
-        receivedCursor.Should().NotBeNull("the first live event should be delivered on a fresh connection");
     }
 
     // ─── AC: Server sends heartbeat frames ──────────────────────────────
