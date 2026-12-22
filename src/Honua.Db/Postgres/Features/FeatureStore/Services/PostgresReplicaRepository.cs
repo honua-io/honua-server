@@ -182,7 +182,7 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             SELECT replica_id, replica_name, service_id, owner_id, sync_model, layer_ids,
                    created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids
             FROM honua.replicas
-            WHERE service_id = $1
+            WHERE lower(service_id) = lower($1)
             ORDER BY created_at DESC, replica_id ASC
             """;
 
