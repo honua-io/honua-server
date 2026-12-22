@@ -27,14 +27,59 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(destination);
 
-        var descriptor = (TileExportRasterSourceDescriptor)plan.Source;
-        var layerId = ParseLayerId(descriptor.LayerId);
-
         // A fresh DI scope owns the scoped raster store / metadata graph for the whole streamed
         // enumeration, so the singleton executor never captures a request-lifetime dependency.
         await using var scope = scopeFactory.CreateAsyncScope();
-        var rasterStore = scope.ServiceProvider.GetRequiredService<IRasterStore>();
-        var graphProvider = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
+        var renderContext = await BuildRenderContextAsync(scope.ServiceProvider, plan, cancellationToken).ConfigureAwait(false);
+
+        await TileExportPackagePipeline.WriteAsync(
+            plan,
+            destination,
+            RenderTilesAsync(renderContext, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<RenderTileContext> BuildRenderContextAsync(
+        IServiceProvider services,
+        TileExportJobPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var descriptor = (TileExportRasterSourceDescriptor)plan.Source;
+        var (layerId, snapshot, resolved) = await ResolvePinnedLayerAsync(
+            services, descriptor, cancellationToken).ConfigureAwait(false);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
+        var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
+        var cogResolver = await ResolveCogOnlyResolverAsync(
+            new CogLayerLookup
+            {
+                Services = services,
+                Snapshot = snapshot,
+                Publication = resolved.Publication,
+                MergeStrategy = mergeStrategy,
+                MosaicRule = descriptor.MosaicRule,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return new RenderTileContext
+        {
+            RasterStore = services.GetRequiredService<IRasterStore>(),
+            CogResolver = cogResolver,
+            Plan = plan,
+            LayerId = layerId,
+            MergeStrategy = mergeStrategy,
+            RasterFormat = ResolveRasterFormat(plan.TileImageFormat),
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+        };
+    }
+
+    private static async Task<(int LayerId, MetadataV2GraphSnapshot Snapshot, ImageServerV2Lookups.ResolvedImageLayer Resolved)> ResolvePinnedLayerAsync(
+        IServiceProvider services,
+        TileExportRasterSourceDescriptor descriptor,
+        CancellationToken cancellationToken)
+    {
+        var layerId = ParseLayerId(descriptor.LayerId);
+        var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
 
         // Pin the exact revision the submission captured; the source fence has already verified it is
         // still available, so a null snapshot here is a genuine mid-flight loss and fails the job.
@@ -44,37 +89,7 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var resolved = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, layerId)
             ?? throw new InvalidOperationException(
                 $"ImageServer layer {layerId} is not present in the pinned metadata revision.");
-
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
-        var rasterFormat = ResolveRasterFormat(plan.TileImageFormat);
-        var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
-        var cogResolver = await ResolveCogOnlyResolverAsync(
-            new CogLayerLookup
-            {
-                Services = scope.ServiceProvider,
-                Snapshot = snapshot,
-                Publication = resolved.Publication,
-                MergeStrategy = mergeStrategy,
-                MosaicRule = descriptor.MosaicRule,
-            },
-            cancellationToken).ConfigureAwait(false);
-        var renderContext = new RenderTileContext
-        {
-            RasterStore = rasterStore,
-            CogResolver = cogResolver,
-            Plan = plan,
-            LayerId = layerId,
-            MergeStrategy = mergeStrategy,
-            RasterFormat = rasterFormat,
-            Timestamp = timestamp,
-            TimeStart = timeStart,
-        };
-
-        await TileExportPackagePipeline.WriteAsync(
-            plan,
-            destination,
-            RenderTilesAsync(renderContext, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+        return (layerId, snapshot, resolved);
     }
 
     private readonly record struct CogLayerLookup
