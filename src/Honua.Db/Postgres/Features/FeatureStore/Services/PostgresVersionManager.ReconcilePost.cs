@@ -124,7 +124,8 @@ internal sealed partial class PostgresVersionManager
                 if (!await ApplyFieldMergeAsync(versionId, merge, cancellationToken).ConfigureAwait(false))
                 {
                     var reloaded = await ReadDriftConflictsAsync(
-                        versionId, [(merge.LayerId, merge.ObjectId)], cancellationToken).ConfigureAwait(false);
+                        new DriftReadTarget(versionId, [(merge.LayerId, merge.ObjectId)]),
+                        cancellationToken).ConfigureAwait(false);
                     unresolved.Add(reloaded.Count > 0
                         ? reloaded[0].ToReport()
                         : new VersionReconcileConflict(merge.LayerId, merge.ObjectId, ReplicaConflictType.Attribute));
@@ -627,32 +628,45 @@ internal sealed partial class PostgresVersionManager
         return new OverlapAnalysis(conflicts, merges, visibleGeneration);
     }
 
-    private async Task<List<OverlapConflict>> ReadDriftConflictsAsync(
-        Guid versionId,
-        IReadOnlyList<(int LayerId, long ObjectId)> keys,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await ReadDriftConflictsAsync(connection, null, versionId, keys, cancellationToken).ConfigureAwait(false);
-    }
+    private readonly record struct DriftReadTarget(
+        Guid VersionId,
+        IReadOnlyList<(int LayerId, long ObjectId)> Keys,
+        NpgsqlConnection? Connection = null,
+        NpgsqlTransaction? Transaction = null);
+
+    private readonly record struct PendingConflictInsertTarget(
+        NpgsqlConnection Connection,
+        NpgsqlTransaction Transaction,
+        Guid VersionId);
 
     private async Task<List<OverlapConflict>> ReadDriftConflictsAsync(
+        DriftReadTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (target.Connection is not null)
+        {
+            return await ReadDriftConflictsCoreAsync(target, target.Connection, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadDriftConflictsCoreAsync(target, connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<List<OverlapConflict>> ReadDriftConflictsCoreAsync(
+        DriftReadTarget target,
         NpgsqlConnection connection,
-        NpgsqlTransaction? transaction,
-        Guid versionId,
-        IReadOnlyList<(int LayerId, long ObjectId)> keys,
         CancellationToken cancellationToken)
     {
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
-        var layers = new int[keys.Count];
-        var objectIds = new long[keys.Count];
-        for (var i = 0; i < keys.Count; i++)
+        var layers = new int[target.Keys.Count];
+        var objectIds = new long[target.Keys.Count];
+        for (var i = 0; i < target.Keys.Count; i++)
         {
-            layers[i] = keys[i].LayerId;
-            objectIds[i] = keys[i].ObjectId;
+            layers[i] = target.Keys[i].LayerId;
+            objectIds[i] = target.Keys[i].ObjectId;
         }
 
-        var driftedConflicts = new List<OverlapConflict>(keys.Count);
+        var driftedConflicts = new List<OverlapConflict>(target.Keys.Count);
         await using var select = new NpgsqlCommand($"""
             SELECT ve.layer_id, ve.objectid, ve.operation, (f.objectid IS NOT NULL) AS default_exists,
                    ve.base_attributes::text, f.attributes::text, ve.attributes::text,
@@ -664,14 +678,8 @@ internal sealed partial class PostgresVersionManager
             JOIN unnest(@layers::int[], @oids::bigint[]) AS drifted(layer_id, objectid)
               ON drifted.layer_id = ve.layer_id AND drifted.objectid = ve.objectid
             WHERE ve.version_id = @version
-              AND NOT EXISTS (
-                  SELECT 1 FROM honua.version_conflicts pending
-                  WHERE pending.version_id = ve.version_id
-                    AND pending.layer_id = ve.layer_id
-                    AND pending.objectid = ve.objectid
-                    AND pending.status = 0)
-            """, connection, transaction);
-        select.Parameters.AddWithValue("version", versionId);
+            """, connection, target.Transaction);
+        select.Parameters.AddWithValue("version", target.VersionId);
         select.Parameters.Add(new NpgsqlParameter("layers", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Integer)
         {
             Value = layers,
@@ -722,11 +730,12 @@ internal sealed partial class PostgresVersionManager
         await using var __ = transaction;
 
         var driftedConflicts = await ReadDriftConflictsAsync(
-            connection, transaction, versionId, keys, cancellationToken).ConfigureAwait(false);
+            new DriftReadTarget(versionId, keys, connection, transaction),
+            cancellationToken).ConfigureAwait(false);
+        var insertTarget = new PendingConflictInsertTarget(connection, transaction, versionId);
         foreach (var conflict in driftedConflicts)
         {
-            await InsertPendingConflictAsync(
-                connection, transaction, versionId, conflict.ToReport(), skipIfPending: true, cancellationToken)
+            await InsertPendingConflictAsync(insertTarget, conflict.ToReport(), cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -734,40 +743,27 @@ internal sealed partial class PostgresVersionManager
     }
 
     private static async Task InsertPendingConflictAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        Guid versionId,
+        PendingConflictInsertTarget target,
         VersionReconcileConflict conflict,
-        bool skipIfPending,
         CancellationToken cancellationToken)
     {
-        var sql = skipIfPending
-            ? """
-              INSERT INTO honua.version_conflicts
-                  (version_id, layer_id, objectid, conflict_type, status,
-                   base_attributes, default_attributes, version_attributes,
-                   base_geometry_wkt, default_geometry_wkt, version_geometry_wkt, field_diffs)
-              SELECT @version, @layer, @objectid, @type, 0,
-                     @base_attrs::jsonb, @default_attrs::jsonb, @version_attrs::jsonb,
-                     @base_geom, @default_geom, @version_geom, @field_diffs::jsonb
-              WHERE NOT EXISTS (
-                  SELECT 1 FROM honua.version_conflicts pending
-                  WHERE pending.version_id = @version
-                    AND pending.layer_id = @layer
-                    AND pending.objectid = @objectid
-                    AND pending.status = 0)
-              """
-            : """
-              INSERT INTO honua.version_conflicts
-                  (version_id, layer_id, objectid, conflict_type, status,
-                   base_attributes, default_attributes, version_attributes,
-                   base_geometry_wkt, default_geometry_wkt, version_geometry_wkt, field_diffs)
-              VALUES (@version, @layer, @objectid, @type, 0,
-                      @base_attrs::jsonb, @default_attrs::jsonb, @version_attrs::jsonb,
-                      @base_geom, @default_geom, @version_geom, @field_diffs::jsonb)
-              """;
-        await using var insert = new NpgsqlCommand(sql, connection, transaction);
-        insert.Parameters.AddWithValue("version", versionId);
+        const string sql = """
+            INSERT INTO honua.version_conflicts
+                (version_id, layer_id, objectid, conflict_type, status,
+                 base_attributes, default_attributes, version_attributes,
+                 base_geometry_wkt, default_geometry_wkt, version_geometry_wkt, field_diffs)
+            SELECT @version, @layer, @objectid, @type, 0,
+                   @base_attrs::jsonb, @default_attrs::jsonb, @version_attrs::jsonb,
+                   @base_geom, @default_geom, @version_geom, @field_diffs::jsonb
+            WHERE NOT EXISTS (
+                SELECT 1 FROM honua.version_conflicts pending
+                WHERE pending.version_id = @version
+                  AND pending.layer_id = @layer
+                  AND pending.objectid = @objectid
+                  AND pending.status = 0)
+            """;
+        await using var insert = new NpgsqlCommand(sql, target.Connection, target.Transaction);
+        insert.Parameters.AddWithValue("version", target.VersionId);
         insert.Parameters.AddWithValue("layer", conflict.LayerId);
         insert.Parameters.AddWithValue("objectid", conflict.ObjectId);
         insert.Parameters.AddWithValue("type", (short)conflict.ConflictType);
@@ -922,10 +918,10 @@ internal sealed partial class PostgresVersionManager
             await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        var insertTarget = new PendingConflictInsertTarget(connection, transaction, versionId);
         foreach (var conflict in conflicts)
         {
-            await InsertPendingConflictAsync(
-                connection, transaction, versionId, conflict, skipIfPending: false, cancellationToken)
+            await InsertPendingConflictAsync(insertTarget, conflict, cancellationToken)
                 .ConfigureAwait(false);
         }
 
