@@ -24,7 +24,7 @@ internal static partial class FeatureServerEndpoints
         => fieldType is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger &&
             ReadWholeNumber(key) is null &&
             double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
-            double.IsInteger(number) && Math.Abs(number) < LongRangeLimit;
+            double.IsInteger(number) && number is >= -LongRangeLimit and < LongRangeLimit;
 
     // Reads the digits as written: a double or decimal would round a large key or a tiny fraction onto another row's key.
     private static long? ReadWholeNumber(string? text)

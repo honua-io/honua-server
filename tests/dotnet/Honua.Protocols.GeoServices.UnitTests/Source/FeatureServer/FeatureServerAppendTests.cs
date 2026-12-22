@@ -469,6 +469,8 @@ public sealed class FeatureServerAppendTests
     [InlineData(MetadataV2FieldType.BigInteger, 9007199254740992L, "9007199254740992.5")]
     [InlineData(MetadataV2FieldType.Integer, 5L, "5.00000000000000000000000000000001")]
     [InlineData(MetadataV2FieldType.Integer, 0L, "1e-400")]
+    [InlineData(MetadataV2FieldType.BigInteger, long.MinValue, "-9223372036854775807.5")]
+    [InlineData(MetadataV2FieldType.BigInteger, long.MinValue, "-9223372036854775809")]
     public async Task LoadAppendUpsertMatches_FractionThatADoubleRoundsToAWholeKey_IsRefused(
         MetadataV2FieldType fieldType, object storedValue, string incomingJson)
     {
