@@ -274,8 +274,14 @@ internal sealed partial class DurableRestoreWorker(
         }
         finally
         {
-            if (!passInterrupted) await ClearTransientFailureAsync(id).ConfigureAwait(false);
-            await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
+            try
+            {
+                if (!passInterrupted) await ClearTransientFailureAsync(id).ConfigureAwait(false);
+            }
+            finally
+            {
+                await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
+            }
         }
     }
 

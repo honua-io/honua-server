@@ -54,7 +54,13 @@ public sealed class DeployRollbackRecoveryTests
         using var worker = CreateRestoreWorker(harness.Store, proposal, payload.DesiredRevision);
         await worker.ReconcileAsync(restore.OperationId, CancellationToken.None);
 
-        (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(expected);
+        var settled = (await harness.Store.GetAsync(restore.OperationId))!;
+        settled.Status.Should().Be(expected);
+        if (expected == WorkflowOperationStatus.Reconciling)
+        {
+            settled.TransientFailureSince.Should().NotBeNull();
+            settled.UpdatedAt.Should().Be(restore.UpdatedAt);
+        }
     }
 
     [UnitTest]

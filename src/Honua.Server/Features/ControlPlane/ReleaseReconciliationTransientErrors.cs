@@ -26,11 +26,11 @@ internal static class ReleaseReconciliationTransientErrors
             return;
         }
 
-        var now = DateTimeOffset.UtcNow;
         try
         {
+            // UpdatedAt stays as it is, because a waiting restore measures its provider timeout from it.
             await workflowStore
-                .TrySetAsync(operation with { TransientFailureSince = now, UpdatedAt = now }, cancellationToken: cancellationToken)
+                .TrySetAsync(operation with { TransientFailureSince = DateTimeOffset.UtcNow }, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (IsTransient(ex))
