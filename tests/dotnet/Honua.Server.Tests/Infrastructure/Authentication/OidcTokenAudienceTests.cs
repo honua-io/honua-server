@@ -105,6 +105,86 @@ public sealed class OidcTokenAudienceTests
         Assert.False(narrowed.AudienceValidator!(token.Audiences, token, narrowed));
     }
 
+    [UnitTest]
+    public void Build_MultipleProviders_DoesNotShareConfiguredAgentAudienceAcrossIssuers()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Generic:Enabled"] = "true",
+            ["Generic:Authority"] = "https://issuer-a.example",
+            ["Generic:ClientId"] = "client-a",
+            ["Okta:Enabled"] = "true",
+            ["Okta:OrgUrl"] = "example.okta.test",
+            ["Okta:ClientId"] = "client-b",
+            ["AgentAudiences:0"] = "shared-agent-aud"
+        }).Build();
+        var options = new OidcAuthenticationOptions();
+        configuration.Bind(options);
+        var parameters = OidcTokenValidationParametersFactory.Build(options, NoRuntimeProviders).Parameters;
+
+        var tokenA = new JwtSecurityToken(issuer: "https://issuer-a.example", audience: "shared-agent-aud");
+        var tokenB = new JwtSecurityToken(issuer: "https://example.okta.test/oauth2/default", audience: "shared-agent-aud");
+
+        Assert.False(parameters.AudienceValidator!(tokenA.Audiences, tokenA, parameters));
+        Assert.False(parameters.AudienceValidator!(tokenB.Audiences, tokenB, parameters));
+        Assert.DoesNotContain("shared-agent-aud", parameters.ValidAudiences);
+    }
+
+    [UnitTest]
+    public void Build_SingleProvider_AcceptsConfiguredAgentAudienceOnlyForThatProvider()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Generic:Enabled"] = "true",
+            ["Generic:Authority"] = "https://issuer-a.example",
+            ["Generic:ClientId"] = "client-a",
+            ["AgentAudiences:0"] = "provider-a-agent-aud",
+            ["TokenValidation:ValidIssuers:0"] = "https://extra.example",
+            ["TokenValidation:ValidAudiences:0"] = "extra-aud"
+        }).Build();
+        var options = new OidcAuthenticationOptions();
+        configuration.Bind(options);
+        var parameters = OidcTokenValidationParametersFactory.Build(options, NoRuntimeProviders).Parameters;
+
+        var providerToken = new JwtSecurityToken(issuer: "https://issuer-a.example", audience: "provider-a-agent-aud");
+        var extraIssuerAgentToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "provider-a-agent-aud");
+        var extraIssuerExplicitToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "extra-aud");
+
+        Assert.True(parameters.AudienceValidator!(providerToken.Audiences, providerToken, parameters));
+        Assert.False(parameters.AudienceValidator!(extraIssuerAgentToken.Audiences, extraIssuerAgentToken, parameters));
+        Assert.True(parameters.AudienceValidator!(extraIssuerExplicitToken.Audiences, extraIssuerExplicitToken, parameters));
+    }
+
+    [UnitTest]
+    public void Build_UnpairedIssuer_DoesNotAcceptProviderSpecificAudiences()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Generic:Enabled"] = "true",
+            ["Generic:Authority"] = "https://issuer-a.example",
+            ["Generic:ClientId"] = "client-a",
+            ["Auth0:Enabled"] = "true",
+            ["Auth0:Domain"] = "example.auth0.test",
+            ["Auth0:ClientId"] = "auth0-client",
+            ["Auth0:Audience"] = "https://api.auth0.test",
+            ["TokenValidation:ValidIssuers:0"] = "https://extra.example",
+            ["TokenValidation:ValidAudiences:0"] = "extra-aud"
+        }).Build();
+        var options = new OidcAuthenticationOptions();
+        configuration.Bind(options);
+        var parameters = OidcTokenValidationParametersFactory.Build(options, NoRuntimeProviders).Parameters;
+
+        var genericClientToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "client-a");
+        var auth0AudienceToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "https://api.auth0.test");
+        var auth0ClientToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "auth0-client");
+        var explicitAudienceToken = new JwtSecurityToken(issuer: "https://extra.example", audience: "extra-aud");
+
+        Assert.False(parameters.AudienceValidator!(genericClientToken.Audiences, genericClientToken, parameters));
+        Assert.False(parameters.AudienceValidator!(auth0AudienceToken.Audiences, auth0AudienceToken, parameters));
+        Assert.False(parameters.AudienceValidator!(auth0ClientToken.Audiences, auth0ClientToken, parameters));
+        Assert.True(parameters.AudienceValidator!(explicitAudienceToken.Audiences, explicitAudienceToken, parameters));
+    }
+
     private static OidcAuthenticationOptions CreateOptions(bool enabled)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

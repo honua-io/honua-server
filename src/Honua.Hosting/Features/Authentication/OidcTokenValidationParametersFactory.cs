@@ -35,8 +35,10 @@ internal static class OidcTokenValidationParametersFactory
 
         var issuers = new HashSet<string>(StringComparer.Ordinal);
         var audiences = new HashSet<string>(StringComparer.Ordinal);
+        var explicitAudiences = new HashSet<string>(StringComparer.Ordinal);
         var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var authorities = new List<string>();
+        var configuredProviderCount = 0;
 
         foreach (var provider in OidcProviderCatalog.GetProviders(options, runtimeProviders))
         {
@@ -45,7 +47,10 @@ internal static class OidcTokenValidationParametersFactory
                 continue;
             }
 
-            AddProviderBinding(provider, options, issuers, audiences, audiencesByIssuer, authorities);
+            if (AddProviderBinding(provider, options, issuers, audiences, audiencesByIssuer, authorities))
+            {
+                configuredProviderCount++;
+            }
         }
 
         foreach (var issuer in options.TokenValidation.ValidIssuers)
@@ -60,18 +65,21 @@ internal static class OidcTokenValidationParametersFactory
         {
             if (!string.IsNullOrWhiteSpace(audience))
             {
-                audiences.Add(audience);
+                var trimmed = audience.Trim();
+                audiences.Add(trimmed);
+                explicitAudiences.Add(trimmed);
             }
         }
 
-        AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
+        AddAgentAudiences(options.AgentAudiences, configuredProviderCount, audiences, audiencesByIssuer);
 
         parameters.ValidIssuers = issuers.ToArray();
         parameters.ValidAudiences = audiences.ToArray();
         if (options.TokenValidation.ValidateAudience && audiencesByIssuer.Count > 0)
         {
             var pairing = audiencesByIssuer;
-            parameters.AudienceValidator = (tokenAudiences, securityToken, validationParameters) =>
+            var unpairedAudiences = explicitAudiences;
+            parameters.AudienceValidator = (tokenAudiences, securityToken, _) =>
             {
                 if (AcceptClientIdAudience(options, securityToken))
                 {
@@ -84,10 +92,8 @@ internal static class OidcTokenValidationParametersFactory
                     return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
                 }
 
-                var fallback = validationParameters.ValidAudiences;
-                return tokenAudiences is not null && fallback is not null &&
-                    tokenAudiences.Any(audience =>
-                        fallback.Any(valid => string.Equals(valid, audience, StringComparison.Ordinal)));
+                return tokenAudiences is not null &&
+                    tokenAudiences.Any(unpairedAudiences.Contains);
             };
         }
 
@@ -102,9 +108,16 @@ internal static class OidcTokenValidationParametersFactory
 
     private static void AddAgentAudiences(
         string[] agentAudiences,
+        int configuredProviderCount,
         HashSet<string> audiences,
         Dictionary<string, HashSet<string>> audiencesByIssuer)
     {
+        // Unbound agent audiences can only be paired unambiguously when at most one provider is configured.
+        if (configuredProviderCount > 1)
+        {
+            return;
+        }
+
         foreach (var agentAudience in agentAudiences)
         {
             if (string.IsNullOrWhiteSpace(agentAudience))
@@ -189,7 +202,7 @@ internal static class OidcTokenValidationParametersFactory
     // spellings must select that provider's audiences rather than the union of every provider's.
     private static string AudiencePairingKey(string issuer) => issuer.Trim().TrimEnd('/');
 
-    private static void AddProviderBinding(
+    private static bool AddProviderBinding(
         OidcProviderRegistration provider,
         OidcAuthenticationOptions options,
         HashSet<string> issuers,
@@ -199,7 +212,7 @@ internal static class OidcTokenValidationParametersFactory
     {
         if (string.IsNullOrWhiteSpace(provider.Authority) || string.IsNullOrWhiteSpace(provider.ClientId))
         {
-            return;
+            return false;
         }
 
         var authority = provider.Authority.Trim();
@@ -241,5 +254,7 @@ internal static class OidcTokenValidationParametersFactory
                 audiences.Add(audience);
             }
         }
+
+        return true;
     }
 }
