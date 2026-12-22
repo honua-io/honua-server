@@ -104,6 +104,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua://catalog/features",
         "honua://ops/health",
         "honua://ops/findings",
+        "honua://styles/{styleId}",
         "honua://published-services",
         "honua://published-services/{serviceId}",
         "honua://deployments",
@@ -292,6 +293,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             McpTelemetry.ResourceFamily.Catalog,
             McpTelemetry.ResourceFamily.OpsHealth,
             McpTelemetry.ResourceFamily.OpsFindings,
+            McpTelemetry.ResourceFamily.Styles,
             McpTelemetry.ResourceFamily.PublishedServices,
             McpTelemetry.ResourceFamily.Deployments,
             McpTelemetry.ResourceFamily.PromotionIndex
@@ -792,6 +794,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             new WorkspaceResource(jobService, NullLogger<WorkspaceResource>.Instance),
             new ProcessCatalogResource(jobService, NullLogger<ProcessCatalogResource>.Instance),
             new FeatureCatalogResource(jobService, NullLogger<FeatureCatalogResource>.Instance),
+            new StyleResource(jobService, NullLogger<StyleResource>.Instance),
             new OpsHealthResource(NullLogger<OpsHealthResource>.Instance),
             new OpsFindingsResource(NullLogger<OpsFindingsResource>.Instance),
             new PublishedServiceResource(

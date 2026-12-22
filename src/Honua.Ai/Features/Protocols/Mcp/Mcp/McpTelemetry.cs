@@ -89,6 +89,7 @@ internal static class McpTelemetry
         public const string Workspaces = "workspaces";
         public const string Catalog = "catalog";
         public const string PublishedServices = "published-services";
+        public const string Styles = "styles";
         public const string Deployments = "deployments";
         public const string Maps = "maps";
         public const string Apps = "apps";

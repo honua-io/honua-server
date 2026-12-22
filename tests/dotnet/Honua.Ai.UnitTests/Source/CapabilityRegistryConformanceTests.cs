@@ -415,6 +415,7 @@ public sealed class CapabilityRegistryConformanceTests
             new WorkspaceResource(jobService, NullLogger<WorkspaceResource>.Instance),
             new ProcessCatalogResource(jobService, NullLogger<ProcessCatalogResource>.Instance),
             new FeatureCatalogResource(jobService, NullLogger<FeatureCatalogResource>.Instance),
+            new StyleResource(jobService, NullLogger<StyleResource>.Instance),
             new OpsHealthResource(NullLogger<OpsHealthResource>.Instance),
             new OpsFindingsResource(NullLogger<OpsFindingsResource>.Instance),
             new PublishedServiceResource(

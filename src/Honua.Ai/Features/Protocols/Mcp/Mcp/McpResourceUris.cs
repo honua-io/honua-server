@@ -15,6 +15,7 @@ internal static class McpResourceUris
     public const string ProposalsPrefix = "honua://proposals/";
     public const string CatalogProcesses = "honua://catalog/processes";
     public const string CatalogFeatures = "honua://catalog/features";
+    public const string StylesPrefix = "honua://styles/";
     public const string OpsHealth = "honua://ops/health";
     public const string OpsFindings = "honua://ops/findings";
 
@@ -65,6 +66,19 @@ internal static class McpResourceUris
 
         serviceId = decoded;
         return true;
+    }
+
+    // The id exactly as written, then percent-decoded: listings write it raw, a client may encode it.
+    public static string[] StyleIdCandidates(string uri)
+    {
+        if (uri is null || !uri.StartsWith(StylesPrefix, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(Uri.UnescapeDataString(uri[StylesPrefix.Length..])))
+        {
+            return [];
+        }
+
+        var written = uri[StylesPrefix.Length..];
+        var decoded = Uri.UnescapeDataString(written);
+        return string.Equals(written, decoded, StringComparison.Ordinal) ? [written] : [written, decoded];
     }
 
     public static string DeploymentUri(string deploymentId) => $"{DeploymentsPrefix}{deploymentId}";
