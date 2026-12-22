@@ -11,6 +11,25 @@ internal sealed partial class AwsEcsAlbDeployBackend
         => EnsureAlarmAdmissionAsync(
             operation.Deploy ?? throw new InvalidOperationException("Deploy metadata is missing."), cancellationToken);
 
+    // Once the service runs the candidate there is nothing left to refuse; the operation moves on so the candidate is observed.
+    private async Task EnsureActivationAdmittedAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await EnsureAlarmAdmissionAsync(operation.Deploy!, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DeployAdmissionBlockedException) when (ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
+        {
+            var target = ResolveTarget(operation.Deploy!);
+            var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.Equals(service.TaskDefinitionArn, operation.ProviderOperationId, StringComparison.Ordinal))
+            {
+                throw;
+            }
+        }
+    }
+
     private async Task EnsureAlarmAdmissionAsync(DeployOperationSpec spec, CancellationToken cancellationToken)
     {
         if (AlarmAdmission is not null &&
