@@ -24079,6 +24079,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_AgentAdministrator_RequiresHumanAndLeavesSceneAbsent",
+        "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_CompressedLatLon_WithoutProjectedEpsg_PreservesAxisOrder",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_Copc_RequiresSynchronousExecution",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_EmptyFile_Returns400",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_InvalidSourceEpsg_Returns400",
@@ -26600,6 +26601,10 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_UnionResults_ReturnsSingleGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_WithTooManyDistances_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_WithTooManyGeometries_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_GeodesicCurvesThatCrossTooOften_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicFeetCrsConvertsMetersBeforeBudgetCheck_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicGeographicWellSpacedTeeth_Returns200",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicWebMercatorAt60NScalesMetersBeforeBudgetCheck_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceResultLimitTests.Buffer_AnonymousCallerAboveResultBudget_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceResultLimitTests.Buffer_ManyDistancesOfAPoint_ReturnsEveryRing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Buffer_HostileUnitInjection_Returns400"
@@ -26773,6 +26778,10 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Generalize_GeographicAt60NWithMetersUnit_UsesLocalGroundDistance",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Generalize_SinglePartSpanningLatitudes_KeepsVertexBeyondMaxDeviation",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Generalize_WebMercatorAt60NWithMetersUnit_UsesLocalGroundDistance",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Generalize_WebMercatorMultipartSpanningLatitudes_UsesPerPartScale",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.Generalize_DeviationUnitConvertsToSpatialReferenceUnits",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceMeasureAnalysisTests.Generalize_PostPolyline_RemovesNearCollinearVertices",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Generalize_RingThatCrossesItselfTooOften_Returns400BeforeTheRepair"
@@ -26861,6 +26870,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygonNegativeDistance_GrowsArea",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolygon_ShrinksArea",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceEditOperationsTests.Offset_PostPolyline_ReturnsParallelLine",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Offset_GeographicAt60NWithMetersUnit_MatchesGroundDistance",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Offset_WebMercatorAt60NWithMetersUnit_MatchesGroundDistance",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceLocalMetricTests.Offset_WebMercatorMultipartSpanningLatitudes_UsesPerPartScale",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Offset_CurvesThatCrossTooOften_Returns400"
       ],
       "security_tests": [],

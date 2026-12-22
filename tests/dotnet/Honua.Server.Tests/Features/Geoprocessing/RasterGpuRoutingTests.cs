@@ -592,18 +592,15 @@ public sealed class RasterGpuRoutingTests
     {
         var jobService = CreateJobService(CreateRasterGpuEnabledOptions(), isEntitled: true, out var store, withGpuBridge: false);
 
-        var act = () => jobService.SubmitJobAsync(
-            CreateRasterPlan(
-                "surface.viewshed", width: 10, height: 10,
-                extraInputs: new Dictionary<string, string> { ["observerX"] = "10", ["observerY"] = "20" }),
-            idempotencyKey: null,
-            CreatePrincipal());
+        var act = () => jobService.SubmitJobAsync(CreateViewshedPlan(computeTier: "auto"), idempotencyKey: null, CreatePrincipal());
 
         await act.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*'surface.viewshed'*native GDAL worker*");
         await store.DidNotReceiveWithAnyArgs().TryCreateAsync(default!, default, default);
     }
 
-    private static AnalysisPlan CreateGpuTierViewshedPlan() => new()
+    private static AnalysisPlan CreateGpuTierViewshedPlan() => CreateViewshedPlan(computeTier: "gpu");
+
+    private static AnalysisPlan CreateViewshedPlan(string computeTier) => new()
     {
         PlanId = "submit-viewshed-gpu-bridge",
         IntentId = "intent-viewshed-gpu-bridge",
@@ -619,7 +616,7 @@ public sealed class RasterGpuRoutingTests
                     ["source"] = StubBase64,
                     ["observerX"] = "10",
                     ["observerY"] = "20",
-                    ["computeTier"] = "gpu",
+                    ["computeTier"] = computeTier,
                 },
             },
         ],
