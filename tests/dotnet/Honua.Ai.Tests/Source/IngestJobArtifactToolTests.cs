@@ -118,6 +118,26 @@ public sealed class IngestJobArtifactToolTests
     private static DefaultHttpContext CreateAdminHttpContext(string? tenantId, ServerJobArtifactImportReceipt? receipt = null)
     {
         var services = new ServiceCollection();
+        AddAdminAuthorization(services);
+        services.AddSingleton(Substitute.For<IFileImportService>());
+        services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
+        services.AddSingleton(CreateLedger(receipt));
+        services.AddSingleton(CreateTenantContext(tenantId));
+
+        return new DefaultHttpContext
+        {
+            RequestServices = services.BuildServiceProvider(),
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, "admin-1"),
+                    new Claim(ClaimTypes.Role, "admin"),
+                ],
+                "Test")),
+        };
+    }
+
+    private static void AddAdminAuthorization(IServiceCollection services)
+    {
         services.AddLogging();
         services.AddHttpContextAccessor();
         services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, Honua.Infrastructure.Authentication.AdminPermissionAuthorizationHandler>();
@@ -131,9 +151,10 @@ public sealed class IngestJobArtifactToolTests
                     Honua.Infrastructure.Authentication.AdminApiKeyPermission.ScopedAdminRole);
                 policy.AddRequirements(new Honua.Infrastructure.Authentication.AdminPermissionRequirement());
             }));
-        services.AddSingleton(Substitute.For<IFileImportService>());
-        services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
+    }
 
+    private static IServerJobArtifactImportLedger CreateLedger(ServerJobArtifactImportReceipt? receipt)
+    {
         var ledger = Substitute.For<IServerJobArtifactImportLedger>();
         if (receipt is not null)
         {
@@ -144,8 +165,11 @@ public sealed class IngestJobArtifactToolTests
                 .Returns(Task.FromResult(receipt));
         }
 
-        services.AddSingleton(ledger);
+        return ledger;
+    }
 
+    private static ITenantContext CreateTenantContext(string? tenantId)
+    {
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns(tenantId);
         tenant.Source.Returns(tenantId is null ? TenantContextSource.Anonymous : TenantContextSource.Claim);
@@ -163,18 +187,6 @@ public sealed class IngestJobArtifactToolTests
                 call[1] = null;
                 return true;
             });
-        services.AddSingleton(tenant);
-
-        var context = new DefaultHttpContext
-        {
-            RequestServices = services.BuildServiceProvider(),
-            User = new ClaimsPrincipal(new ClaimsIdentity(
-                [
-                    new Claim(ClaimTypes.NameIdentifier, "admin-1"),
-                    new Claim(ClaimTypes.Role, "admin"),
-                ],
-                "Test")),
-        };
-        return context;
+        return tenant;
     }
 }
