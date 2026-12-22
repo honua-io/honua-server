@@ -33,7 +33,7 @@ public sealed class RequestSecretDestinationGuardTests
             .Select(file => (File: file, Relative: Path.GetRelativePath(repoRoot, file).Replace('\\', '/')))
             .Where(entry => !entry.Relative.Contains("/bin/", StringComparison.Ordinal)
                             && !entry.Relative.Contains("/obj/", StringComparison.Ordinal))
-            .Where(entry => DataConnectionSecretCall.IsMatch(StripComments(File.ReadAllText(entry.File))))
+            .Where(entry => DataConnectionSecretCall.IsMatch(ArchitectureTestHelpers.StripComments(File.ReadAllText(entry.File))))
             .Select(entry => entry.Relative)
             .ToList();
 
@@ -43,11 +43,5 @@ public sealed class RequestSecretDestinationGuardTests
             "a request-supplied secret sent to a remote service must be resolved with ResolveForDestinationsAsync, "
             + "which binds it to the destination's origin; only data connections, whose resolved value names its own host, "
             + "may resolve without a destination");
-    }
-
-    private static string StripComments(string source)
-    {
-        var noBlockComments = Regex.Replace(source, "/\\*.*?\\*/", string.Empty, RegexOptions.Singleline);
-        return Regex.Replace(noBlockComments, "//[^\n]*", string.Empty);
     }
 }

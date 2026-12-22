@@ -23,7 +23,6 @@
     "README.md",
     "SECURITY.md",
     "THIRD-PARTY-NOTICES.md",
-    "coverlet.runsettings",
     "docker-compose.yml",
     "docker/",
     "docs/",

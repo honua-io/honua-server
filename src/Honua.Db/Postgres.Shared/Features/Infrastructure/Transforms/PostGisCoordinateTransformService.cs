@@ -422,12 +422,10 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             // Execute selected pipelines as coordinate operations, not CRS definitions,
             // routing through DatumTransformSql so +proj=noop, projected-endpoint composition,
             // and Web Mercator latitude clamping apply consistently.
-            var transformExpression = DatumTransformSql.BuildTransformExpression("p.src", toSrid, selection, fromSrid);
-
             command.CommandText = $"""
                 SELECT ST_X(geom) AS x, ST_Y(geom) AS y
                 FROM (
-                    SELECT {transformExpression} AS geom
+                    SELECT {DatumTransformSql.BuildTransformExpression("p.src", toSrid, selection, fromSrid)} AS geom
                     FROM (
                         SELECT ST_SetSRID(ST_MakePoint(@x, @y), @fromSrid) AS src
                     ) p
@@ -482,11 +480,10 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
                 .OpenConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = connection.CreateCommand();
-            var transformExpression = DatumTransformSql.BuildTransformExpression("p.src", toSrid, selection, fromSrid);
             command.CommandText = $"""
                 SELECT ST_X(t.geom) AS x, ST_Y(t.geom) AS y
                 FROM (
-                    SELECT {transformExpression} AS geom,
+                    SELECT {DatumTransformSql.BuildTransformExpression("p.src", toSrid, selection, fromSrid)} AS geom,
                            p.ord
                     FROM (
                         SELECT ST_SetSRID(ST_MakePoint(u.x, u.y), @fromSrid) AS src,

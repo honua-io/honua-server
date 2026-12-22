@@ -75,9 +75,6 @@ internal static partial class WmtsRequestHandlers
         public MetadataV2GraphSnapshot? Snapshot { get; init; }
     }
 
-    private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
-
     [Flags]
     private enum WmtsCapabilitiesSections
     {
@@ -169,7 +166,7 @@ internal static partial class WmtsRequestHandlers
             }
 
             var svcDef = serviceResult.Resource!;
-            if (!IsProtocolEnabled(svcDef, WmtsProtocolName))
+            if (!ServiceProtocols.IsProtocolEnabled(svcDef, WmtsProtocolName))
             {
                 return StandardErrorHelpers.CreateNotFound(context, $"{WmtsProtocolName} is not enabled for this service.");
             }
@@ -748,6 +745,7 @@ internal static partial class WmtsRequestHandlers
             CustomGridGeometry = customGridGeometry,
             BypassCache = ShouldDisableWmtsCaching(context)
         };
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         return await WmtsTileCache.GetOrRenderAsync(
             new WmtsTileCache.WmtsTileGetOrRenderRequest
             {
@@ -1081,6 +1079,7 @@ internal static partial class WmtsRequestHandlers
             return queryError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
         return FormatWmtsFeatureInfoResponse(
             queryResult.Items,
@@ -1101,6 +1100,7 @@ internal static partial class WmtsRequestHandlers
         {
             var resource = snapshot.ResolveResource(publication);
             if (!snapshot.IsRoutable(publication)
+                || !ServiceProtocols.IsProtocolEnabled(service, publication, WmtsProtocolName)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
@@ -1471,7 +1471,7 @@ internal static partial class WmtsRequestHandlers
 
             var legendLayers = new HashSet<int>();
             var styleCatalog = request.HttpContext.RequestServices.GetService<ILayerStyleCatalog>();
-            if (IsProtocolEnabled(service, "Wms") && styleCatalog is not null)
+            if (ServiceProtocols.IsProtocolEnabled(service, "Wms") && styleCatalog is not null)
             {
                 var styleSources = new RasterStyleSources(
                     styleCatalog, request.HttpContext.RequestServices.GetService<IGeoServicesStyleConverter>());

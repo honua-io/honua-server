@@ -12,6 +12,7 @@ using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -230,12 +231,42 @@ public sealed class DurableRestoreWorkerTests
         await harness.Customer.Received(validProof ? 1 : 0).SucceededAsync(Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Reconcile_CancellationDuringExecution_LogsDebugWithoutRecordingFailure()
+    {
+        var logger = Substitute.For<ILogger<DurableRestoreWorker>>();
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
+        var harness = new Harness("awaiting-deploy", logger);
+        using var cancellation = new CancellationTokenSource();
+        harness.Store
+            .When(store => store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(_ =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            });
+
+        await harness.Worker.ReconcileAsync(harness.RestoreId, cancellation.Token);
+
+        var logged = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments())
+            .Select(args => (Level: (LogLevel)args[0]!, EventId: (EventId)args[1]!))
+            .ToArray();
+        Assert.Equal(WorkflowOperationStatus.Reconciling, harness.Restore.Status);
+        Assert.Contains(logged, entry => entry.EventId.Id == 9584 && entry.Level == LogLevel.Debug);
+        Assert.Contains(logged, entry => entry.EventId.Id == 9586 && entry.Level == LogLevel.Debug);
+        Assert.DoesNotContain(logged, entry => entry.EventId.Id == 9580);
+    }
+
     private sealed class Harness
     {
         public string RestoreId => "restore-test";
         public IPreMigrationRestoreAudit Audit { get; } = Substitute.For<IPreMigrationRestoreAudit>();
         public IServingCustomerProbe Customer { get; } = Substitute.For<IServingCustomerProbe>();
         public IConnectionSecretRetarget Secrets { get; } = Substitute.For<IConnectionSecretRetarget>();
+        public IWorkflowOperationStore Store { get; }
         public WorkflowOperationRecord Restore { get; set; }
         public IOperationProposalStore Proposals { get; } = Substitute.For<IOperationProposalStore>();
         public WorkflowOperationRecord Deployment { get; set; }
@@ -261,7 +292,7 @@ public sealed class DurableRestoreWorkerTests
             };
         }
 
-        public Harness(string phase)
+        public Harness(string phase, ILogger<DurableRestoreWorker>? logger = null)
         {
             const string host = "db.internal";
             var payload = new DeployExecutionPayload { TargetId = "cell", DesiredRevision = "prior", Rollback = true }.Serialize();
@@ -296,6 +327,7 @@ public sealed class DurableRestoreWorkerTests
                 UpdatedAt = DateTimeOffset.UtcNow
             };
             var store = Substitute.For<IWorkflowOperationStore>();
+            Store = store;
             store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
             store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
                 call.Arg<string>() == RestoreId ? Restore : Deployment);
@@ -314,7 +346,7 @@ public sealed class DurableRestoreWorkerTests
             var workflow = new DeployWorkflowService(Substitute.For<IDeployTargetRegistry>(), [store], [],
                 Substitute.For<IOperatorApprovalEvaluator>(), NullLogger<DeployWorkflowService>.Instance);
             Worker = new DurableRestoreWorker(store, Proposals, null!,
-                new DeployOperationExecutor(workflow), verifier, Audit, NullLogger<DurableRestoreWorker>.Instance);
+                new DeployOperationExecutor(workflow), verifier, Audit, logger ?? NullLogger<DurableRestoreWorker>.Instance);
         }
     }
 }

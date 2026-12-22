@@ -16,4 +16,11 @@ public sealed record FeatureChangeWindow
 
     // Read individual DEFAULT-branch journal entries in generation order, including all deletions.
     public bool PreserveIndividualChanges { get; init; }
+
+    // Optional keyset cursor (generation, objectid) for deterministic store-level paging
+    // within (SinceGeneration, ThroughGeneration]. When set, rows at or before the cursor
+    // are excluded and results are ordered by (generation, objectid).
+    public long? AfterGeneration { get; init; }
+
+    public long? AfterObjectId { get; init; }
 }
