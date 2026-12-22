@@ -235,7 +235,8 @@ internal sealed partial class ODataBatchHandler
         bool requireSnapshot = false)
     {
         var ifMatch = GetHeaderValue(headers, "If-Match");
-        if (!requireSnapshot && string.IsNullOrWhiteSpace(ifMatch))
+        var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
+        if (!requireSnapshot && string.IsNullOrWhiteSpace(ifMatch) && string.IsNullOrWhiteSpace(ifNoneMatch))
         {
             return;
         }

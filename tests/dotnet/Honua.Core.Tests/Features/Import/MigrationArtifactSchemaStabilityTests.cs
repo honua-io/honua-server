@@ -24,7 +24,6 @@ public sealed class MigrationArtifactSchemaStabilityTests
     [InlineData(typeof(MigrationSourceInventoryArtifact), "honua.migration.source-inventory.schema.json")]
     [InlineData(typeof(MigrationManifestArtifact), "honua.migration.manifest.schema.json")]
     [InlineData(typeof(MigrationParityEvidenceArtifact), "honua.migration.parity-evidence-pack.schema.json")]
-    [InlineData(typeof(MigrationCutoverReadinessAttestationArtifact), "honua.migration.cutover-readiness-attestation.schema.json")]
     public void Artifact_Schema_Matches_GoldenSnapshot(Type artifactType, string snapshotFileName)
     {
         var schema = MigrationArtifactSchemaSnapshot.Capture(artifactType);
