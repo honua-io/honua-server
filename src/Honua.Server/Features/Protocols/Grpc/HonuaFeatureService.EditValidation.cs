@@ -92,7 +92,7 @@ internal sealed partial class HonuaFeatureService
         };
         // Rows the stored subtype refuses are still checked for ownership, so a caller who may not edit a row learns nothing about it.
         var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
-        ValidateUniqueUpdateTargets(owned, RejectedRows(invalidRows, FeatureEditOperationKind.Update));
+        ValidateUniqueTargets(edit, rules with { Batch = owned }, visible.Stored);
         // Change events carry the stamped tracking values, as GeoServices events do.
         var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);
         var gate = await CheckEditGateAsync(call, rules with { Batch = stamped }, visible.Stored).ConfigureAwait(false);
@@ -103,6 +103,18 @@ internal sealed partial class HonuaFeatureService
             GlobalIds = globalIds,
             RequestBatch = GrpcEditorTracking.Stamp(call.Layer.Resource, requestBatch, stamp),
         };
+    }
+
+    // A refused row is never written, so it does not count as a repeated target.
+    private static void ValidateUniqueTargets(
+        PreparedGrpcEdit edit, FeatureEditPreparation owned, IReadOnlyDictionary<long, Feature> storedRows)
+    {
+        var snapshots = ValidationSnapshots(storedRows);
+        var outsideSubtypeDomain = FeatureEditGate.ValidateSubtypeDomains(
+            edit.Call.Layer.Resource, owned.Batch, row => FeatureEditGate.EffectiveAttributes(row, snapshots));
+        var refused = RejectedRows(owned.Rejections.Concat(outsideSubtypeDomain), FeatureEditOperationKind.Update);
+        ValidateUniqueGlobalIds(edit.GlobalIds.Request, refused);
+        ValidateUniqueUpdateTargets(owned.Batch, refused);
     }
 
     // Rows rejected by validation are never written, so the owner check sees only the rows that are.

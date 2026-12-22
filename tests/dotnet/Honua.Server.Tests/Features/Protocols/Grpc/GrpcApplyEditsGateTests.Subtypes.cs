@@ -153,13 +153,16 @@ public sealed partial class GrpcApplyEditsGateTests
         denied.Detail.Should().Contain("owned by another principal");
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("blue", "S", "XL")]
+    [InlineData("red", "XL", "S")]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
-    public async Task PartialUpdate_OneOfTwoForTheSameRowRefusedByItsSubtype_WritesTheOther()
+    public async Task PartialUpdate_OneOfTwoForTheSameRowRefusedByItsSubtype_WritesTheOther(
+        string restrictingSubtype, string accepted, string refused)
     {
-        var harness = Harness(resource: SubtypedShirtResource("blue"));
+        var harness = Harness(resource: SubtypedShirtResource(restrictingSubtype));
 
-        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update("S"), Update("XL")]), Context(harness));
+        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update(accepted), Update(refused)]), Context(harness));
 
         response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false);
         _written.Should().ContainSingle().Which.Updates.Should().ContainSingle();
