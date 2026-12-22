@@ -95,11 +95,12 @@ internal sealed partial class OgcFeaturesGeometryServices
         var last = 0;
         for (var i = 2; i < xy.Length - 2; i += 2)
         {
-            if (xy[i + 1] > xy[first + 1])
+            var height = xy[i + 1].CompareTo(xy[first + 1]);
+            if (height > 0)
             {
                 first = last = i;
             }
-            else if (xy[i + 1] == xy[first + 1])
+            else if (height == 0)
             {
                 last = i;
             }
