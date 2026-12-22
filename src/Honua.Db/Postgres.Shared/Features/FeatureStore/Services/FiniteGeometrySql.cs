@@ -11,10 +11,10 @@ internal static class FiniteGeometrySql
     public static string NullIfNonFinite(string column)
         => NullUnless(IsFinite(column), column);
 
-    // The bounding box skips a NaN after the first vertex, but the 3D perimeter and length sum every
-    // vertex, so any non-finite ordinate makes the sum non-finite, and a non-finite sum times zero is
-    // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
-    // empty geometry sums to NULL and is kept.
+    // A bounding box can skip a late NaN. Length and perimeter also visit interior vertices,
+    // while points use their ordinates and multipoints use their centroid. Multiply each value
+    // by zero before adding so even very large finite values cannot overflow the sum. Infinity
+    // and NaN yield NaN. A NULL result keeps an empty geometry.
     public static string IsFinite(string column)
         => IsFinite(column, IsFiniteNonPoint(column, column));
 
@@ -29,20 +29,19 @@ internal static class FiniteGeometrySql
             + $"ELSE {nonPoint} END";
 
     private static string IsFiniteNonPoint(string column, string bounds)
-        => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
-            + $"+ ST_XMin({bounds}) + ST_XMax({bounds}) + ST_YMin({bounds}) + ST_YMax({bounds}) "
-            + $"+ ST_ZMin({bounds}) + ST_ZMax({bounds}) "
+        => $"COALESCE(ST_3DPerimeter({column}) * 0 + ST_3DLength({column}) * 0 "
+            + $"+ ST_XMin({bounds}) * 0 + ST_XMax({bounds}) * 0 "
+            + $"+ ST_YMin({bounds}) * 0 + ST_YMax({bounds}) * 0 "
+            + $"+ ST_ZMin({bounds}) * 0 + ST_ZMax({bounds}) * 0 "
             + $"+ CASE ST_GeometryType({column}) "
-            + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
-            + "ELSE 0 END) * 0, 0) = 0";
+            + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) * 0 + ST_Y(ST_Centroid({column})) * 0 "
+            + "ELSE 0 END, 0) = 0";
 
     // The planner prices the perimeter, length and centroid of IsFinite highly enough to move a
     // page of points onto a parallel plan; a point's own ordinates are priced as cheap column reads.
     public static string IsFinitePoint(string column)
-        => $"COALESCE(({PointOrdinateSum(column)}) * 0, 0) = 0";
-
-    private static string PointOrdinateSum(string column)
-        => $"ST_X({column}) + ST_Y({column}) + COALESCE(ST_Z({column}), 0) + COALESCE(ST_M({column}), 0)";
+        => $"COALESCE(ST_X({column}) * 0 + ST_Y({column}) * 0 "
+            + $"+ COALESCE(ST_Z({column}), 0) * 0 + COALESCE(ST_M({column}), 0) * 0, 0) = 0";
 
     // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
     public static string IsInsideGeographicRange(string column)

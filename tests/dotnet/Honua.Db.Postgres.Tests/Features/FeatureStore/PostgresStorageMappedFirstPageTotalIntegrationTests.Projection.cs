@@ -71,6 +71,53 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
     [IntegrationTheory]
     [InlineData(100)]
+    [InlineData(1001)]
+    public async Task QueryAsync_ExtremeFiniteOrdinates_PreservesPageAndOmitsNonFiniteGeometry(int limit)
+    {
+        _geometryType = MetadataV2GeometryType.LineString;
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.extremes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.extremes VALUES
+                (1, 'large x', ST_GeomFromText('LINESTRING (1e308 1, 1e308 2)', 4326)),
+                (2, 'large negative', ST_GeomFromText('POINT (-1e308 -1e308)', 4326)),
+                (3, 'late nan', ST_GeomFromText('LINESTRING (1 1, 2 NaN, 3 3)', 4326)),
+                (4, 'ordinary', ST_GeomFromText('LINESTRING (1 1, 2 2)', 4326));
+            """);
+
+        var reader = CreateReader("extremes", Reads.OnePass);
+        var page = await reader.QueryAsync(1, new FeatureQuery { Limit = limit });
+
+        page.TotalCount.Should().Be(4);
+        page.Items.Select(item => item.Id).Should().Equal(1L, 2L, 3L, 4L);
+        var wkb = new WKBReader();
+        wkb.Read(page.Items[0].Geometry!).Coordinate.X.Should().Be(1e308);
+        wkb.Read(page.Items[1].Geometry!).Coordinate.Y.Should().Be(-1e308);
+        page.Items[2].Geometry.Should().BeNull();
+        wkb.Read(page.Items[3].Geometry!).Coordinates[1].Y.Should().Be(2);
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_ExtremeFiniteOrdinates_PreservesCoordinates()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.extremes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.extremes VALUES
+                (1, 'large', ST_GeomFromText('POINT (1e308 1e308)', 4326)),
+                (2, 'infinite', ST_SetSRID(ST_Point(0, 'Infinity'::float8), 4326));
+            """);
+
+        var reader = CreateReader("extremes", Reads.OnePass);
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 100 });
+
+        page.Items.Select(item => item.Id).Should().Equal(1L, 2L);
+        page.Items[0].X.Should().Be(1e308);
+        page.Items[0].Y.Should().Be(1e308);
+        page.Items[1].X.Should().BeNull();
+        page.Items[1].Y.Should().BeNull();
+    }
+
+    [IntegrationTheory]
+    [InlineData(100)]
     [InlineData(1000)]
     [InlineData(1001)]
     public async Task QueryAsync_QueuedPolygonFilter_SharesBoundsOnlyOnBoundedPages(int limit)
