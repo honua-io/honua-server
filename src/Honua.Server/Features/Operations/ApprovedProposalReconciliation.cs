@@ -134,14 +134,17 @@ internal sealed partial class ApprovedProposalReconciliation(
     }
 
     // The approval claim records the id a restore would use; any other deploy derives its id from its key. Either
-    // is known before the deploy starts, so only the backend can say whether one of them exists.
+    // is known before the deploy starts, so only the backend can say whether one of them exists. A caller's key
+    // can name another proposal's deploy, so only a key of this proposal's own identifies its deploy.
     private async Task<string?> FindDeployJobAsync(
         OperationProposal proposal,
         OperationHandle instance,
         CancellationToken cancellationToken)
     {
-        string?[] candidates =
-            [proposal.ExecutionOperationId, DeployWorkflowService.CreateOperationId(ApprovedExecutionKey.For(proposal))];
+        var ownJobId = ApprovedExecutionKey.For(proposal) == proposal.ProposalId
+            ? DeployWorkflowService.CreateOperationId(proposal.ProposalId)
+            : null;
+        string?[] candidates = [proposal.ExecutionOperationId, ownJobId];
         foreach (var jobId in candidates.Where(candidate => !string.IsNullOrWhiteSpace(candidate)))
         {
             if (await BackendKnowsJobAsync(instance with { JobId = jobId }, cancellationToken).ConfigureAwait(false))

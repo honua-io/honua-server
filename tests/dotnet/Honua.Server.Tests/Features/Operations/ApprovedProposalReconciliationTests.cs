@@ -156,31 +156,52 @@ public sealed class ApprovedProposalReconciliationTests
     }
 
     [UnitTheory]
-    [InlineData("finding-1", "finding-1", "proposal-1")]
-    [InlineData(null, "caller-key", "caller-key")]
-    [InlineData(null, null, "proposal-1")]
-    public async Task Sweep_DeployThatStartedBeforeItsIdWasRecorded_IsTrackedAgain(string? findingId, string? callerKey, string executionKey)
+    [InlineData("finding-1")]
+    [InlineData(null)]
+    public async Task Sweep_DeployThatStartedBeforeItsIdWasRecorded_IsTrackedAgain(string? findingId)
     {
-        var startedJobId = DeployWorkflowService.CreateOperationId(executionKey);
-        var backend = Substitute.For<LegacyExecutor>();
-        backend.OperationClass.Returns(OperationClass.Deploy);
-        backend.GetBackendStatusAsync(startedJobId, Arg.Any<CancellationToken>())
-            .Returns(new OperationBackendStatus { State = OperationBackendState.Running });
-        var claimed = Proposal(OperationProposalStatus.Executing, LongAgo);
+        var startedJobId = DeployWorkflowService.CreateOperationId("proposal-1");
+        var claimed = ClaimedDeploy(idempotencyKey: findingId) with
+        {
+            AutonomyMetadata = findingId is null ? null : new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" },
+        };
 
-        await SweepAsync(
-            claimed with
-            {
-                ExecutionOperationId = "restore-never-queued",
-                Audit = claimed.Audit with { IdempotencyKey = callerKey },
-                AutonomyMetadata = findingId is null ? null : new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" },
-            },
-            Instance(OperationHandleStatus.Accepted),
-            new LegacyGatewayOperationAdapter(backend));
+        await SweepAsync(claimed, Instance(OperationHandleStatus.Accepted), DeployBackendWith(startedJobId));
 
         _written!.Status.Should().Be(OperationProposalStatus.Submitted);
         _written.ExecutionOperationId.Should().Be(startedJobId);
         (await _instances.GetAsync(InstanceId))!.JobId.Should().Be(startedJobId);
+    }
+
+    [UnitTest]
+    public async Task Sweep_DeployStartedByAnotherProposalWithTheSameCallerKey_IsNotTakenOver()
+    {
+        var otherJobId = DeployWorkflowService.CreateOperationId("caller-key");
+
+        await SweepAsync(ClaimedDeploy("caller-key"), Instance(OperationHandleStatus.Accepted), DeployBackendWith(otherJobId));
+
+        _written!.Status.Should().Be(OperationProposalStatus.Failed);
+        _written.ResolutionReason.Should().Be(ApprovedProposalReconciliation.OutcomeUnknown);
+        (await _instances.GetAsync(InstanceId))!.JobId.Should().BeNull();
+    }
+
+    private static OperationProposal ClaimedDeploy(string? idempotencyKey)
+    {
+        var claimed = Proposal(OperationProposalStatus.Executing, LongAgo);
+        return claimed with
+        {
+            ExecutionOperationId = "restore-never-queued",
+            Audit = claimed.Audit with { IdempotencyKey = idempotencyKey },
+        };
+    }
+
+    private static LegacyGatewayOperationAdapter DeployBackendWith(string runningJobId)
+    {
+        var backend = Substitute.For<LegacyExecutor>();
+        backend.OperationClass.Returns(OperationClass.Deploy);
+        backend.GetBackendStatusAsync(runningJobId, Arg.Any<CancellationToken>())
+            .Returns(new OperationBackendStatus { State = OperationBackendState.Running });
+        return new LegacyGatewayOperationAdapter(backend);
     }
 
     [UnitTest]
