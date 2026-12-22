@@ -378,25 +378,35 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
                 new NetTopologySuite.Features.Feature(factory.CreatePoint(new Coordinate(1, 2)), Attrs(("key", "D1"), ("value", 2))),
             ],
             "source.test");
-        var first = await RunStep(new Dictionary<string, string>
-        {
-            ["input"] = FeatureCollectionArtifact.BuildDataUri(mixedPayload), ["schema"] = _schema,
-            ["layer"] = "sink_mixed_z", ["targetSrid"] = "4326", ["loadMode"] = "append", ["batchId"] = "mixed-z-1",
-        });
+        var first = await RunStep(MixedSinkInputs(FeatureCollectionArtifact.BuildDataUri(mixedPayload), "mixed-z-1", "4326"));
         AssertReceipt(first, 2, 0, "Append", "mixed-z-1");
 
         var followUpPayload = FeatureCollectionArtifact.WriteFeatureCollection(
             [new NetTopologySuite.Features.Feature(factory.CreatePoint(new CoordinateZ(3, 4, 9.25)), Attrs(("key", "Z2"), ("value", 3)))],
             "source.test");
-        var second = await RunStep(new Dictionary<string, string>
-        {
-            ["input"] = FeatureCollectionArtifact.BuildDataUri(followUpPayload), ["schema"] = _schema,
-            ["layer"] = "sink_mixed_z", ["loadMode"] = "append", ["batchId"] = "mixed-z-2",
-        });
+        var second = await RunStep(MixedSinkInputs(FeatureCollectionArtifact.BuildDataUri(followUpPayload), "mixed-z-2", targetSrid: null));
         AssertReceipt(second, 1, 0, "Append", "mixed-z-2");
 
         var rows = await ReadKeyGeometryDimensionsAsync("sink_mixed_z");
         rows.Should().BeEquivalentTo([("D1", 4326, (short)0, (double?)null), ("Z1", 4326, (short)2, 42.5), ("Z2", 4326, (short)2, 9.25)]);
+    }
+
+    private Dictionary<string, string> MixedSinkInputs(string inputUri, string batchId, string? targetSrid)
+    {
+        var inputs = new Dictionary<string, string>
+        {
+            ["input"] = inputUri,
+            ["schema"] = _schema,
+            ["layer"] = "sink_mixed_z",
+            ["loadMode"] = "append",
+            ["batchId"] = batchId,
+        };
+        if (targetSrid is not null)
+        {
+            inputs["targetSrid"] = targetSrid;
+        }
+
+        return inputs;
     }
 
     private async Task<List<(string Key, int Srid, short ZmFlag, double? Z)>> ReadKeyGeometryDimensionsAsync(string table)
