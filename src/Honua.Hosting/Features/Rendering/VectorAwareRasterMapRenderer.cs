@@ -187,14 +187,9 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             return fallback;
         }
 
-        var geometryLayers = new List<VectorMapLayer>(layerIds.Length);
-        foreach (var layerId in layerIds)
-        {
-            if (ResolveLayer(snapshot, layerId, request) is { } layer && HasGeometry(layer.Resource))
-            {
-                geometryLayers.Add(layer);
-            }
-        }
+        var geometryLayers = ResolveLayers(snapshot, layerIds, request)
+            .Where(static layer => HasGeometry(layer.Resource))
+            .ToList();
 
         if (geometryLayers.Count == 0)
         {
@@ -377,10 +372,9 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
     {
         foreach (var entry in request.ResolvedLayers ?? [])
         {
-            if (entry.LayerId == layerId &&
-                snapshot.Index.ResourcesById.TryGetValue(entry.ResourceId, out var byResolvedLayer))
+            if (entry.LayerId == layerId && ResolveLayer(snapshot, entry) is { } resolved)
             {
-                return new VectorMapLayer(layerId, byResolvedLayer, entry.Source);
+                return resolved;
             }
         }
 
@@ -388,6 +382,20 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
             ? new VectorMapLayer(layerId, byLayer, null)
             : null;
     }
+
+    // Several published layers of one storage layer may be drawn on one map, so the resolved layers, not their ids, are the drawing list.
+    private static IEnumerable<VectorMapLayer> ResolveLayers(
+        MetadataV2GraphSnapshot snapshot,
+        int[] layerIds,
+        MapRenderRequest request)
+        => request.ResolvedLayers is { Count: > 0 } resolvedLayers
+            ? resolvedLayers.Select(layer => ResolveLayer(snapshot, layer)).OfType<VectorMapLayer>()
+            : layerIds.Select(layerId => ResolveLayer(snapshot, layerId, request)).OfType<VectorMapLayer>();
+
+    private static VectorMapLayer? ResolveLayer(MetadataV2GraphSnapshot snapshot, ResolvedMapLayer layer)
+        => snapshot.Index.ResourcesById.TryGetValue(layer.ResourceId, out var resource)
+            ? new VectorMapLayer(layer.LayerId, resource, layer.Source)
+            : null;
 
     private sealed record VectorMapLayer(int LayerId, MetadataV2Object Resource, MetadataV2ServiceLayerTriple? Source);
 

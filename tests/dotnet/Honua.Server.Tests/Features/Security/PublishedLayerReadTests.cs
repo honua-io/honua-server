@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.MapTools;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -32,6 +34,33 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiMaps)]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/styles/{styleId}/map")]
+    [Endpoint("GET /ogc/maps/map")]
+    [InlineData("collections/pub-layer-1/map?", true, false)]
+    [InlineData("collections/pub-layer-1-other/map?", true, true)]
+    [InlineData("collections/pub-layer-1/styles/res-layer-1/map?", true, false)]
+    [InlineData("collections/pub-layer-1-other/styles/res-layer-1/map?", true, true)]
+    [InlineData("map?collections=pub-layer-1&", true, false)]
+    [InlineData("map?collections=pub-layer-1-other&", true, true)]
+    [InlineData("map?collections=pub-layer-1,pub-layer-1-other&", true, true)]
+    public async Task OgcMap_CollectionOfEachPublication_DrawsTheRowsOfThatPublication(string map, bool west, bool east)
+    {
+        await fixture.App.GetService<ILayerStyleCatalog>().SetMapLibreStyleAsync(
+            PublishedLayerReadFixture.RelatedLayerId,
+            """{"version":8,"sources":{},"layers":[{"id":"rows","type":"circle","source":"rows","paint":{"circle-radius":4,"circle-color":"#ff0000"}}]}""");
+
+        using var response = await fixture.App.Client.GetAsync(
+            $"/ogc/maps/{map}bbox={PublishedLayerReadFixture.Extent}&width=64&height=64&f=png");
+
+        var body = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(body));
+        PublishedLayerReadFixture.ShouldDraw(body, west, east);
     }
 
     [IntegrationTest]
