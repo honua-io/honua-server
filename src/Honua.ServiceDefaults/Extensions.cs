@@ -117,6 +117,7 @@ public static partial class Extensions
         {
             logging.IncludeFormattedMessage = true;
             logging.IncludeScopes = true;
+            logging.AddProcessor(new LogRecordExceptionRedactingProcessor());
 
             if (useOtlp)
             {
@@ -427,6 +428,17 @@ public static partial class Extensions
         Level = LogLevel.Warning,
         Message = "Prometheus endpoint '{Path}' was not mapped because no MeterProvider is registered.")]
     private static partial void LogPrometheusEndpointSkipped(ILogger logger, string path);
+
+    internal sealed class LogRecordExceptionRedactingProcessor : BaseProcessor<LogRecord>
+    {
+        public override void OnEnd(LogRecord data)
+        {
+            if (data.Exception is not null)
+            {
+                data.Exception = DiagnosticTextRedactor.RedactException(data.Exception);
+            }
+        }
+    }
 
     internal sealed class SpanSanitizingProcessor : BaseProcessor<Activity>
     {

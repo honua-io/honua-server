@@ -9,6 +9,9 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geoprocessing;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
@@ -88,6 +91,49 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
     }
 
     [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProposeAsync_AddressColumnWithoutGeocoderOrEntitlement_RefusesBeforeProposalSubmission(
+        bool includeCoordinator)
+    {
+        var importService = Substitute.For<IFileImportService>();
+        var services = new ServiceCollection()
+            .AddSingleton(importService)
+            .AddSingleton(CreateAllowAllAuthorization());
+        if (includeCoordinator)
+        {
+            services.AddSingleton(Substitute.For<IGeocodeCoordinatorService>());
+            var license = Substitute.For<ILicenseEntitlementService>();
+            license.CheckEntitlement(IngestDatasetTool.GeocodeEntitlementKey)
+                .Returns(new LicenseEntitlementDecision(
+                    IngestDatasetTool.GeocodeEntitlementKey,
+                    false,
+                    HonuaEdition.Community,
+                    LicenseValidationState.NoLicenseConfigured,
+                    HonuaEdition.Enterprise,
+                    $"{IngestDatasetTool.GeocodeEntitlementKey} requires an active Enterprise entitlement."));
+            services.AddSingleton(license);
+        }
+
+        var context = BuildContext(services.BuildServiceProvider(), OperatorScopeCatalog.Create);
+        var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
+        using var arguments = JsonDocument.Parse(
+            """{"format":"csv","data":"address\n1 Main St\n","datasetName":"addresses","addressColumn":"address"}""");
+
+        Func<Task> propose = () => tool.ProposeAsync(context, arguments.RootElement, CancellationToken.None);
+
+        var exception = await propose.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
+        if (includeCoordinator)
+        {
+            exception.Which.Message.Should().Contain(IngestDatasetTool.GeocodeEntitlementKey);
+        }
+        else
+        {
+            exception.Which.Message.Should().Contain("geocoding is not available");
+        }
+    }
+
+    [UnitTheory]
     [SecurityTest]
     [InlineData(null, StagedImportOperation.ImportOperationId, OperatorOperation.Create)]
     [InlineData("createOnly", StagedImportOperation.ImportOperationId, OperatorOperation.Create)]
@@ -123,14 +169,23 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
 
     private static DefaultHttpContext BuildContext(IFileImportService importService, string grantedScope)
     {
+        var services = new ServiceCollection()
+            .AddSingleton(importService)
+            .AddSingleton(CreateAllowAllAuthorization())
+            .BuildServiceProvider();
+        return BuildContext(services, grantedScope);
+    }
+
+    private static IAuthorizationService CreateAllowAllAuthorization()
+    {
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(AuthorizationResult.Success());
-        var services = new ServiceCollection()
-            .AddSingleton(importService)
-            .AddSingleton(authorization)
-            .BuildServiceProvider();
+        return authorization;
+    }
 
+    private static DefaultHttpContext BuildContext(IServiceProvider services, string grantedScope)
+    {
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.NameIdentifier, "operator-1"),

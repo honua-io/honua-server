@@ -137,6 +137,61 @@ internal sealed class PostgresRoleStore : IRoleStore
         };
     }
 
+    public async Task<RoleDefinition?> UpdateRoleDescriptionAsync(
+        Guid roleId,
+        string? description,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        var updated = await UpdateRoleDescriptionRowAsync(connection.Connection, transaction, roleId, description, cancellationToken).ConfigureAwait(false);
+        if (updated is null)
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        var permissions = await ReadPermissionsAsync(connection.Connection, transaction, roleId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return updated with { Permissions = permissions };
+    }
+
+    private async Task<RoleDefinition?> UpdateRoleDescriptionRowAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid roleId,
+        string? description,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            UPDATE {_rolesTable}
+            SET description = COALESCE(@description, description), updated_at = NOW()
+            WHERE role_id = @role_id AND deleted_at IS NULL
+            RETURNING name, description, is_built_in, created_at, updated_at
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("role_id", NpgsqlDbType.Uuid, roleId);
+        command.Parameters.AddWithValue("description", NpgsqlDbType.Text, (object?)description ?? DBNull.Value);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new RoleDefinition
+        {
+            RoleId = roleId,
+            Name = reader.GetString(0),
+            Description = reader.IsDBNull(1) ? null : reader.GetString(1),
+            IsBuiltIn = reader.GetBoolean(2),
+            CreatedAt = reader.GetFieldValue<DateTimeOffset>(3),
+            UpdatedAt = reader.GetFieldValue<DateTimeOffset>(4),
+        };
+    }
+
     public async Task<bool> DeleteRoleAsync(Guid roleId, CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
