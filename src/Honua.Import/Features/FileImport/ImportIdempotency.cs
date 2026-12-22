@@ -138,7 +138,7 @@ internal static partial class ImportIdempotency
         }
     }
 
-    // Call once an import has committed: what remains finishes even when the client has gone, so the stored answer
+    // Call once an import has committed or been queued: what remains finishes even when the client has gone, so the stored answer
     // is complete and a retry replays it instead of importing again.
     internal static void FinishDespiteDisconnect(HttpContext context) => context.RequestAborted = CancellationToken.None;
 

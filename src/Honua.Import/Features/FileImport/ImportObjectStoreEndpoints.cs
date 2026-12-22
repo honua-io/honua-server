@@ -161,6 +161,8 @@ internal static partial class ImportEndpoints
                 var jobService = context.RequestServices.GetRequiredService<IImportJobService>();
                 var jobId = await jobService.QueueImportAsync(importRequest, admission.SizeBytes ?? 0, cancellationToken)
                     .ConfigureAwait(false);
+                ImportIdempotency.FinishDespiteDisconnect(context);
+                cancellationToken = CancellationToken.None;
                 await ImportObjectStoreAudit.TryRecordAsync(
                     context,
                     admission.ToAudit(ImportObjectStoreAudit.Queued, jobId),
@@ -183,8 +185,10 @@ internal static partial class ImportEndpoints
                 return;
             }
 
+            // The request names the object, not its content: a replaced object is another append.
+            var contentAppendId = appendOnceId is null ? null : $"{appendOnceId}:{admission.ETag}";
             var importResult = await importService
-                .ImportFileAsync(importRequest with { AppendOnceId = appendOnceId }, cancellationToken).ConfigureAwait(false);
+                .ImportFileAsync(importRequest with { AppendOnceId = contentAppendId }, cancellationToken).ConfigureAwait(false);
             importResult = importResult with
             {
                 SourceKind = importRequest.SourceKind,

@@ -212,6 +212,7 @@ internal static class TileCachePackageEndpoints
             MaxZoom = request.MaxZoom,
             TenantId = tenantId,
         }, context.RequestAborted).ConfigureAwait(false);
+        ImportIdempotency.FinishDespiteDisconnect(context);
         return Accepted(jobId);
     }
 

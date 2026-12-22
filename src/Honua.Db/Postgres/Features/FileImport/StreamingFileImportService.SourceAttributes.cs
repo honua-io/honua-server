@@ -42,6 +42,26 @@ internal sealed partial class StreamingFileImportService
         return occupied;
     }
 
+    private static async Task<List<string>> ReadNumberColumnsAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT column_name::text FROM information_schema.columns
+            WHERE table_schema = @schema AND table_name = @table
+              AND data_type IN ('bigint', 'double precision', 'numeric')
+            """, connection);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        command.Parameters.AddWithValue("table", target.Table);
+        var columns = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            columns.Add(reader.GetString(0));
+        }
+
+        return columns;
+    }
+
     // Every format keeps a source 'id' as 'source_id' (or the next free name), because 'id' is the generated feature
     // key. Repeated source ids are reported, not refused: the generated key stays the identity of each row.
     private sealed class SourceIdColumn(CsvGeometryDiagnostics? csvHeaders, HashSet<string> incompatible)

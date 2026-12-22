@@ -381,7 +381,6 @@ internal sealed partial class StreamingFileImportService
         internal required bool IsNewTarget { get; init; }
         internal ImportKeyField? KeyField { get; init; }
         internal string? AppendOnceId { get; init; }
-        internal string? JobId { get; init; }
 
         internal ImportedDatasetSpatialMetadata.Identity LiveIdentity
             => ExpectedIdentity ?? throw new InvalidDataException("Import target identity is not available for append.");
@@ -486,13 +485,13 @@ internal sealed partial class StreamingFileImportService
     private async Task RecordAppendingJobAsync(
         NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
     {
-        if ((append.AppendOnceId ?? append.JobId) is not { } jobId)
+        if (append.AppendOnceId is not { } appendOnceId)
         {
             return;
         }
 
         var registry = new ImportKeyScope(transaction, new(_schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable));
-        if (await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, jobId, cancellationToken))
+        if (await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, appendOnceId, cancellationToken))
         {
             return;
         }
@@ -501,7 +500,7 @@ internal sealed partial class StreamingFileImportService
         await ImportedDatasetSpatialMetadata.WriteAsync(
             transaction.Connection!, transaction, _schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable, "geometry",
             append.LiveIdentity, append.StorageSrid, append.CoordinateEpoch, cancellationToken);
-        await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, jobId, cancellationToken);
+        await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, appendOnceId, cancellationToken);
     }
 
     private static async Task InvokeCommitParticipantAsync(

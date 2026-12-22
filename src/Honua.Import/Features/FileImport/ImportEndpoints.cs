@@ -769,6 +769,7 @@ internal static partial class ImportEndpoints
                 }
 
                 var jobId = await jobService.QueueImportAsync(importRequest, request.File.SizeBytes, cancellationToken);
+                ImportIdempotency.FinishDespiteDisconnect(context);
                 // Ownership of the cloud-staged blob transferred to the background worker.
                 deleteCloudFile = false;
 

@@ -161,6 +161,11 @@ internal sealed partial class StreamingFileImportService
                 var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
                     ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
                     : []);
+                if (hadExistingTarget && loadMode != ImportLoadMode.Replace)
+                {
+                    typedColumnInference.KeepNumberColumns(
+                        await ReadNumberColumnsAsync(connection, (targetSchema, allowedTableName), cancellationToken));
+                }
 
                 var featureStream = ReadImportFeatures(new FeatureReadContext(fileStream, format, loadMode)
                 {
@@ -380,8 +385,7 @@ internal sealed partial class StreamingFileImportService
                                 ExpectedIdentity = target.LiveIdentity,
                                 IsNewTarget = !hadExistingTarget,
                                 KeyField = keyScreen?.Key,
-                                AppendOnceId = request.AppendOnceId,
-                                JobId = request.ReportId
+                                AppendOnceId = request.AppendOnceId
                             },
                             CancellationToken.None);
                         dataCommitted = true;

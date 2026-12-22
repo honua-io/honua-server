@@ -11,6 +11,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Import.FileImport.Durable;
 using Honua.TestKit.Attributes;
@@ -235,12 +236,32 @@ public sealed class FileImportJobExecutorCleanupTests
         });
         await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload, Progress = progress });
 
-        var retried = await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload, Progress = progress });
+        var storage = new RecordingStorage();
+        var retried = await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, Progress = progress });
 
         imports.Should().Be(1);
         retried.Status.Should().Be(ExecutionJobStatus.Succeeded);
         retried.CompletedWithCommittedEffects.Should().BeTrue();
         ((ImportProgress)progress.Last!).PhysicalTableName.Should().Be("imp_roads");
+        storage.Deletes.Should().ContainSingle("the earlier attempt may have stopped before it deleted the staged copy");
+    }
+
+    [UnitTest]
+    public async Task StagedUpload_IsDeletedWhenTheLicenseExpiresBecauseTheJobIsNotTriedAgain()
+    {
+        using var expired = new CancellationTokenSource();
+        var storage = new RecordingStorage();
+        var importer = new ScriptedImporter(async (_, token) =>
+        {
+            await expired.CancelAsync();
+            token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The import token was not cancelled.");
+        });
+
+        var result = await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, LicensePolicy = new ExpiringLicense(expired.Token) });
+
+        result.IsRetryable.Should().BeFalse();
+        storage.Deletes.Should().ContainSingle();
     }
 
     private static readonly ImportRequest StagedUpload = new()
@@ -258,6 +279,19 @@ public sealed class FileImportJobExecutorCleanupTests
         public CancellationToken CancellationToken { get; init; }
 
         public ImportRequest? Request { get; init; }
+
+        public ILicenseOperationPolicy? LicensePolicy { get; init; }
+    }
+
+    private sealed class ExpiringLicense(CancellationToken expired) : ILicenseOperationPolicy
+    {
+        public bool IsBlocked => expired.IsCancellationRequested;
+
+        public bool InGracePeriod => false;
+
+        public DateTimeOffset? GraceDeadline => null;
+
+        public CancellationToken OperationCancellation => expired;
     }
 
     private static Task<JobExecutionResult> ExecuteAsync(Execution execution)
@@ -297,7 +331,8 @@ public sealed class FileImportJobExecutorCleanupTests
         var executor = new FileImportJobExecutor(
             new SingleScopeFactory(scope),
             progress ?? new MemoryProgress(),
-            NullLogger<FileImportJobExecutor>.Instance);
+            NullLogger<FileImportJobExecutor>.Instance,
+            licensePolicy: execution.LicensePolicy);
         return executor.ExecuteAsync(job, new RecordingContext("job-1"), cancellationToken);
     }
 

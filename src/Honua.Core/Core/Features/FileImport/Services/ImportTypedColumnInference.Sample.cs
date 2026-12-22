@@ -10,8 +10,8 @@ namespace Honua.Core.Features.FileImport.Services;
 // the first rows parse as that type, and at least one does. That decision is fixed before any row is stored: a
 // later value that does not parse rejects its row and never turns the column back into text. Numbers with a
 // leading zero, or with more digits than a number type holds exactly, are codes: a column holding one, in any row,
-// is text. A column that first appears after the sampled
-// rows is typed from all its values, and is kept as text when they disagree.
+// is text. A column the target table already stores as a number stays one, so a later code rejects its row. A
+// column that first appears after the sampled rows is typed from all its values, and is kept as text when they disagree.
 internal sealed partial class ImportTypedColumnInference
 {
     internal const int TypedSharePercent = 80;
@@ -28,6 +28,7 @@ internal sealed partial class ImportTypedColumnInference
     private readonly HashSet<string> _sampledCaseCollisions = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _unreadableGeometryColumns = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Value, int Row)> _codesInNumberColumns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _keptNumberColumns = new(StringComparer.OrdinalIgnoreCase);
     private bool _sampleDecided;
 
     private enum Family
@@ -65,6 +66,9 @@ internal sealed partial class ImportTypedColumnInference
         }
     }
 
+    // Columns of the target table that already store numbers: the import cannot turn them into text.
+    public void KeepNumberColumns(IEnumerable<string> names) => _keptNumberColumns.UnionWith(names);
+
     public void DecideSample()
     {
         // Names differing only by case are kept out of the typed columns later, so their values are not enforced.
@@ -88,7 +92,8 @@ internal sealed partial class ImportTypedColumnInference
         if (!_decided.TryGetValue(name, out var decided) || decided == Family.Text
             || _sampledSpellings.TryGetValue(name, out var spelling) && spelling != name
             || _columns.GetValueOrDefault(name) == Kind.Reject
-            || FamilyOf(value) is var family && (family == Family.Empty || family == decided || decided == Family.Number && family == Family.Code))
+            || FamilyOf(value) is var family && (family == Family.Empty || family == decided
+                || decided == Family.Number && family == Family.Code && !_keptNumberColumns.Contains(name)))
         {
             return null;
         }

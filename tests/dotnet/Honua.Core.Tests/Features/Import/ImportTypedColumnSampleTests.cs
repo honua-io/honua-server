@@ -104,6 +104,17 @@ public sealed class ImportTypedColumnSampleTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public void Mismatch_CodeForAColumnTheTargetStoresAsNumbers_RejectsTheRow()
+    {
+        var inference = Sampled("reading", "1", "2");
+        inference.KeepNumberColumns(["reading"]);
+
+        inference.Mismatch("reading", "00501").Should().Contain("'00501'");
+        inference.Mismatch("reading", "501").Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public void Mismatch_NumberTooLongToStore_RejectedInANumberColumn()
     {
         var inference = Sampled("depth", "1.5", "2.5");

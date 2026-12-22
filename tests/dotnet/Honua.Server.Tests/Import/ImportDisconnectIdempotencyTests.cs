@@ -62,7 +62,42 @@ public sealed class ImportDisconnectIdempotencyTests
             retry.StatusCode.Should().Be(HttpStatusCode.OK, body);
             using var answer = JsonDocument.Parse(body);
             answer.RootElement.GetProperty("featureCount").GetInt32().Should().Be(3);
+            body.Should().NotContain("already added", "the retry gets the stored answer, not a second import");
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload-object")]
+    public async Task UploadObject_SameKeyAfterTheObjectWasReplaced_AppendsTheNewContent()
+    {
+        var source = new GeoJsonObject(GeoJson(3));
+        var fixture = await StartAsync(services =>
+        {
+            services.RemoveAll<IIdempotencyReservationStore>();
+            services.AddSingleton<IIdempotencyReservationStore>(new ForgetfulStore());
+            services.RemoveAll<IObjectStorageConnectionResolver>();
+            services.AddSingleton(StoredObjectResolver());
+            services.RemoveAll<IImportObjectStoreReader>();
+            services.AddSingleton<IImportObjectStoreReader>(source);
+        });
+        try
+        {
+            var key = Guid.NewGuid().ToString("N");
+            var table = $"idem_new_{key[..12]}";
+            using var first = await PostObjectAsync(fixture.Client, (key, table), CancellationToken.None);
+            using var repeated = await PostObjectAsync(fixture.Client, (key, table), CancellationToken.None);
+            (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
+
+            source.Replace(GeoJson(2));
+            using var replaced = await PostObjectAsync(fixture.Client, (key, table), CancellationToken.None);
+
+            replaced.StatusCode.Should().Be(HttpStatusCode.OK, await replaced.Content.ReadAsStringAsync());
+            (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(5);
         }
         finally
         {
@@ -204,10 +239,17 @@ public sealed class ImportDisconnectIdempotencyTests
 
     private sealed class GeoJsonObject(string geoJson) : IImportObjectStoreReader
     {
-        private readonly byte[] _bytes = Encoding.UTF8.GetBytes(geoJson);
+        private byte[] _bytes = Encoding.UTF8.GetBytes(geoJson);
+        private int _version = 1;
+
+        public void Replace(string content)
+        {
+            _bytes = Encoding.UTF8.GetBytes(content);
+            _version++;
+        }
 
         public Task<ImportObjectHead> HeadAsync(ImportObjectLocation location, CancellationToken cancellationToken)
-            => Task.FromResult(new ImportObjectHead { SizeBytes = _bytes.Length, ETag = "\"v1\"", ContentType = "application/geo+json" });
+            => Task.FromResult(new ImportObjectHead { SizeBytes = _bytes.Length, ETag = $"\"v{_version}\"", ContentType = "application/geo+json" });
 
         public Task<Stream> OpenReadAsync(ImportObjectLocation location, string etag, CancellationToken cancellationToken)
             => Task.FromResult<Stream>(new MemoryStream(_bytes, writable: false));

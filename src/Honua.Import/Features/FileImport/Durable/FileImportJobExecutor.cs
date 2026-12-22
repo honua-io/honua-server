@@ -57,6 +57,13 @@ internal sealed partial class FileImportJobExecutor(
         if (existing is { Status: ImportStatus.Completed })
         {
             // An earlier attempt finished the import and stopped before its job was marked complete.
+            if (IsStagedUpload(request))
+            {
+                await using var cleanupScope = scopeFactory.CreateAsyncScope();
+                await DeleteStagedCopyAsync(
+                    jobId, cleanupScope.ServiceProvider.GetRequiredService<ICloudFileStorage>(), request.CloudFileId!).ConfigureAwait(false);
+            }
+
             return Completed(existing.Warnings);
         }
 
@@ -222,6 +229,7 @@ internal sealed partial class FileImportJobExecutor(
                     // Parity with the in-process runner: a partial import stopped by licence expiry is a
                     // terminal failure, never a retry.
                     await WriteTerminalAsync(jobId, processing, ImportStatus.Failed, null, LicenseExpiredMessage).ConfigureAwait(false);
+                    outcomeRecorded = true;
                     return NonRetryableFailure(LicenseExpiredMessage);
                 }
 
