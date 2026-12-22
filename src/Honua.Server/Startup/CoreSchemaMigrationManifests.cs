@@ -47,6 +47,9 @@ internal static class CoreSchemaMigrationManifests
                 "analysis_content_items"),
             new HonuaResidentTableBinding(
                 "Honua.Server.Migrations.215_AddConsoleAccessEnvironmentOwnership.sql",
+                "rbac_role_permissions"),
+            new HonuaResidentTableBinding(
+                "Honua.Server.Migrations.288_PrefixLegacyOperatorRolePermissions.sql",
                 "rbac_role_permissions")
         ]
     };

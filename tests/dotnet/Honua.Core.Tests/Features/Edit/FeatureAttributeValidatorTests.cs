@@ -293,6 +293,50 @@ public sealed class FeatureAttributeValidatorTests
         invalidCode.ErrorMessage.Should().Contain("Base64");
     }
 
+    [UnitTest]
+    public void CodedValueDomain_ExactDecimalText_MatchesNumericallyWithFullPrecision()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field
+                {
+                    Name = "rate",
+                    Type = MetadataV2FieldType.Decimal,
+                    Editable = true,
+                    Nullable = false,
+                    Domain = new MetadataV2FieldDomain
+                    {
+                        Type = "codedValue",
+                        CodedValues =
+                        [
+                            new MetadataV2CodedValue
+                            {
+                                Code = JsonElement.Parse("1.5"),
+                                Name = "OneAndHalf"
+                            },
+                            new MetadataV2CodedValue
+                            {
+                                Code = JsonElement.Parse("12345678901234567890.12345678"),
+                                Name = "ExactHighPrecision"
+                            }
+                        ]
+                    }
+                }
+            ]
+        };
+
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "1.50" })
+            .IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "12345678901234567890.12345678" })
+            .IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "12345678901234567890.12345679" })
+            .IsValid.Should().BeFalse();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "2.5" })
+            .IsValid.Should().BeFalse();
+    }
+
     private static MetadataV2Object CreateCodedDomainAndBinaryResource() => new()
     {
         SchemaFields =
