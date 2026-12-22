@@ -197,9 +197,8 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
 
     [IntegrationTest]
     [Protocol(TestProtocols.ODataV4)]
-    [Operation(Operations.QueryRelatedRecords)]
+    [Operation(Operations.ODataExpand)]
     [Endpoint("GET /odata/Features({layerId})")]
-    [InterfaceOperation(TestProtocols.ODataV4, "Expand")]
     public async Task ODataExpand_LayersPublishedTwice_FiltersRelatedRows()
     {
         var expanded = await fixture.GetJsonAsync(
