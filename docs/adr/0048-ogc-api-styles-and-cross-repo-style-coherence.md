@@ -78,7 +78,7 @@ OGC API – Styles' **`styleId`** is the natural unifying primitive, and the
 A style is a first-class `MetadataV2ObjectType.Style` object with a stable **`styleId`**,
 decoupled from any single layer. Data objects reference styles via `StyleObjectIds`
 (`[0]` = primary), so one style can render many layers. Each style resource carries N encodings
-(`mapbox-style` canonical; `sld-1.0.0`, `sld-1.1.0`, `esri-drawing-info`, `esri-image-renderer`,
+(`mapbox-style` canonical; `sld-1.0.0`, `sld-1.1.0`, the GeoServices drawing-info and image-renderer encodings,
 `3d-tiles-styling`, `x-*` derived), each either inline (`Body`) or external (`StorageBindingId`).
 
 This is the strategically-correct end state and is what the metadata-v2 type system already

@@ -240,9 +240,9 @@ private static async Task<IResult> HandleFeatureServerOperation(/* params */)
         Log.ValidationFailed(logger, ex);
 
         // FeatureServer error format
-        var error = new EsriErrorResponse
+        var error = new GeoServicesErrorResponse
         {
-            Error = new EsriError
+            Error = new GeoServicesError
             {
                 Code = 400,
                 Message = "Invalid request parameters.",

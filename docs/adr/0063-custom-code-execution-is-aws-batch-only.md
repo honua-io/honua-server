@@ -143,7 +143,7 @@ sanctioning custom-code dispatch on Kubernetes, Azure, or the server host.
    before claiming hostile multi-tenant production qualification.
 4. **SDK exposes no local server-job execution path.** `honua-sdk-python` has **no**
    custom-code job-submission surface and cannot influence backend selection
-   (backend is server configuration). Its ArcPy/ModelBuilder migration codemod
+   (backend is server configuration). Its script-migration codemod
    translates recognized tools only to **built-in server processes**
    (`EXECUTABLE_PROCESS_IDS`); unrecognized tools become `manual-review`, never an
    auto-submitted custom-code job. A tripwire test locks in the absence of any

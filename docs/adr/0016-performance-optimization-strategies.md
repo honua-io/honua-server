@@ -348,7 +348,7 @@ internal class CachedFeatureStore : IFeatureStore
 // Format-specific serialization optimizations
 internal class OptimizedQueryFormatter : IQueryFormatter
 {
-    private readonly JsonSerializerOptions _esriOptions;
+    private readonly JsonSerializerOptions _geoServicesOptions;
     private readonly JsonSerializerOptions _geoJsonOptions;
 
     public (object response, string contentType) FormatQueryResult(
@@ -360,35 +360,35 @@ internal class OptimizedQueryFormatter : IQueryFormatter
     {
         return format.ToLowerInvariant() switch
         {
-            "json" => FormatEsriJson(result, layer, returnGeometry, outFields),
+            "json" => FormatGeoServicesJson(result, layer, returnGeometry, outFields),
             "geojson" => FormatGeoJson(result, returnGeometry, outFields),
             "pbf" => FormatProtobuf(result, layer, returnGeometry, outFields),
             _ => throw new ArgumentException($"Unsupported format: {format}")
         };
     }
 
-    private (object, string) FormatEsriJson(
+    private (object, string) FormatGeoServicesJson(
         QueryResult<Feature> result,
         LayerDefinition layer,
         bool returnGeometry,
         string[]? outFields)
     {
         // Use source-generated JSON context for optimal performance
-        var response = new EsriFeatureSet
+        var response = new GeoServicesFeatureSet
         {
             ObjectIdFieldName = layer.ObjectIdField,
             GlobalIdFieldName = layer.GlobalIdField,
             GeometryType = layer.GeometryType,
             SpatialReference = new { Wkid = layer.SpatialReference },
-            Features = result.Features.Select(f => new EsriFeature
+            Features = result.Features.Select(f => new GeoServicesFeature
             {
-                Geometry = returnGeometry ? ConvertToEsriGeometry(f.Geometry) : null,
+                Geometry = returnGeometry ? ConvertToGeoServicesGeometry(f.Geometry) : null,
                 Attributes = FilterAttributes(f.Attributes, outFields)
             }).ToArray(),
             ExceededTransferLimit = result.HasMore
         };
 
-        var json = JsonSerializer.Serialize(response, FeatureServerJsonContext.Default.EsriFeatureSet);
+        var json = JsonSerializer.Serialize(response, FeatureServerJsonContext.Default.GeoServicesFeatureSet);
         return (json, "application/json");
     }
 
