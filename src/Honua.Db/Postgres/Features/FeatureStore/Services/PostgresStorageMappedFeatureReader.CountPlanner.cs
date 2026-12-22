@@ -70,14 +70,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
+        var sql = BuildCountSql(query, CanReuseTableTotal(connection));
+
         // A caller-owned transaction would retain SET LOCAL beyond this count.
         if (connection.Transaction is null && ResolveCountPlan(query, options.Scope) is { } plan)
         {
-            await using var batch = CreateScopedPlannerReadBatch(connection, BuildCountSql(query), plan);
+            await using var batch = CreateScopedPlannerReadBatch(connection, sql, plan);
             return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
         }
 
-        var readRequest = CreateCachedPlanReadRequest(connection, BuildCountSql(query), "storage_mapped_count");
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
+        if (sql.RemembersTableTotal)
+        {
+            return await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false);
+        }
+
         var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }

@@ -126,13 +126,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
         var sql = options.IsRaster
             ? BuildRasterSelect(query, options, TryGetSmallintComparison(query))
-            : BuildSessionSelect(query, options.PagingMode);
+            : BuildSessionSelect(query, options);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var session = new FeatureReadSession(lease, ownership)
         {
             ReadsDistinctRows = query.Distinct,
-            MatchedTotal = sql.ProjectsMatchedTotal ? 0 : null
+            MatchedTotal = sql.ProjectsMatchedTotal ? 0 : null,
+            ReadsTotalBasis = sql.RemembersTableTotal
         };
         try
         {
@@ -314,6 +315,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
         public long? MatchedTotal { get; set; }
+        public bool ReadsTotalBasis { get; init; }
+        public string? TotalBasis { get; set; }
 
         public long OmittedGeometryCount { get; set; }
         public bool HasProbeRow { get; set; }

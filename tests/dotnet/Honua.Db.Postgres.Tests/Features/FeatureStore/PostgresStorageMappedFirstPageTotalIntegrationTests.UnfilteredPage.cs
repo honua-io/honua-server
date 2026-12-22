@@ -33,7 +33,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.HasMoreResults.Should().BeTrue();
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal));
-        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => IsSeparateCount(sql));
         await AssertSessionRestoredAsync();
     }
 
@@ -55,7 +55,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.HasMoreResults.Should().BeFalse();
         var statements = await PreparedStatementsAsync();
         var sql = statements.Single(statement => statement.Contains("__honua_matched_total", StringComparison.Ordinal));
-        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => IsSeparateCount(sql));
         (await CountExecutionsAsync(sql, 100)).Should().Be(count == 100 ? 1 : 0);
         await AssertSessionRestoredAsync();
     }
@@ -77,15 +77,20 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.HasMoreResults.Should().BeTrue();
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal));
-        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => IsSeparateCount(sql));
         await AssertSessionRestoredAsync();
     }
+
+    // A count of the whole table either begins the statement or follows a total its session may remember.
+    private static bool IsSeparateCount(string sql) =>
+        sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal) || sql.StartsWith("SELECT COALESCE(", StringComparison.Ordinal);
 
     private async Task<int> CountExecutionsAsync(string sql, int limit)
     {
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, connection);
         command.Parameters.AddWithValue(limit);
+        command.Parameters.AddWithValue($"{_schema}.points");
         command.Parameters.AddWithValue(limit);
         using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
         var count = FindAggregates(plan.RootElement[0].GetProperty("Plan")).Single();
@@ -133,7 +138,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal) &&
             sql.Contains("COUNT(*)", StringComparison.Ordinal));
-        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => IsSeparateCount(sql));
 
         var empty = await reader.QueryAsync(1, query with { Offset = 300 });
         empty.Items.Should().BeEmpty();
@@ -166,7 +171,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("key_seek", StringComparison.Ordinal) &&
             sql.Contains("__honua_matched_total", StringComparison.Ordinal));
-        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => IsSeparateCount(sql));
 
         var past = await reader.QueryAsync(1, query with { Offset = 10_252 });
         past.Items.Should().BeEmpty();
@@ -200,7 +205,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var sql = statements.Single(statement => statement.Contains("key_seek", StringComparison.Ordinal));
         sql.Should().Contain("DESC LIMIT 1").And.Contain("__honua_matched_total");
         sql.Split("COUNT(*)", StringSplitOptions.None).Should().HaveCount(2);
-        statements.Should().NotContain(statement => statement.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        statements.Should().NotContain(statement => IsSeparateCount(statement));
         await AssertSessionRestoredAsync();
     }
 

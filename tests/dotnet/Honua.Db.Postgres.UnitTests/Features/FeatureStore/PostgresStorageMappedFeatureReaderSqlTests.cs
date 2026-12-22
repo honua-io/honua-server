@@ -51,7 +51,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
         var sql = typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [query])!
+            .Invoke(reader, [query, true])!
             .ToString()!;
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM (SELECT DISTINCT");
@@ -63,15 +63,52 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
     [Fact]
     public void BuildCountSql_WithoutDistinct_StaysAPlainCount()
     {
-        var reader = CreateReader(CreateResource());
-        var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [new FeatureQuery()])!
-            .ToString()!;
+        var sql = BuildCountSql(new FeatureQuery(), reusesTableTotal: false);
 
-        sql.Should().Contain("SELECT COUNT(*)::bigint FROM");
+        sql.Should().StartWith("SELECT COUNT(*)::bigint FROM");
         sql.Should().NotContain("SELECT DISTINCT");
     }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildCountSql_WholeTable_ScansOnlyWithoutATotalForTheSnapshot()
+    {
+        var sql = BuildCountSql(new FeatureQuery(), reusesTableTotal: true);
+
+        sql.Should().StartWith("SELECT COALESCE((SELECT CASE");
+        sql.Should().Contain("pg_catalog.pg_backend_pid()").And.Contain("pg_catalog.pg_current_snapshot()");
+        sql.Should().Contain("(SELECT COUNT(*)::bigint FROM \"secure_features\"))");
+        sql.Should().Contain("AS __honua_total_basis");
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("enforced")]
+    [InlineData("ids")]
+    [InlineData("search")]
+    public void BuildCountSql_FilteredRows_NeverUseTheTableTotal(string filter)
+    {
+        var query = filter switch
+        {
+            "enforced" => new FeatureQuery { EnforcedSqlFilter = new SqlFragment("\"name\" = @p0", ["a"]) },
+            "ids" => new FeatureQuery { ObjectIds = [1L, 2L] },
+            _ => new FeatureQuery
+            {
+                TextSearch = new FeatureTextSearch(["name"], [new FeatureSearchTerm[] { new("a", false) }])
+            }
+        };
+
+        var sql = BuildCountSql(query, reusesTableTotal: true);
+
+        sql.Should().StartWith("SELECT COUNT(*)::bigint FROM");
+        sql.Should().NotContain("pg_current_snapshot").And.NotContain("__honua_total_basis");
+    }
+
+    private static string BuildCountSql(FeatureQuery query, bool reusesTableTotal)
+        => typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(CreateReader(CreateResource()), [query, reusesTableTotal])!
+            .ToString()!;
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]

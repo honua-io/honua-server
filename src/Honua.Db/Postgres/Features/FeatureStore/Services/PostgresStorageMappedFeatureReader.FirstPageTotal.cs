@@ -199,7 +199,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
-            return QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
+            var page = QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
+            if (session.TotalBasis is { } basis)
+            {
+                await session.DisposeQueryAsync().ConfigureAwait(false);
+                await RememberTableTotalAsync(connection, (basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            return page;
         }
         catch (PostgresException exception) when (
             !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
@@ -252,10 +260,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return hasPrimaryKey;
     }
 
-    private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadPagingMode paging) =>
-        paging == FeatureReadPagingMode.PageWithTotal
-            ? BuildFeatureSelectCore(query, (FeatureSelectProjection.PageWithTotal, ProbeLimit: false), comparison: null)
-            : BuildFeatureSelect(query, paging == FeatureReadPagingMode.ProbeNextPage);
+    private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadOpenOptions options) =>
+        options.PagingMode == FeatureReadPagingMode.PageWithTotal
+            ? BuildFeatureSelectCore(
+                query, (FeatureSelectProjection.PageWithTotal, ProbeLimit: false), comparison: null,
+                reusesTableTotal: options.BorrowedConnection is { } connection && CanReuseTableTotal(connection))
+            : BuildFeatureSelect(query, options.PagingMode == FeatureReadPagingMode.ProbeNextPage);
 
     private readonly record struct PagedSourceColumns(IReadOnlyList<string> Columns, IReadOnlyList<string> OuterOrder);
 
@@ -281,11 +291,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendFilteredCount(SqlBuilder sql, FeatureQuery query)
     {
+        if (CountsWholeTable(sql, query))
+        {
+            AppendTableTotal(sql);
+            return;
+        }
+
         sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
         AppendFilter(sql, query);
     }
 
     private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
+    {
+        AppendMatchedTotalColumn(sql, query);
+        if (CountsWholeTable(sql, query))
+        {
+            AppendTotalBasis(sql);
+        }
+    }
+
+    private void AppendMatchedTotalColumn(SqlBuilder sql, FeatureQuery query)
     {
         if (UsesMatchedKeys(query) || query.Offset is >= MinKeySeekOffset)
         {
@@ -312,9 +337,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private static void ReadMatchedTotal(FeatureReadSession session, NpgsqlDataReader reader)
     {
-        if (session.MatchedTotal is 0)
+        if (session.MatchedTotal is not 0)
         {
-            session.MatchedTotal = reader.GetInt64(reader.GetOrdinal(MatchedTotalColumn));
+            return;
+        }
+
+        session.MatchedTotal = reader.GetInt64(reader.GetOrdinal(MatchedTotalColumn));
+        if (session.ReadsTotalBasis && session.MatchedTotal is not 0)
+        {
+            var basis = reader.GetOrdinal(TotalBasisColumn);
+            session.TotalBasis = reader.IsDBNull(basis) ? null : reader.GetString(basis);
         }
     }
 }

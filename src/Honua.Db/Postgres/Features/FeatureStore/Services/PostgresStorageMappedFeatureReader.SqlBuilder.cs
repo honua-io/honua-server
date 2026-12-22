@@ -51,6 +51,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public bool ProjectsMatchedTotal { get; init; }
 
+        public bool ReusesTableTotal { get; init; }
+
+        public bool ReadsTableTotal { get; set; }
+
+        public bool ProjectsTotalBasis { get; set; }
+
+        // Both halves come from the same query, and a total is remembered only when both were written.
+        public bool RemembersTableTotal => ReadsTableTotal && ProjectsTotalBasis;
+
+        private string? _tableParameter;
+
+        public string TableParameter(string qualifiedTableName) => _tableParameter ??= AddParameter(qualifiedTableName);
+
         // One builder per statement. Do not share a projection across requests or field masks.
         public MetadataV2Field[]? AttributeFields { get; set; }
 
