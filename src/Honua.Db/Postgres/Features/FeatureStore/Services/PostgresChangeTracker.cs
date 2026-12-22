@@ -34,6 +34,19 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         return await ReadCompactedThroughAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<long> GetCompactedThroughAfterRunningCompactionAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (var wait = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared(@namespace, @key)", connection))
+        {
+            wait.Parameters.AddWithValue("@namespace", PostgresReplicaRepository.FeatureRecoveryLockNamespace);
+            wait.Parameters.AddWithValue("@key", PostgresReplicaRepository.FeatureCompactionLockKey);
+            await wait.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ReadCompactedThroughAsync(connection, cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task<long> ReadCompactedThroughAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         const string sql = """

@@ -447,6 +447,7 @@ internal static partial class FeatureServerEndpoints
         // Otherwise the replica is registered first, at the committed generation its data is read
         // through, so the data and the replica cursor describe the same point in the change log.
         ReplicaState? registered = null;
+        var compactedBefore = 0L;
         long dataGeneration;
         if (syncModel == ReplicaSyncModelNone)
         {
@@ -468,6 +469,8 @@ internal static partial class FeatureServerEndpoints
                 ScopeDefinition = SerializeReplicaScope(scope),
                 StorageLayerIds = BindReplicaStorageLayers(layerIds, createLayers)
             };
+            compactedBefore = await context.RequestServices.GetRequiredService<IChangeTracker>()
+                .GetCompactedThroughGenerationAsync(cancellationToken);
             registered = await replicaStore.RegisterAtCurrentGenerationAsync(
                 record,
                 cancellationToken: cancellationToken);
@@ -515,20 +518,10 @@ internal static partial class FeatureServerEndpoints
         }
 
         var data = delivery;
-        if (registered is not null && data.ThroughGeneration != registered.LastSyncGeneration)
+        if (registered is not null && data.ThroughGeneration != registered.LastSyncGeneration &&
+            await RecordFirstWindowAsync(context, new(registered, compactedBefore), data.ThroughGeneration) is { } windowError)
         {
-            var windowed = registered with { LastSyncGeneration = data.ThroughGeneration };
-            var cursorRecorded = await replicaStore.TrySetSyncStateAsync(
-                windowed,
-                registered.LastSyncGeneration,
-                registered.UploadBaseGeneration,
-                cancellationToken: cancellationToken);
-            if (!cursorRecorded)
-            {
-                return StandardErrorHelpers.CreateConflict(
-                    context,
-                    $"Replica '{registered.ReplicaId}' was synchronized by a concurrent request before its initial data was recorded. Synchronize it from generation 0.");
-            }
+            return windowError;
         }
 
         var isPerLayer = string.Equals(syncModel, "perLayer", StringComparison.OrdinalIgnoreCase);

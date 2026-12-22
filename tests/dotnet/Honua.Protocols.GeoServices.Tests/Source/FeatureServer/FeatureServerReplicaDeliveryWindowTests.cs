@@ -6,11 +6,14 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -19,6 +22,8 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
 {
     private const int MaxChangesPerLayer = 250;
+
+    private static Func<Task> _afterRegistration = static () => Task.CompletedTask;
 
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
     {
@@ -30,6 +35,12 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
                 ["Limits:Query:DefaultRecordCount"] = "100",
                 ["Limits:Replica:MaxChangesPerLayer"] = MaxChangesPerLayer.ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
+        });
+        builder.ConfigureTestServices(services =>
+        {
+            var registered = services.Last(static service => service.ServiceType == typeof(IReplicaStore));
+            services.AddScoped<IReplicaStore>(provider =>
+                new InterruptedReplicaStore((IReplicaStore)registered.ImplementationFactory!(provider), () => _afterRegistration()));
         });
     });
 
@@ -245,6 +256,8 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_UploadBetweenRetriedWindows_DoesNotReportAnUndeliveredGeneration()
     {
+        _fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create", "Sync"]);
+        _fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, capabilities: ["Query", "Create", "Sync"]);
         var created = await CreateReplicaAsync("windowed-upload", "{\"xmin\":-60.1,\"ymin\":-55.1,\"xmax\":-59.1,\"ymax\":-54.1}");
         var replicaId = created.GetProperty("replicaID").GetString()!;
         var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
@@ -294,6 +307,31 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    public async Task CreateReplica_CompactedBeforeItsFirstWindowIsRecorded_IsRefusedAndNotRegistered()
+    {
+        await InsertFeaturesAsync(7_480_000_000, count: 600, longitude: -40.0, latitude: -55.0);
+        var previousFloor = 0L;
+        _afterRegistration = async () =>
+            previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
+        try
+        {
+            var refused = await PostAsync("createReplica", ReplicaRequest(
+                "windowed-interrupted", "{\"xmin\":-40.1,\"ymin\":-55.1,\"xmax\":-39.1,\"ymax\":-54.1}"));
+
+            refused.GetProperty("error").GetProperty("code").GetInt32().Should().Be(409);
+            (await _fixture.GetService<IReplicaStore>().ListByServiceAsync(WebAppFixture.TestServiceId))
+                .Should().NotContain(static replica => replica.ReplicaName == "windowed-interrupted");
+        }
+        finally
+        {
+            _afterRegistration = static () => Task.CompletedTask;
+            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
     private async Task<long> MoveCompactionFloorAsync(string generation)
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
@@ -307,7 +345,10 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
     }
 
     private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
-        => PostJsonAsync("createReplica", new
+        => PostJsonAsync("createReplica", ReplicaRequest(replicaName, geometry));
+
+    private static object ReplicaRequest(string replicaName, string geometry)
+        => new
         {
             replicaName,
             layers = "0",
@@ -316,7 +357,7 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
             geometryType = "esriGeometryEnvelope",
             inSR = "4326",
             f = "json"
-        });
+        };
 
     private async Task<(long Cursor, Dictionary<long, (string? Name, double X, double Y)> Rows)> DrainAsync(string replicaId, long cursor)
     {
@@ -365,13 +406,19 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
 
     private async Task<JsonElement> PostJsonAsync(string operation, object payload)
     {
+        var body = await PostAsync(operation, payload);
+        body.TryGetProperty("error", out _).Should().BeFalse(body.GetRawText());
+        return body;
+    }
+
+    private async Task<JsonElement> PostAsync(string operation, object payload)
+    {
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var response = await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{operation}", content);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
-        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
         return document.RootElement.Clone();
     }
 
@@ -422,5 +469,31 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         }
 
         return rows;
+    }
+
+    private sealed class InterruptedReplicaStore(IReplicaStore store, Func<Task> afterRegistration) : IReplicaStore
+    {
+        public async Task<ReplicaState> RegisterAtCurrentGenerationAsync(ReplicaState replica, CancellationToken cancellationToken = default)
+        {
+            var registered = await store.RegisterAtCurrentGenerationAsync(replica, cancellationToken);
+            await afterRegistration();
+            return registered;
+        }
+
+        public Task SetAsync(ReplicaState replica, CancellationToken cancellationToken = default)
+            => store.SetAsync(replica, cancellationToken);
+
+        public Task<bool> TrySetSyncStateAsync(
+            ReplicaState replica, long expectedLastSyncGeneration, long expectedUploadBaseGeneration, CancellationToken cancellationToken = default)
+            => store.TrySetSyncStateAsync(replica, expectedLastSyncGeneration, expectedUploadBaseGeneration, cancellationToken);
+
+        public Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
+            => store.GetAsync(replicaId, cancellationToken);
+
+        public Task<IReadOnlyList<ReplicaState>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
+            => store.ListByServiceAsync(serviceId, cancellationToken);
+
+        public Task<bool> RemoveAsync(string replicaId, CancellationToken cancellationToken = default)
+            => store.RemoveAsync(replicaId, cancellationToken);
     }
 }

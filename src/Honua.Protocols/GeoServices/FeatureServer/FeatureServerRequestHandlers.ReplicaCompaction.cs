@@ -35,6 +35,37 @@ internal static partial class FeatureServerEndpoints
         return restarted.Length > 0;
     }
 
+    private readonly record struct FirstDownload(ReplicaState Registered, long CompactedBeforeRegistration);
+
+    // Registration protects the history up to the current generation only from there on, so a compaction that ran before
+    // the smaller first window was recorded can have removed changes the replica still needs.
+    private static async Task<IResult?> RecordFirstWindowAsync(HttpContext context, FirstDownload download, long deliveredThrough)
+    {
+        var registered = download.Registered;
+        var replicaStore = context.RequestServices.GetRequiredService<IReplicaStore>();
+        if (!await replicaStore.TrySetSyncStateAsync(
+                registered with { LastSyncGeneration = deliveredThrough },
+                registered.LastSyncGeneration,
+                registered.UploadBaseGeneration,
+                context.RequestAborted))
+        {
+            return StandardErrorHelpers.CreateConflict(
+                context,
+                $"Replica '{registered.ReplicaId}' was synchronized by a concurrent request before its initial data was recorded. Synchronize it from generation 0.");
+        }
+
+        var compactedThrough = await context.RequestServices.GetRequiredService<IChangeTracker>()
+            .GetCompactedThroughAfterRunningCompactionAsync(context.RequestAborted);
+        if (compactedThrough == download.CompactedBeforeRegistration)
+        {
+            return null;
+        }
+
+        await replicaStore.RemoveAsync(registered.ReplicaId, CancellationToken.None);
+        return StandardErrorHelpers.CreateConflict(
+            context, "The change history was compacted while the replica was being created. Create the replica again.");
+    }
+
     private static ExtractChangesResponse MarkFullResyncRequired(ExtractChangesResponse response)
     {
         response.FullResyncRequired = true;
