@@ -1010,8 +1010,6 @@ MATRIX: list[dict] = [
 ]
 
 
-EXCLUSION_REVIEW_REPORT = "docs/gis/client-exclusion-audit-2026-09-20.md"
-
 # Preserve the original claims in MATRIX/CITE and in each reopened cell. These
 # citations cannot close an operation until operation-specific review replaces
 # them. A module/provider inventory is not an exhaustive client capability test.
@@ -1020,7 +1018,6 @@ EXCLUSIONS_REQUIRING_REVIEW = {
     "qgis-wcs-provider": "The dedicated WCS provider's version limit does not exclude the bundled GDAL provider: a fresh QgsRasterLayer/GDAL WCS 2.0.1 diagnostic loads 64x64 and reads a non-NoData pixel.",
 }
 
-FOLLOWUP_REVIEW_REPORT = "docs/gis/client-exclusion-followup-2026-09-20.md"
 FOLLOWUP_EXCLUSIONS_REQUIRING_REVIEW = {
     "qgis-no-tilejson": "Stock QgsVectorTileUtils.updateUriSources consumes remote TileJSON through a standard Mapbox GL style source.url; direct XYZ descriptor failure does not establish no client.",
     "qgis-no-imageserver-raster": "Stock arcgismapserver explicitly supports ImageServer rendering, and stock GDAL AGS reads numeric TIFF pixels. Dynamic 0x0 dimensions and the narrower identify-parser failure do not exclude elevation sampling.",
@@ -1235,11 +1232,8 @@ def build_rows(apply_results: bool = True) -> list[dict]:
                         "citation": cell["citation"],
                     }
                     cell["state"] = "blocked"
-                    review_report = (FOLLOWUP_REVIEW_REPORT
-                                     if ref in FOLLOWUP_EXCLUSIONS_REQUIRING_REVIEW
-                                     else EXCLUSION_REVIEW_REPORT)
                     cell["citation"] = operation_review or (
-                        f"{review_report}: exclusion evidence review pending. "
+                        "Exclusion evidence review pending. "
                         + EXCLUSIONS_REQUIRING_REVIEW[ref]
                     )
                 resolution = RESOLVED_EXCLUSION_EVIDENCE.get(

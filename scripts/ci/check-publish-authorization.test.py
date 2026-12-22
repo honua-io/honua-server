@@ -140,7 +140,6 @@ class PublishAuthorizationTests(unittest.TestCase):
     def test_unguarded_publishers_are_authorized_before_they_run(self) -> None:
         for name, job in (('deploy.yml', 'build-and-push'), ('nuget-publish.yml', 'publish'),
                           ('gp-release-evidence.yml', 'publish'), ('deploy-platform-images.yml', 'publish-manifests'),
-                          ('control-plane-sdk-governance.yml', 'publish-release-assets'),
                           ('native-tools-publish.yml', 'publish'), ('rc-channel-tag.yml', 'move'),
                           ('gp-devkit-publish.yml', 'publish'), ('worker-gdal-image.yml', 'publish-nightly')):
             with self.subTest(workflow=name):

@@ -78,11 +78,24 @@ public sealed class PluginBackgroundServiceHostTests
     [Fact]
     public async Task FaultingService_IsIsolated_HostStartStopSucceeds()
     {
-        var host = CreateHost([new FaultingService()]);
+        var auditLog = new RecordingAuditLog();
+        var healthy = new SignalingService();
+        var host = CreateHost([new FaultingService(), healthy], auditLog: auditLog);
 
-        // A service that throws immediately must not surface from Start, and Stop must complete.
+        // A service that throws immediately must not surface from Start, must not stop
+        // healthy siblings, and must record an audit event for the fault.
         await host.StartAsync(CancellationToken.None);
+        (await healthy.Started.Task.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue(
+            "a faulting background service must not prevent healthy siblings from starting");
+
         await host.StopAsync(CancellationToken.None);
+        healthy.SawCancellation.Should().BeTrue(
+            "healthy siblings must still observe clean shutdown cancellation");
+        auditLog.Events.Should().Contain(
+            e => e.Action == "plugin.background.faulted"
+                && e.Outcome == AuditOutcome.Failure
+                && e.ResourceId == "faulting-bg",
+            "the host must audit the faulting background service");
     }
 
     [Plugin("signaling-bg", "1.0.0", Capabilities = PluginCapability.BackgroundExecution)]
