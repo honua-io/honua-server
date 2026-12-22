@@ -1278,7 +1278,8 @@ internal sealed partial class Wfs20Handler
                 ResourceId = resourceIds,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
-            cancellationToken).ConfigureAwait(false)).Query with { Limit = probeLimit };
+            cancellationToken).ConfigureAwait(false)).Query with
+        { Limit = probeLimit };
 
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(
