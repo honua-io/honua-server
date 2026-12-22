@@ -29,7 +29,7 @@ internal static class GpCustomProjectPaths
         }
 
         EnsureUnderDirectory(fullRoot, resolved, fieldName);
-        EnsurePhysicalContainment(fullRoot, resolved, fieldName);
+        EnsurePhysicalUnderOrEqualRoot(fullRoot, resolved, fieldName);
         return resolved;
     }
 
@@ -39,7 +39,7 @@ internal static class GpCustomProjectPaths
         var fullRoot = TrimTrailingSeparators(Path.GetFullPath(rootDirectory));
         var resolved = TrimTrailingSeparators(Path.GetFullPath(Path.Join(fullRoot, relativePath)));
         EnsureUnderDirectory(fullRoot, resolved, fieldName);
-        EnsurePhysicalContainment(fullRoot, resolved, fieldName);
+        EnsurePhysicalStrictlyUnderRoot(fullRoot, resolved, fieldName);
         return resolved;
     }
 
@@ -149,37 +149,94 @@ internal static class GpCustomProjectPaths
         }
     }
 
-    private static void EnsurePhysicalContainment(string fullRoot, string resolved, string fieldName)
+    private static void EnsurePhysicalUnderOrEqualRoot(string fullRoot, string resolved, string fieldName)
     {
-        var candidateDir = Directory.Exists(resolved) ? resolved : Path.GetDirectoryName(resolved);
-        if (candidateDir is null || !Directory.Exists(candidateDir) || !Directory.Exists(fullRoot))
+        if (!Directory.Exists(fullRoot))
         {
             return;
         }
 
         var physicalRoot = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRoot));
-        var physicalDir = TrimTrailingSeparators(ResolvePhysicalDirectory(candidateDir));
-        if (!string.Equals(physicalDir, physicalRoot, PathComparison)
-            && !physicalDir.StartsWith(physicalRoot + Path.DirectorySeparatorChar, PathComparison))
+        var physicalAncestor = ResolveExistingAncestor(resolved);
+        if (physicalAncestor is null)
+        {
+            return;
+        }
+
+        if (!string.Equals(physicalAncestor, physicalRoot, PathComparison)
+            && !physicalAncestor.StartsWith(physicalRoot + Path.DirectorySeparatorChar, PathComparison))
         {
             throw new InvalidDataException(
                 $"{GpProjectManifest.FileName}: '{fieldName}' resolves outside the project directory via a symbolic link.");
         }
     }
 
-    private static void EnsurePhysicalReceiptDirectory(string fullRuns, string fullReceipt)
+    private static void EnsurePhysicalStrictlyUnderRoot(string fullRoot, string resolved, string fieldName)
     {
-        var receiptDir = Path.GetDirectoryName(fullReceipt);
-        if (receiptDir is null || !Directory.Exists(receiptDir) || !Directory.Exists(fullRuns))
+        if (!Directory.Exists(fullRoot))
         {
             return;
         }
 
-        var physicalRuns = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRuns)) + Path.DirectorySeparatorChar;
-        var physicalDir = TrimTrailingSeparators(ResolvePhysicalDirectory(receiptDir)) + Path.DirectorySeparatorChar;
-        if (!physicalDir.StartsWith(physicalRuns, PathComparison))
+        var physicalRoot = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRoot));
+        var physicalAncestor = ResolveExistingAncestor(resolved);
+        if (physicalAncestor is null)
+        {
+            return;
+        }
+
+        if (!physicalAncestor.StartsWith(physicalRoot + Path.DirectorySeparatorChar, PathComparison))
+        {
+            if (Directory.Exists(resolved) && string.Equals(physicalAncestor, physicalRoot, PathComparison))
+            {
+                throw new InvalidDataException(
+                    $"{GpProjectManifest.FileName}: '{fieldName}' resolves to the project root via a symbolic link.");
+            }
+
+            if (!string.Equals(physicalAncestor, physicalRoot, PathComparison))
+            {
+                throw new InvalidDataException(
+                    $"{GpProjectManifest.FileName}: '{fieldName}' resolves outside the project directory via a symbolic link.");
+            }
+        }
+    }
+
+    private static void EnsurePhysicalReceiptDirectory(string fullRuns, string fullReceipt)
+    {
+        var receiptDir = Path.GetDirectoryName(fullReceipt);
+        if (receiptDir is null || !Directory.Exists(fullRuns))
+        {
+            return;
+        }
+
+        var physicalRuns = TrimTrailingSeparators(ResolvePhysicalDirectory(fullRuns));
+        var physicalAncestor = ResolveExistingAncestor(receiptDir);
+        if (physicalAncestor is null)
+        {
+            return;
+        }
+
+        if (!string.Equals(physicalAncestor, physicalRuns, PathComparison)
+            && !physicalAncestor.StartsWith(physicalRuns + Path.DirectorySeparatorChar, PathComparison))
         {
             throw new InvalidDataException("harness receipt path resolves outside the test runs directory.");
         }
+    }
+
+    private static string? ResolveExistingAncestor(string path)
+    {
+        var current = path;
+        while (!string.IsNullOrEmpty(current) && !Directory.Exists(current))
+        {
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, PathComparison))
+            {
+                return null;
+            }
+
+            current = parent;
+        }
+
+        return string.IsNullOrEmpty(current) ? null : TrimTrailingSeparators(ResolvePhysicalDirectory(current));
     }
 }

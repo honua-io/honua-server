@@ -461,4 +461,62 @@ public sealed class GpCustomProjectTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsNonExistentChildUnderExternalLink()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-link-child-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Join(directory.FullName, "project")).FullName;
+            var outside = Directory.CreateDirectory(Path.Join(directory.FullName, "outside")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(root, "linked-dir"), outside);
+
+            var act = () => GpCustomProjectPaths.ResolveContainedPath(root, "linked-dir/new-sub", "expected");
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsLinkPointingToProjectRoot()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-link-root-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Join(directory.FullName, "project")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(root, "self-link"), root);
+
+            var act = () => GpCustomProjectPaths.ResolveContainedPath(root, "self-link", "expected");
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ValidateReceiptPath_RejectsNonExistentChildUnderExternalLink()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-receipt-link-");
+        try
+        {
+            var runs = Directory.CreateDirectory(Path.Join(directory.FullName, "runs")).FullName;
+            var outside = Directory.CreateDirectory(Path.Join(directory.FullName, "outside")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(runs, "linked-run"), outside);
+
+            var act = () => GpCustomProjectPaths.ValidateReceiptPath(
+                Path.Join(runs, "linked-run", "new-sub", "receipt.json"),
+                runs);
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }
