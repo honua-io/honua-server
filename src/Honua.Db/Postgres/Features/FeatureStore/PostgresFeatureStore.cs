@@ -140,6 +140,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             resolvedConnectionStringValidator: _resolvedConnectionStringValidator)
         {
             ForceCustomPlanForPointViewports = this.ForceCustomPlanForPointViewports,
+            NamedLayer = binding.NamedLayer,
             SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
         };
     }

@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles.Services;
+using Honua.Core.Features.Validation.Abstractions;
 
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 
@@ -96,7 +97,10 @@ internal sealed partial class TileOperationExecutionCore
                 ?? snapshot.ResolveStorageLayerId(resource)
                 ?? layerId;
             var resolution = await resolver.ResolveTileProviderAsync(
-                snapshot, owningService, resource, publication, storageLayerId, fallback, cancellationToken).ConfigureAwait(false);
+                new MetadataV2ServiceLayerTriple(owningService, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId },
+                namedLayer: candidates.Length == 1 ? publication : null,
+                fallback,
+                cancellationToken).ConfigureAwait(false);
             if (resolution.Provider is null)
             {
                 throw new TileOperationTargetException("The configured data provider does not support vector tile generation for this layer.");

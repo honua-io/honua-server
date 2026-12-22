@@ -64,6 +64,35 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
         read.Should().Be(expected);
     }
 
+    [IntegrationTheory]
+    [InlineData("query", "1,2")]
+    [InlineData("page", "1,2")]
+    [InlineData("stream", "1,2")]
+    [InlineData("object-ids", "1,2")]
+    [InlineData("count", "2")]
+    [InlineData("get", "2")]
+    [InlineData("extent", "-60")]
+    [InlineData("tile", "2")]
+    public async Task BoundReader_AnotherLayerOfTheDatasetHasAFilter_ReadsEveryRowOfTheBoundLayer(string operation, string expected)
+    {
+        var graph = PublishWith("name = 'published'");
+        var unfiltered = graph.Publications[0] with
+        {
+            Metadata = graph.Publications[0].Metadata with { Id = "all-points" },
+            LayerIndex = 1,
+            PermanentFilter = null,
+        };
+        var services = new ReadServices(
+            new TestMetadataV2GraphProvider(graph with { Publications = [graph.Publications[0], unfiltered] }), Rows: null)
+        {
+            BoundLayer = unfiltered,
+        };
+
+        var read = await RunBoundReaderAsync(services, reader => ReadAsync(reader, operation));
+
+        read.Should().Be(expected);
+    }
+
     [IntegrationTest]
     public async Task BoundReader_LayerNamed_ReadsTheRowsOfThatLayer()
     {
@@ -158,7 +187,7 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
                     ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" }),
                 LayerId,
                 (IFeatureDataProvider)store,
-                Connection: null))));
+                Connection: null) { NamedLayer = services.BoundLayer })));
     }
 
     private IAdoNetDatabaseConnectionProvider CreateConnections()
@@ -195,5 +224,8 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
         };
     }
 
-    private sealed record ReadServices(IMetadataV2GraphProvider Graph, IRowLevelSecurityFilterSource? Rows);
+    private sealed record ReadServices(IMetadataV2GraphProvider Graph, IRowLevelSecurityFilterSource? Rows)
+    {
+        public MetadataV2Layer? BoundLayer { get; init; }
+    }
 }

@@ -130,6 +130,26 @@ public sealed class PublishedLayerReadFixture : IAsyncLifetime
         return result;
     }
 
+    // A publication that names its storage binding is read through the reader bound to it, not the injected store.
+    public IDisposable NameStorageBindings()
+    {
+        var snapshot = App.GetCurrentV2GraphSnapshot();
+        var original = snapshot.Graph.Publications;
+        App.MutateV2Graph(graph => graph with
+        {
+            Publications = [.. graph.Publications.Select(layer => layer with
+            {
+                StorageBindingId = snapshot.ResolveStorageBinding(layer)?.Metadata.Id,
+            })],
+        });
+        return new RestoredPublications(this, original);
+    }
+
+    private sealed class RestoredPublications(PublishedLayerReadFixture fixture, IReadOnlyList<MetadataV2Layer> original) : IDisposable
+    {
+        public void Dispose() => fixture.App.MutateV2Graph(graph => graph with { Publications = original });
+    }
+
     public static void ShouldDrawPublishedRowOnly(byte[] png) => ShouldDraw(png, West);
 
     public static void ShouldDraw(byte[] png, params string[] halves)

@@ -274,4 +274,50 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
             .Sum(static feature => feature.GetProperty("properties").GetProperty("featureCount").GetInt64())
             .Should().Be(1);
     }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/generateRenderer")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/generateRenderer")]
+    [InlineData("FeatureServer")]
+    [InlineData("MapServer")]
+    public async Task GenerateRenderer_LayerPublishedTwice_ClassifiesThePublishedRows(string serviceType)
+    {
+        var renderer = await fixture.GetJsonAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/{serviceType}/0/generateRenderer?f=json&classificationDef=" +
+            Uri.EscapeDataString("""{"type":"uniqueValueDef","uniqueValueFields":["name"]}"""));
+
+        renderer.GetProperty("uniqueValueInfos").EnumerateArray()
+            .Select(static info => info.GetProperty("value").GetString())
+            .Should().Equal(PublishedLayerReadFixture.PublishedRow);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/aggregate")]
+    public async Task Aggregate_StorageBoundLayerPublishedTwice_CountsThePublishedRows()
+    {
+        using var bindings = fixture.NameStorageBindings();
+
+        var aggregate = await fixture.PostJsonAsync(
+            $"{Collection}/aggregate", new { figures = new { total = new { kind = "count" } } });
+
+        aggregate.GetProperty("figures").GetProperty("total").GetProperty("value").GetInt64().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Stac)]
+    [Operation(Operations.StacSearch)]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    public async Task StacItems_StorageBoundLayerPublishedTwice_ListsThePublishedRows()
+    {
+        using var bindings = fixture.NameStorageBindings();
+
+        var items = await fixture.GetJsonAsync("/stac/collections/Test%20Layer/items?limit=10");
+
+        items.GetProperty("features").EnumerateArray().Select(static item => item.GetProperty("id").ToString())
+            .Should().Equal(fixture.PublishedId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 }

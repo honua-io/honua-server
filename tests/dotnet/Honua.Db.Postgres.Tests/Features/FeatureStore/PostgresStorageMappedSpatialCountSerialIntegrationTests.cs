@@ -412,7 +412,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         var count = await RegisteredPostgresFeatureStore.RunAsync(
             values,
             _provider,
-            store => store.CreateReaderForBinding(new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer(),
+            store => store.CreateReaderForBinding(new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer { ResourceId = resource.Metadata.Id },
                 new MetadataV2StorageBinding { ResourceId = resource.Metadata.Id }, CreateMapping(sourceBacked: true), LayerId, (IFeatureDataProvider)store, Connection: null))
                 .CountAsync(LayerId, BboxQuery()));
         count.Should().Be(3);
