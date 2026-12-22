@@ -260,7 +260,7 @@ public sealed class GeometryServiceOverlayBudgetTests
         budget.CheckBuffer(writer.Write(wellSpaced), 100d, geographic);
 
         // 1,000 teeth spaced ~2 m apart at 60N (~0.000036 deg pitch) buffered by 25 m exceeds the budget.
-        var tightAt60N = ScaledCombAtY(1_000, 0.000018d, 0.001d, 60d);
+        var tightAt60N = BuildComb(new CombSpec(1_000, 0.000018d, 0.001d), 60d);
         var act = () => budget.CheckBuffer(writer.Write(tightAt60N), 25d, geographic);
 
         act.Should().Throw<GeometryServiceLimitException>().WithMessage(GeometryServiceOverlayBudget.RefusalMessage);
@@ -282,9 +282,6 @@ public sealed class GeometryServiceOverlayBudgetTests
     private static Polygon CombAtY(int teeth, double yOffset) => BuildComb(new CombSpec(teeth, 1d, 100d), yOffset);
 
     private static Polygon ScaledComb(int teeth, double step, double height) => BuildComb(new CombSpec(teeth, step, height), 0d);
-
-    private static Polygon ScaledCombAtY(int teeth, double step, double height, double yOffset)
-        => BuildComb(new CombSpec(teeth, step, height), yOffset);
 
     private static Polygon BuildComb(CombSpec spec, double yOffset)
     {
