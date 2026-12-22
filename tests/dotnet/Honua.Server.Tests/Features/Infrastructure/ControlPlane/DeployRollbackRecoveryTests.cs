@@ -236,6 +236,33 @@ public sealed class DeployRollbackRecoveryTests
         policy.IsValid.Should().BeFalse();
     }
 
+    [UnitTest]
+    public void DeployTelemetryPolicy_SplitRolloutWithCanaryJobAndAggregateSelector_IsRejected()
+    {
+        var spec = new DeployOperationSpec
+        {
+            TargetId = "ecs-prod",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "aws-ecs-alb",
+            Environment = "prod",
+            TargetName = "api",
+            DesiredRevision = "sha256:new",
+            Parameters = new Dictionary<string, string>
+            {
+                ["telemetry.connection"] = "prod-prom",
+                ["telemetry.prometheus.canary_job"] = "honua-canary",
+                ["telemetry.prometheus.selector"] = "app=\"honua\"",
+                ["aws.ecs.canary_weight_percentage"] = "10"
+            }
+        };
+
+        var policy = DeployTelemetryPolicy.Parse(spec);
+
+        policy.Should().NotBeNull();
+        policy!.IsCandidateScoped.Should().BeFalse();
+        policy.IsValid.Should().BeFalse();
+    }
+
     private static DurableRestoreWorker CreateRestoreWorker(IWorkflowOperationStore store, OperationProposal proposal, string desiredRevision)
     {
         var proposals = Substitute.For<IOperationProposalStore>();

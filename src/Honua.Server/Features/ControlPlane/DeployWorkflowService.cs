@@ -20,7 +20,7 @@ namespace Honua.ControlPlane;
 internal sealed partial class DeployWorkflowService
 {
     private const string RollbackSubmissionPendingPhase = "Rollback request accepted; submitting to deploy backend.";
-    private const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
+    internal const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
     private const string MaxStalenessParameterKey = "telemetry.max_staleness_seconds";
     private const string ErrorCountParameterKey = "telemetry.error_count.query";
 

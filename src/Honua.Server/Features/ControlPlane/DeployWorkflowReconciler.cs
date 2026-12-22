@@ -340,19 +340,26 @@ internal sealed partial class DeployWorkflowReconciler(
             return updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
         }
 
-        if (operation.Status == WorkflowOperationStatus.RollbackRequested &&
-            updated.Status is not (WorkflowOperationStatus.RollbackRequested
-                or WorkflowOperationStatus.RolledBack
-                or WorkflowOperationStatus.Failed
-                or WorkflowOperationStatus.ManualInterventionRequired))
+        if (operation.Status == WorkflowOperationStatus.RollbackRequested)
         {
-            return updated with
+            var preserveRetryablePhase =
+                updated.Status == WorkflowOperationStatus.RollbackRequested &&
+                string.Equals(operation.CurrentPhase, DeployWorkflowService.RollbackSubmissionRetryablePhase, StringComparison.Ordinal);
+
+            if (preserveRetryablePhase ||
+                updated.Status is not (WorkflowOperationStatus.RollbackRequested
+                    or WorkflowOperationStatus.RolledBack
+                    or WorkflowOperationStatus.Failed
+                    or WorkflowOperationStatus.ManualInterventionRequired))
             {
-                Status = WorkflowOperationStatus.RollbackRequested,
-                CompletedAt = null,
-                CurrentPhase = operation.CurrentPhase,
-                ErrorMessage = operation.ErrorMessage
-            };
+                return updated with
+                {
+                    Status = WorkflowOperationStatus.RollbackRequested,
+                    CompletedAt = null,
+                    CurrentPhase = operation.CurrentPhase,
+                    ErrorMessage = operation.ErrorMessage
+                };
+            }
         }
 
         return updated;
@@ -799,11 +806,17 @@ internal sealed partial class DeployWorkflowReconciler(
         var timeout = ResolveRollbackObservationTimeout(current.Deploy);
         if (now - startedAt < timeout)
         {
+            var isRetryable = string.Equals(
+                current.CurrentPhase,
+                DeployWorkflowService.RollbackSubmissionRetryablePhase,
+                StringComparison.Ordinal);
             return current with
             {
                 Deploy = deploy,
-                CurrentPhase = $"Rollback evidence remains incomplete and will be retried until the {timeout.TotalSeconds:0}-second observation timeout. {detail}",
-                ErrorMessage = null
+                CurrentPhase = isRetryable
+                    ? current.CurrentPhase
+                    : $"Rollback evidence remains incomplete and will be retried until the {timeout.TotalSeconds:0}-second observation timeout. {detail}",
+                ErrorMessage = isRetryable ? current.ErrorMessage : null
             };
         }
 

@@ -239,11 +239,34 @@ public sealed class ReleaseReconciliationRecoveryTests
             PollInterval = TimeSpan.FromMilliseconds(1)
         };
         var act = () => dispatcher.DispatchAndAwaitAsync(CreateExecutionPlan() with { DataPopulateWorkloadId = "populate-1" }, "meta-timeout");
-        await act.Should().ThrowAsync<TimeoutException>();
+        await act.Should().ThrowAsync<MetadataReleaseDataJobTimeoutException>();
 
         var job = await jobStore.GetAsync("metadata-release-etl-meta-timeout");
         job.Should().NotBeNull();
         job!.CancellationRequestedAt.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task MetadataReleaseReconciler_EtlTransientTimeout_DefersWithoutAbandoningCandidate()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var op = CreateMetadataOperation("meta-etl-store-timeout", WorkflowOperationStatus.Reconciling, MetadataReleaseStage.ServicePublication) with
+        {
+            MetadataRelease = CreateMetadataContext(1, 2, []) with { CurrentStage = MetadataReleaseStage.ServicePublication }
+        };
+        await harness.Store.TryCreateAsync(op);
+
+        var activator = Substitute.For<IMetadataReleaseActivator>();
+        var dispatcher = Substitute.For<IMetadataReleaseDataJobDispatcher>();
+        dispatcher.DispatchAndAwaitAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw new TimeoutException("transient backing-store timeout"));
+
+        var act = () => CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Dispatcher = dispatcher })
+            .ReconcileMetadataReleaseAsync(op.OperationId);
+        await act.Should().ThrowAsync<TimeoutException>();
+
+        await activator.DidNotReceive().DiscardAsync(Arg.Any<long>(), Arg.Any<CancellationToken>());
+        (await harness.Store.GetAsync(op.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
     }
 
     [UnitTest]
