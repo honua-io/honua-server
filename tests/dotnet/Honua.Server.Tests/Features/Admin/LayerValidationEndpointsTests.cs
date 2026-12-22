@@ -21,6 +21,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Protocol(TestProtocols.Admin)]
 public sealed class LayerValidationEndpointsTests : IAsyncLifetime
 {
+    private const MetadataV2LayerType FeatureLayerType = MetadataV2LayerType.EsriFeatureLayer;
     private readonly WebAppFixture _fixture = new();
     private HttpClient _client = null!;
     private string _schema = string.Empty;
@@ -363,7 +364,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
             Resources = [new MetadataV2Object { Metadata = new() { Id = resourceId, Name = spec.Name }, Type = MetadataV2ObjectType.FeatureDataset, Status = active, StorageBindingIds = [bindingId], SchemaFields = spec.Fields, Spatial = new() { SpatialReference = new() { Srid = spec.Srid }, StorageCrs = new() { Srid = spec.Srid }, GeometryType = MetadataV2GeometryType.Point, PrimaryGeometryField = spec.GeometryField } }],
             StorageBindings = [new MetadataV2StorageBinding { Metadata = new() { Id = bindingId, Name = bindingId }, ResourceId = resourceId, ConnectionId = spec.ConnectionId, Status = active, StorageType = MetadataV2StorageType.RelationalTable, Locator = spec.Locator, StorageLayerId = spec.LayerId, Options = spec.Options }],
             Services = [new MetadataV2Service { Metadata = new() { Id = serviceId, Name = $"svc_{spec.LayerId}" }, Status = active, Route = "/api/v1/admin/metadata/layers" }],
-            Publications = [new MetadataV2Layer { Metadata = new() { Id = $"publication.layer-validation.{spec.LayerId}", Name = idText }, ServiceId = serviceId, ResourceId = resourceId, StorageBindingId = bindingId, Status = active, Identifier = new() { Value = idText, IsNumeric = true }, PublicationType = MetadataV2LayerType.EsriFeatureLayer, IsPrimary = true }]
+            Publications = [new MetadataV2Layer { Metadata = new() { Id = $"publication.layer-validation.{spec.LayerId}", Name = idText }, ServiceId = serviceId, ResourceId = resourceId, StorageBindingId = bindingId, Status = active, Identifier = new() { Value = idText, IsNumeric = true }, PublicationType = FeatureLayerType, IsPrimary = true }]
         };
     }
 
@@ -510,7 +511,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
                 Value = layerIdText,
                 IsNumeric = true
             },
-            PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+            PublicationType = FeatureLayerType,
             IsPrimary = true
         };
 
