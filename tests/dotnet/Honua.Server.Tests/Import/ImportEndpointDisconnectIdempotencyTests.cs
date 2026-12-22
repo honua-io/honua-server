@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Import;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class ImportDisconnectIdempotencyTests
+public sealed class ImportEndpointDisconnectIdempotencyTests
 {
     private static readonly TimeSpan AbortGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RetryBudget = TimeSpan.FromSeconds(60);
