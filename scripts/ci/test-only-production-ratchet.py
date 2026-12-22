@@ -5,9 +5,10 @@ Prints one src/ path per line. A C# file is listed when every type it declares
 is unused in production code and at least one test names one of them. A type is
 used in production when its name, or the name of an extension method declared in
 one of its files, appears in a tracked non-test file outside the type's own
-declaration files. Files declaring a Roslyn ``[DiagnosticAnalyzer]`` are also
-treated as used because the compiler discovers them dynamically from analyzer
-assemblies. Comments are stripped and string literals kept, so a
+declaration files. Files declaring a Roslyn ``[DiagnosticAnalyzer]`` or
+``[Generator]`` are also treated as used because the compiler discovers them
+dynamically from analyzer assemblies. Comments are stripped and string literals
+kept, so a
 nameof, a route string or reflection by name still counts as a use. Partial types
 are grouped across files.
 
@@ -43,7 +44,10 @@ TYPE = re.compile(
     re.M,
 )
 EXTENSION = re.compile(r"\b([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(\s*this\s")
-DIAGNOSTIC_ANALYZER = re.compile(r"^\s*\[(?:Microsoft\.CodeAnalysis\.Diagnostics\.)?DiagnosticAnalyzer\s*\(", re.M)
+DIAGNOSTIC_ANALYZER = re.compile(
+    r"^\s*\[(?:Microsoft\.CodeAnalysis(?:\.Diagnostics)?\.)?(?:DiagnosticAnalyzer|Generator)\s*[\(\]]",
+    re.M,
+)
 WORD = re.compile(r"[A-Za-z_]\w*")
 
 
@@ -139,7 +143,8 @@ def self_test() -> int:
         "src/A/AfterUrl.cs": "namespace A;\npublic sealed class AfterUrl { }\n",
         "src/A/Link.cs": "namespace A;\ninternal static class Link { static object M() => new[] { (object)\"https://example.test\", new AfterUrl() }; }\n",
         "src/A/MyAnalyzer.cs": "namespace A;\n[DiagnosticAnalyzer(LanguageNames.CSharp)]\npublic sealed class MyAnalyzer { }\n",
-        "tests/A.Tests/T.cs": "class T { object a = new OnlyTests(); object b = new Used(); object c = new Split(); object d = typeof(Endpoints); object e = new AfterUrl(); object f = new MyAnalyzer(); }\n",
+        "src/A/MyGenerator.cs": "namespace A;\n[Generator(LanguageNames.CSharp)]\npublic sealed class MyGenerator { }\n",
+        "tests/A.Tests/T.cs": "class T { object a = new OnlyTests(); object b = new Used(); object c = new Split(); object d = typeof(Endpoints); object e = new AfterUrl(); object f = new MyAnalyzer(); object g = new MyGenerator(); }\n",
     }
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
