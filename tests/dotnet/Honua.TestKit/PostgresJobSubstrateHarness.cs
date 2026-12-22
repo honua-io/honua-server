@@ -18,7 +18,7 @@ internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
     private static readonly string[] _migrationResourceNames =
     [
         "Honua.Server.Migrations.147_CreateJobSubstrate.sql",
-        "Honua.Server.Migrations.290_CreateJobWorkerPresence.sql"
+        "Honua.Server.Migrations.291_CreateJobWorkerPresence.sql"
     ];
 
     private readonly IIsolatedSchemaFixture _fixture;
