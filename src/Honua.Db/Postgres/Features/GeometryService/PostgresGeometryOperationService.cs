@@ -231,12 +231,7 @@ internal sealed class PostgresGeometryOperationService(
         // chokepoint that emits ST_TransformPipeline. The pipeline string is
         // catalog-sourced (never user input), so it is embedded as a literal exactly as the
         // feature-query builders do.
-        var transformExpression = DatumTransformSql.BuildTransformExpression(
-            "ST_SetSRID($1::geometry, $2)",
-            toSrid,
-            selection,
-            fromSrid);
-        cmd.CommandText = $"SELECT ST_AsBinary({transformExpression})";
+        cmd.CommandText = $"SELECT ST_AsBinary({DatumTransformSql.BuildTransformExpression("ST_SetSRID($1::geometry, $2)", toSrid, selection, fromSrid)})";
 
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = fromSrid });
