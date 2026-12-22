@@ -5,6 +5,7 @@ using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
@@ -101,7 +102,9 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     public async Task DefinitionWriteFailure_RemovesThePublicationAndTheDefinition()
     {
         var packages = new InMemoryWorkflowPackageStore();
-        var definitions = new FailingSetDefinitionStore(new FakeWorkflowDefinitionStore());
+        var definitions = new HookedDefinitionStore(
+            new FakeWorkflowDefinitionStore(),
+            (_, _, _) => throw new InvalidOperationException("definition store unavailable"));
         var service = CreateService(packages, definitions);
         var version = await PublishableVersionAsync(service, packages);
 
@@ -114,7 +117,7 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
 
         Assert.Null(await packages.GetPublicationAsync("pub-fail"));
         Assert.Empty(await definitions.ListAsync());
-        Assert.Equal(1, definitions.DeleteCalls);
+        Assert.Equal(1, definitions.Removals);
     }
 
     [UnitTest]
@@ -564,91 +567,6 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
             => throw new NotSupportedException();
     }
 
-    private sealed class FailingSetDefinitionStore(FakeWorkflowDefinitionStore inner) : IWorkflowDefinitionStore
-    {
-        public int DeleteCalls { get; private set; }
-
-        public Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
-            => inner.GetAsync(workflowId, cancellationToken);
-
-        public Task<bool> TryCreateAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
-            => inner.TryCreateAsync(definition, cancellationToken);
-
-        public Task SetAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("definition store unavailable");
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListAsync(CancellationToken cancellationToken = default)
-            => inner.ListAsync(cancellationToken);
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListScheduledAsync(CancellationToken cancellationToken = default)
-            => inner.ListScheduledAsync(cancellationToken);
-
-        public Task<bool> DeleteAsync(string workflowId, CancellationToken cancellationToken = default)
-        {
-            DeleteCalls++;
-            return inner.DeleteAsync(workflowId, cancellationToken);
-        }
-
-        public Task<bool> TryClaimScheduleFireAsync(
-            string workflowId,
-            DateTimeOffset fireTime,
-            TimeSpan retention,
-            CancellationToken cancellationToken = default)
-            => inner.TryClaimScheduleFireAsync(workflowId, fireTime, retention, cancellationToken);
-
-        public Task ReleaseScheduleClaimAsync(
-            string workflowId,
-            DateTimeOffset fireTime,
-            CancellationToken cancellationToken = default)
-            => inner.ReleaseScheduleClaimAsync(workflowId, fireTime, cancellationToken);
-
-        public Task<DateTimeOffset?> GetScheduleCursorAsync(string workflowId, CancellationToken cancellationToken = default)
-            => inner.GetScheduleCursorAsync(workflowId, cancellationToken);
-
-        public Task AdvanceScheduleCursorAsync(
-            string workflowId,
-            DateTimeOffset fireTime,
-            CancellationToken cancellationToken = default)
-            => inner.AdvanceScheduleCursorAsync(workflowId, fireTime, cancellationToken);
-
-        public Task SetPendingScheduleCursorAsync(
-            string workflowId,
-            DateTimeOffset fireTime,
-            CancellationToken cancellationToken = default)
-            => inner.SetPendingScheduleCursorAsync(workflowId, fireTime, cancellationToken);
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListEventTriggeredAsync(CancellationToken cancellationToken = default)
-            => inner.ListEventTriggeredAsync(cancellationToken);
-
-        public Task<string?> GetTriggerCursorAsync(
-            string workflowId,
-            string cursorKind,
-            CancellationToken cancellationToken = default)
-            => inner.GetTriggerCursorAsync(workflowId, cursorKind, cancellationToken);
-
-        public Task SetTriggerCursorAsync(
-            string workflowId,
-            string cursorKind,
-            string marker,
-            CancellationToken cancellationToken = default)
-            => inner.SetTriggerCursorAsync(workflowId, cursorKind, marker, cancellationToken);
-
-        public Task<bool> TryClaimTriggerFireAsync(
-            string workflowId,
-            string cursorKind,
-            string marker,
-            TimeSpan retention,
-            CancellationToken cancellationToken = default)
-            => inner.TryClaimTriggerFireAsync(workflowId, cursorKind, marker, retention, cancellationToken);
-
-        public Task ReleaseTriggerClaimAsync(
-            string workflowId,
-            string cursorKind,
-            string marker,
-            CancellationToken cancellationToken = default)
-            => inner.ReleaseTriggerClaimAsync(workflowId, cursorKind, marker, cancellationToken);
-    }
-
     private sealed class SaveFailingPackageStore(InMemoryWorkflowPackageStore inner) : IWorkflowPackageStore
     {
         public Task<IReadOnlyList<WorkflowPackage>> ListPackagesAsync(CancellationToken cancellationToken = default)
@@ -700,6 +618,11 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
             CancellationToken cancellationToken = default)
             => inner.DeletePublicationAsync(publicationId, cancellationToken);
 
+        public Task<bool> TryUndoSavePublicationAsync(
+            WorkflowPublication saved,
+            CancellationToken cancellationToken = default)
+            => inner.TryUndoSavePublicationAsync(saved, cancellationToken);
+
         public Task<WorkflowPublication?> SetPublicationStatusAsync(
             string publicationId,
             WorkflowPublicationStatus status,
@@ -724,6 +647,8 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     {
         private int _sets;
 
+        public int Removals { get; private set; }
+
         public Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
             => inner.GetAsync(workflowId, cancellationToken);
 
@@ -735,6 +660,15 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
             var call = Interlocked.Increment(ref _sets);
             await beforeSet(call, definition, cancellationToken).ConfigureAwait(false);
             await inner.SetAsync(definition, cancellationToken).ConfigureAwait(false);
+        }
+
+        public Task<bool> TryReplaceAsync(
+            WorkflowDefinition expected,
+            WorkflowDefinition? replacement,
+            CancellationToken cancellationToken = default)
+        {
+            Removals += replacement is null ? 1 : 0;
+            return inner.TryReplaceAsync(expected, replacement, cancellationToken);
         }
 
         public Task<IReadOnlyList<WorkflowDefinition>> ListAsync(CancellationToken cancellationToken = default)
@@ -804,5 +738,8 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
             string marker,
             CancellationToken cancellationToken = default)
             => inner.ReleaseTriggerClaimAsync(workflowId, cursorKind, marker, cancellationToken);
+
+        public Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
+            => inner.TryHoldScheduleChangesAsync(packageId, cancellationToken);
     }
 }

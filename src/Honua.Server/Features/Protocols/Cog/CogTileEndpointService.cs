@@ -202,6 +202,11 @@ internal sealed class CogTileEndpointService
             return RasterAdmissionHttpResults.ToHttpResult(context, denial);
         }
 
+        if (outcome.BudgetExceededMessage is { } budgetMessage)
+        {
+            return CreateBudgetExceededResult(context, budgetMessage);
+        }
+
         if (outcome.SupportFailure is { } supportFailure)
         {
             return await _problemWriter
@@ -214,6 +219,15 @@ internal sealed class CogTileEndpointService
             return StandardErrorHelpers.CreateNotFound(context, "Tile not found for the registered cloud raster.");
         }
 
+        ApplyTileHeaders(context, outcome, renderSpec);
+        return Results.Bytes(tile.Data, tile.ContentType);
+    }
+
+    private static void ApplyTileHeaders(
+        HttpContext context,
+        CogStandaloneTileOutcome outcome,
+        RasterRenderSpec? renderSpec)
+    {
         var isCustomRender = renderSpec is { IsDefault: false };
         if (isCustomRender)
         {
@@ -226,8 +240,25 @@ internal sealed class CogTileEndpointService
                 ? FormatWeakEtag($"{outcome.ObjectETag.Trim().Trim('"')}-{hash}")
                 : FormatWeakEtag(outcome.ObjectETag);
         }
+    }
 
-        return Results.Bytes(tile.Data, tile.ContentType);
+    private static IResult CreateBudgetExceededResult(HttpContext context, string budgetMessage)
+    {
+        var payload = new CogUnsupportedCapabilityProblem
+        {
+            Type = "https://honua.io/problems/raster-budget-exceeded",
+            Title = "Bad Request",
+            Status = StatusCodes.Status400BadRequest,
+            Detail = budgetMessage,
+            Instance = context.Request.Path.Value,
+            Code = "raster_budget_exceeded",
+            Disposition = "BudgetExceeded",
+        };
+        return Results.Json(
+            payload,
+            CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
+            contentType: RasterAdmissionHttpResults.ProblemMediaType,
+            statusCode: StatusCodes.Status400BadRequest);
     }
 
     private bool IsCloudCogEntitled()
