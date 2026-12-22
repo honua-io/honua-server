@@ -11,6 +11,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Licensing.Domain;
@@ -144,6 +145,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
             var service = validationResult.Service!;
             var publication = validationResult.Publication!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var resource = validationResult.Resource!;
             // BH2-012: Use OR-style coarse gate — allow if the principal holds any one of
             // Update, Insert, or Delete so a Delete-only or Insert-only RBAC grant holder

@@ -91,6 +91,7 @@ internal static class H3Endpoints
         }
         var resource = layerValidation.Resource!;
         var publication = layerValidation.Publication!;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
         var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);

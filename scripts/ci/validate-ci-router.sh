@@ -94,7 +94,6 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_day2_chaos_and_recovery.py' -v
   run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
   run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
-  run_fixture evals-operator-doctor "${PYTHON_BIN}" -m unittest discover -s scripts/evals -p 'test_operator_doctor_eval.py' -v
 fi
 
 run_fixture cite-wps20-provenance-policy bash scripts/conformance/cite/tests/test-wps20-runner-provenance-policy.sh

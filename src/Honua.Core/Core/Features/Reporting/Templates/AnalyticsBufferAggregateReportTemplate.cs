@@ -85,8 +85,7 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(distance, unit, bufferedCount, dissolvedCount, totalArea),
-            LlmHint = "Summarize the buffer distance, count of features buffered, and how the dissolved geometry can be used downstream."
+            DeterministicText = BuildDeterministicSummary(distance, unit, bufferedCount, dissolvedCount, totalArea)
         };
 
         return new AnalysisReportDraft
