@@ -18,8 +18,8 @@ process/job boundary remain in force.
 > `WorkflowEventTriggerBackgroundService`, `PostgresWorkflowDefinitionStore`,
 > `PostgresWorkflowRunStore`) and `src/Honua.Server/Features/WorkflowPackages/`. Redis and
 > `IConnectionMultiplexer` have been completely removed; PostgreSQL is the sole durable store.
-> References to deleted ADR-0021 and ADR-0026 below are historical (ADR-0026 is superseded by
-> live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)); job substrate references
+> References to deleted ADR-0021 and ADR-0026 below are historical ([ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)
+> later retired the app-building tools that ADR-0026 described); job substrate references
 > align with ADR-0096 (renumbered from deleted `0081-postgres-job-substrate.md`).
 
 ## Context
@@ -260,7 +260,7 @@ Metrics: `honua.orchestration.runs_created_total`,
 
 - ADR-0021: Redis Usage and HybridCache Deferral *(deleted — Redis removed per ADR-0082)*
 - ADR-0025: Multi-Provider Operation Architecture
-- ADR-0026: AI-First Operator Contract *(superseded by live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
+- ADR-0026: AI-First Operator Contract *(not restored; its app-building tools were retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
 - ADR-0082: PostgreSQL holds all shared state; Redis is removed
 - ADR-0096: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
 - ADR-0029: Geoprocess Canonical Model Mappings

@@ -14,7 +14,7 @@ Accepted
 > - **Envelope & signing:** Upgraded from v1 / Ed25519 to `honua.license/v2` / **ML-DSA-65** (`FileBackedLicenseService.cs`, `MlDsaLicenseSignatureVerifier.cs`, ADR-0033).
 > - **Retired external cache:** The former L2 cache, streams, and external-cache entitlement key are removed (including the 2026-11-09 known-exception note below — durable jobs and approvals are PostgreSQL-backed).
 > - **Single-tenant only:** Multi-tenancy is not offered or supported for customer deployments.
-> - **Federated queries not implemented:** the Enterprise row below records the edition assignment; the capability is not present on `origin/trunk`.
+> - **Federated queries experimental:** the Enterprise row below records the edition assignment. The capability exists on trunk only behind `Experimental:Features:FederatedQuery`, which is off by default.
 > - **Rate limiting:** Volumetric rate limiting belongs at the edge/WAF (ADR-0004).
 > - **Deployment:** ECS Fargate with the CloudFormation installer is the sole certified deployment target (Helm, Terraform, Lambda, and .NET Aspire references below are historical).
 > - **No server-side model calls / Studio:** Honua Server makes no model calls, and Studio was retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) (superseding the "AI Spatial Agent" / "Private Operator Copilot" / Maputnik phrasing below).
@@ -133,7 +133,7 @@ Everything in Pro, plus:
 | **Change Management** | Advanced GitOps automation, drift detection and organisational approval workflows; essential rollback/recovery remains baseline | Change Management |
 | **Private Operator Copilot** | AI DevOps/operator tooling, rollout planning, delegated operations, and implementation workflows delivered through private enterprise tooling on top of the public control-plane API | Change Management / Support |
 | **Compliance** | SOC 2 / FedRAMP evidence collection; data residency controls; encryption-at-rest key rotation | Product Assurance |
-| **Federated Queries** | Cross-instance queries (Honua-to-Honua); external source proxy (GeoServices REST, OGC WFS). _Not implemented on trunk as of 2026-12-21._ | Integrations |
+| **Federated Queries** | Cross-instance queries (Honua-to-Honua); external source proxy (GeoServices REST, OGC WFS). _Experimental and off by default as of 2026-12-21._ | Integrations |
 | **Multi-Tenancy (internal)** | Used only on Honua's own demonstration infrastructure, its sole deployment. It is not offered for customer deployment and carries no availability, performance, or support claim. Cross-tenant disclosure remains a full-severity security defect on that stack. _Amended 2026-12-21: customer deployments are single-tenant only._ | Deployment Options |
 | **Usage Analytics** | Dashboard — queries/sec, popular layers, slow queries, storage growth, user activity | Reporting |
 | **Plugin SDK** | Custom endpoints, pre/post-edit hooks, validators, computed fields (.NET source-gen, AOT-safe) | Integrations |

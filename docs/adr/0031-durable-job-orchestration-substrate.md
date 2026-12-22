@@ -17,8 +17,8 @@ below are historical; the execution contract remains in force.
 > `src/Honua.Jobs/Features/ControlPlane/` (`PostgresJobQueue`, `PostgresExecutionJobStore`,
 > `PostgresExecutionLogStore`, `JobExecutionService`, `JobReconciliationService`,
 > `ExecutionWorker/ExecutionWorkerHostExtensions`). Redis has been completely removed from the stack; references
-> to deleted ADR-0021 and ADR-0026 below are historical (ADR-0026 is superseded by live
-> [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)). References to deleted
+> to deleted ADR-0021 and ADR-0026 below are historical ([ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)
+> later retired the app-building tools that ADR-0026 described). References to deleted
 > `0081-postgres-job-substrate.md` are updated to ADR-0096. `IJobQueue.TryClaimAsync` also
 > accepts `acceptedRuntimeProfiles` (see ADR-0038). ECS Fargate through the CloudFormation install is the only certified
 > deployment target; Kubernetes Jobs and AWS Batch references reflect pluggable backend seams.
@@ -354,7 +354,7 @@ The substrate supports the ADR-0029 canonical model as follows:
 ## References
 
 - ADR-0025: Multi-Provider Operation Architecture
-- ADR-0026: AI-First Operator Contract *(superseded by live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
+- ADR-0026: AI-First Operator Contract *(not restored; its app-building tools were retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
 - ADR-0029: Geoprocess Canonical Model Mappings
 - ADR-0082: PostgreSQL holds all shared state; Redis is removed
 - ADR-0096: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
