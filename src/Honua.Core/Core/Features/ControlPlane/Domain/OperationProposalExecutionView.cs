@@ -22,8 +22,7 @@ public sealed record OperationProposalExecutionView
             ResolutionReason = proposal.ResolutionReason,
             UpdatedAt = proposal.UpdatedAt
         };
-        if (proposal.Status is not (OperationProposalStatus.Submitted or OperationProposalStatus.Reconciling) ||
-            execution is null || string.IsNullOrWhiteSpace(proposal.ExecutionOperationId) ||
+        if (execution is null || !ReportsExecution(proposal.Status, execution.Status) || string.IsNullOrWhiteSpace(proposal.ExecutionOperationId) ||
             !string.Equals(execution.OperationInstanceId, proposal.Audit.OperationInstanceId, StringComparison.Ordinal) ||
             !string.Equals(execution.ProposalId, proposal.ProposalId, StringComparison.Ordinal) ||
             !string.Equals(execution.OperationId, proposal.OperationId, StringComparison.Ordinal) ||
@@ -40,4 +39,9 @@ public sealed record OperationProposalExecutionView
             }
             : view;
     }
+
+    // A proposal cannot record an unknown outcome, so a Failed one still reports its Indeterminate execution.
+    private static bool ReportsExecution(OperationProposalStatus proposal, OperationHandleStatus execution)
+        => proposal is OperationProposalStatus.Submitted or OperationProposalStatus.Reconciling
+            || (proposal == OperationProposalStatus.Failed && execution == OperationHandleStatus.Indeterminate);
 }

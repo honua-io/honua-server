@@ -59,7 +59,7 @@ internal sealed partial class PlannedProposalReconciler(
 
         try
         {
-            await CompensateStaleProposalsAsync(sweepCancellation).ConfigureAwait(false);
+            await ReconcileActiveProposalsAsync(sweepCancellation).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (sweepCancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
@@ -78,18 +78,28 @@ internal sealed partial class PlannedProposalReconciler(
         }
     }
 
-    private async Task CompensateStaleProposalsAsync(CancellationTokenSource sweepCancellation)
+    private async Task ReconcileActiveProposalsAsync(CancellationTokenSource sweepCancellation)
     {
         var cutoff = clock.GetUtcNow() - StaleAge;
         var active = await proposalStore.ListActiveAsync(cancellationToken: sweepCancellation.Token)
             .ConfigureAwait(false);
         foreach (var candidate in active.Where(proposal =>
-                     proposal.Status == OperationProposalStatus.Planned && proposal.UpdatedAt <= cutoff))
+                     (proposal.Status == OperationProposalStatus.Planned && proposal.UpdatedAt <= cutoff)
+                     || ApprovedProposalReconciliation.Applies(proposal)))
         {
             sweepCancellation.Token.ThrowIfCancellationRequested();
             try
             {
-                await CompensateAsync(candidate.ProposalId, cutoff, sweepCancellation.Token).ConfigureAwait(false);
+                if (candidate.Status == OperationProposalStatus.Planned)
+                {
+                    await CompensateAsync(candidate.ProposalId, cutoff, sweepCancellation.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                await using var scope = scopeFactory.CreateAsyncScope();
+                await new ApprovedProposalReconciliation(proposalStore, clock, logger)
+                    .ReconcileAsync(candidate.ProposalId, scope.ServiceProvider, sweepCancellation.Token)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (sweepCancellation.IsCancellationRequested)
             {
@@ -164,7 +174,7 @@ internal sealed partial class PlannedProposalReconciler(
         [LoggerMessage(7424, LogLevel.Warning, "Compensated stale Planned proposal '{ProposalId}' with audit '{AuditId}'")]
         public static partial void Compensated(ILogger logger, string proposalId, string auditId);
 
-        [LoggerMessage(7431, LogLevel.Warning, "Planned proposal compensation failed for '{ProposalId}'; continuing sweep")]
+        [LoggerMessage(7431, LogLevel.Warning, "Proposal reconciliation failed for '{ProposalId}'; continuing sweep")]
         public static partial void ProposalCompensationFailed(ILogger logger, string proposalId, Exception exception);
 
         [LoggerMessage(7432, LogLevel.Warning, "Planned proposal janitor lost its lease during sweep; remaining proposals deferred")]
