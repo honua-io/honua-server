@@ -15,15 +15,12 @@ internal sealed class LayerSinkUpsert(LayerSinkWrite write)
     public async Task<long> ExecuteAsync(CancellationToken cancellationToken)
     {
         await RejectRepeatedKeysAsync(cancellationToken).ConfigureAwait(false);
-        var updateSql = BuildUpdateSql();
-        var insertSql = BuildInsertUnmatchedSql();
+        var sql = BuildUpsertSql();
         long written = 0;
         foreach (var chunk in write.Chunks())
         {
-            await using var update = write.CreateCommand(updateSql, chunk);
-            written += (long)(await update.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-            await using var insert = write.CreateCommand(insertSql, chunk);
-            written += await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = write.CreateCommand(sql, chunk);
+            written += (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
         }
 
         return written;
@@ -46,19 +43,20 @@ internal sealed class LayerSinkUpsert(LayerSinkWrite write)
         }
     }
 
-    private string BuildUpdateSql() => $"""
+    // A feature is inserted exactly when the update touched no row for it, so a row another writer adds,
+    // moves or deletes during the load cannot make the feature disappear.
+    private string BuildUpsertSql() => $"""
         WITH updated AS (
             UPDATE {_table.QualifiedName} AS existing
             SET {string.Join(", ", Assignments())}
             FROM {LayerSinkRowSql.IncomingRows(_table)}
             WHERE {KeyMatch}
-            RETURNING incoming.ordinal)
-        SELECT count(DISTINCT ordinal) FROM updated
-        """;
-
-    private string BuildInsertUnmatchedSql() => $"""
-        {LayerSinkRowSql.Insert(write)}
-        WHERE NOT EXISTS (SELECT 1 FROM {_table.QualifiedName} AS existing WHERE {KeyMatch})
+            RETURNING incoming.ordinal),
+        inserted AS (
+            {LayerSinkRowSql.Insert(write)}
+            WHERE NOT EXISTS (SELECT 1 FROM updated WHERE updated.ordinal = incoming.ordinal)
+            RETURNING 1)
+        SELECT (SELECT count(DISTINCT ordinal) FROM updated) + (SELECT count(*) FROM inserted)
         """;
 
     private IEnumerable<string> Assignments()

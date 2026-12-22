@@ -34,9 +34,9 @@ Execution notes that apply across families:
 The server accepts a native operation when either of these is true:
 
 - A workload under `ControlPlane:ExecutionWorkloads` declares `RuntimeProfile` `native`. It counts even while its worker is down, so work queues through an outage.
-- A GDAL worker connected to the system database has announced itself in the last 15 minutes. A worker announces itself when it starts and every minute after that, so a restart does not interrupt submissions.
+- A GDAL worker connected to the system database has announced itself in the last 15 minutes. A worker announces itself when it starts and every minute after that, so a restart does not interrupt submissions. A worker from a release that does not announce itself counts for 24 hours after the last native job it ran; update it with the server, or declare the workload.
 
-Otherwise the server refuses the operation on every submission path, including publishing and running workflows, before it stores a job or an approval proposal. The message names the operation and the worker it needs. A job that is already queued fails with the same message once no worker has been available for 15 minutes.
+Otherwise the server refuses the operation on every submission path, including publishing and running workflows, before it stores a job or an approval proposal. The message names the operation and the worker it needs. A job that is already queued fails with the same message once no worker has been available for about 15 minutes.
 
 To keep accepting work for a local worker that can be down for longer, declare it as a workload with `Backend` `local` and `RuntimeProfile` `native`.
 

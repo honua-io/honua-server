@@ -42,6 +42,27 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
+    public async Task HasRecentWorkerAsync_WorkerThatNeverAnnounces_IsKnownByItsRecentWorkUntilAnyWorkerAnnounces()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var presence = new PostgresJobWorkerPresence(harness.Database);
+        var worked = await CreateEnqueuedJobAsync(harness, "worked", spec: NativeJob);
+        await SetHeartbeatAgeAsync(harness, worked.OperationId, TimeSpan.FromHours(2));
+        var waiting = await CreateAgedJobAsync(harness, "behind-worked", NativeJob);
+
+        (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeTrue();
+        (await presence.ListUnservedQueuedJobIdsAsync(default)).Should().NotContain(waiting);
+
+        await SetHeartbeatAgeAsync(harness, worked.OperationId, JobWorkerPresenceTiming.UnannouncedWorkerWindow + TimeSpan.FromMinutes(1));
+        (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeFalse();
+
+        await SetHeartbeatAgeAsync(harness, worked.OperationId, TimeSpan.FromHours(2));
+        await presence.AnnounceAsync([RuntimeProfiles.Native], default);
+        await AgePresenceAsync(harness, PastTheWindow);
+        (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeFalse();
+    }
+
+    [IntegrationTest]
     public async Task TryAnnounceAsync_AnnouncesEveryProfileItsExecutorsAccept()
     {
         await using var harness = await CreateHarnessAsync();
@@ -75,6 +96,28 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
             Arg.Is<ExecutionJobRecord>(job => job.OperationId == stranded), Arg.Any<CancellationToken>());
         (await harness.JobStore.GetAsync(recent.OperationId))!.Status.Should().Be(ExecutionJobStatus.Queued);
         (await harness.JobStore.GetAsync(managed))!.Status.Should().Be(ExecutionJobStatus.Queued);
+    }
+
+    [IntegrationTest]
+    public async Task SweepAsync_WorkerReturnsAfterAnOutage_DoesNotFailTheJobItWillRun()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var presence = new PostgresJobWorkerPresence(harness.Database);
+        await presence.AnnounceAsync([RuntimeProfiles.Native], default);
+        await AgePresenceAsync(harness, PastTheWindow);
+        var waiting = await CreateAgedJobAsync(harness, "outage", NativeJob);
+        using var sweep = CreateSweep(harness, new RuntimeProfileAvailability(), Substitute.For<IJobTerminalCallback>());
+
+        await sweep.SweepAsync(default);
+        await presence.AnnounceAsync([RuntimeProfiles.Native], default);
+        await sweep.SweepAsync(default);
+        await AgePresenceAsync(harness, PastTheWindow);
+        for (var sighting = 1; sighting < UnservedJobSweepService.RequiredSightings; sighting++)
+        {
+            await sweep.SweepAsync(default);
+        }
+
+        (await harness.JobStore.GetAsync(waiting))!.Status.Should().Be(ExecutionJobStatus.Queued);
     }
 
     [IntegrationTest]
@@ -116,14 +159,27 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
     private static async Task SweepAsync(
         PostgresJobSubstrateHarness harness, RuntimeProfileAvailability availability, IJobTerminalCallback callback)
     {
-        using var sweep = new UnservedJobSweepService(
+        using var sweep = CreateSweep(harness, availability, callback);
+        for (var sighting = 0; sighting < UnservedJobSweepService.RequiredSightings; sighting++)
+        {
+            await sweep.SweepAsync(default);
+        }
+    }
+
+    private static UnservedJobSweepService CreateSweep(
+        PostgresJobSubstrateHarness harness, RuntimeProfileAvailability availability, IJobTerminalCallback callback)
+        => new(
             availability,
             new JobExecutionStorage(harness.Queue, harness.JobStore),
             new JobExecutionCallbacks([], [callback]),
             NullLogger<UnservedJobSweepService>.Instance,
             new PostgresJobWorkerPresence(harness.Database));
-        await sweep.SweepAsync(default);
-    }
+
+    private static Task SetHeartbeatAgeAsync(PostgresJobSubstrateHarness harness, string operationId, TimeSpan age)
+        => harness.ExecuteAsync(
+            $"UPDATE {harness.JobsTable} SET last_heartbeat_at = now() - @age WHERE operation_id = @operation_id",
+            new NpgsqlParameter("age", age),
+            new NpgsqlParameter("operation_id", operationId));
 
     private static async Task<string> CreateAgedJobAsync(PostgresJobSubstrateHarness harness, string name, QueuedJobSpec spec)
     {

@@ -178,6 +178,56 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal(afterFirst, await ReadParcelsAsync("true"));
     }
 
+    [Theory]
+    [InlineData(HonuaLayerLoadMode.Upsert, 1)]
+    [InlineData(HonuaLayerLoadMode.Append, 0)]
+    public async Task LoadAsync_WhileAnotherLoadOfTheSameRowsIsUncommitted_WritesEachRowOnce(
+        HonuaLayerLoadMode loadMode, int distinctBatches)
+    {
+        await CreateParcelsAsync();
+        var feature = Feature("""{"parcel_id":"P9","value":9}""");
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(attempt =>
+            LoadAsync(loadMode, $"batch-{attempt * distinctBatches}", "parcel_id", feature)));
+
+        Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target WHERE parcel_id = 'P9'"));
+    }
+
+    [Fact]
+    public async Task LoadAsync_UpsertWaitingOnAnEditorWhoDeletesTheRow_InsertsTheFeature()
+    {
+        await CreateParcelsAsync();
+        await using var editor = await _connection.BeginTransactionAsync();
+        await ExecuteAsync("DELETE FROM \"{0}\".target WHERE parcel_id = 'P1'");
+        var upsert = UpsertAsync("parcel_id", Feature("""{"parcel_id":"P1","value":9}"""));
+        await WaitForBlockedLoadAsync();
+
+        await editor.CommitAsync();
+
+        Assert.Equal(1, (await upsert).FeaturesWritten);
+        Assert.Equal("3|P1|-|9|POINT(7 8)", await ReadParcelsAsync("parcel_id = 'P1'"));
+    }
+
+    private async Task WaitForBlockedLoadAsync()
+    {
+        await using var observer = await fixture.DataSource.OpenConnectionAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @editor = ANY (pg_blocking_pids(pid)))", observer);
+            command.Parameters.AddWithValue("editor", _connection.ProcessID);
+            if ((bool)(await command.ExecuteScalarAsync())!)
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail("The upsert never waited for the editor's transaction.");
+    }
+
     private Task CreateParcelsAsync() => ExecuteAsync("""
         CREATE TABLE "{0}".target (
             id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, parcel_id text, owner text, value integer,
@@ -190,6 +240,10 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         => new(new NetTopologySuite.Geometries.Point(7, 8).AsBinary(), 4326, attributesJson);
 
     private Task<HonuaLayerSinkOutcome> UpsertAsync(string keyFields, params HonuaLayerSinkRow[] features)
+        => LoadAsync(HonuaLayerLoadMode.Upsert, Guid.NewGuid().ToString("N"), keyFields, features);
+
+    private Task<HonuaLayerSinkOutcome> LoadAsync(
+        HonuaLayerLoadMode loadMode, string batchId, string keyFields, params HonuaLayerSinkRow[] features)
     {
         var customerTablesOnly = new ServiceCollection()
             .AddSingleton(Substitute.For<IServerOwnedTableCheck>())
@@ -199,7 +253,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
             fixture.DataSource, customerTablesOnly, new PostgresSchemaConfiguration("honua", _schema, [_schema]));
         return sink.LoadAsync(
             new HonuaLayerSinkRequest(
-                _schema, "target", "geom", 4326, HonuaLayerLoadMode.Upsert, Guid.NewGuid().ToString("N"), keyFields.Split(',')),
+                _schema, "target", "geom", 4326, loadMode, batchId, keyFields.Split(',')),
             features,
             CancellationToken.None);
     }

@@ -36,13 +36,11 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
             {
                 await using var command = new NpgsqlCommand(
                     $"""
-                    SELECT EXISTS (
-                        SELECT 1 FROM {database.Table(TableName)}
-                        WHERE runtime_profile = @profile AND last_seen_at > now() - @window)
+                    SELECT {IsServed("@profile")}
                     """,
                     connection);
                 command.Parameters.AddWithValue("profile", runtimeProfile);
-                command.Parameters.AddWithValue("window", JobWorkerPresenceTiming.Window);
+                AddWindows(command);
                 return (bool)(await command.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             },
             StatementRepeat.SafeToRepeat,
@@ -61,14 +59,12 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
               AND job.backend = '{ExecutionJobRow.LocalBackend}'
               AND job.runtime_profile <> '{RuntimeProfiles.Managed}'
               AND job.updated_at <= now() - @window
-              AND NOT EXISTS (
-                  SELECT 1 FROM {database.Table(TableName)} AS presence
-                  WHERE presence.runtime_profile = job.runtime_profile AND presence.last_seen_at > now() - @window)
+              AND NOT ({IsServed("job.runtime_profile")})
             ORDER BY job.updated_at
             LIMIT {UnservedBatchSize}
             """,
             connection);
-        command.Parameters.AddWithValue("window", JobWorkerPresenceTiming.Window);
+        AddWindows(command);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var operationIds = new List<string>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -77,5 +73,22 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
         }
 
         return operationIds;
+    }
+
+    private string IsServed(string runtimeProfile) => $"""
+        EXISTS (
+            SELECT 1 FROM {database.Table(TableName)} AS presence
+            WHERE presence.runtime_profile = {runtimeProfile} AND presence.last_seen_at > now() - @window)
+        OR (NOT EXISTS (SELECT 1 FROM {database.Table(TableName)} AS presence WHERE presence.runtime_profile = {runtimeProfile})
+            AND EXISTS (
+                SELECT 1 FROM {database.Table(ExecutionJobRow.TableName)} AS worked
+                WHERE worked.runtime_profile = {runtimeProfile} AND worked.backend = '{ExecutionJobRow.LocalBackend}'
+                  AND worked.last_heartbeat_at > now() - @unannounced_window))
+        """;
+
+    private static void AddWindows(NpgsqlCommand command)
+    {
+        command.Parameters.AddWithValue("window", JobWorkerPresenceTiming.Window);
+        command.Parameters.AddWithValue("unannounced_window", JobWorkerPresenceTiming.UnannouncedWorkerWindow);
     }
 }

@@ -286,7 +286,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
             .ConfigureAwait(false);
 
-        if (!RoutesToGpuRuntime(plan, principal, protocolMetadata: null))
+        if (!MayRouteToGpuRuntime(plan))
         {
             await EnsureNativeWorkerAsync(plan, _processCatalog, cancellationToken).ConfigureAwait(false);
         }
@@ -945,7 +945,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 ? CreateJobId(resolvedKey, ownerId, null) : null;
         // Work nothing here can run is refused before approval, so no proposal is stored for it.
         if (!isCustomCode
-            && !RoutesToGpuRuntime(plan, principal, protocolMetadata)
+            && !MayRouteToGpuRuntime(plan)
             && await FindUnservedNativeProcessAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false) is { } unservedProcessId
             && (resolvedKey is null || !await ConfirmKeyedReplayAsync(cancellationToken).ConfigureAwait(false)))
         {
@@ -1178,7 +1178,6 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     GpuTelemetry.RecordFallbackToCpu(
                         rasterTargetStep.ProcessId ?? "unknown",
                         RasterGpuRoutingPolicy.ReasonGpuContractVersionUnsupportedFallbackNative);
-                    await EnsureNativeWorkerAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -1195,6 +1194,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                             requiredContractVersion).ConfigureAwait(false);
                     workload = pendingRasterGpuWorkload;
                 }
+            }
+
+            if (!rasterGpuEscalated && MayRouteToGpuRuntime(plan))
+            {
+                await EnsureNativeWorkerAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false);
             }
         }
 

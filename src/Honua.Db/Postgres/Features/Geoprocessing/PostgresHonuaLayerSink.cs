@@ -88,6 +88,7 @@ internal sealed partial class PostgresHonuaLayerSink(
         await using var connection = await OpenCheckedWriterAsync(request, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+        await WaitForConflictingLoadsAsync(transaction, request, cancellationToken).ConfigureAwait(false);
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
 
         // Resolve ambiguous commit outcomes using the durable receipt rather than blindly
@@ -113,6 +114,21 @@ internal sealed partial class PostgresHonuaLayerSink(
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
+    }
+
+    // Replace and upsert decide what to write from the rows already there, so two of them on one table run in
+    // turn. An append conflicts only with a repeat of its own batch, which must see the first one's receipt.
+    private static async Task WaitForConflictingLoadsAsync(
+        NpgsqlTransaction transaction, HonuaLayerSinkRequest request, CancellationToken cancellationToken)
+    {
+        var scope = request.LoadMode == HonuaLayerLoadMode.Append ? $"append:{request.BatchId}" : "reconcile";
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@scope, 0))", transaction.Connection, transaction)
+        {
+            CommandTimeout = 0,
+        };
+        command.Parameters.AddWithValue("scope", $"honua-layer-sink:{request.Schema}.{request.Table}:{scope}");
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<NpgsqlConnection> OpenCheckedWriterAsync(HonuaLayerSinkRequest request, CancellationToken cancellationToken)

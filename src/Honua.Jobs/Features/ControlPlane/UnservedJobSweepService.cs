@@ -14,7 +14,13 @@ internal sealed partial class UnservedJobSweepService(
     ILogger<UnservedJobSweepService> logger,
     IJobWorkerPresence? presence = null) : BackgroundService
 {
+    // After a database outage or restore every stored announcement is old until the workers repeat theirs,
+    // so a job fails only when this many sweeps in a row, with no failed one between them, find no worker.
+    internal const int RequiredSightings = 3;
+
     private static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
+
+    private Dictionary<string, int> _sightings = new(StringComparer.Ordinal);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -47,7 +53,14 @@ internal sealed partial class UnservedJobSweepService(
             return;
         }
 
+        var previous = _sightings;
+        _sightings = new(StringComparer.Ordinal);
         foreach (var operationId in await presence.ListUnservedQueuedJobIdsAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _sightings[operationId] = previous.GetValueOrDefault(operationId) + 1;
+        }
+
+        foreach (var (operationId, _) in _sightings.Where(static sighting => sighting.Value >= RequiredSightings))
         {
             var job = await storage.JobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (job?.Status is ExecutionJobStatus.Queued
