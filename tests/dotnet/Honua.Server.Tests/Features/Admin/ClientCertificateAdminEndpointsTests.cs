@@ -185,6 +185,56 @@ public sealed class ClientCertificateAdminEndpointsTests(ClientCertificateAdminE
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/security/client-certificates/profiles/{profileId}")]
+    [Endpoint("PUT /api/v1/admin/security/client-certificates/profiles/{profileId}")]
+    public async Task UpdateProfile_RoundTrippingGetResponse_PreservesCustomTrustAnchors()
+    {
+        using var anchor = CreateCertificate("CN=Honua Private Root", "spiffe://honua/ca/root");
+        var anchorPem = anchor.ExportCertificatePem();
+        var profileId = await CreateProfileAndReadIdAsync(anchorPem: anchorPem);
+
+        var getResponse = await _client.GetAsync($"/api/v1/admin/security/client-certificates/profiles/{profileId}");
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        var fetched = await ReadDataAsync(getResponse);
+        var returnedAnchors = fetched.GetProperty("customTrustAnchorCertificates")
+            .EnumerateArray()
+            .Select(element => element.GetString()!)
+            .ToArray();
+        Assert.Equal([anchorPem], returnedAnchors);
+
+        var updateRequest = new UpsertClientCertificateTrustProfileRequest
+        {
+            ProfileId = profileId,
+            EnvironmentId = fetched.GetProperty("environmentId").GetString()!,
+            DisplayName = "Renamed profile",
+            Enabled = fetched.GetProperty("enabled").GetBoolean(),
+            AcceptedIssuerSubjects = fetched.GetProperty("acceptedIssuerSubjects").EnumerateArray().Select(e => e.GetString()!).ToArray(),
+            AcceptedIssuerThumbprints = fetched.GetProperty("acceptedIssuerThumbprints").EnumerateArray().Select(e => e.GetString()!).ToArray(),
+            CustomTrustAnchorCertificates = returnedAnchors,
+            AllowedSanTypes = fetched.GetProperty("allowedSanTypes").EnumerateArray().Select(e => e.GetString()!).ToArray(),
+            AllowSubjectFallback = fetched.GetProperty("allowSubjectFallback").GetBoolean(),
+            RequireClientAuthenticationEku = fetched.GetProperty("requireClientAuthenticationEku").GetBoolean(),
+            RequireChainTrust = fetched.GetProperty("requireChainTrust").GetBoolean(),
+            ChainRevocationMode = fetched.GetProperty("chainRevocationMode").GetString()!,
+            RevocationStatusUnknownIsFatal = fetched.GetProperty("revocationStatusUnknownIsFatal").GetBoolean(),
+            ExpirationWarningThresholdDays = fetched.GetProperty("expirationWarningThresholdDays").GetInt32(),
+            RotationGracePeriodDays = fetched.GetProperty("rotationGracePeriodDays").GetInt32(),
+        };
+
+        var putResponse = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/security/client-certificates/profiles/{profileId}",
+            updateRequest,
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, putResponse.StatusCode);
+        var updated = await ReadDataAsync(putResponse);
+        Assert.Equal("Renamed profile", updated.GetProperty("displayName").GetString());
+        Assert.Equal(
+            [anchorPem],
+            updated.GetProperty("customTrustAnchorCertificates").EnumerateArray().Select(e => e.GetString()!).ToArray());
+    }
+
+    [IntegrationTest]
     [Endpoint("DELETE /api/v1/admin/security/client-certificates/profiles/{profileId}")]
     public async Task DisableProfile_ExistingProfile_ReturnsDisabledProfile()
     {

@@ -536,6 +536,17 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
             // Action filter narrows to one row.
             var byAction = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Action = "a2" }));
             byAction.Should().ContainSingle().Which.CorrelationId.Should().Be("c2");
+
+            // Truncation status distinguishes capped exports from complete exports.
+            var truncatedStatus = new AuditExportStatus();
+            var limited = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Limit = 2 }, truncatedStatus));
+            limited.Select(r => r.CorrelationId).Should().ContainInOrder("c0", "c1");
+            truncatedStatus.Truncated.Should().BeTrue();
+
+            var completeStatus = new AuditExportStatus();
+            var complete = await CollectAsync(exporter.ExportAsync(new AuditExportFilter { Limit = 3 }, completeStatus));
+            complete.Should().HaveCount(3);
+            completeStatus.Truncated.Should().BeFalse();
         }
         finally
         {

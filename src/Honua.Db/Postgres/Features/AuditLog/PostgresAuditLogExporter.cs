@@ -13,7 +13,7 @@ namespace Honua.Db.Postgres.Features.AuditLog;
 
 internal sealed class PostgresAuditLogExporter : IAuditLogExporter
 {
-    internal const int MaxExportRows = 1_000_000;
+    internal const int MaxExportRows = AuditExportLimits.MaxRows;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _table;
@@ -24,11 +24,18 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
     }
 
+    public IAsyncEnumerable<AuditEventRecord> ExportAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+        => ExportAsync(filter, new AuditExportStatus(), cancellationToken);
+
     public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
         AuditExportFilter filter,
+        AuditExportStatus status,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(status);
 
         var limit = ClampLimit(filter.Limit);
 
@@ -83,12 +90,20 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
         }
 
         sql.Append(" ORDER BY audit_id ASC LIMIT @limit");
-        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, limit);
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit + 1);
         command.CommandText = sql.ToString();
 
+        var emitted = 0;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            if (emitted >= limit)
+            {
+                status.Truncated = true;
+                yield break;
+            }
+
+            emitted++;
             yield return new AuditEventRecord
             {
                 AuditId = reader.GetInt64(0),

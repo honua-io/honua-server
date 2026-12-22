@@ -92,38 +92,74 @@ internal static class ObservabilityAuditEndpoints
         var isCef = string.Equals(format, "cef", StringComparison.OrdinalIgnoreCase);
         context.Response.ContentType = isCef ? CefContentType : JsonLinesContentType;
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-
-        await using (var writer = new StreamWriter(
-                         context.Response.Body,
-                         new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+        const string truncatedTrailer = "X-Audit-Export-Truncated";
+        var supportsTrailers = context.Response.SupportsTrailers();
+        if (supportsTrailers)
         {
-            await foreach (var record in exporter.ExportAsync(filter, cancellationToken).ConfigureAwait(false))
+            context.Response.DeclareTrailer(truncatedTrailer);
+        }
+
+        var exportStatus = new AuditExportStatus();
+        long rowsExported = 0;
+        var completed = false;
+        try
+        {
+            await using var writer = new StreamWriter(
+                context.Response.Body,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            await foreach (var record in exporter.ExportAsync(filter, exportStatus, cancellationToken).ConfigureAwait(false))
             {
                 var line = isCef
                     ? AuditCefFormatter.Format(record)
                     : JsonSerializer.Serialize(MapRecord(record), ObservabilityJsonContext.Default.ObservabilityAuditRecordResponse);
                 await writer.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+                rowsExported++;
             }
 
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            if (supportsTrailers)
+            {
+                context.Response.AppendTrailer(truncatedTrailer, exportStatus.Truncated ? "true" : "false");
+            }
+
+            completed = true;
+        }
+        finally
+        {
+            await RecordExportAuditAsync(
+                auditLog,
+                context,
+                new AuditExportSummary(isCef ? "cef" : "jsonl", rowsExported, completed, exportStatus.Truncated))
+                .ConfigureAwait(false);
         }
 
-        // Reading the audit trail in bulk is itself a security-relevant action.
-        await auditLog.RecordAsync(new AuditEvent
+        return Results.Empty;
+    }
+
+    private readonly record struct AuditExportSummary(string FormatLabel, long RowsExported, bool Completed, bool Truncated);
+
+    private static Task<string?> RecordExportAuditAsync(
+        IAuditLog auditLog,
+        HttpContext context,
+        AuditExportSummary summary)
+    {
+        var details = $"{{\"format\":\"{summary.FormatLabel}\",\"rowsExported\":{summary.RowsExported}," +
+                      $"\"completed\":{(summary.Completed ? "true" : "false")}," +
+                      $"\"truncated\":{(summary.Truncated ? "true" : "false")}}}";
+        return auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.DataExport,
             Actor = context.GetUserIdentity(),
             ActorType = AuditActorType.UserId,
             ResourceType = "audit-log",
-            ResourceId = isCef ? "cef" : "jsonl",
+            ResourceId = summary.FormatLabel,
             Action = "audit.export",
-            Outcome = AuditOutcome.Success,
+            Outcome = summary.Completed ? AuditOutcome.Success : AuditOutcome.Failure,
             CorrelationId = context.TraceIdentifier,
-            Details = $"{{\"format\":\"{(isCef ? "cef" : "jsonl")}\"}}",
-        }, CancellationToken.None).ConfigureAwait(false);
-
-        return Results.Empty;
+            Details = details,
+        }, CancellationToken.None);
     }
 
     private static async Task<IResult> HandleVerify(
@@ -211,6 +247,12 @@ internal static class ObservabilityAuditEndpoints
             !QueryFilterParsers.TryParseInt(query, "limit", out var limit, out parseError))
         {
             error = parseError;
+            return false;
+        }
+
+        if (limit is <= 0 or > AuditExportLimits.MaxRows)
+        {
+            error = $"limit must be between 1 and {AuditExportLimits.MaxRows}.";
             return false;
         }
 

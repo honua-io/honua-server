@@ -23,6 +23,7 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 {
     private readonly StubAuditReader _auditReader = new();
     private readonly StubAuditExporter _auditExporter = new();
+    private readonly StubAuditLog _auditLog = new();
     private readonly StubAuditVerifier _auditVerifier = new();
     private readonly StubGapAttestor _gapAttestor = new();
     private readonly StubOperateFeed _feed = new();
@@ -39,11 +40,13 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
                 services.RemoveAll<IAuditLogReader>();
                 services.RemoveAll<IAuditLogExporter>();
+                services.RemoveAll<IAuditLog>();
                 services.RemoveAll<IAuditLogIntegrityVerifier>();
                 services.RemoveAll<IAuditChainGapAttestor>();
                 services.RemoveAll<IOperateEventFeed>();
                 services.AddSingleton<IAuditLogReader>(_auditReader);
                 services.AddSingleton<IAuditLogExporter>(_auditExporter);
+                services.AddSingleton<IAuditLog>(_auditLog);
                 services.AddSingleton<IAuditLogIntegrityVerifier>(_auditVerifier);
                 services.AddSingleton<IAuditChainGapAttestor>(_gapAttestor);
                 services.AddSingleton<IOperateEventFeed>(_feed);
@@ -225,6 +228,41 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [IntegrationTheory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("1000001")]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_RejectsOutOfRangeLimit(string limit)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/observability/audit/export?limit={limit}");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_WhenExportIsInterrupted_StillRecordsAuditEvent()
+    {
+        _auditExporter.Records = [ExportRecord(1, "auth.success")];
+        _auditExporter.ThrowAfterFirst = true;
+
+        try
+        {
+            using var response = await _client.GetAsync("/api/v1/admin/observability/audit/export");
+            _ = await response.Content.ReadAsStringAsync();
+        }
+        catch (Exception)
+        {
+            // Streaming failure may surface as an aborted response depending on the test host transport.
+        }
+
+        var recorded = _auditLog.Events.LastOrDefault(e => e.Action == "audit.export");
+        recorded.Should().NotBeNull();
+        recorded!.Outcome.Should().Be(AuditOutcome.Failure);
+        recorded.Details.Should().Contain("\"completed\":false");
+        recorded.Details.Should().Contain("\"rowsExported\":1");
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/observability/audit/verify")]
     public async Task VerifyAudit_ReturnsIntegrityReport()
@@ -347,19 +385,41 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
     {
         public IReadOnlyList<AuditEventRecord> Records { get; set; } = Array.Empty<AuditEventRecord>();
         public AuditExportFilter? LastFilter { get; private set; }
+        public bool ThrowAfterFirst { get; set; }
 
         public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
             AuditExportFilter filter,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastFilter = filter;
+            var emitted = 0;
             foreach (var record in Records)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return record;
+                emitted++;
+                if (ThrowAfterFirst && emitted == 1)
+                {
+                    throw new OperationCanceledException("client disconnected");
+                }
             }
 
             await Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubAuditLog : IAuditLog
+    {
+        public List<AuditEvent> Events { get; } = [];
+
+        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            lock (Events)
+            {
+                Events.Add(auditEvent);
+            }
+
+            return Task.FromResult<string?>(null);
         }
     }
 

@@ -105,7 +105,7 @@ Run `GET /api/v1/admin/connections/primary-db/tables` in the explorer. Table dis
 | GET | `/api/v1/admin/connections/{id}/layers` | List one page of published layers (`page`, `pageSize` up to 100, `q`). The page includes `total`. |
 | POST | `/api/v1/admin/connections/{id}/layers` | Publish a layer from a table |
 | PUT | `/api/v1/admin/connections/{id}/layers/{layerId}/enabled` | Enable or disable one published layer |
-| PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers on a connection (bulk) |
+| PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers for a service on a connection (`serviceName`, defaults to `default`) |
 | POST | `/api/v1/admin/connections/{id}/layers/extents/refresh` | Recompute published layer extents from current data |
 | DELETE | `/api/v1/admin/connections/{id}/layers/{layerId}` | Delete a published layer |
 | DELETE | `/api/v1/admin/connections/{id}/services/{serviceName}` | Delete a service and the layers only it publishes |
