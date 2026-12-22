@@ -205,36 +205,30 @@ public sealed class AuditFix_Postgres_Tests
         mergeSql.Should().Contain("f.geometry IS NOT DISTINCT FROM ST_GeomFromEWKB(@expected_default_geom)");
     }
 
-    [Fact]
-    public void PostgresVersionManager_ClassifyDriftConflict_ClassifiesNonAttributeDriftAndFieldDiffs()
+    [Theory]
+    [InlineData(1, true, ReplicaConflictType.DuplicateInsert)]
+    [InlineData(2, false, ReplicaConflictType.UpdateDelete)]
+    [InlineData(3, true, ReplicaConflictType.DeleteUpdate)]
+    public void PostgresVersionManager_ClassifyDriftConflict_MapsNonAttributeDriftTypes(
+        short branchOp,
+        bool defaultExists,
+        ReplicaConflictType expected)
     {
-        var duplicateInsert = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        var conflict = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
         {
             LayerId = 1,
             ObjectId = 10,
-            BranchOp = 1,
-            DefaultExists = true,
+            BranchOp = branchOp,
+            DefaultExists = defaultExists,
         });
-        duplicateInsert.ConflictType.Should().Be(ReplicaConflictType.DuplicateInsert);
 
-        var updateDelete = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
-        {
-            LayerId = 1,
-            ObjectId = 11,
-            BranchOp = 2,
-            DefaultExists = false,
-        });
-        updateDelete.ConflictType.Should().Be(ReplicaConflictType.UpdateDelete);
+        conflict.ConflictType.Should().Be(expected);
+        conflict.FieldDiffs.Should().BeEmpty();
+    }
 
-        var deleteUpdate = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
-        {
-            LayerId = 1,
-            ObjectId = 12,
-            BranchOp = 3,
-            DefaultExists = true,
-        });
-        deleteUpdate.ConflictType.Should().Be(ReplicaConflictType.DeleteUpdate);
-
+    [Fact]
+    public void PostgresVersionManager_ClassifyDriftConflict_ClassifiesEwkbGeometryAndAttributeDiffs()
+    {
         var geometryDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
         {
             LayerId = 1,
@@ -268,7 +262,7 @@ public sealed class AuditFix_Postgres_Tests
     }
 
     [Fact]
-    public void PostgresVersionManager_FieldMergeToDriftConflict_PreservesDefaultDiffs()
+    public void PostgresVersionManager_ClassifyOverlap_DetectsEwkbOnlyDefaultGeometryChangeForMerge()
     {
         var row = new PostgresVersionManager.OverlapRow
         {
@@ -276,26 +270,24 @@ public sealed class AuditFix_Postgres_Tests
             ObjectId = 42,
             BranchOp = 2,
             DefaultOp = 2,
-            BaseAttrs = """{"a":1,"b":1}""",
-            DefaultAttrs = """{"a":2,"b":1}""",
-            VersionAttrs = """{"a":1,"b":3}""",
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":1}""",
+            VersionAttrs = """{"a":2}""",
             BaseGeom = "POINT(1 1)",
             DefaultGeom = "POINT(1 1)",
             VersionGeom = "POINT(1 1)",
             DefaultMatchesBase = false,
-            DefaultGeomEwkb = [1, 2, 3],
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+            VersionGeomEwkb = [1, 2, 3],
         };
 
         var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
 
         conflict.Should().BeNull();
         merge.Should().NotBeNull();
-        merge!.DefaultGeometryEwkb.Should().Equal([1, 2, 3]);
-        var fallback = merge.ToDriftConflict();
-        fallback.LayerId.Should().Be(1);
-        fallback.ObjectId.Should().Be(42);
-        fallback.ConflictType.Should().Be(ReplicaConflictType.Attribute);
-        fallback.FieldDiffs.Should().ContainSingle(d => d.Name == "a" && d.Base == "1" && d.Default == "2");
+        merge!.MergeDefaultGeometry.Should().BeTrue();
+        merge.DefaultGeometryEwkb.Should().Equal([1, 2, 4]);
     }
 
     [Fact]

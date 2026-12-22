@@ -59,7 +59,7 @@ public sealed partial class ReplicaSyncClientEditAttributionTests
 
         repository.DetectionUpdates.Should().HaveCount(2);
         repository.DetectionUpdates.Should().OnlyContain(
-            u => u.ClientEditOutcomeUnknown == true,
+            u => u.ClientEditOutcomeUnknown == true && u.ClientEditApplied != true && u.ClientEditSuperseded != true,
             "when no sibling committed but one sibling has an unknown outcome, the failed sibling must not stay false/false/false");
     }
 }
