@@ -33,6 +33,12 @@ internal static class RefusedLayerAnalyzerTestHarness
         public static class Results
         {
             public static IResult StatusCode(int code) => new FakeResult();
+            public static IResult Json(object body, int statusCode) => new FakeResult();
+        }
+
+        public static class FakeResultExtensions
+        {
+            public static Task ExecuteAsync(this IResult result, HttpContext ctx, int unused) => Task.CompletedTask;
         }
 
         namespace Honua.Infrastructure.Models
