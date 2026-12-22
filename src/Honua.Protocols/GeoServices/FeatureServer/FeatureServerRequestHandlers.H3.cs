@@ -487,6 +487,7 @@ internal static partial class FeatureServerEndpoints
                 "which does not support H3 vector tile generation.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         byte[]? tileData;
         try
         {
