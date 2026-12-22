@@ -425,14 +425,24 @@ internal sealed partial class JobReconciliationService(
 
         Log.TimeoutExpired(logger, current!.OperationId);
 
-        var failed = current with
+        if (IsProviderOwned(current))
+        {
+            if (await CancelTimedOutProviderAsync(snapshot, current, freshNow).ConfigureAwait(false) is not { } stopped)
+            {
+                return false;
+            }
+
+            current = stopped;
+        }
+
+        var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(current, current with
         {
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,
             CompletedAt = now,
-            ErrorMessage = $"Job exceeded maximum execution duration of {(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
+            ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
             CurrentPhase = "Failed (timeout)"
-        };
+        });
         if (!await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -443,11 +453,6 @@ internal sealed partial class JobReconciliationService(
         // Signal and remove the stale CTS immediately after the authoritative
         // store transition, before the queue write.
         cancellationTokens.Revoke(current.OperationId, snapshot.ClaimedBy!);
-
-        if (IsProviderOwned(current))
-        {
-            await TryCancelRemoteProviderAsync(current, CancellationToken.None).ConfigureAwait(false);
-        }
 
         // Both catches below are deliberately broad — see HandleHeartbeatExpiryAsync
         // above for the same best-effort cleanup rationale.
@@ -476,20 +481,63 @@ internal sealed partial class JobReconciliationService(
         return true;
     }
 
-    private async Task TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    // Returns the job once nothing is left to wait for, or null while the cancel is pending.
+    private async Task<ExecutionJobRecord?> CancelTimedOutProviderAsync(
+        ExecutionJobRecord snapshot,
+        ExecutionJobRecord current,
+        DateTimeOffset freshNow)
+    {
+        using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        // The timeout is on record before the provider call, so whoever sees the job end keeps it as the cause.
+        var stamped = await StampTimeoutCancelAsync(current, freshNow, cancelTimeout.Token).ConfigureAwait(false);
+        if (IsStaleSnapshot(snapshot, stamped))
+        {
+            return null;
+        }
+
+        var stopped = await TryCancelRemoteProviderAsync(stamped!, cancelTimeout.Token).ConfigureAwait(false);
+        return stopped || !ExecutionJobCancellationHelper.MayRetryProviderCancel(stamped!, freshNow) ? stamped : null;
+    }
+
+    private async Task<ExecutionJobRecord?> StampTimeoutCancelAsync(
+        ExecutionJobRecord current,
+        DateTimeOffset freshNow,
+        CancellationToken cancellationToken)
+    {
+        if (current.CancellationRequestedAt.HasValue && ExecutionJobCancellationHelper.WasCancelledByPolicy(current))
+        {
+            return current;
+        }
+
+        var pending = current with
+        {
+            CancellationRequestedAt = current.CancellationRequestedAt ?? freshNow,
+            UpdatedAt = freshNow,
+            ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
+            CurrentPhase = "Cancelling (timeout; waiting for the remote provider)"
+        };
+        return await jobStore.TrySetAsync(pending, cancellationToken: cancellationToken).ConfigureAwait(false)
+            ? await jobStore.GetAsync(current.OperationId, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
+    private async Task<bool> TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
     {
         if (!_backends.TryGetValue(job.Spec.Backend, out var backend))
         {
-            return;
+            return true;
         }
 
         try
         {
-            await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+            var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+            return observation.Status.IsTerminal();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.QueueRemovalFailed(logger, job.OperationId, ex);
+            return false;
         }
     }
 
@@ -530,6 +578,7 @@ internal sealed partial class JobReconciliationService(
                 ? [.. job.Warnings, JobExecutionService.CommittedCancellationWarning] : job.Warnings,
             CurrentPhase = job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
         };
+        cancelledJob = ExecutionJobCancellationHelper.KeepPolicyFailure(job, cancelledJob);
         if (!await jobStore.TrySetAsync(cancelledJob, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             return false;

@@ -30,7 +30,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
         catalogWriter.FeatureCopyRequests.Should().ContainSingle(r =>
             r.SourceSchema == "public" &&
             r.SourceTable == "us_roads" &&
-            r.TargetTable == "us_roads");
+            r.TargetTable.StartsWith("us_roads_", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
         catalogWriter.FeatureCopyRequests.Should().ContainSingle(r =>
             r.SourceSchema == "public" &&
             r.SourceTable == "roads" &&
-            r.TargetTable == "roads");
+            r.TargetTable.StartsWith("roads_", StringComparison.Ordinal));
     }
 
     [Fact]

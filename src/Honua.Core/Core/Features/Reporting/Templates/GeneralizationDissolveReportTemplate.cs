@@ -66,8 +66,7 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(inputCount, outputCount, groupByFields),
-            LlmHint = "Summarize the dissolve operation, the grouping fields, and the reduction in feature count."
+            DeterministicText = BuildDeterministicSummary(inputCount, outputCount, groupByFields)
         };
 
         return new AnalysisReportDraft

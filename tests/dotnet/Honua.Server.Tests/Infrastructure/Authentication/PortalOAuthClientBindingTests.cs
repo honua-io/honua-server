@@ -77,6 +77,26 @@ public sealed class PortalOAuthClientBindingTests
     }
 
     [UnitTest]
+    public async Task CheckAsync_ClientWithScopes_CannotSignUsersIn()
+    {
+        var store = new InMemoryOAuthClientStore();
+        string[][] grantTypeSets = [[], ["authorization_code", "refresh_token"]];
+        foreach (var grantTypes in grantTypeSets)
+        {
+            var client = (await store.CreateAsync(
+                Registration(grantTypes) with { AllowedScopes = ["features:read"] }, CancellationToken.None)).Record;
+            var binding = new PortalOAuthClientBinding(store, TimeProvider.System);
+
+            foreach (var step in Enum.GetValues<PortalOAuthNamedUserStep>())
+            {
+                Assert.Equal(
+                    PortalOAuthClientDecision.GrantNotAllowed,
+                    await binding.CheckAsync(new(client.ClientId, step, RegisteredRedirect), CancellationToken.None));
+            }
+        }
+    }
+
+    [UnitTest]
     public async Task CheckAsync_DeletedClient_DoesNotFallBackToALabel()
     {
         var store = new InMemoryOAuthClientStore();
@@ -114,18 +134,18 @@ public sealed class PortalOAuthClientBindingTests
         string[] grantTypes,
         DateTimeOffset? expiresAt = null)
     {
-        var created = await store.CreateAsync(
-            new OAuthClientRegistration(
-                Name: "Field app",
-                ClientType: OAuthClientType.Public,
-                AllowedGrantTypes: grantTypes,
-                RedirectUris: [RegisteredRedirect],
-                AllowedScopes: [],
-                ExpiresAt: expiresAt,
-                CreatedBy: "test"),
-            CancellationToken.None);
+        var created = await store.CreateAsync(Registration(grantTypes) with { ExpiresAt = expiresAt }, CancellationToken.None);
         return created.Record;
     }
+
+    internal static OAuthClientRegistration Registration(string[] grantTypes) => new(
+        Name: "Field app",
+        ClientType: OAuthClientType.Public,
+        AllowedGrantTypes: grantTypes,
+        RedirectUris: [RegisteredRedirect],
+        AllowedScopes: [],
+        ExpiresAt: null,
+        CreatedBy: "test");
 
     private static Task<PortalOAuthClientDecision> AuthorizeAsync(IOAuthClientStore store, string clientId, string redirectUri)
         => new PortalOAuthClientBinding(store, TimeProvider.System).CheckAsync(Authorize(clientId, redirectUri), CancellationToken.None);

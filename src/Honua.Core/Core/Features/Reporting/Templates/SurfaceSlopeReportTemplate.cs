@@ -78,8 +78,7 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope),
-            LlmHint = "Describe the slope analysis: units, z-factor, and what the mean / max slope values imply for the surface."
+            DeterministicText = BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope)
         };
 
         return new AnalysisReportDraft
