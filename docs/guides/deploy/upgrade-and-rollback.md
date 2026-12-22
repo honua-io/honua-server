@@ -388,7 +388,7 @@ For an ECS target, configure `aws.ecs.stable_service` as a distinct service, whe
 
 Promotion to full traffic, automatic or manual, is held until the canary service runs only the new revision and every task has a healthy load balancer target. A canary that serves traffic with unhealthy targets is rolled back. While at least one other task is healthy, a task that ECS is replacing has three minutes to become healthy first; a canary with a single task is rolled back at once.
 
-An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout.
+An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases a canary without any healthy target is rolled back after three minutes.
 
 For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 

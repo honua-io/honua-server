@@ -111,14 +111,24 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         observation.UpdatedDeployParameters.Should().ContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
     }
 
-    private static async Task<DeployObservation> ObserveRolloutUnsettledForAsync(int minutes)
+    [UnitTest]
+    public async Task ObserveAsync_UnsettledRolloutWithoutHealthyTargets_RecommendsRollbackAfterTheGracePeriod()
+    {
+        var withoutTargets = new AwsAlbTargetHealthState();
+
+        (await ObserveRolloutUnsettledForAsync(minutes: 5, withoutTargets, replacementMinutes: 2)).RollbackRecommended.Should().BeFalse();
+        (await ObserveRolloutUnsettledForAsync(minutes: 5, withoutTargets, replacementMinutes: 4)).RollbackRecommended.Should().BeTrue();
+    }
+
+    private static async Task<DeployObservation> ObserveRolloutUnsettledForAsync(
+        int minutes, AwsAlbTargetHealthState? targetHealth = null, int replacementMinutes = 1)
     {
         var parameters = CanaryParameters();
         parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
             DateTimeOffset.UtcNow.AddMinutes(-minutes).ToString("O", CultureInfo.InvariantCulture);
         parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey] =
-            DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O", CultureInfo.InvariantCulture);
-        var albClient = new StubAwsAlbClient();
+            DateTimeOffset.UtcNow.AddMinutes(-replacementMinutes).ToString("O", CultureInfo.InvariantCulture);
+        var albClient = new StubAwsAlbClient { TargetHealth = targetHealth ?? HealthyTargets(2) };
         await SetCanaryShareAsync(albClient, 10);
         var ecsClient = new StubAwsEcsClient { ServiceState = ServiceWithRollouts(("PRIMARY", TaskDefArn, "IN_PROGRESS")) };
         var operation = CreateOperation(

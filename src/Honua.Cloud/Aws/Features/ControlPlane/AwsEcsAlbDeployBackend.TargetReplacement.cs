@@ -89,6 +89,25 @@ internal sealed partial class AwsEcsAlbDeployBackend
             : observation with { UpdatedDeployParameters = spec.Parameters };
     }
 
+    // A canary without any healthy target fails its whole share of traffic, so it gets the short replacement grace
+    // period instead of the time allowed for a rollout.
+    private async Task<DeployObservation> ObserveUnsettledCanaryAsync(
+        WorkflowOperationRecord operation, DeployObservation observation, CancellationToken cancellationToken)
+    {
+        var spec = operation.Deploy!;
+        if (spec.TrafficExposedAt is not null)
+        {
+            var target = ResolveTarget(spec);
+            var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
+            if (health.HealthyCount == 0)
+            {
+                return ObserveTargetReplacement(operation, observation.ObservedRevision, observation with { RollbackRecommended = true });
+            }
+        }
+
+        return ObserveUnsettledService(operation, observation);
+    }
+
     private enum CandidateReadiness
     {
         Ready,

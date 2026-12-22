@@ -1019,13 +1019,13 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         if (!convergence.IsConverged)
         {
-            return ObserveUnsettledService(operation, new DeployObservation
+            return await ObserveUnsettledCanaryAsync(operation, new DeployObservation
             {
                 Status = WorkflowOperationStatus.Reconciling,
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = primaryRevision,
                 Message = $"ECS canary service '{target.CanaryService}' is reconciling: {convergence.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
-            });
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         return new DeployObservation
