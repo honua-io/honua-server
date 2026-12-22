@@ -273,8 +273,16 @@ internal static class GeoServicesJsonWkbWriter
         return area / 2.0;
     }
 
-    // Point-in-polygon ray-casting test (returns true when (px,py) is inside ring).
-    private static bool PointInRing(double px, double py, ReadOnlySpan<(double X, double Y)> ring)
+    private enum PointLocation
+    {
+        Outside = -1,
+        Boundary = 0,
+        Inside = 1,
+    }
+
+    // Classifies a point relative to a ring, distinguishing boundary hits from strict
+    // interior/exterior so holes touching a shell boundary are not misassigned.
+    private static PointLocation ClassifyPointInRing(double px, double py, ReadOnlySpan<(double X, double Y)> ring)
     {
         var inside = false;
         var n = ring.Length;
@@ -282,6 +290,11 @@ internal static class GeoServicesJsonWkbWriter
         {
             var (xi, yi) = ring[i];
             var (xj, yj) = ring[j];
+            if (IsPointOnSegment(px, py, xi, yi, xj, yj))
+            {
+                return PointLocation.Boundary;
+            }
+
             if ((yi > py) != (yj > py) &&
                 px < (xj - xi) * (py - yi) / (yj - yi) + xi)
             {
@@ -289,7 +302,81 @@ internal static class GeoServicesJsonWkbWriter
             }
         }
 
-        return inside;
+        return inside ? PointLocation.Inside : PointLocation.Outside;
+    }
+
+    private static bool IsPointOnSegment(double px, double py, double x1, double y1, double x2, double y2)
+    {
+        var minX = Math.Min(x1, x2);
+        var maxX = Math.Max(x1, x2);
+        var minY = Math.Min(y1, y2);
+        var maxY = Math.Max(y1, y2);
+        var scale = Math.Max(Math.Max(Math.Abs(x1), Math.Abs(x2)), Math.Max(Math.Abs(y1), Math.Abs(y2)));
+        var eps = 1e-12 * scale;
+        if ((Math.Abs(px - x1) <= eps && Math.Abs(py - y1) <= eps)
+            || (Math.Abs(px - x2) <= eps && Math.Abs(py - y2) <= eps))
+        {
+            return true;
+        }
+
+        if (px < minX - eps || px > maxX + eps || py < minY - eps || py > maxY + eps)
+        {
+            return false;
+        }
+
+        var dx = x2 - x1;
+        var dy = y2 - y1;
+        var len = Math.Sqrt((dx * dx) + (dy * dy));
+        if (len <= 0.0)
+        {
+            return false;
+        }
+
+        var cross = Math.Abs(((px - x1) * dy) - ((py - y1) * dx));
+        return cross <= eps * len;
+    }
+
+    private static bool IsRingInShell(ReadOnlySpan<(double X, double Y)> hole, ReadOnlySpan<(double X, double Y)> shell)
+    {
+        if (hole.Length == 0 || shell.Length < 3)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < hole.Length; i++)
+        {
+            var status = ClassifyPointInRing(hole[i].X, hole[i].Y, shell);
+            if (status == PointLocation.Inside)
+            {
+                return true;
+            }
+
+            if (status == PointLocation.Outside)
+            {
+                return false;
+            }
+        }
+
+        // All hole vertices lie on the shell boundary (e.g. an inscribed hole);
+        // test edge midpoints to find a strictly interior point.
+        for (var i = 0; i < hole.Length; i++)
+        {
+            var next = (i + 1) % hole.Length;
+            var mx = (hole[i].X + hole[next].X) * 0.5;
+            var my = (hole[i].Y + hole[next].Y) * 0.5;
+            var status = ClassifyPointInRing(mx, my, shell);
+            if (status == PointLocation.Inside)
+            {
+                return true;
+            }
+
+            if (status == PointLocation.Outside)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private static byte[] BuildPolygonWkb(List<byte[]> ringBuffers)
@@ -318,61 +405,58 @@ internal static class GeoServicesJsonWkbWriter
     {
         var allRings = ReadAllRings(rings);
 
-        // Separate shells (CW, negative signed area) from holes (CCW, positive signed area).
-        var shells = new List<(int Index, RingData Ring, double AbsArea)>();
-        var holes = new List<(int Index, RingData Ring)>();
+        // Separate non-degenerate CW/CCW rings from zero-area degenerate rings so
+        // degenerate rings never suppress the CCW fallback or act as hole containers.
+        var cwRings = new List<(int Index, RingData Ring, double AbsArea)>();
+        var ccwRings = new List<(int Index, RingData Ring, double AbsArea)>();
+        var degenerateRings = new List<(int Index, RingData Ring, double AbsArea)>();
         for (var i = 0; i < allRings.Count; i++)
         {
             var ring = allRings[i];
             var area = SignedArea(ring.Coords);
-            // Negative area → CW → exterior shell in GSR convention.
-            // Use <= 0 so that degenerate (zero-area) rings fall into shells.
-            if (area <= 0.0)
+            if (area < 0.0)
             {
-                shells.Add((i, ring, Math.Abs(area)));
+                cwRings.Add((i, ring, -area));
+            }
+            else if (area > 0.0)
+            {
+                ccwRings.Add((i, ring, area));
             }
             else
             {
-                holes.Add((i, ring));
+                degenerateRings.Add((i, ring, 0.0));
             }
         }
 
-        // If all rings were classified as holes (e.g. a single CCW ring from a non-conformant
-        // source), treat all as shells so we still emit valid geometry.
-        if (shells.Count == 0)
-        {
-            for (var i = 0; i < allRings.Count; i++)
-            {
-                shells.Add((i, allRings[i], Math.Abs(SignedArea(allRings[i].Coords))));
-            }
+        var (shells, holes) = PartitionShellsAndHoles(cwRings, ccwRings, degenerateRings);
 
-            holes.Clear();
-        }
-
-        // Assign each hole to the smallest-area shell whose ring contains the hole's first vertex
+        // Assign each hole to the smallest-area non-degenerate shell that contains it
         // so nested island-with-hole MultiPolygons attach inner holes to the innermost shell.
         var holeAssignments = new Dictionary<int, List<byte[]>>();
         foreach (var (_, holeRing) in holes)
         {
             var assigned = -1;
             var smallestArea = double.PositiveInfinity;
-            if (holeRing.Coords.Length > 0)
+            foreach (var (shellIdx, shellRing, absArea) in shells)
             {
-                var (hx, hy) = holeRing.Coords[0];
-                foreach (var (shellIdx, shellRing, absArea) in shells)
+                if (absArea > 0.0 && absArea < smallestArea && IsRingInShell(holeRing.Coords, shellRing.Coords))
                 {
-                    if (absArea < smallestArea && PointInRing(hx, hy, shellRing.Coords))
-                    {
-                        assigned = shellIdx;
-                        smallestArea = absArea;
-                    }
+                    assigned = shellIdx;
+                    smallestArea = absArea;
                 }
             }
 
-            if (assigned < 0 && shells.Count > 0)
+            if (assigned < 0)
             {
-                // Fall back to the first shell when no containment match is found.
-                assigned = shells[0].Index;
+                // Fall back to the first non-degenerate shell when no containment match is found.
+                foreach (var (shellIdx, _, absArea) in shells)
+                {
+                    if (absArea > 0.0)
+                    {
+                        assigned = shellIdx;
+                        break;
+                    }
+                }
             }
 
             if (assigned >= 0)
@@ -426,6 +510,53 @@ internal static class GeoServicesJsonWkbWriter
         }
 
         return multiBuffer;
+    }
+
+    private static (List<(int Index, RingData Ring, double AbsArea)> Shells, List<(int Index, RingData Ring)> Holes)
+        PartitionShellsAndHoles(
+            List<(int Index, RingData Ring, double AbsArea)> cwRings,
+            List<(int Index, RingData Ring, double AbsArea)> ccwRings,
+            List<(int Index, RingData Ring, double AbsArea)> degenerateRings)
+    {
+        if (cwRings.Count == 0 && ccwRings.Count == 0)
+        {
+            return (new List<(int, RingData, double)>(degenerateRings), []);
+        }
+
+        if (cwRings.Count == 0)
+        {
+            // Non-conformant CCW-only input (possibly alongside degenerate rings):
+            // treat non-degenerate rings as shells so degenerate rings never wrap them.
+            var ccwShells = new List<(int, RingData, double)>(ccwRings);
+            ccwShells.AddRange(degenerateRings);
+            return (ccwShells, []);
+        }
+
+        if (ccwRings.Count == 0)
+        {
+            var cwShells = new List<(int, RingData, double)>(cwRings);
+            cwShells.AddRange(degenerateRings);
+            return (cwShells, []);
+        }
+
+        // In any valid polygon or multipolygon the largest-area non-degenerate ring must be
+        // an exterior shell. If it is CCW and contains a CW ring, the input uses inverted
+        // (CCW-outer, CW-hole) winding rather than the standard GSR convention.
+        var maxCwArea = cwRings.Max(r => r.AbsArea);
+        var maxCcwArea = ccwRings.Max(r => r.AbsArea);
+        var invertWinding = maxCcwArea > maxCwArea
+            && cwRings.Any(cw => ccwRings.Any(ccw => ccw.AbsArea > cw.AbsArea && IsRingInShell(cw.Ring.Coords, ccw.Ring.Coords)));
+
+        var shells = invertWinding
+            ? new List<(int, RingData, double)>(ccwRings)
+            : new List<(int, RingData, double)>(cwRings);
+        var holes = invertWinding
+            ? cwRings.Select(r => (r.Index, r.Ring)).ToList()
+            : ccwRings.Select(r => (r.Index, r.Ring)).ToList();
+
+        // Preserve degenerate rings as trailing standalone shells; hole assignment ignores them.
+        shells.AddRange(degenerateRings);
+        return (shells, holes);
     }
 
     // Reads an x or y ordinate from a top-level point property.

@@ -453,7 +453,9 @@ public sealed partial class I3sSceneServerEndpointTests : IClassFixture<I3sScene
         root.TryGetProperty("nodePages", out var nodePages).Should().BeTrue();
         nodePages.GetProperty("nodesPerPage").GetInt32().Should().BePositive();
         store.GetProperty("profile").GetString().Should().Be("meshpyramids");
-        store.GetProperty("normalReferenceFrame").GetString().Should().Be("east-north-up");
+        store.GetProperty("normalReferenceFrame").GetString().Should().Be("earth-centered");
+        store.GetProperty("indexCRS").GetString().Should().Be("http://www.opengis.net/def/crs/EPSG/0/4326");
+        store.GetProperty("vertexCRS").GetString().Should().Be("http://www.opengis.net/def/crs/EPSG/0/4978");
     }
 
     [IntegrationTest]
@@ -610,9 +612,10 @@ public sealed partial class I3sSceneServerEndpointTests : IClassFixture<I3sScene
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/octet-stream");
 
         var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().Be(8);
         var count = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4));
         count.Should().Be(1u); // single fixture feature
-        var objectId = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8, 4));
+        var objectId = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4, 4));
         objectId.Should().Be(1);
     }
 

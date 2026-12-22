@@ -168,6 +168,164 @@ public class GeoServicesJsonWkbWriterTests
         Assert.Throws<InvalidOperationException>(() => GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Point));
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_PolygonCcwShellWithCwHole_KeepsOuterAsShellAndHoleAsHole()
+    {
+        // Non-conformant CCW outer square (area +100) containing a CW inner hole (area -36).
+        var element = Parse(
+            """
+            {
+              "rings": [
+                [[0,0],[10,0],[10,10],[0,10],[0,0]],
+                [[2,2],[2,8],[8,8],[8,2],[2,2]]
+              ]
+            }
+            """);
+
+        var wkb = GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Polygon);
+
+        Assert.NotNull(wkb);
+        var polygons = ReadWkbPolygons(wkb!);
+        Assert.Single(polygons);
+        Assert.Equal(2, polygons[0].Count);
+        // Exterior ring (index 0) must be the outer 0..10 ring, not the inner 2..8 hole.
+        Assert.Equal((0.0, 0.0), polygons[0][0][0]);
+        Assert.Equal((2.0, 2.0), polygons[0][1][0]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_PolygonCcwShellWithDegenerateRing_DoesNotNestOuterAsHole()
+    {
+        // CCW outer square (area +100) alongside a collinear zero-area ring.
+        var element = Parse(
+            """
+            {
+              "rings": [
+                [[0,0],[10,0],[10,10],[0,10],[0,0]],
+                [[0,0],[1,0],[2,0],[0,0]]
+              ]
+            }
+            """);
+
+        var wkb = GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Polygon);
+
+        Assert.NotNull(wkb);
+        var polygons = ReadWkbPolygons(wkb!);
+        // The CCW outer square must appear as a shell (ring 0 of its polygon), never as a hole inside the degenerate ring.
+        Assert.Contains(polygons, p => p.Count == 1 && p[0].Count == 5 && p[0][0] == (0.0, 0.0) && p[0][1] == (10.0, 0.0));
+        Assert.DoesNotContain(polygons, p => p.Count > 1);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_MultiPolygonHoleTouchingSecondShellAtFirstVertex_AttachesToSecondShell()
+    {
+        // Shell 0: CW square at [0..10, 0..10].
+        // Shell 1: CW square at [20..30, 0..10].
+        // Hole: CCW ring inside Shell 1 touching its right edge x=30 at Coords[0] = (30, 5).
+        // On a half-open +X ray cast, (30, 5) returns false (outside) on the unfixed code.
+        var element = Parse(
+            """
+            {
+              "rings": [
+                [[0,0],[0,10],[10,10],[10,0],[0,0]],
+                [[20,0],[20,10],[30,10],[30,0],[20,0]],
+                [[30,5],[26,8],[22,5],[26,2],[30,5]]
+              ]
+            }
+            """);
+
+        var wkb = GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Polygon);
+
+        Assert.NotNull(wkb);
+        var polygons = ReadWkbPolygons(wkb!);
+        Assert.Equal(2, polygons.Count);
+        Assert.Single(polygons[0]);
+        Assert.Equal(2, polygons[1].Count);
+        Assert.Equal((30.0, 5.0), polygons[1][1][0]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_MultiPolygonInscribedHoleTouchingAllShellEdges_AttachesToContainingShell()
+    {
+        // Shell 0: CW square at [0..10, 0..10].
+        // Shell 1: CW square at [20..30, 0..10].
+        // Hole: CCW diamond inside Shell 1 whose vertices ALL lie on Shell 1's boundary,
+        // starting at the top edge midpoint (25, 10) where +X ray cast returns false.
+        var element = Parse(
+            """
+            {
+              "rings": [
+                [[0,0],[0,10],[10,10],[10,0],[0,0]],
+                [[20,0],[20,10],[30,10],[30,0],[20,0]],
+                [[25,10],[20,5],[25,0],[30,5],[25,10]]
+              ]
+            }
+            """);
+
+        var wkb = GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Polygon);
+
+        Assert.NotNull(wkb);
+        var polygons = ReadWkbPolygons(wkb!);
+        Assert.Equal(2, polygons.Count);
+        Assert.Single(polygons[0]);
+        Assert.Equal(2, polygons[1].Count);
+        Assert.Equal((25.0, 10.0), polygons[1][1][0]);
+    }
+
+    private static List<List<List<(double X, double Y)>>> ReadWkbPolygons(byte[] wkb)
+    {
+        var span = wkb.AsSpan();
+        var type = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(1, 4));
+        var polygons = new List<List<List<(double X, double Y)>>>();
+        if (type == 3u)
+        {
+            var offset = 5;
+            polygons.Add(ReadWkbPolygonRings(span, ref offset));
+        }
+        else if (type == 6u)
+        {
+            var count = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(5, 4));
+            var offset = 9;
+            for (var p = 0; p < count; p++)
+            {
+                offset += 5; // byte order + Polygon type
+                polygons.Add(ReadWkbPolygonRings(span, ref offset));
+            }
+        }
+        else
+        {
+            Assert.Fail($"Expected WKB Polygon (3) or MultiPolygon (6), got {type}.");
+        }
+
+        return polygons;
+    }
+
+    private static List<List<(double X, double Y)>> ReadWkbPolygonRings(ReadOnlySpan<byte> span, ref int offset)
+    {
+        var ringCount = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(offset, 4));
+        offset += 4;
+        var rings = new List<List<(double X, double Y)>>((int)ringCount);
+        for (var r = 0; r < ringCount; r++)
+        {
+            var pointCount = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(offset, 4));
+            offset += 4;
+            var points = new List<(double X, double Y)>((int)pointCount);
+            for (var i = 0; i < pointCount; i++)
+            {
+                var x = BinaryPrimitives.ReadDoubleLittleEndian(span.Slice(offset, 8));
+                var y = BinaryPrimitives.ReadDoubleLittleEndian(span.Slice(offset + 8, 8));
+                offset += 16;
+                points.Add((x, y));
+            }
+            rings.Add(points);
+        }
+        return rings;
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);

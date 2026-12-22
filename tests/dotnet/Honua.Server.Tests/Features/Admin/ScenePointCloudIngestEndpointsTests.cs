@@ -237,6 +237,70 @@ public class ScenePointCloudIngestEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    public async Task Ingest_CompressedLatLon_WithoutProjectedEpsg_PreservesAxisOrder()
+    {
+        var outputRoot = Path.Join(Path.GetTempPath(), $"honua-pcloud-laz-latlon-{Guid.NewGuid():N}");
+        // Fake decompressor returns verbatim (lat, lon) coordinates because the worker skips
+        // reprojection when sourceEpsg is absent or geographic.
+        var latLonLas = PointCloudSceneFixtures.ColoredGridGeographic(originLon: 37.5, originLat: -122.5);
+        var fakeFactory = new FakePointCloudDecompressorFactory(latLonLas);
+        var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .ReplaceService<IPointCloudDecompressorFactory>(fakeFactory)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("SceneGeneration:OutputRoot", outputRoot);
+            });
+        await fixture.InitializeAsync();
+        try
+        {
+            using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+
+            using var noEpsgUpload = BuildUpload(
+                PointCloudSceneFixtures.MarkCompressed(latLonLas),
+                ("sceneId", "pcloud-laz-latlon-none"),
+                ("sourceCrsAxisOrder", "latlon"),
+                ("editionGate", "enterprise"));
+            var noEpsgResponse = await client.PostAsync(IngestUrl, noEpsgUpload);
+            Assert.Equal(HttpStatusCode.Created, noEpsgResponse.StatusCode);
+            var noEpsgBody = await noEpsgResponse.Content.ReadFromJsonAsync<PointCloudIngestResponse>();
+            Assert.NotNull(noEpsgBody);
+            Assert.NotNull(noEpsgBody!.BoundingRegionDegrees);
+            Assert.InRange(noEpsgBody.BoundingRegionDegrees![0], -123.0, -122.0);
+            Assert.InRange(noEpsgBody.BoundingRegionDegrees[1], 37.0, 38.0);
+            Assert.Null(fakeFactory.LastSourceSrs);
+
+            using var geoEpsgUpload = BuildUpload(
+                PointCloudSceneFixtures.MarkCompressed(latLonLas),
+                ("sceneId", "pcloud-laz-latlon-4326"),
+                ("sourceCrsAxisOrder", "latlon"),
+                ("sourceEpsg", "EPSG:4326"),
+                ("editionGate", "enterprise"));
+            var geoEpsgResponse = await client.PostAsync(IngestUrl, geoEpsgUpload);
+            Assert.Equal(HttpStatusCode.Created, geoEpsgResponse.StatusCode);
+            var geoEpsgBody = await geoEpsgResponse.Content.ReadFromJsonAsync<PointCloudIngestResponse>();
+            Assert.NotNull(geoEpsgBody);
+            Assert.NotNull(geoEpsgBody!.BoundingRegionDegrees);
+            Assert.InRange(geoEpsgBody.BoundingRegionDegrees![0], -123.0, -122.0);
+            Assert.InRange(geoEpsgBody.BoundingRegionDegrees[1], 37.0, 38.0);
+            Assert.Null(fakeFactory.LastSourceSrs);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+            if (Directory.Exists(outputRoot))
+            {
+                Directory.Delete(outputRoot, recursive: true);
+            }
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
     public async Task Ingest_ProjectedSourceEpsg_WithDecompressor_ReprojectsAndServesTileset()
     {
         // A projected sourceEpsg on an (uncompressed) LAS upload also routes through
