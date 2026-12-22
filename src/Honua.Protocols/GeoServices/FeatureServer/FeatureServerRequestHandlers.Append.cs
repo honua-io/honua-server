@@ -229,9 +229,9 @@ internal static partial class FeatureServerEndpoints
 
         internal required VersionContext? VersionContext { get; init; }
 
-        internal (FeatureQuery? Query, string? Error) QueryFor(IReadOnlyList<string> keys)
+        internal (FeatureQuery? Query, string? Error) QueryFor(string[] keys)
         {
-            var literals = new List<FilterExpression>(keys.Count);
+            var literals = new List<FilterExpression>(keys.Length);
             foreach (var key in keys)
             {
                 if (TryCreateAppendMatchLiteral(Field.Type, key, out var literal))
@@ -255,7 +255,7 @@ internal static partial class FeatureServerEndpoints
 
         // The layer filter and row security decide which rows the caller may update, but a key is unique among
         // all stored rows. Setting the enforced filter here keeps the store from adding those two.
-        internal async Task<bool> IsStoredBeyondTheCallersViewAsync(IReadOnlyList<string> unmatchedKeys, CancellationToken cancellationToken)
+        internal async Task<bool> IsStoredBeyondTheCallersViewAsync(string[] unmatchedKeys, CancellationToken cancellationToken)
         {
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {

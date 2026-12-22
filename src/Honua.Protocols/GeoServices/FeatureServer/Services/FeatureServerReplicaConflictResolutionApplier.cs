@@ -211,7 +211,7 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         return new LayerIdentity(
             GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(triple.Resource),
             triple.Resource.SchemaFields.Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
-            triple.Resource) { Publication = layer.Publication };
+            triple.Resource) { Publication = triple.Publication };
     }
 
     private static GeoServicesFeature PinToConflictFeature(
