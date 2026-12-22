@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -57,6 +58,11 @@ internal static class CloudTileCache
         "honua.tile.cache.misses",
         unit: null,
         "Number of generated tile-cache serve-path misses.");
+
+    // Other software can write a source table without advancing the metadata etag or change generation in a tile's key,
+    // so one source-backed layer keeps the whole tile out of storage.
+    internal static bool CanStoreTilesOf(MetadataV2GraphSnapshot snapshot, params IEnumerable<int> storageLayerIds)
+        => !storageLayerIds.Any(layerId => StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId));
 
     internal static async Task<CloudTileCacheHit?> TryReadAsync(
         CloudTileCacheReadRequest request,
