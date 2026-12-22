@@ -30,10 +30,10 @@ honua-server grew from a single FeatureServer prototype into a multi-protocol
 service supporting:
 
 - **APIs**: OGC API Features/Maps/Tiles/Coverages/Records/Styles/Common, WMS 1.3,
-  WMTS 1.0, WFS 2.0, WCS 2.0, Esri FeatureServer/MapServer/ImageServer, STAC API
+  WMTS 1.0, WFS 2.0, WCS 2.0, GeoServices FeatureServer/MapServer/ImageServer, STAC API
   1.0, OData v4
 - **Package formats**: GeoJSON, GeoParquet, FlatGeobuf, GeoPackage, KML, GML,
-  Shapefile, MBTiles, PMTiles, COG, Zarr, NetCDF, Esri JSON
+  Shapefile, MBTiles, PMTiles, COG, Zarr, NetCDF, GeoServices JSON
 
 Five structural problems with v1 became blocking by mid-2026:
 
@@ -47,7 +47,7 @@ Five structural problems with v1 became blocking by mid-2026:
    field touched every consumer.
 3. **No projection contract.** Each protocol cluster (FeatureServer, OGC API
    Features, STAC, OData, …) built ad-hoc transformations from v1 types into
-   wire format. The same Esri-style "drawingInfo" derivation appeared in three
+   wire format. The same GeoServices-style "drawingInfo" derivation appeared in three
    places. No single semantic mapping for shared concepts like "license".
 4. **No structural validation.** Orphan FKs (publication pointing at missing
    resource, storage binding for deleted layer) survived in production catalogs.
@@ -77,7 +77,7 @@ OGC API Features + STAC) without duplication.
 
 ### Service organization and product vocabulary
 
-The [Honua vocabulary](../concepts/domain/README.md) defines one vocabulary for users and the system: Dataset owns data identity and semantics; Layer exposes it in a Service; Connection registers a database or file. The types, fields, and table names in this ADR describe the current implementation. Resource is being renamed Dataset, publication is being renamed Layer, and Studio identities retain explicit discriminators and their actual kind names, such as Map, App, or Dashboard. Content names the library of all Studio kinds. Only storage binding and principal remain internal-only concepts. *(Historical note: at authoring time a forward migration was planned to convert existing databases after a verified backup and draining pending Proposals; future schema changes follow the 2026-12-21 expand/contract and revertible-deployment ruling.)* This documentation changes no runtime contract.
+The [Honua vocabulary](../concepts/domain/README.md) defines one vocabulary for users and the system: Dataset owns data identity and semantics; Layer exposes it in a Service; Connection registers a database or file. The types, fields, and table names in this ADR describe the current implementation. Resource is being renamed Dataset, publication is being renamed Layer, and Studio identities retain explicit discriminators and their actual kind names, such as Map, App, or Dashboard. Content names the library of all Studio kinds. Only storage binding and principal remain internal-only concepts. A forward migration will convert existing databases after a verified backup and draining pending Proposals; steady-state readers will use only canonical shapes. This documentation changes no runtime contract.
 
 A Folder is a first-class organization object (`MetadataV2Folder`), separate from catalog discovery. Services reference its stable ID through `folderId`; a null ID selects the root. Folders do not nest. Protocol facets of the same logical Service must agree on Folder, public name, and internal tenant scope. Folder membership does not grant permissions or change storage ownership.
 
@@ -129,7 +129,7 @@ Documented in `MetadataV2Object.Extensions` / `MetadataV2Service.Extensions` /
 | Key prefix | Owner |
 |---|---|
 | `stac`, `stac:<ext>` | STAC ecosystem (eo, sar, view, proj, raster, processing, mlm, web-map-links, …) |
-| `esri-<aspect>` | Esri runtime fields (esri-popup, esri-templates, esri-subtypes, esri-sync, esri-render, esri-time, esri-document-info, esri-paging, esri-runtime) |
+| `esri-<aspect>` | GeoServices runtime fields (esri-popup, esri-templates, esri-subtypes, esri-sync, esri-render, esri-time, esri-document-info, esri-paging, esri-runtime) |
 | `wms-render` | WMS render flags (opaque, fixedWidth, fixedHeight, noSubsets) |
 | `wcs` | WCS XML encoding hints |
 | `odata-annotations` | OData annotations that aren't derivable |
@@ -218,7 +218,7 @@ v1's situation.
 `MetadataV2Object` carries every field every format could ever want, all typed.
 
 **Rejected because**: chases a moving target (STAC extensions, OGC API draft
-specs, vendor-specific Esri fields evolve faster than canonical type can be
+specs, vendor-specific GeoServices fields evolve faster than canonical type can be
 updated). Extensions bag with documented vocabulary is the right escape hatch.
 
 ### Alternative D: Inline storage of every format's payload
@@ -241,14 +241,14 @@ Service grouping uses the explicit Folder model above, rather than dotted Servic
 ### Positive
 - **Single source of truth.** Every shared concept lives in exactly one typed
   slot. Adding a new protocol consumer reads from the same slots existing ones
-  use; no parallel "Esri metadata" / "STAC metadata" / "OGC metadata" structs.
+  use; no parallel "GeoServices metadata" / "STAC metadata" / "OGC metadata" structs.
 - **Validated at construction.** Orphan FKs, missing primary geometry fields,
   duplicate semantic roles surface immediately rather than during request
   handling.
 - **Typed safety in hot paths.** `MetadataV2FieldType` enum replaces ~6
   string-table parsers across the codebase. Compiler catches typos.
 - **Extensible without re-architecting.** STAC extensions, vendor-specific
-  Esri fields, format-specific render flags all land in namespaced
+  GeoServices fields, format-specific render flags all land in namespaced
   `Extensions` keys with documented conventions.
 - **Render-time projection composable.** `Map*ResponseV2` builders in each
   cluster consume the same typed slots and emit format-specific wire shapes.
@@ -264,7 +264,7 @@ Service grouping uses the explicit Folder model above, rather than dotted Servic
   WMTS, WFS, WCS, MapServer, ImageServer, STAC, OGC API Maps/Tiles/Coverages/
   Records). Adapter contracts (`IQueryParameterAdapter`, `IEditParameterAdapter`)
   carry v1 + V2 method overloads during the transition.
-- **Crosswalk maintenance.** New OGC API specs, STAC extensions, or Esri runtime
+- **Crosswalk maintenance.** New OGC API specs, STAC extensions, or GeoServices runtime
   fields all need triage against the Layer 1/2/3 criteria. *(Historical crosswalk doc
   `metadata-v2-crosswalk.md` was removed from the public repository.)*
 - **Extensions vocabulary requires discipline.** The namespaced keys convention
@@ -316,9 +316,9 @@ handler porting:
 
 1. `Metadata.Links[]` — required by every OGC API spec
 2. `Metadata.{License, Attribution, Keywords, Themes, Language, ContactPoint, Publisher}` — universal catalog facets
-3. `Field.{Alias, Editable, Length, DefaultValue, Domain}` — Esri/OData parity
+3. `Field.{Alias, Editable, Length, DefaultValue, Domain}` — GeoServices/OData parity
 4. `Resource.Display.*` — every Map/Tile protocol needs MinScale/MaxScale/etc.
-5. `Resource.Editing.*` — Esri capability + OGC API Features Part 4 parity
+5. `Resource.Editing.*` — GeoServices capability + OGC API Features Part 4 parity
 6. `Service.Settings.*` — operational limits per protocol
 7. `Resource.Spatial.{SupportedCrs, StorageCrs, StorageCrsCoordinateEpoch}` — OGC API Features Part 2
 8. `Resource.Style` + `Resource.StyleObjectIds` — OGC API Styles + multi-encoding.

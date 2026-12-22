@@ -48,7 +48,7 @@ The candidates considered:
 4. **React Native / Flutter** — JavaScript or Dart bridge with native
    platform UI shells.
 
-Honua's server-side infrastructure is already deeply invested in .NET (originally .NET 10; now .NET 11 on `origin/trunk`): AOT
+Honua's server-side infrastructure is already deeply invested in .NET 10: AOT
 compatibility (ADR-0018), source-generated JSON and logging, the .NET-first
 SDK ecosystem (`honua-sdk-dotnet` is the canonical client SDK), and the
 licensing infrastructure (ADR-0033). Both the legacy `FieldDataCollection`
@@ -74,7 +74,7 @@ Concrete consequences:
   [`honua-io/geospatial-grpc`](https://github.com/honua-io/geospatial-grpc);
   mobile code must not maintain a parallel proto source of truth. There is no
   FFI boundary and no hand-written DTO set duplicated between repositories.
-- Build matrix pins to the ecosystem .NET target (originally .NET 10 LTS; server baseline is now .NET 11 / `net11.0`), matching the rest of the Honua server and
+- Build matrix pins to .NET 10 LTS, matching the rest of the Honua server and
   SDK ecosystem (`Honua.Sdk.Grpc`, `Honua.Sdk.OgcFeatures`, the
   `FieldDataCollection` reference app, and the `Honua.Mobile.*` library
   projects all target `net10.0`). Upgrades are evaluated through a CI matrix
@@ -206,7 +206,7 @@ production-ready form. Neither choice aligns with the existing
   of the SDK. This is consistent with the SDK / app split documented in the
   roadmap.
 - **One bad runtime upgrade can block iOS releases.** Mitigated by the
-  explicit .NET version pin (originally .NET 10 LTS; server baseline is now .NET 11) and upgrade-evaluation step in the CI matrix.
+  .NET 10 LTS pin and the explicit upgrade-evaluation step in the CI matrix.
 
 ### Supersedes
 

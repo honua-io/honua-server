@@ -20,7 +20,7 @@ process/job boundary remain in force.
 > `IConnectionMultiplexer` have been completely removed; PostgreSQL is the sole durable store.
 > References to deleted ADR-0021 and ADR-0026 below are historical (ADR-0026 is superseded by
 > live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)); job substrate references
-> align with ADR-0093 (renumbered from deleted `0081-postgres-job-substrate.md`).
+> align with ADR-0096 (renumbered from deleted `0081-postgres-job-substrate.md`).
 
 ## Context
 
@@ -192,12 +192,9 @@ is persisted so a crash between run creation and cursor advancement
 cannot replay the occurrence after the per-firing claim expires. The marker
 has no TTL and is cleared when `AdvanceScheduleCursorAsync` succeeds.
 
-### Persistence *(Historical — superseded by PostgreSQL per ADR-0082)*
+### Persistence
 
-At initial authoring, Redis was the coordination layer (ADR-0021, deleted). On `origin/trunk`,
-`OrchestrationServiceCollectionExtensions` registers `PostgresWorkflowDefinitionStore` and
-`PostgresWorkflowRunStore` with no `IConnectionMultiplexer` / Redis dependency. The original
-key table is retained below for historical context:
+Redis is the coordination layer, consistent with ADR-0021 and ADR-0025:
 
 | Store | Key pattern | TTL |
 |-------|-------------|-----|
@@ -208,8 +205,9 @@ key table is retained below for historical context:
 | Schedule cursors | `orchestration:schedule:cursor:{workflowId}` | none |
 | Schedule pending cursors | `orchestration:schedule:pending-cursor:{workflowId}` | none (cleared on cursor advance) |
 
-*(Historical)* Originally, stores registered only when `IConnectionMultiplexer` was present;
-PostgreSQL-backed stores now replace that gating.
+Stores only register when `IConnectionMultiplexer` is present; otherwise
+orchestration services are not registered and the admin cancel endpoint for
+`Orchestration` operations returns `503`.
 
 ### AOT and Trimming
 
@@ -246,9 +244,11 @@ Metrics: `honua.orchestration.runs_created_total`,
   `OperationType.Orchestration`. Cancellation on the admin endpoint routes
   to `WorkflowOrchestrationEngine.CancelRunAsync` rather than writing
   progress directly, which would be overwritten on the next reconcile tick.
-- *(Superseded by ADR-0082)* Redis was originally a hard dependency for workflow execution.
-  PostgreSQL-backed stores (`PostgresWorkflowDefinitionStore`, `PostgresWorkflowRunStore`)
-  now fulfill `IWorkflowDefinitionStore` and `IWorkflowRunStore` without changing the engine.
+- Redis becomes a hard dependency for workflow execution. Definitions are
+  long-lived configuration held in Redis; mitigation is to re-submit
+  definitions through the admin/API surface. A Postgres-backed store can
+  slot in behind `IWorkflowDefinitionStore` later without changing the
+  engine.
 - Independent DAG branches are reconciled serially per tick. Parallel
   execution is possible but adds complexity to lease management and progress
   tracking; it is deferred to a follow-up.
@@ -262,7 +262,7 @@ Metrics: `honua.orchestration.runs_created_total`,
 - ADR-0025: Multi-Provider Operation Architecture
 - ADR-0026: AI-First Operator Contract *(superseded by live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
 - ADR-0082: PostgreSQL holds all shared state; Redis is removed
-- ADR-0093: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
+- ADR-0096: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
 - ADR-0029: Geoprocess Canonical Model Mappings
 - ADR-0031: Durable Job Orchestration Substrate
 - Ticket #360: Geoprocess framework comparative research and target model

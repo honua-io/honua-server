@@ -7,9 +7,10 @@ description: "Plans splitting Honua.Server.Tests into per-protocol test projects
 
 ## Status
 
-Accepted *(mostly implemented — see amendment below)*
+Proposed
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`:
+> - **Status unchanged:** this ADR was `Proposed` when it was last published; the implementation facts here do not ratify it.
 > - Per-protocol test projects (`ComponentTests`, `Tests`, `UnitTests`) now exist for
 >   `GeoServices`, `OData`, `OgcApi`, `OgcClassic`, `Scene`, `SensorThings`, and `Stac`.
 > - `WebAppFixture` mixins live in `tests/dotnet/Honua.TestKit/Mixins/`.

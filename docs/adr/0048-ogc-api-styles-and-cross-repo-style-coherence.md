@@ -28,7 +28,7 @@ This ADR sets the coherent, strategically-correct target model and the phased pa
 
 ### What exists today (verified 2026-06-01)
 
-- **MapLibre is canonical** (ADR-0002). SLD 1.0/1.1 and Esri `drawingInfo` are derived encodings.
+- **MapLibre is canonical** (ADR-0002). SLD 1.0/1.1 and GeoServices `drawingInfo` are derived encodings.
   The bidirectional converters and validator already exist and are tested under
   `src/Honua.Server/Features/Styling/` (`MapLibreToSldConverter`, `SldToMapLibreConverter`,
   `MapLibreToGeoServicesConverter`, `GeoServicesToMapLibreConverter`, `MapLibreStyleNormalizer`).
@@ -121,10 +121,10 @@ Media types: `application/vnd.mapbox.style+json`, `application/vnd.ogc.sld+xml;v
 the server derives it via the existing converters and caches the result. The canonical store
 only needs MapLibre.
 
-### 4. Write surface, given current storage *(Historical Phase 1 — Phase 2 catalog now implemented)*
+### 4. Write surface, given current storage
 
-*(At authoring time, before the independent style catalog landed in Phase 2,)* a "style" was still physically bound to its
-layer. Therefore the OGC `manage-styles` surface was **partial** in Phase 1:
+Until the independent style catalog exists (Phase 2), a "style" is still physically bound to its
+layer. Therefore the OGC `manage-styles` surface is **partial** in Phase 1:
 - `PUT /ogc/styles/{styleId}` (update existing) + `style-validation` — adapts to
   `ILayerStyleService.UpdateStyleAsync`.
 - `POST` (create standalone) and `DELETE` return `405`/`501` with a clear message until the

@@ -7,9 +7,10 @@ description: "Decomposes Honua.Server.Features.Infrastructure into shared hostin
 
 ## Status
 
-Accepted *(implemented — consolidated into `Honua.Hosting`)*
+Proposed
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`:
+> - **Status unchanged:** this ADR was `Proposed` when it was last published; the implementation facts here do not ratify it.
 > - Rather than 6 separate `src/Honua.Hosting.<SubArea>/` assemblies, the extracted sub-areas
 >   were consolidated into a single `src/Honua.Hosting/` assembly (`Authentication`, `Caching`,
 >   `Events`, `Helpers`, `Hosting`, `Licensing`, `Models`, `Validation`, etc.; see

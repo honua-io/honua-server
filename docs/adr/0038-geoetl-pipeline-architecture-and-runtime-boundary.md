@@ -8,7 +8,7 @@ description: "Establishes the lean serving image vs native GDAL worker runtime b
 ## Status
 
 Accepted. The cache-service substrate references in the original rollout are superseded
-by ADR-0093 (renumbered from deleted `0081-postgres-job-substrate.md`) and
+by ADR-0096 (renumbered from deleted `0081-postgres-job-substrate.md`) and
 ADR-0082: PostgreSQL stores job claims,
 leases, execution logs and pipeline state. GeoETL requires no separate cache service.
 
@@ -227,7 +227,7 @@ honua-server (default)             honua-worker-etl (heavyweight, post-F)
                     stores, layer data, sinks,
                     PostgresJobQueue claims / leases,
                     PostgresExecutionLogStore;
-                    per ADR-0093 / 0082)
+                    per ADR-0096 / 0082)
 ```
 
 The current substrate supports profile-aware claims through
@@ -314,8 +314,8 @@ kind's claim semantics.
   `PipelineJobExecutor : IJobExecutor` that runs Phase 1 connectors —
   pure-managed wrappers over the existing
   `Honua.Core/Core/Features/Import/Services/` readers.
-- **GeoETL worker image (`honua-worker-etl`)** is built from
-  `docker/worker-gdal/Dockerfile` in this repository. It layers
+- **GeoETL worker image (`honua-worker-etl`)** is built from a
+  separate `Dockerfile` in the `honua-devops` repository. It layers
   GDAL, PROJ, and GEOS on top of the lean base image and hosts the
   same substrate `JobExecutionService` polling loop. The worker image
   registers a native-profile `PipelineJobExecutor : IJobExecutor`
@@ -355,8 +355,8 @@ kind's claim semantics.
   GDAL/PROJ/GEOS libraries, GDAL language bindings, or matching installed
   packages. Injection fixtures exercise every rejected class in the required,
   lightweight PR gate. A separate path-filtered, non-required serving-image
-  workflow rebuilds and smoke-starts the generic
-  AOT image *(Lambda references are historical; ECS Fargate is the only certified deployment target)* for early PR feedback; release, deployment, and nightly publishers
+  workflow rebuilds and smoke-starts the generic and Lambda
+  AOT images for early PR feedback; release, deployment, and nightly publishers
   inspect the exact images they publish. `honua-worker-etl` has the inverse
   positive check for required GDAL tools and drivers plus its own vulnerability
   scan.
@@ -371,7 +371,7 @@ infrastructure of its own:
 - Honua server image
 - PostgreSQL with PostGIS (definition / execution stores, layer
   data, sink writes, job claims / leases and structured execution logs,
-  per ADR-0093 / ADR-0082)
+  per ADR-0096 / ADR-0082)
 
 Specifically **not required** for baseline:
 
@@ -511,7 +511,7 @@ the dry run validates is what production would execute.
   ADR's correctness guarantee is conditional on F shipping the filter
   before the worker image registers a competing executor.
 - **YAML lives in the SDK.** Authors who want YAML must use the SDK or
-  the Honua CLI. Generated OpenAPI clients send JSON. SDK teams own a
+  `honua-cli`. Generated OpenAPI clients send JSON. SDK teams own a
   YAML-to-JSON normalizer.
 - **Discriminated-union evolution.** Adding a new connector or
   transform requires a `schema_version` bump and a migration helper.
@@ -567,4 +567,4 @@ in place, so the decision history stays auditable.
 - ADR-0031 — Durable job orchestration substrate.
 - ADR-0034 — GDAL/OGR honua driver delivery strategy.
 - ADR-0082 — PostgreSQL holds all shared state; Redis is removed.
-- ADR-0093 — PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*.
+- ADR-0096 — PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*.

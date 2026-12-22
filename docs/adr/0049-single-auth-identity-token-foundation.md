@@ -1,9 +1,9 @@
 ---
 type: reference
-title: "ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and ArcGIS OAuth2"
+title: "ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and GeoServices OAuth2"
 description: "Consolidates OIDC SSO, portal tokens, OAuth2 named-user flow, and RBAC authorization onto one identity and token foundation."
 ---
-# ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and ArcGIS OAuth2
+# ADR-0049: Single Auth/Identity/Token Foundation Shared by OIDC SSO and GeoServices OAuth2
 
 ## Status
 
@@ -21,8 +21,8 @@ Honua's enterprise-auth roadmap has three tracks landing in close succession:
 
 - **#348 — OIDC SSO.** The interactive single-sign-on track for
   Entra ID / Okta / Auth0 / generic OIDC.
-- **#1242 — ArcGIS OAuth2 named-user.** `oauth2/authorize` + `oauth2/token`
-  so ArcGIS Pro "Add Portal" and Field Maps can log a *named user* in against
+- **#1242 — GeoServices OAuth2 named-user.** `oauth2/authorize` + `oauth2/token`
+  so desktop GIS "Add Portal" and mobile field apps can log a *named user* in against
   Honua's portal facade (#1240).
 - **#349 — RBAC.** Per-service/per-layer/per-operation access decisions, of
   which the persistent store (#1374) and canonical resolver (#1375) are the
@@ -44,12 +44,12 @@ tracks rather than reinvented:
   admin-session cookie, client certificate, and API key. Provider quirks
   (Okta `groups`, Auth0 namespaced `roles`/`permissions`) are already handled,
   and claims→role mapping runs through `OidcClaimsTransformation`.
-- **ArcGIS-shaped tokens:** `IPortalTokenIssuer`
+- **GeoServices-shaped tokens:** `IPortalTokenIssuer`
   (`src/Honua.Core/Core/Features/Authorization/Abstractions/IPortalTokenIssuer.cs`)
   + `PortalTokenIssuer`
   (`src/Honua.Hosting/Features/Authentication/PortalTokenIssuer.cs`) mint
-  `ISecurityTokenStore`-backed (PostgreSQL when shared state is enabled, in-memory fallback) opaque bearer tokens that are URL-safe for the
-  `?token=` query parameter ArcGIS clients send, with referer/IP/host binding.
+  distributed-cache-backed opaque bearer tokens that are URL-safe for the
+  `?token=` query parameter GeoServices clients send, with referer/IP/host binding.
   `PortalTokenAuthenticationHandler` validates them on the request path, and
   `generateToken` is live at
   `src/Honua.Protocols/GeoServices/Sharing/SharingRestEndpoints.cs`.
@@ -71,7 +71,7 @@ compose it; none of them introduces a parallel one.**
    the existing `OidcAuthenticationExtensions` middleware and its composite
    policy scheme. New providers are configuration, not new code paths.
 
-2. **ArcGIS tokens are minted by `IPortalTokenIssuer`.** Any Esri-shaped token
+2. **GeoServices tokens are minted by `IPortalTokenIssuer`.** Any GeoServices-shaped token
    (the `?token=` opaque bearer, the `generateToken` response, and the eventual
    `oauth2/token` response) is produced and validated through the existing
    issuer/handler pair. No second token store.
@@ -85,7 +85,7 @@ compose it; none of them introduces a parallel one.**
 4. **#1242 is a thin bridge, not a new system.**
    - `oauth2/authorize` delegates to the configured per-provider OIDC
      auth-code+PKCE flow already in `OidcAuthenticationExtensions`.
-   - On callback, `oauth2/token` returns the Esri-shaped
+   - On callback, `oauth2/token` returns the GeoServices-shaped
      `{ access_token, expires_in, refresh_token }` minted via
      `IPortalTokenIssuer`.
    - #1242 and #1240 MUST NOT introduce a separate user store, a separate
@@ -102,9 +102,9 @@ compose it; none of them introduces a parallel one.**
 
 **Easier:**
 
-- One place to reason about identity (OIDC), one place for Esri tokens
+- One place to reason about identity (OIDC), one place for GeoServices tokens
   (`IPortalTokenIssuer`), one place for access decisions (the resolver). The
-  ArcGIS facade and SSO share the same role/grant truth.
+  GeoServices facade and SSO share the same role/grant truth.
 - #1242 becomes a small, testable adapter rather than an auth subsystem.
 - SCIM (#510) / SAML (#508) provision into a single durable role store.
 
@@ -155,8 +155,8 @@ Deferred to **#1242**: the OAuth2 bridge itself — now landed (see below).
 The OAuth2 named-user bridge (#1242) has since shipped on top of this
 foundation, honoring the decision above with no parallel auth/token/user store:
 
-- Honua acts as the OAuth2 authorization server that ArcGIS clients
-  (Pro "Add Portal", Field Maps) talk to, exposing
+- Honua acts as the OAuth2 authorization server that GeoServices clients
+  (desktop "Add Portal", mobile field apps) talk to, exposing
   `GET /sharing/rest/oauth2/authorize`, `GET /sharing/rest/oauth2/callback`,
   and `GET|POST /sharing/rest/oauth2/token`.
 - `authorize` delegates **identity** to the operator's configured OIDC
@@ -164,7 +164,7 @@ foundation, honoring the decision above with no parallel auth/token/user store:
   over `OidcProviderCatalog` + discovery + the shared
   `IPortalCredentialVerifier`); the verified principal is the same one a
   direct OIDC session yields.
-- `token` returns the Esri-shaped `{ access_token, expires_in, refresh_token }`
+- `token` returns the GeoServices-shaped `{ access_token, expires_in, refresh_token }`
   minted through `IPortalTokenIssuer`.
 - `PortalOAuthBroker` / `PortalOAuthStore` / `PortalOAuthTokenService` carry
   only the short-lived broker-session + authorization-code state required by
@@ -184,7 +184,7 @@ following hardening (#1484) is required and now lands with this ADR:
 - **`redirect_uri` allow-list (open-redirect mitigation).** `oauth2/authorize`
   validates the client `redirect_uri` against a per-deployment allow-list
   (`Authentication:PortalToken:OAuth2:AllowedRedirectUris`) via the shared
-  `PortalOAuthRedirectUriValidator` (exact-URI or same-origin match; the ArcGIS
+  `PortalOAuthRedirectUriValidator` (exact-URI or same-origin match; the GeoServices
   Pro `urn:ietf:wg:oauth:2.0:oob` native redirect is only honored when listed
   verbatim). An empty list rejects everything, and a non-allow-listed URI gets a
   direct 400 and is **never** redirected to (RFC 6749 §4.1.2.1), so the bridge
@@ -197,15 +197,15 @@ following hardening (#1484) is required and now lands with this ADR:
 - **Refresh-token rotation.** With `OAuth2.RotateRefreshTokens` (default on), a
   `refresh_token` grant revokes the presented token and returns a fresh one,
   bounding a leaked token's replay window to a single use. Refresh tokens remain
-  90-day, `ISecurityTokenStore`-backed (PostgreSQL when shared state is enabled), and revocable by eviction; rotation can be disabled
+  90-day, cache-backed, and revocable by cache eviction; rotation can be disabled
   for clients that cannot persist a refreshed token.
 
 ### CSRF posture: cookieless `idpState.brokerSessionId` binding
 
-ArcGIS Pro's embedded browser is hostile to cookies, so the bridge cannot use a
+The desktop client's embedded browser is hostile to cookies, so the bridge cannot use a
 cookie-bound CSRF/state for the IdP leg. Instead `PortalOAuthBroker` mints a
 high-entropy random `idpState` (32 chars) and a separate broker-session id (256
-bits of cache-key entropy) at `authorize` time, persists the ArcGIS client's
+bits of cache-key entropy) at `authorize` time, persists the GeoServices client's
 pinned parameters (redirect_uri/state/PKCE challenge) plus the IdP PKCE verifier
 in the single-use, short-lived (15 min) broker session, and sends the IdP the
 **combined** `state = idpState.brokerSessionId`. At `callback` the broker
@@ -221,7 +221,7 @@ judged adequate for the bridge:
   (b) the constant-time `idpState` equality check, which is the standard
   state-parameter binding — the cookieless transport does not weaken it because
   the secret lives server-side in the broker session, not in a cookie.
-- The authorization code returned to the ArcGIS client is independently bound to
+- The authorization code returned to the GeoServices client is independently bound to
   that client's own PKCE `code_challenge` (now hard-required) plus the
   allow-listed, exact-match `redirect_uri` and `client_id`, so a code obtained on
   a victim's behalf cannot be redeemed by an attacker.
@@ -238,6 +238,6 @@ provides. The conclusion is captured here and in
 
 - Complements ADR-0024 (Open-Core Edition Model) and the RBAC enforcement model.
 - This ADR is the decision deliverable tracked by #1377.
-- Linked from #348 (OIDC SSO), #349 (RBAC tracking), #1240 (ArcGIS portal
-  facade), #1242 (ArcGIS OAuth2 named-user — bridge as-built), #1374 (persistent
+- Linked from #348 (OIDC SSO), #349 (RBAC tracking), #1240 (GeoServices portal
+  facade), #1242 (GeoServices OAuth2 named-user — bridge as-built), #1374 (persistent
   store), #1375 (resolver), #1376 (cross-protocol per-operation enforcement).

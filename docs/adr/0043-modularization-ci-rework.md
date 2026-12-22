@@ -7,9 +7,10 @@ description: "Outlines binary caching, affected-project builds, per-project matr
 
 ## Status
 
-Accepted *(partially implemented — see amendment below)*
+Proposed
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`:
+> - **Status unchanged:** this ADR was `Proposed` when it was last published; the implementation facts here do not ratify it.
 > - Dynamic per-project matrix from `.github/ci-shards.json`, targeted shard routing
 >   (`scripts/ci/honua-server-targeted-tests.sh`, `scripts/ci/compute-affected-shards.py`,
 >   `scripts/ci/compute-affected-projects.sh`), and `.github/workflows/{ci,trunk-affected}.yml`
@@ -21,7 +22,7 @@ Accepted *(partially implemented — see amendment below)*
 
 ## Context
 
-Critical-path CI on `.github/workflows/ci.yml` exceeded the target budget at authoring time.
+Critical-path CI on `.github/workflows/ci.yml` is ~125 min wall-clock today.
 The modularization plan targets ≤30 min once
 the protocol/test extractions (Phases 1 and 2) land. Phase 3 is the workflow
 rework that converts the build-graph and test-project separation produced by

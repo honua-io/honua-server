@@ -26,11 +26,12 @@ Accepted
 
 The .NET test suite has grown to the point where every pull request runs every
 test that is wired into `ci.yml`. The `Honua.Server.Tests` matrix is the
-largest contributor: oversized protocol shards caused long wall-clock runs, and the
+largest contributor: oversized protocol shards have run 30-60 minutes
+wall-clock, and the
 cumulative runner contention has produced three concrete failure modes in the
 last quarter:
 
-- **#801** experienced severe queue wait times in local checks
+- **#801** sat in local-checks for ~19.5 hours waiting behind the PR queue
   because every queued PR re-ran the full integration matrix.
 - **#757** hit the supervisor requeue-loop guard with same-signature failures —
   intermittent failures had no quarantine path, so the same flake re-tripped
@@ -65,7 +66,7 @@ have to run every configured shard, and a flaky-quarantine reporting workflow.
 This ADR is the convention source. Sibling repositories (`honua-sdk-js`,
 `honua-sdk-python`, `honua-sdk-dotnet`, `honua-console`) adopt the
 same `Tier` trait and the same `Fast / Integration / Slow` schedule via
-shared cross-repo CI conventions.
+the cross-repo CI conventions in `honua-devops`.
 
 ## Decision
 
@@ -129,7 +130,7 @@ emits a JSON descriptor consumed by the `server-tests` matrix:
     `src/Honua.Server/Startup/JsonContextRegistration.cs` — routes to a
     representative **smoke subset** (FeatureServer Endpoints, OGC API Features,
     OGC Classic Maps, OData Core, MCP, STAC and API Governance, Admin &
-    Infrastructure), not all configured shards (193 in `.github/ci-shards.json` as of 2026-12-21). An endpoint-*adding* PR that also touches
+    Infrastructure), not all 45 shards. An endpoint-*adding* PR that also touches
     a feature dir under a shard's `paths` runs the smoke subset **plus** that
     feature's owning shard(s).
   - **Shared auth/security feature areas** —
@@ -235,7 +236,7 @@ still applies its own filter. #1899 found ~218 such orphaned classes (whole
 namespaces: `Features.Admin`/`Console`/`Alerts`, GeoServices
 `VectorTileServer`/`VersionManagementServer`, the `GeometryService` namespace
 whose owning shard targeted the wrong assembly, several OData classes outside
-the class-name-keyed OData filters, the historical `Features.Providers.Bedrock` *(since removed)*, the merged
+the class-name-keyed OData filters, `Features.Providers.Bedrock`, the merged
 SensorThings module, etc.). The fix: convert class-name-keyed filters to
 namespace-prefix form where they were the gap (OData Core, Migration), add
 catch-all shards (`Server Features Misc` for any `Features.*` namespace not
@@ -301,7 +302,7 @@ Since #3567 that lane is not one job but four parallel FAMILIES —
 `dotnet-foundation-family-tests` — fanned back in by `dotnet-foundation-tests`,
 which keeps the `.NET Foundation Tests` check name, merges every family's trx
 and cobertura output into the `foundation-test-results` / `foundation-coverage`
-artifacts *(Codecov upload has since been removed from `ci.yml`; per founder ruling 2026-12-21, no line/branch coverage targets apply while ADR-0011 API-surface coverage stands)*. The
+artifacts, and performs the `foundation`-flagged Codecov upload. The
 family→project/filter mapping lives in `scripts/ci/run-foundation-family.sh`
 and is guarded offline by `scripts/ci/validate-foundation-families.sh` (run from
 `scripts/ci/validate-ci-router.sh`), which fails if the workflow matrix and the
@@ -445,8 +446,8 @@ remove it from the coverage ledger.
 
 ### Neutral
 
-- Cross-repo coordination requires sibling repositories to mirror this ADR's tier
-  strings as part of shared CI conventions.
+- Cross-repo coordination requires honua-devops to mirror this ADR's tier
+  strings. The mirror is part of #810's compat matrix work.
 
 ## Implementation Notes
 
@@ -492,7 +493,7 @@ remove it from the coverage ledger.
 - `nightly-slow-tier.yml` currently runs `Tier=Slow&Category=Emulator`
   because LocalStack S3 + Azurite + Postgres are the only fixtures
   provisioned. The Scale, Cloud, and ExternalService subfamilies need
-  dedicated fixtures (multi-node compose, real cloud credentials, Esri
-  Geoportal) and are tracked as separate workflows; their attributes still
+  dedicated fixtures (multi-node compose, real cloud credentials, a legacy
+  geoportal server) and are tracked as separate workflows; their attributes still
   emit `Tier=Slow` so a future workflow can opt them in by tightening
   `Category=`.

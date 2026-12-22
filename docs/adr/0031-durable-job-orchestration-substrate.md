@@ -6,7 +6,7 @@ description: "Defines the durable job orchestration substrate for queue claims, 
 # ADR-0031: Durable Job Orchestration Substrate
 
 ## Status
-Accepted. Superseded in part by ADR-0093 (renumbered from deleted `0081-postgres-job-substrate.md`): execution jobs, the job
+Accepted. Superseded in part by ADR-0096 (renumbered from deleted `0081-postgres-job-substrate.md`): execution jobs, the job
 queue, job logs and geoprocessing result packages are stored in PostgreSQL, not Redis. The statement
 "Redis remains the coordination layer for job state" no longer holds for those four.
 ADR-0082 supersedes the remaining cache-service
@@ -19,13 +19,13 @@ below are historical; the execution contract remains in force.
 > `ExecutionWorker/ExecutionWorkerHostExtensions`). Redis has been completely removed from the stack; references
 > to deleted ADR-0021 and ADR-0026 below are historical (ADR-0026 is superseded by live
 > [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)). References to deleted
-> `0081-postgres-job-substrate.md` are updated to ADR-0093. `IJobQueue.TryClaimAsync` also
+> `0081-postgres-job-substrate.md` are updated to ADR-0096. `IJobQueue.TryClaimAsync` also
 > accepts `acceptedRuntimeProfiles` (see ADR-0038). ECS Fargate is the only certified
 > deployment target; Kubernetes Jobs and AWS Batch references reflect pluggable backend seams.
 
 ## Context
 
-The canonical geoprocess framework (ADR-0026 [superseded by live ADR-0081], ADR-0029, ticket #360) defines an
+The canonical geoprocess framework (ADR-0026, ADR-0029, ticket #360) defines an
 analysis plan lifecycle: intent capture, plan validation, execution, and result
 packaging. The multi-provider operation architecture (ADR-0025) established the
 `ExecutionJobRecord` model and `IExecutionJobStore` for durable job state. What
@@ -252,8 +252,7 @@ Millisecond timestamps break ties within a band.
 - `ExecutionLogEntry` captures timestamp, level, message, phase, and optional
   metadata as an opaque string dictionary (AOT-safe).
 - `IExecutionLogStore` provides append-only writes during execution and read
-  access for diagnostics. PostgreSQL-backed implementation (`PostgresExecutionLogStore`,
-  per ADR-0093; replaces the historical Redis list-backed implementation) with configurable
+  access for diagnostics. Redis list-backed implementation with configurable
   retention.
 - When a job is abandoned and requeued for retry, the substrate persists any
   executor-reported warnings to the structured log before clearing them from
@@ -345,15 +344,12 @@ The substrate supports the ADR-0029 canonical model as follows:
   respective backends without modifying the substrate contracts.
 - The API server image size and startup time are unaffected by executor
   dependencies.
-- *(Historical — superseded by ADR-0093 and ADR-0082)* Redis originally served as the
-  coordination layer for job state (ADR-0021, deleted). PostgreSQL now owns job state,
-  queue claims, and execution logs (`PostgresJobQueue`, `PostgresExecutionJobStore`,
-  `PostgresExecutionLogStore`).
+- Redis remains the coordination layer for job state, consistent with ADR-0021
+  and ADR-0025.
 - The heartbeat/retry mechanism adds a background sweep but runs only in worker
   hosts, not in lean API deployments.
-- The `ExecutionJobRecord` grows by ~7 fields; source-generated JSON serialization
-  handles this without runtime reflection (PostgreSQL persistence per ADR-0093 replaces
-  the original Redis serialization).
+- The `ExecutionJobRecord` grows by ~7 fields; the existing Redis serialization
+  via source-generated JSON handles this without runtime reflection.
 
 ## References
 
@@ -361,6 +357,6 @@ The substrate supports the ADR-0029 canonical model as follows:
 - ADR-0026: AI-First Operator Contract *(superseded by live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md))*
 - ADR-0029: Geoprocess Canonical Model Mappings
 - ADR-0082: PostgreSQL holds all shared state; Redis is removed
-- ADR-0093: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
+- ADR-0096: PostgreSQL is the durable job substrate *(renumbered from deleted `0081-postgres-job-substrate.md`)*
 - Ticket #360: Geoprocess framework comparative research and target model
 - Ticket #681: Durable worker and job orchestration substrate
