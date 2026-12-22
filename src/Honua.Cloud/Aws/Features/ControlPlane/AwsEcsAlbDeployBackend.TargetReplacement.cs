@@ -120,6 +120,16 @@ internal sealed partial class AwsEcsAlbDeployBackend
         return health is { IsReplacingTargets: true } ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
     }
 
+    private async Task EnsureCanaryTargetsHealthyAsync(AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+    {
+        var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken).ConfigureAwait(false);
+        var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
+        if (service.DesiredCount <= 0 || health.HealthyCount < service.DesiredCount)
+        {
+            throw new DeployAdmissionBlockedException("Promotion is held until every canary task has a healthy load balancer target.");
+        }
+    }
+
     private static bool HasOnlyPassingTargets(AwsAlbTargetHealthState health)
         => health.HealthyCount > 0 &&
             health.Targets.All(target => target.State is { } state && PassingTargetStates.Contains(state));

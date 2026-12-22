@@ -1033,7 +1033,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
 
         public Exception? UpdateException { get; set; }
 
-        public AwsAlbTargetHealthState TargetHealth { get; set; } = new();
+        public AwsAlbTargetHealthState TargetHealth { get; set; } = HealthyTargets(2);
 
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(
             string targetGroupArn,

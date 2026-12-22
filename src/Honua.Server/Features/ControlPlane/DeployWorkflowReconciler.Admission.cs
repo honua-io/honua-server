@@ -23,17 +23,8 @@ internal sealed partial class DeployWorkflowReconciler
         }
         if (step.Status == WorkflowOperationStatus.Failed)
         {
-            var rollback = await backend.RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-            var status = rollback.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack
-                ? rollback.Status : WorkflowOperationStatus.ManualInterventionRequired;
-            var recovering = operation with
-            {
-                Status = status,
-                CurrentPhase = rollback.Message ?? "Canary ramp failed; rollback requested.",
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CompletedAt = status == WorkflowOperationStatus.ManualInterventionRequired ? DateTimeOffset.UtcNow : null
-            };
-            await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await RollBackFailedStepAsync(
+                operation, backend, step.Message ?? "Canary ramp failed; rollback requested.", cancellationToken).ConfigureAwait(false);
             return;
         }
 

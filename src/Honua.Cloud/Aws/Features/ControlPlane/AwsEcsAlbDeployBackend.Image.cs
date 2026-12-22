@@ -196,12 +196,12 @@ internal sealed partial class AwsEcsAlbDeployBackend
         };
     }
 
-    private Task<DeploySubmissionResult> AdvanceCheckpointedCanaryAsync(
+    private Task<DeploySubmissionResult> AdvanceExposedCanaryAsync(
         WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
         => DeferOnTransientAwsErrorAsync(
-            () => AdvanceCheckpointedCanaryCoreAsync(operation, target, cancellationToken), "ECS canary ramp step");
+            () => AdvanceExposedCanaryCoreAsync(operation, target, cancellationToken), "ECS canary ramp step");
 
-    private async Task<DeploySubmissionResult> AdvanceCheckpointedCanaryCoreAsync(
+    private async Task<DeploySubmissionResult> AdvanceExposedCanaryCoreAsync(
         WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
     {
         var spec = operation.Deploy!;
@@ -219,7 +219,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
             var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
             var weights = SummarizeAlbWeights(rule, target);
             var previousWeight = ramp.StepWeights[ramp.CurrentStepIndex - 1];
-            var readiness = EvaluateCandidateReadiness(service, operation.ProviderOperationId!, health);
+            var readiness = EvaluateCandidateReadiness(service, CandidateTaskDefinition(operation)!, health);
             if (readiness == CandidateReadiness.Unhealthy ||
                 (!weights.MatchesExpectedShare(previousWeight) && !weights.MatchesExpectedShare(weight.Value)))
             {

@@ -627,15 +627,14 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             IsSingleServiceRollingMode(spec, target);
         EnsureValidTarget(target, requireAlbRouting: !singleServiceImageRollout);
         await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
+        if (spec is { CanaryRamp: { IsValid: true, CurrentStepIndex: > 0 }, TrafficExposedAt: not null } &&
+            ReleaseImageDigest.IsEcsTaskDefinitionArn(CandidateTaskDefinition(operation)))
+        {
+            return await AdvanceExposedCanaryAsync(operation, target, cancellationToken).ConfigureAwait(false);
+        }
+
         if (RequiresCheckpoint(operation))
         {
-            if (spec.CanaryRamp is { IsValid: true, CurrentStepIndex: > 0 } &&
-                spec.TrafficExposedAt is not null &&
-                ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
-            {
-                return await AdvanceCheckpointedCanaryAsync(operation, target, cancellationToken).ConfigureAwait(false);
-            }
-
             return new DeploySubmissionResult
             {
                 Status = WorkflowOperationStatus.Submitted,
@@ -973,7 +972,8 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             };
         }
 
-        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && operation.Deploy?.TrafficExposedAt is not null &&
+        // A task definition deploy routes traffic when it is submitted, before its exposure is recorded.
+        if ((!ReleaseImageDigest.IsImmutable(spec.DesiredRevision) || spec.TrafficExposedAt is not null) &&
             convergence.IsConverged && !albWeights.MatchesExpectedShare(0))
         {
             var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
@@ -1262,6 +1262,11 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             if (await RefusePromotionOutsideServiceFamilyAsync(operation, target, cancellationToken).ConfigureAwait(false) is { } refused)
             {
                 return refused;
+            }
+
+            if (!singleServiceImageRollout)
+            {
+                await EnsureCanaryTargetsHealthyAsync(target, cancellationToken).ConfigureAwait(false);
             }
 
             await EcsClient.UpdateServiceTaskDefinitionAsync(
