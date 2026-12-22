@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -138,9 +139,14 @@ public sealed partial class GrpcApplyEditsGateTests
             OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "name" },
         });
 
-        var denied = await CallAsync(harness, PartialRequest(updates: [Update(size)]));
+        // Administrators bypass the owner check, so this caller only holds an update grant.
+        using var editor = GrpcFeatureServiceTests.CreateCallContext(
+            GrpcFeatureServiceTests.CreateAuthenticatedUser("editor"),
+            new PermissionGrant { Service = "test", Layer = "*", Operation = "update" });
 
-        denied!.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        var edit = () => harness.Service.ApplyEdits(PartialRequest(updates: [Update(size)]), editor);
+
+        (await edit.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
     }
 
     [UnitTest]
