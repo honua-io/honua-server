@@ -34,6 +34,7 @@ class TestMvtTiles:
     ):
         """MVT tile should have correct content type."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.mvt")
+        assert response.status_code in (200, 204), response.text
 
         if response.status_code == 200:
             content_type = response.headers.get("content-type", "")
@@ -42,7 +43,7 @@ class TestMvtTiles:
                 "application/vnd.mapbox-vector-tile",
                 "application/x-protobuf",
                 "application/octet-stream",
-            ])
+            ]), content_type
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -51,12 +52,12 @@ class TestMvtTiles:
     ):
         """MVT tile content should be binary (protobuf)."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.mvt")
-
-        if response.status_code == 200:
-            # Should be binary, not text
-            content = response.content
-            assert isinstance(content, bytes)
-            # MVT/protobuf starts with specific bytes, but don't over-specify
+        assert response.status_code == 200, response.text
+        content_type = response.headers.get("content-type", "")
+        assert "json" not in content_type.lower() and "html" not in content_type.lower(), content_type
+        content = response.content
+        assert len(content) > 0, "Expected non-empty MVT tile payload"
+        assert not content.lstrip().startswith((b"{", b"<")), "Expected binary MVT payload, not JSON/HTML"
 
     @pytest.mark.integration
     @pytest.mark.featureserver

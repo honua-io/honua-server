@@ -201,6 +201,7 @@
   - [Form packages](reference/admin-api/forms.md)
 - Configuration
   - [Environment variables](reference/configuration/environment-variables.md)
+  - [Tile matrix sets](reference/configuration/tile-matrix-sets.md)
   - [Data sources](reference/configuration/data-sources/README.md)
     - [PostGIS](reference/configuration/data-sources/postgis.md)
     - [DuckDB](reference/configuration/data-sources/duckdb.md)
