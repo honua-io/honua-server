@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -207,6 +208,16 @@ internal static class MultidimensionalCoverageEndpoints
             return Results.Problem(
                 title: "Coverage scan unavailable",
                 detail: JobSubstrateUnavailableDetail,
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        // The scan is queued on the local queue, so a native workload on a remote backend cannot run it.
+        var availability = context.RequestServices.GetRequiredService<RuntimeProfileAvailability>();
+        if (!await availability.LocalQueueServesAsync(RuntimeProfiles.Native, cancellationToken).ConfigureAwait(false))
+        {
+            return Results.Problem(
+                title: "Coverage scan unavailable",
+                detail: RuntimeProfileAvailability.DescribeMissingWorker(MultidimCoverageScanJob.ProcessId, RuntimeProfiles.Native),
                 statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 

@@ -25,7 +25,8 @@ internal static class ExecutionWorkerHostExtensions
             var descriptor = services[index];
             if (descriptor.ServiceType == typeof(IHostedService)
                 && (descriptor.ImplementationType == typeof(JobExecutionService)
-                    || descriptor.ImplementationType == typeof(JobReconciliationService)))
+                    || descriptor.ImplementationType == typeof(JobReconciliationService)
+                    || descriptor.ImplementationType == typeof(JobWorkerPresenceAnnouncer)))
             {
                 services.RemoveAt(index);
             }

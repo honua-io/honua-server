@@ -5160,7 +5160,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.DatabasePerformanceEndpointsTests.GetQueryCacheStatistics_ReturnsOkOrUnauthorized",
+        "Honua.Server.Tests.Features.Infrastructure.Monitoring.DatabasePerformanceEndpointsTests.GetQueryCacheStatistics_AuthenticatedAdmin_ReturnsOkWithStatistics",
+        "Honua.Server.Tests.Features.Infrastructure.Monitoring.DatabasePerformanceEndpointsTests.GetQueryCacheStatistics_Unauthenticated_ReturnsUnauthorized",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRoutes_TenantlessValidBearer_ReachHandlers"
       ],
@@ -6556,9 +6557,14 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -6571,10 +6577,17 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.ListItems_IsPagedFilterableAndStable",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.ListItems_UndefinedEnumNumber_ReturnsBadRequest"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -6587,9 +6600,14 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -6632,10 +6650,15 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.FailedJobDiagnostics_ReturnSafeClassificationAndBoundedLogs",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.JobDiagnostics_ForUnknownJob_ReturnNotFound"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -6648,11 +6671,16 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.FailedJobDiagnostics_ReturnSafeClassificationAndBoundedLogs",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.JobDiagnostics_ForUnknownJob_ReturnNotFound",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.JobLogs_WhenLogStoreUnavailable_ReturnsServiceUnavailable"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -13188,7 +13216,9 @@
         "Honua.Server.Tests.Features.Geocoding.GeocodingEndpointTests.ForwardGeocode_ReturnsBadRequest_WhenExplicitProviderNotFound",
         "Honua.Server.Tests.Features.Geocoding.GeocodingEndpointTests.ForwardGeocode_WithoutPro_DoesNotFailOverToSecondary",
         "Honua.Server.Tests.Features.Geocoding.GeocodingEndpointTests.SuggestThenFindAddressCandidates_WithMagicKey_RoundTripsDeterministically",
-        "Honua.Server.Tests.Features.Geocoding.GeocodingEntitlementGateTests.ForwardGeocode_WithoutAnyLicense_Succeeds"
+        "Honua.Server.Tests.Features.Geocoding.GeocodingEntitlementGateTests.ForwardGeocode_WithoutAnyLicense_Succeeds",
+        "Honua.Server.Tests.Features.Geocoding.GeocodingUpstreamErrorTests.ForwardGeocode_WhenProviderFailsWithUpstreamError_ReturnsSanitized500",
+        "Honua.Server.Tests.Features.Geocoding.GeocodingUpstreamErrorTests.ForwardGeocode_WhenProviderIsRateLimited_Returns429WithoutUpstreamDetail"
       ],
       "security_tests": [],
       "proof_ledger_surface": "geocode-server",
@@ -16713,10 +16743,15 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_AnonymousCaller_ReturnsGeoServices499BeforeInputParsing",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_ReadOnlyApiKey_ReturnsGeoServices403BeforeInputParsing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_NaServerAliases_ExposeDurableStatusAndNamedResults",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_NaServerGetAlias_UsesTheSameDurableJobAndResults"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_AnonymousCaller_ReturnsGeoServices499BeforeInputParsing",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_ReadOnlyApiKey_ReturnsGeoServices403BeforeInputParsing"
+      ],
       "proof_ledger_surface": "naserver-routing",
       "maturity": "implemented",
       "capability": "routing.solve"
@@ -23214,7 +23249,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_DispatchesScanJob_Returns202",
-        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithNonexistentId_Returns404"
+        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithNonexistentId_Returns404",
+        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithoutANativeWorker_IsRefusedWithoutQueueingAScan"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -24511,6 +24547,9 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.GlobalAdminDataAuthorizationTests.GlobalAdministration_TenantAdministrator_IsForbidden",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.AnalysisPackage_SubmitAndRerun_StampsVersionAndProvenanceMetadata",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.CreateItem_MissingName_ReturnsFieldAddressableValidationProblem",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.CreateItem_NegativeSavedQueryLayerId_ReturnsPathScopedValidationError",
@@ -24519,7 +24558,10 @@
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"
       ],
       "security_tests": [
-        "Honua.Server.Tests.Features.Admin.GlobalAdminDataAuthorizationTests.GlobalAdministration_TenantAdministrator_IsForbidden"
+        "Honua.Server.Tests.Features.Admin.GlobalAdminDataAuthorizationTests.GlobalAdministration_TenantAdministrator_IsForbidden",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
       ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
@@ -24533,9 +24575,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -24548,9 +24593,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.EstimateVersion_ReturnsServerComputedRuntimeAndCostProjection"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -24563,9 +24611,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -24578,9 +24629,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.AnalysisPackage_SubmitAndRerun_StampsVersionAndProvenanceMetadata"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -24593,9 +24647,16 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed",
         "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentEndpointsTests.AnalysisPackage_SubmitAndRerun_StampsVersionAndProvenanceMetadata"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_AnonymousCaller_Returns401",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentEndpoints_OpsReadApiKey_Returns403",
+        "Honua.Server.Tests.Features.AnalysisContent.AnalysisContentAuthTests.AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed"
+      ],
       "proof_ledger_surface": "analysis-content",
       "maturity": "implemented",
       "capability": "analytics.content"
@@ -26238,6 +26299,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesEndpointsTests.Execute_UnsupportedArtifactKind_Returns400",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesEndpointsTests.Execute_WithoutDurableJobStore_ReturnsTypedCapabilityUnavailableRefusal",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_AsyncOnlyProcess_TreatsRespondSyncAsUnknownPreference",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_NativeOperationWithoutANativeWorker_NamesTheMissingWorkerAndStoresNoJob",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_RasterProcessDirect_CreatesSameJobAsPlanWrapped",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_RetryWithTheSameIdempotencyKey_ReturnsTheOriginalJob",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_WhenCreateFails_DoesNotReturnCreated",
@@ -29866,13 +29928,18 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_AnonymousCaller_ReturnsGeoServices499BeforeInputParsing",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_ReadOnlyApiKey_ReturnsGeoServices403BeforeInputParsing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_DevelopmentScopedProvider_ExecutesAndDisposesJobScope",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_LocationAllocation_ReportsAssignedAndUnassignedDemandUsingOriginalObjectIds",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_MalformedFeatureSpatialReference_ReturnsValidationErrorBeforeSolver",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_NaServerAliases_ExposeDurableStatusAndNamedResults",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolTests.SubmitJob_StockFeatureSet_CompletesWithNamedResultsAndInputIdentity"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_AnonymousCaller_ReturnsGeoServices499BeforeInputParsing",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.RoutingAsyncWebToolAuthTests.SubmitJobAlias_ReadOnlyApiKey_ReturnsGeoServices403BeforeInputParsing"
+      ],
       "proof_ledger_surface": "naserver-routing",
       "maturity": "implemented",
       "capability": "routing.solve"

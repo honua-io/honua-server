@@ -53,6 +53,18 @@ requeue_claimed_job() {
       RETURNING operation_id")" == "${job}" ]]
 }
 
+# The server refuses native work until a native worker has announced itself. An image from before
+# that check has no presence table and needs no wait.
+wait_native_worker() {
+  local deadline=$((SECONDS + 60))
+  [[ -n "$(job_sql "SELECT to_regclass('honua.job_worker_presence')")" ]] || return 0
+  while (( SECONDS < deadline )); do
+    [[ -z "$(job_sql "SELECT 1 FROM honua.job_worker_presence WHERE runtime_profile = 'native'")" ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+
 # Local jobs waiting to be claimed.
 pending_queue_depth() {
   job_sql "SELECT count(*) FROM honua.execution_jobs WHERE status = 'Queued' AND queue_visible_at IS NOT NULL"

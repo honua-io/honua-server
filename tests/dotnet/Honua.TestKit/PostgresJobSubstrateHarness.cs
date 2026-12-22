@@ -15,7 +15,11 @@ namespace Honua.TestKit;
 // the job store, queue and log store built on it.
 internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
 {
-    private const string MigrationResourceName = "Honua.Server.Migrations.147_CreateJobSubstrate.sql";
+    private static readonly string[] _migrationResourceNames =
+    [
+        "Honua.Server.Migrations.147_CreateJobSubstrate.sql",
+        "Honua.Server.Migrations.290_CreateJobWorkerPresence.sql"
+    ];
 
     private readonly IIsolatedSchemaFixture _fixture;
     private readonly IOptions<JobStoreOptions> _options;
@@ -60,7 +64,12 @@ internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
         string testClassName)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(testClassName);
-        await fixture.ExecuteDdlUnderLockAsync(ReadMigration().Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal));
+        foreach (var resourceName in _migrationResourceNames)
+        {
+            await fixture.ExecuteDdlUnderLockAsync(
+                ReadMigration(resourceName).Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal));
+        }
+
         return new PostgresJobSubstrateHarness(fixture, dataSource, schema, new JobStoreOptions());
     }
 
@@ -156,10 +165,10 @@ internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
         => await _fixture.DropSchemaAsync(Schema);
 
-    private static string ReadMigration()
+    private static string ReadMigration(string resourceName)
     {
-        using var stream = typeof(PostgresFixture).Assembly.GetManifestResourceStream(MigrationResourceName)
-            ?? throw new InvalidOperationException($"Embedded migration '{MigrationResourceName}' was not found.");
+        using var stream = typeof(PostgresFixture).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Embedded migration '{resourceName}' was not found.");
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }

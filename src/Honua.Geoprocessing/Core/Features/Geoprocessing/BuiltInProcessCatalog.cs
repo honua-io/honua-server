@@ -1487,7 +1487,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "transform.reproject",
             Title = "Reproject Features",
-            Description = "Reprojects every feature's geometry between SRIDs on the managed, GDAL-free path (identity, Web Mercator aliases, and WGS 84 (4326) ↔ Web Mercator), reusing the same in-memory CoordinateTransformer as geometry.project. Datum-shift pairs requiring ST_Transform are deferred to the native worker profile and rejected. Attributes are carried through.",
+            Description = "Reprojects every feature's geometry between SRIDs. Identity, Web Mercator aliases, and WGS 84 (4326) ↔ Web Mercator run on the managed, GDAL-free path. Every other pair runs in the native GDAL worker and is refused at submission when the deployment has none. Attributes are carried through.",
             Category = "transform",
             Parameters =
             [

@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -15,6 +16,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Migration;
 using Honua.Server.Features.Admin.Jobs;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -148,6 +150,25 @@ public sealed class ConsoleJobRetryGuardTests
         await act.Should().ThrowAsync<ConsoleJobConflictException>();
         var progress = await progressStore.GetProgressAsync<GeoprocessingProgress>(job.OperationId);
         progress!.WorkflowStatus.Should().Be(GeoprocessingWorkflowStatus.AwaitingExecution);
+    }
+
+    [UnitTest]
+    public async Task RetryAsync_NoWorkerForTheRuntimeProfile_ConflictsWithoutRequeueing()
+    {
+        var job = CustomCodeJob([]);
+        ExecutionJobRecord? saved = null;
+        var queue = Substitute.For<IJobQueue>();
+        using var services = new ServiceCollection()
+            .AddSingleton(CreateJobStore(job, record => saved = record))
+            .AddSingleton(queue)
+            .AddSingleton(new RuntimeProfileAvailability(presence: new StubJobWorkerPresence(RuntimeProfiles.Native)))
+            .BuildServiceProvider();
+
+        var retry = () => CreateConsole(services).RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        await retry.Should().ThrowAsync<ConsoleJobConflictException>().WithMessage("*runtime profile*");
+        saved.Should().BeNull();
+        queue.ReceivedCalls().Should().BeEmpty();
     }
 
     private static GeoprocessingProgress FailedAttemptProgress(string jobId)

@@ -20,7 +20,7 @@ Execution notes that apply across families:
   An advertisement surface offers an operation only on the entry points it declares. Nothing is advertised that cannot be called there: there is no advertised-but-unexecutable state.
 - **Execution classification.** Every entry is classified exactly once: **85 Job**, **4 ProtocolOnly**, and **12 WorkflowOnly**. Job entries declare asynchronous execution and may additionally declare synchronous execution. ProtocolOnly entries remain callable only through their owning protocol endpoint; WorkflowOnly sources and sinks compose inside DAGs but cannot be submitted directly.
 - **OGC execution negotiation.** OGC requests run synchronously by default when the selected process advertises `sync-execute`. Send `Prefer: respond-async` to request durable asynchronous admission (`201`, `Location`, and `Preference-Applied: respond-async`). `respond-sync` is not a defined preference. WKB parameters accept the existing base64 WKB string or a GeoJSON Geometry, Feature, or FeatureCollection; GeoJSON is normalized through the shared geometry codec. Catalog requests may use `"response": "raw"` with synchronous or asynchronous execution: one selected output returns its native representation, and multiple outputs return `multipart/related`. Document mode is the default and returns inline qualified values. Qualified inputs and bounded public HTTPS or data-URI `href` references are normalized to the catalog parameter format. The canonical `honua-geoprocessing` plan process requires document mode and retains its artifact document.
-- **Runtime profile.** Processes marked *native* below declare `RuntimeProfile = native` and execute out-of-process in the heavyweight GDAL/PDAL worker image; the lean GDAL-free serving image validates their plans (parameter shape + per-process semantic rules) but never executes them. **A deployment without the GDAL worker cannot run any native process** — all `surface.*`, all `raster.*`, the native `conversion.*` (raster/OGR/point-cloud) idioms, `proximity.euclidean-*`, `source.ogr`, `gdal.*`, and `pcloud.translate`. 30 of the 101 processes are native.
+- **Runtime profile.** Processes marked *native* below declare `RuntimeProfile = native` and execute out-of-process in the heavyweight GDAL/PDAL worker image; the lean GDAL-free serving image validates their plans (parameter shape + per-process semantic rules) but never executes them. **A deployment without the GDAL worker cannot run any native process, and refuses it at submission** (see [Native worker availability](#native-worker-availability)) — all `surface.*`, all `raster.*`, the native `conversion.*` (raster/OGR/point-cloud) idioms, `proximity.euclidean-*`, `source.ogr`, `gdal.*`, and `pcloud.translate`. 30 of the 101 processes are native.
 - **GP workspace controls.** Managed-profile tasks use the configured PostgreSQL workspace store for `env:workspace` and `env:overwriteOutput`. Named creation enforces the configured per-owner active workspace-count limit atomically across labels and optional scopes. The native GDAL worker has no workspace lifecycle provider: GPServer rejects these two controls for native-profile tasks before submission, and the worker also rejects them on older queued or directly authored jobs. This is an explicit limitation; native-worker workspace output is not supported. `Geoprocessing:Workspace:EnableAutomaticCleanup=false` disables both polling and scheduled automatic sweeps.
 - **Delegated cloud inference.** `imagery.classify` delegates ML inference to a configured cloud endpoint (`Geoprocessing:ImageryInference`) — Honua bundles no model runtime. When no backend is configured the process stays advertised but every execution fails with a clear "no cloud inference backend is configured" message (no silent stub, no fake result).
 - **Raster sourcing.** Native raster/surface processes accept either base64-encoded GeoTIFF bytes on `source` or a catalog `layerId`/`rasterId` selector resolved at submit time and materialized onto `source` (at least one of `source`, `layerId`, or `rasterId` is required).
@@ -28,6 +28,17 @@ Execution notes that apply across families:
 - **Approval gate.** `data-management.delete-features` and `data-management.calculate-field` are destructive and require operator approval.
 - **Deferred role revalidation.** Approval resumes re-resolve current roles for identities managed by the configured membership source and fail closed when the submitter is inactive or lost required membership. For identity-provider modes that cannot answer membership queries, the durable submitter snapshot remains authoritative with an operator warning; resubmit pending approvals after revoking roles in that mode.
 - **Admission.** Submissions pass through admission control (`ExecutionAdmission__*` — see [environment variables](configuration/environment-variables.md#admission-and-pooling)).
+
+## Native worker availability
+
+The server accepts a native operation when either of these is true:
+
+- A workload under `ControlPlane:ExecutionWorkloads` declares `RuntimeProfile` `native`. It counts even while its worker is down, so work queues through an outage.
+- A GDAL worker connected to the system database has announced itself in the last 15 minutes. A worker announces itself when it starts and every minute after that, so a restart does not interrupt submissions.
+
+Otherwise the server refuses the operation on every submission path, including publishing and running workflows, before it stores a job or an approval proposal. The message names the operation and the worker it needs. A job that is already queued fails with the same message once no worker has been available for 15 minutes.
+
+To keep accepting work for a local worker that can be down for longer, declare it as a workload with `Backend` `local` and `RuntimeProfile` `native`.
 
 ## Job ownership and tenant scope
 
@@ -226,7 +237,7 @@ GeoETL transform nodes: read a FeatureCollection data URI on `input`, emit a Fea
 | `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt`, `predicate` | job, workflow |
 | `transform.clip` | Clip feature geometries to a region, dropping features outside it. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt` | job, workflow |
 | `transform.dedup` | Keep the first feature per distinct attribute and/or geometry key. | `keys`, `geometry` | job, workflow |
-| `transform.reproject` | Managed reprojection (4326 ↔ Web Mercator and aliases); datum-shift pairs are rejected — use `gdal.gdalwarp`. | `fromSrid`, `toSrid` | job, workflow |
+| `transform.reproject` | Reproject features. Identity, 4326 ↔ Web Mercator and its aliases run managed; every other SRID pair runs in the GDAL worker and is refused when there is none. | `fromSrid`, `toSrid` | job, workflow |
 
 ## Source (8)
 
