@@ -148,17 +148,18 @@ internal static class FeatureCollectionPBufferAssertions
     private static int? DecodeEnvelopeWkid(ReadOnlySpan<byte> payload)
     {
         int? wkid = null;
-        ForEachField(payload, (field, wireType, _, bytes) =>
+        ForEachField(payload, (field, wireType, varint, bytes) =>
         {
             if (field is >= 1 and <= 4)
             {
                 wireType.Should().Be(1, "Envelope bounds must be 64-bit doubles");
-                _ = BinaryPrimitives.ReadDoubleLittleEndian(bytes);
+                var bound = BinaryPrimitives.ReadDoubleLittleEndian(bytes);
+                double.IsFinite(bound).Should().BeTrue("Envelope bounds must be finite doubles");
             }
             else if (field == 5)
             {
                 wireType.Should().Be(2, "Envelope.spatialReference must be length-delimited");
-                (wkid, _) = DecodeSpatialReference(bytes);
+                (wkid, var _) = DecodeSpatialReference(bytes);
             }
         });
         return wkid;
@@ -187,6 +188,14 @@ internal static class FeatureCollectionPBufferAssertions
 
     private delegate void FieldVisitor(int fieldNumber, int wireType, ulong varintValue, ReadOnlySpan<byte> bytesValue);
 
+    private readonly struct DecodedField
+    {
+        public ulong Varint { get; init; }
+        public int Start { get; init; }
+        public int Length { get; init; }
+        public int NextOffset { get; init; }
+    }
+
     private static void ForEachField(ReadOnlySpan<byte> payload, FieldVisitor visitor)
     {
         var offset = 0;
@@ -196,29 +205,26 @@ internal static class FeatureCollectionPBufferAssertions
             var fieldNumber = checked((int)(tag >> 3));
             fieldNumber.Should().BeGreaterThan(0, "protobuf field numbers must be positive");
             var wireType = (int)(tag & 0x07);
-            var (varint, bytes, afterField) = ReadFieldValue(payload, nextOffset, wireType);
-            visitor(fieldNumber, wireType, varint, bytes);
-            offset = afterField;
+            var field = ReadFieldValue(payload, nextOffset, wireType);
+            visitor(fieldNumber, wireType, field.Varint, payload.Slice(field.Start, field.Length));
+            offset = field.NextOffset;
         }
     }
 
-    private static (ulong Varint, ReadOnlySpan<byte> Bytes, int NextOffset) ReadFieldValue(
-        ReadOnlySpan<byte> payload,
-        int offset,
-        int wireType)
+    private static DecodedField ReadFieldValue(ReadOnlySpan<byte> payload, int offset, int wireType)
     {
         switch (wireType)
         {
             case 0:
                 var (value, next) = ReadVarint(payload, offset);
-                return (value, default, next);
+                return new DecodedField { Varint = value, NextOffset = next };
             case 1:
                 return ReadFixedField(payload, offset, 8);
             case 2:
                 var (lengthValue, start) = ReadVarint(payload, offset);
                 var length = checked((int)lengthValue);
                 (length >= 0 && start + length <= payload.Length).Should().BeTrue("truncated length-delimited protobuf field");
-                return (0, payload.Slice(start, length), start + length);
+                return new DecodedField { Start = start, Length = length, NextOffset = start + length };
             case 5:
                 return ReadFixedField(payload, offset, 4);
             default:
@@ -226,13 +232,10 @@ internal static class FeatureCollectionPBufferAssertions
         }
     }
 
-    private static (ulong Varint, ReadOnlySpan<byte> Bytes, int NextOffset) ReadFixedField(
-        ReadOnlySpan<byte> payload,
-        int offset,
-        int width)
+    private static DecodedField ReadFixedField(ReadOnlySpan<byte> payload, int offset, int width)
     {
         (offset + width <= payload.Length).Should().BeTrue($"truncated {width * 8}-bit protobuf field");
-        return (0, payload.Slice(offset, width), offset + width);
+        return new DecodedField { Start = offset, Length = width, NextOffset = offset + width };
     }
 
     private static (ulong Value, int NextOffset) ReadVarint(ReadOnlySpan<byte> data, int offset)
