@@ -17,6 +17,16 @@ internal enum LocalMetricMode
     WebMercator
 }
 
+// The latitude whose ground scale the whole geometry is measured with.
+internal enum LocalMetricLatitude
+{
+    // Balances the scale error of a tall geometry over both of its ends.
+    EnvelopeCentre,
+
+    // Never understates a ground distance, so a tolerance stays an upper bound along a tall geometry.
+    NearestEquator
+}
+
 internal readonly record struct LocalMetricConversion(
     double Value,
     LocalMetricMode Mode,
@@ -26,7 +36,7 @@ internal readonly record struct LocalMetricConversion(
         => new(value, LocalMetricMode.Native, Math.PI / 180d);
 }
 
-// Projects a geometry into a local tangent-plane metric space centered on its envelope so
+// Projects a geometry into a local tangent-plane metric space at one latitude of its envelope so
 // explicit linear-unit tolerances and distances in generalize/offset match ground meters
 // on geographic (meridian convergence) and Web Mercator (sec(lat) conformal scale) CRSs.
 internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, LocalMetricScale scale)
@@ -64,9 +74,12 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return LocalMetricConversion.Native(valueMeters / crs.MetersPerNativeUnit);
     }
 
-    public static GeometryServiceLocalMetricSpace? CreateForGeographic(Geometry geometry, double angularUnitToRadians)
+    public static GeometryServiceLocalMetricSpace? CreateForGeographic(
+        Geometry geometry,
+        double angularUnitToRadians,
+        LocalMetricLatitude latitude)
     {
-        var origin = ReadOrigin(geometry);
+        var origin = ReadOrigin(geometry, latitude);
         if (origin is null)
         {
             return null;
@@ -86,9 +99,9 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
             new LocalMetricScale(primeVerticalRadius * cosPhi * unitRadians, meridionalRadius * unitRadians));
     }
 
-    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry)
+    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry, LocalMetricLatitude latitude)
     {
-        var origin = ReadOrigin(geometry);
+        var origin = ReadOrigin(geometry, latitude);
         if (origin is null)
         {
             return null;
@@ -122,7 +135,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return copy;
     }
 
-    private static LocalMetricOrigin? ReadOrigin(Geometry geometry)
+    private static LocalMetricOrigin? ReadOrigin(Geometry geometry, LocalMetricLatitude latitude)
     {
         var envelope = geometry.EnvelopeInternal;
         if (geometry.IsEmpty || envelope.IsNull)
@@ -131,7 +144,9 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         }
 
         var originX = envelope.Centre.X;
-        var originY = envelope.Centre.Y;
+        var originY = latitude == LocalMetricLatitude.NearestEquator
+            ? Math.Max(envelope.MinY, Math.Min(0d, envelope.MaxY))
+            : envelope.Centre.Y;
         if (!double.IsFinite(originX) || !double.IsFinite(originY))
         {
             throw new ArgumentException("Geometry coordinates must be finite.");

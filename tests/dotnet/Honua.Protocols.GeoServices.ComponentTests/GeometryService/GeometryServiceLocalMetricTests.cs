@@ -165,6 +165,31 @@ public sealed class GeometryServiceLocalMetricTests(GeometryServiceComponentFixt
         Math.Abs(paths[1][0][0].GetDouble()).Should().BeApproximately(200.0, 2.0);
     }
 
+    [IntegrationTheory]
+    [InlineData(4326, "0.00105,0.0005", "0,0.001", "0,70")]
+    [InlineData(3857, "117,100", "0,200", "0,11068715.66")]
+    [Operation(Operations.Generalize)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
+    public async Task Generalize_SinglePartSpanningLatitudes_NeverExceedsMaxDeviation(
+        int sr, string deviating, string next, string northEnd)
+    {
+        // The second vertex deviates 117 m at the equator; the line then runs up to 70N.
+        var body = $$"""
+        {
+            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[
+                {"paths":[[[0,0],[{{deviating}}],[{{next}}],[{{northEnd}}]]]}
+            ]},
+            "sr": {{sr}},
+            "maxDeviation": 100,
+            "deviationUnit": "esriMeters"
+        }
+        """;
+
+        var result = await PostGeometryAsync("generalize", body);
+        result.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().BeGreaterThan(2,
+            "removing the equatorial vertex would move the line by more than maxDeviation");
+    }
+
     private async Task<GeometryServiceResponse> PostGeometryAsync(string operation, string body)
     {
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
