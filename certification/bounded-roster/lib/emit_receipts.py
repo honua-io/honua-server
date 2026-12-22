@@ -333,13 +333,19 @@ def _process_observation(path: Path, run_ctx: dict) -> tuple[tuple, dict, dict, 
     return key, observation, row, result, wire_join
 
 
+def _lane_for(run_ctx: dict, client_lane: str, client_version: str) -> dict | None:
+    """The lane image that ran a client; one client lane can span an image per client version."""
+    lane = run_ctx["lanes"]["by_client_lane"].get(client_lane) or {}
+    return lane.get("by_client_version", {}).get(client_version) if "by_client_version" in lane else lane or None
+
+
 def _build_envelope(key: tuple, members: list[tuple[dict, dict, dict]], run_ctx: dict) -> dict:
     lane, version, surface, target, fixture_revision, contract_revision, auth_revision, _ = key
     candidate = run_ctx["candidate"]
     observations = [observation for observation, _, _ in members]
     results = [result for _, _, result in sorted(members, key=lambda member: member[2]["test_case_id"])]
     run_started = min(parse_time(observation["started_at"]) for observation in observations)
-    lane_meta = run_ctx["lanes"]["by_client_lane"].get(lane)
+    lane_meta = _lane_for(run_ctx, lane, version)
     return {
         "schema_version": SCHEMA_VERSION, "run_id": candidate["run_id"], "run_date": iso(run_started),
         "server_commit": candidate["source_sha"], "server_version": candidate.get("server_version"),

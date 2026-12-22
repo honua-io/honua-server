@@ -216,7 +216,7 @@ for lane, image, base in (("python", "honua-roster/lane-python:local", "python:3
 for client_lane, lane in (("py-owslib", "python"), ("py-pystac", "python"), ("desktop-qgis", "qgis"), ("js-maplibre", "maplibre"),
                           ("gdal-cog", "gdal-3.8.4"), ("gdal-flatgeobuf", "gdal-3.8.4"), ("gdal-geoparquet", "gdal-3.13.3")):
     lanes["by_client_lane"][client_lane] = lanes["lanes"].get(lane)
-lanes["by_client_lane"]["gdal"] = {"gdal 3.8.4": lanes["lanes"]["gdal-3.8.4"], "gdal 3.13.3": lanes["lanes"]["gdal-3.13.3"]}
+lanes["by_client_lane"]["gdal"] = {"by_client_version": {"3.8.4": lanes["lanes"]["gdal-3.8.4"], "3.13.3": lanes["lanes"]["gdal-3.13.3"]}}
 (run / "candidate.json").write_text(json.dumps(candidate, indent=2) + "\n")
 (run / "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
 (run / "lanes.json").write_text(json.dumps(lanes, indent=2) + "\n")
