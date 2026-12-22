@@ -80,6 +80,7 @@ public sealed class StagedArtifactLeaseStoreTests(PostgresFixture fixture) : IAs
         await leases.ReleaseAsync(hold with { Session = hold.Session with { OwnerId = "intruder" } });
 
         await leases.RenewAsync(hold, _duration);
+        (await leases.GetHeldAsync(hold)).ContentKey.Should().Be("content.1");
     }
 
     [IntegrationTest]
