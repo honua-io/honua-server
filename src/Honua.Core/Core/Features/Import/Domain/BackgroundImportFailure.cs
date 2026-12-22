@@ -18,6 +18,8 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
         ImportFailureCodes.SourceUnreadable,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
+        ImportValidationErrorCodes.EmptyDataset,
+        ImportValidationErrorCodes.InvalidGeoJson,
         ImportValidationErrorCodes.TargetSchemaNotOperational);
 
     public static BackgroundImportFailure From(ImportResult result) => result.ErrorCode switch

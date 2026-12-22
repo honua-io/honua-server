@@ -19,6 +19,8 @@ public sealed partial class UniversalImportJobServiceTests
     [InlineData(ImportFailureCodes.TargetIdsExhausted, KnownReason)]
     [InlineData(ImportFailureCodes.SourceUnreadable, KnownReason)]
     [InlineData(ImportValidationErrorCodes.DuplicateKey, KnownReason)]
+    [InlineData(ImportValidationErrorCodes.EmptyDataset, KnownReason)]
+    [InlineData(ImportValidationErrorCodes.InvalidGeoJson, KnownReason)]
     [InlineData(ImportValidationErrorCodes.TargetSchemaNotOperational, KnownReason)]
     [InlineData("import.something_unexpected", BackgroundImportFailure.GenericMessage)]
     [InlineData(null, BackgroundImportFailure.GenericMessage)]

@@ -59,6 +59,17 @@ public sealed partial class ImportTypedColumnTests
 
     [IntegrationTest]
     [Operation(Operations.Import)]
+    public async Task ImportFileAsync_GeoJsonCutOffPartWay_GivesABackgroundJobTheReason()
+    {
+        var cutOff = """{"type":"FeatureCollection","features":[{"type":"""u8.ToArray();
+
+        var imported = await TryImportAsync(new ImportSource("geojson_cut_off", "sidewalks.geojson", cutOff) { TargetSrid = 4326 });
+
+        BackgroundImportFailure.From(imported.Result).Message.Should().Be("GeoJSON document is not valid JSON.");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
     public async Task ImportFileAsync_SelfIntersectingShapefilePolygon_IsRepairedAndReported()
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
