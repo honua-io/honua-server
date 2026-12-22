@@ -177,8 +177,10 @@ public sealed class JobReconciliationRecoveryTests
         getPersisted()!.CancellationRequestedAt.Should().NotBeNull();
     }
 
-    [UnitTest]
-    public async Task TimedOutJob_ProviderFinishesTheCancelLater_EndsFailedNotCancelled()
+    [UnitTheory]
+    [InlineData(ExecutionJobStatus.Cancelled)]
+    [InlineData(ExecutionJobStatus.Succeeded)]
+    public async Task TimedOutJob_ProviderFinishesTheCancelLater_EndsFailed(ExecutionJobStatus providerOutcome)
     {
         var now = DateTimeOffset.UtcNow;
         var job = CreateJob("job-timeout-propagating", "aws-batch", BatchComputeTargetKind.AwsBatch) with
@@ -203,7 +205,7 @@ public sealed class JobReconciliationRecoveryTests
         await sweep.SweepActiveJobsAsync(CancellationToken.None);
         getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
         await new ExecutionJobReconciler(
-                store, [CreateCancellingBackend(ExecutionJobStatus.Cancelled)], Substitute.For<IUniversalProgressStore>(),
+                store, [CreateCancellingBackend(providerOutcome)], Substitute.For<IUniversalProgressStore>(),
                 NullLogger<ExecutionJobReconciler>.Instance)
             .ReconcileExecutionJobAsync(job.OperationId);
 

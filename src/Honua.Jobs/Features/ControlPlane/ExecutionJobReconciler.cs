@@ -348,8 +348,8 @@ internal sealed partial class ExecutionJobReconciler(
 
         var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
         var updated = ApplyObservation(job, observation);
-        return updated.Status == ExecutionJobStatus.Cancelled && ExecutionJobCancellationHelper.WasCancelledByPolicy(job)
-            ? updated with { Status = ExecutionJobStatus.Failed, CurrentPhase = $"Failed: {job.ErrorMessage}" }
+        return updated.Status.IsTerminal() && ExecutionJobCancellationHelper.WasCancelledByPolicy(job)
+            ? updated with { Status = ExecutionJobStatus.Failed, ErrorMessage = job.ErrorMessage, CurrentPhase = $"Failed: {job.ErrorMessage}" }
             : updated;
     }
 

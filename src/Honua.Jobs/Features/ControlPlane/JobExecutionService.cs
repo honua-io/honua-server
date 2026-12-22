@@ -810,7 +810,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         {
             await StopHeartbeatPumpAsync().ConfigureAwait(false);
             await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                "license expired"), CancellationToken.None).ConfigureAwait(false);
+                ExecutionJobCancellationHelper.LicenseExpiredError), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (stoppingToken.IsCancellationRequested &&
             Volatile.Read(ref _drainDeadlineExpired) != 0 && !timeoutCts.IsCancellationRequested && ex is not OutOfMemoryException)
