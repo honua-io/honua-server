@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Verify external OGC suites run manually and on every release-candidate build."""
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import unittest
 import yaml
 
@@ -20,6 +23,36 @@ class UniqueKeyLoader(yaml.BaseLoader):
 
 def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(), Loader=UniqueKeyLoader)
+
+
+def wfs20_step(name):
+    steps = workflow("cite-wfs20-conformance.yml")["jobs"]["wfs20-cite-conformance"]["steps"]
+    return next(step for step in steps if step.get("name") == name)
+
+
+def wfs20_report(status="COMPLIANT", run=2, passed=2, failed=0, skipped=0, ignored=0):
+    return (f"<report><status>{status}</status><testsRun>{run}</testsRun><testsPassed>{passed}</testsPassed>"
+            f"<testsFailed>{failed}</testsFailed><testsSkipped>{skipped}</testsSkipped>"
+            f"<testsIgnored>{ignored}</testsIgnored></report>")
+
+
+def judge_wfs20_report(report):
+    """Run the workflow's analysis and verdict steps; return the verdict exit code and exported values."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "scripts").symlink_to(ROOT / "scripts")
+        (root / "cite-wfs20-results").mkdir()
+        if report is not None:
+            (root / "cite-wfs20-results" / "cite-compliance-report.xml").write_text(report)
+        exported = root / "github-env"
+        exported.touch()
+        environment = {"PATH": os.environ["PATH"], "GITHUB_ENV": str(exported)}
+        subprocess.run(["bash", "-e", "-c", wfs20_step("Analyze CITE results")["run"]], cwd=root,
+                       env=environment, capture_output=True, check=False)
+        values = dict(line.split("=", 1) for line in exported.read_text().splitlines())
+        verdict = subprocess.run(["bash", "-e", "-c", wfs20_step("Determine workflow success")["run"]], cwd=root,
+                                 env={**environment, **values, "PROFILE": "basic"}, capture_output=True, check=False)
+        return verdict.returncode, values
 
 
 class OgcReleaseCandidateTests(unittest.TestCase):
@@ -133,6 +166,54 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             self.assertTrue(identities, name)
             self.assertEqual(set(identities), {expected}, name)
 
+    def test_every_suite_is_bound_to_the_candidate(self):
+        in_process_or_source_built = {"ogc-maps-conformance.yml", "ogc-api-building-block-conformance.yml"}
+        for job in workflow("ogc-rc-conformance.yml")["jobs"].values():
+            name = job["uses"].split("/")[-1]
+            with self.subTest(workflow=name):
+                supplied = job.get("with", {})
+                self.assertEqual(supplied.get("source_sha"), "${{ inputs.source_sha }}")
+                if name not in in_process_or_source_built:
+                    image = "honua_image" if name == "cite-conformance.yml" else "server_image"
+                    self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
+        self.assertEqual(wfs20_step("Pull and verify exact candidate image")["if"], "inputs.server_image != ''")
+        self.assertEqual(wfs20_step("Build Honua Server image")["if"], "inputs.server_image == ''")
+
+    def test_wfs20_verdict_requires_every_test_to_run_and_pass(self):
+        self.assertEqual(judge_wfs20_report(wfs20_report())[0], 0)
+        rejected = {
+            "zero-tests": wfs20_report(run=0, passed=0),
+            "failed": wfs20_report(passed=1, failed=1),
+            "skipped": wfs20_report(passed=1, skipped=1),
+            "ignored": wfs20_report(ignored=1),
+            "passed-below-run": wfs20_report(passed=1),
+            "partial": wfs20_report(status="PARTIAL"),
+            "malformed": "<report>",
+            "missing": None,
+        }
+        for name, report in rejected.items():
+            with self.subTest(report=name):
+                self.assertNotEqual(judge_wfs20_report(report)[0], 0)
+
+    def test_wfs20_report_text_cannot_add_workflow_environment_values(self):
+        verdict, values = judge_wfs20_report(wfs20_report(status="COMPLIANT\nINJECTED=true"))
+        self.assertNotEqual(verdict, 0)
+        self.assertLessEqual(set(values), {"CITE_GATE_PASSED", "COMPLIANCE_STATUS", "PASSED_TESTS", "TOTAL_TESTS"})
+
+    def test_wfs20_profile_is_validated_before_any_other_step_and_never_expanded_into_a_script(self):
+        jobs = workflow("cite-wfs20-conformance.yml")["jobs"]
+        steps = jobs["wfs20-cite-conformance"]["steps"]
+        self.assertEqual(steps[0]["name"], "Validate CITE profile")
+        for profile, accepted in (("basic", True), ("transactional", True), ("full", True),
+                                  ("", False), ("basic; true", False), ("basic\nfull", False)):
+            with self.subTest(profile=profile):
+                result = subprocess.run(["bash", "-e", "-c", steps[0]["run"]], capture_output=True, check=False,
+                                        env={"PATH": os.environ["PATH"], "CITE_PROFILE": profile})
+                self.assertEqual(result.returncode == 0, accepted)
+        for job in jobs.values():
+            for step in job["steps"]:
+                self.assertNotRegex(step.get("run", ""), r"\$\{\{\s*(matrix|inputs|env)\.")
+
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaises(ValueError):
             yaml.load("with:\n  profile: basic\n  profile: full\n", Loader=UniqueKeyLoader)
@@ -151,8 +232,6 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         self.assertNotIn("pull_request", text)
 
     def test_maps_conformance_receives_source_sha_and_fails_closed(self):
-        import os
-        import subprocess
         call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]
         self.assertEqual(call["with"], {"source_sha": "${{ inputs.source_sha }}"})
         maps = workflow("ogc-maps-conformance.yml")

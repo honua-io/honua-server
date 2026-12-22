@@ -104,13 +104,9 @@ class WorkflowEnvBindingTests(unittest.TestCase):
             self.assertEqual((step.get("env") or {}).get("SDK_REF"), "${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}")
             self.assertIn("^[0-9A-Za-z._/-]+$", step["run"])
 
-    def test_cite_wfs20_validates_xml_values_and_binds_env(self) -> None:
+    def test_cite_wfs20_binds_env(self) -> None:
         wf = load_workflow("cite-wfs20-conformance.yml")
         job = next(iter(wf["jobs"].values()))
-        analyze = step_by_name(job, "Analyze CITE results")
-        self.assertIn("^(COMPLIANT|PARTIAL|NON_COMPLIANT|UNKNOWN)$", analyze["run"])
-        self.assertIn("^[0-9]+$", analyze["run"])
-
         for name in ("Generate compliance report comment", "Determine workflow success"):
             step = step_by_name(job, name)
             self.assertNotIn("${{ env.COMPLIANCE_STATUS }}", step["run"])
