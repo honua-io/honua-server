@@ -220,6 +220,121 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         client.Should().BeEquivalentTo(expected, "applying every window must converge on the stored rows");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_RetryFromAnOlderGenerationWithALargeBacklog_ReportsOnlyTheGenerationItDelivered()
+    {
+        const long firstObjectId = 7_440_000_000;
+        var created = await CreateReplicaAsync("windowed-retry", "{\"xmin\":-70.1,\"ymin\":-55.1,\"xmax\":-69.1,\"ymax\":-54.1}");
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -70.0, latitude: -55.0);
+        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
+        await DrainAsync(replicaId, held);
+
+        // The client lost every one of those responses, so it asks again from the generation it still holds.
+        var retried = await DrainAsync(replicaId, held);
+
+        retried.Rows.Should().BeEquivalentTo(expected, "a retry must deliver every change after the acknowledged generation");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_CreatedAfterCompactionWithMoreRowsThanOneWindow_FinishesItsDownload()
+    {
+        const long firstObjectId = 7_450_000_000;
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -80.0, latitude: -55.0);
+        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
+        var previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
+        try
+        {
+            var created = await CreateReplicaAsync("windowed-compacted", "{\"xmin\":-80.1,\"ymin\":-55.1,\"xmax\":-79.1,\"ymax\":-54.1}");
+            created.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+
+            var rest = await DrainAsync(created.GetProperty("replicaID").GetString()!, created.GetProperty("serverGen").GetInt64());
+
+            ApplyAdds(rest.Rows, created.GetProperty("layers")[0].GetProperty("features"));
+            rest.Rows.Should().BeEquivalentTo(expected);
+        }
+        finally
+        {
+            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_RetryFromBeforeTheCompactedHistory_ResynchronizesEveryRowOnce()
+    {
+        const long firstObjectId = 7_460_000_000;
+        var created = await CreateReplicaAsync("windowed-resync", "{\"xmin\":-90.1,\"ymin\":-55.1,\"xmax\":-89.1,\"ymax\":-54.1}");
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -90.0, latitude: -55.0);
+        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
+        await DrainAsync(replicaId, held);
+        var previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
+        try
+        {
+            var resynchronized = await DrainAsync(replicaId, held);
+
+            resynchronized.Rows.Should().BeEquivalentTo(expected);
+        }
+        finally
+        {
+            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    private async Task<long> MoveCompactionFloorAsync(string generation)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            WITH previous AS (SELECT compacted_through FROM honua.feature_change_prefix)
+            UPDATE honua.feature_change_prefix SET compacted_through = {generation}
+            RETURNING (SELECT compacted_through FROM previous);
+            """;
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
+        => PostJsonAsync("createReplica", new
+        {
+            replicaName,
+            layers = "0",
+            syncModel = "perReplica",
+            geometry,
+            geometryType = "esriGeometryEnvelope",
+            inSR = "4326",
+            f = "json"
+        });
+
+    private async Task<(long Cursor, Dictionary<long, (string? Name, double X, double Y)> Rows)> DrainAsync(string replicaId, long cursor)
+    {
+        var rows = new Dictionary<long, (string? Name, double X, double Y)>();
+        for (var window = 0; window < 40; window++)
+        {
+            var synced = await DownloadAsync(replicaId, cursor);
+            if (synced.GetProperty("edits")[0].TryGetProperty("addFeatures", out var addFeatures))
+            {
+                ApplyAdds(rows, addFeatures);
+            }
+
+            cursor = synced.GetProperty("serverGen").GetInt64();
+            if (!synced.TryGetProperty("exceededTransferLimit", out var flag) || !flag.GetBoolean())
+            {
+                return (cursor, rows);
+            }
+        }
+
+        throw new InvalidOperationException("The replica did not finish its download within 40 windows.");
+    }
+
     private static void ApplyAdds(Dictionary<long, (string? Name, double X, double Y)> client, JsonElement features)
     {
         foreach (var row in features.EnumerateArray().Select(ReadFeature))

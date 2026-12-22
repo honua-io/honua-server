@@ -176,7 +176,8 @@ internal static partial class FeatureServerEndpoints
         // Serve /replicas from the live registry (IReplicaStore) rather than a lagging cached snapshot, so
         // the enumeration reflects createReplica / unRegisterReplica immediately.
         var replicaStore = context.RequestServices.GetRequiredService<IReplicaStore>();
-        var replicas = await replicaStore.ListByServiceAsync(serviceId, cancellationToken).ConfigureAwait(false);
+        var replicas = await ReplicaServiceNames.ListAsync(
+            serviceValidationResult.Service!, name => replicaStore.ListByServiceAsync(name, cancellationToken)).ConfigureAwait(false);
 
         var response = replicas
             .Where(record => IsReplicaOwnerOrAdmin(context, record.OwnerId))
@@ -227,7 +228,7 @@ internal static partial class FeatureServerEndpoints
         var snapshot = serviceValidationResult.Snapshot!;
         var replicaRepository = context.RequestServices.GetRequiredService<IReplicaRepository>();
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
-        if (record == null || !string.Equals(record.Value.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (record == null || !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -609,7 +610,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (!ReplicaServiceNames.Identify(service, replica.ServiceId))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -672,10 +673,11 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
+        var history = await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken);
+        var fullResyncRequired = RestartLayersInCompactedHistory(sinceByLayer, history);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            fullResyncRequired ? null : replicaId,
+            sinceByLayer.Values.Any(history.IsBehind) ? null : replicaId,
             replicaLayers,
             sinceByLayer,
             throughGeneration,
@@ -926,7 +928,8 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
+        var fullResyncRequired = RestartLayersInCompactedHistory(
+            sinceByLayer, await ReadCompactedHistoryAsync(changeTracker, replica: null, cancellationToken));
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -1031,7 +1034,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (!ReplicaServiceNames.Identify(service, replica.ServiceId))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -1261,12 +1264,6 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
-                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
-                {
-                    await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
-                    return compactionConflict;
-                }
-
                 ReplicaLayerReceiptTracker? receiptTracker = null;
                 try
                 {
@@ -1441,8 +1438,10 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
-                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
+            var heldGeneration = acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration;
+            var history = await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken);
+            downloadFullResync = history.Holds(heldGeneration);
+            var downloadSinceGen = downloadFullResync ? 0L : heldGeneration;
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
@@ -1450,7 +1449,7 @@ internal static partial class FeatureServerEndpoints
             // failing every download.
             var (delivery, deltaError) = await AssembleReplicaDeliveryAsync(
                 context,
-                downloadFullResync ? null : replicaId,
+                history.IsBehind(downloadSinceGen) ? null : replicaId,
                 downloadSinceGen,
                 currentGen,
                 replicaLayers,
@@ -1475,7 +1474,7 @@ internal static partial class FeatureServerEndpoints
         {
             LastSyncTime = DateTimeOffset.UtcNow,
             LastSyncGeneration = isDownloadDirection
-                ? ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
+                ? downloadFullResync ? downloadThroughGen : ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
                 : replica.LastSyncGeneration,
             // A replayed upload applied nothing, so it keeps the upload cursor its fingerprint record is keyed to.
             UploadBaseGeneration = didUpload && !uploadReplayed ? currentGen : replica.UploadBaseGeneration
@@ -1503,7 +1502,7 @@ internal static partial class FeatureServerEndpoints
             Success = true,
             ReplicaId = replicaId,
             SyncDirection = syncDirection,
-            ServerGen = isPerLayer ? null : updated.LastSyncGeneration,
+            ServerGen = isPerLayer ? null : isDownloadDirection ? downloadThroughGen : updated.LastSyncGeneration,
             Edits = downloadEdits,
             LayerServerGens = isPerLayer
                 ? (downloadLayerServerGens ?? BuildLayerServerGens(
@@ -2148,7 +2147,7 @@ internal static partial class FeatureServerEndpoints
 
         var replica = await replicaStore.GetAsync(replicaId, cancellationToken);
         if (replica == null ||
-            !string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            !ReplicaServiceNames.Identify(service, replica.ServiceId))
         {
             return ReplicaNotFound(context, replicaId);
         }

@@ -2,75 +2,45 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
-    private static async Task<bool> ApplyCompactionResyncFloorAsync(
-        IChangeTracker changeTracker,
-        Dictionary<int, long> sinceByLayer,
-        CancellationToken cancellationToken)
+    // Compaction stops at every registered replica's cursor, so all changes after that cursor are still in the log
+    // even when compaction ran before the replica was created.
+    private readonly record struct CompactedHistory(long CompactedThrough, long? ReplicaCursor)
     {
-        var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        if (compactedThrough <= 0)
+        // A client rebuilding its copy also needs the edits it uploaded itself.
+        public bool IsBehind(long sinceGeneration) => sinceGeneration < CompactedThrough;
+
+        public bool Holds(long sinceGeneration)
+            => sinceGeneration > 0 &&
+               IsBehind(sinceGeneration) &&
+               (ReplicaCursor is not { } cursor || sinceGeneration < cursor);
+    }
+
+    private static async Task<CompactedHistory> ReadCompactedHistoryAsync(
+        IChangeTracker changeTracker,
+        ReplicaState? replica,
+        CancellationToken cancellationToken)
+        => new(await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken), replica?.LastSyncGeneration);
+
+    private static bool RestartLayersInCompactedHistory(Dictionary<int, long> sinceByLayer, CompactedHistory history)
+    {
+        var restarted = sinceByLayer.Where(layer => history.Holds(layer.Value)).Select(static layer => layer.Key).ToArray();
+        foreach (var layerId in restarted)
         {
-            return false;
+            sinceByLayer[layerId] = 0;
         }
 
-        var resyncRequired = false;
-        foreach (var layerId in sinceByLayer.Keys.ToArray())
-        {
-            if (sinceByLayer[layerId] > 0 && sinceByLayer[layerId] < compactedThrough)
-            {
-                sinceByLayer[layerId] = 0;
-                resyncRequired = true;
-            }
-        }
-
-        return resyncRequired;
+        return restarted.Length > 0;
     }
 
     private static ExtractChangesResponse MarkFullResyncRequired(ExtractChangesResponse response)
     {
         response.FullResyncRequired = true;
         return response;
-    }
-
-    private static async Task<IResult?> CheckReplicaUploadCompactionAsync(
-        HttpContext context,
-        ReplicaState replica,
-        CancellationToken cancellationToken)
-    {
-        if (replica.LastSyncGeneration <= 0)
-        {
-            return null;
-        }
-
-        var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
-        var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        if (replica.LastSyncGeneration >= compactedThrough)
-        {
-            return null;
-        }
-
-        return StandardErrorHelpers.CreateConflict(
-            context,
-            $"Replica '{replica.ReplicaId}' is behind the change-log compaction point ({compactedThrough}). Perform a full download resync before uploading edits.");
-    }
-
-    private static async Task<(long SinceGen, bool FullResyncRequired)> ResolveCompactedDownloadStartAsync(
-        IChangeTracker changeTracker,
-        long requestedSinceGen,
-        CancellationToken cancellationToken)
-    {
-        var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        return requestedSinceGen > 0 && requestedSinceGen < compactedThrough
-            ? (0L, true)
-            : (requestedSinceGen, false);
     }
 }

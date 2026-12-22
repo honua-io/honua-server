@@ -5,16 +5,19 @@ using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Server.Features.Admin.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Console;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Features.Admin;
 
@@ -71,14 +74,15 @@ internal static class ReplicaManagementEndpoints
         [FromServices] IReplicaRepository replicaRepository,
         CancellationToken cancellationToken)
     {
-        var serviceProblem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var (service, serviceProblem) = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (serviceProblem != null)
+        if (service is null)
         {
-            return serviceProblem;
+            return serviceProblem!;
         }
 
-        var records = await replicaRepository.ListByServiceAsync(serviceId, cancellationToken).ConfigureAwait(false);
+        var records = await ReplicaServiceNames.ListAsync(
+            service, name => replicaRepository.ListByServiceAsync(name, cancellationToken)).ConfigureAwait(false);
 
         var response = new ReplicaManagementListResponse
         {
@@ -99,16 +103,16 @@ internal static class ReplicaManagementEndpoints
         [FromServices] IReplicaRepository replicaRepository,
         CancellationToken cancellationToken)
     {
-        var serviceProblem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var (service, serviceProblem) = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (serviceProblem != null)
+        if (service is null)
         {
-            return serviceProblem;
+            return serviceProblem!;
         }
 
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
         if (record is null ||
-            !string.Equals(record.Value.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 context,
@@ -128,7 +132,7 @@ internal static class ReplicaManagementEndpoints
             FeatureCatalog.FieldOpsOfflineSyncKey,
             "Offline/disconnected sync");
 
-    private static async Task<IResult?> ValidateServiceAsync(
+    private static async Task<(MetadataV2Service? Service, IResult? Problem)> ValidateServiceAsync(
         string serviceId,
         HttpContext context,
         IResourceValidator resourceValidator,
@@ -137,30 +141,36 @@ internal static class ReplicaManagementEndpoints
         var entitlement = RequireOfflineSyncEntitlement(context);
         if (entitlement != null)
         {
-            return entitlement;
+            return (null, entitlement);
         }
 
-        var serviceResult = await resourceValidator.ValidateServiceV2Async(serviceId, cancellationToken)
-            .ConfigureAwait(false);
+        // Services of several protocols can share a name; replicas belong to the FeatureServer one.
+        var serviceResult = await resourceValidator.ValidateServiceV2Async(
+            serviceId, MetadataV2ServiceProtocols.FeatureServer, cancellationToken).ConfigureAwait(false);
+        if (!serviceResult.IsValid)
+        {
+            serviceResult = await resourceValidator.ValidateServiceV2Async(serviceId, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!serviceResult.IsValid || serviceResult.Resource == null)
         {
             var statusCode = serviceResult.ErrorCode == ResourceValidationError.InvalidIdentifier
                 ? StatusCodes.Status400BadRequest
                 : StatusCodes.Status404NotFound;
             var message = serviceResult.ErrorMessage ?? $"Service '{serviceId}' not found.";
-            return ProblemDetailsHelpers.CreateAdminProblem(context, statusCode, message);
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, statusCode, message));
         }
 
         if (!OperationTenantAuthorization.HasCrossTenantAccess(context) &&
             !TenantScopeHelpers.IsTenantVisible(context, resource: null, serviceResult.Resource))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(
                 context,
                 StatusCodes.Status404NotFound,
-                $"Service '{serviceId}' not found.");
+                $"Service '{serviceId}' not found."));
         }
 
-        return null;
+        return (serviceResult.Resource, null);
     }
 
     private static ReplicaManagementSummary ToSummary(ReplicaRecord record) => new()
@@ -403,9 +413,9 @@ internal static class ReplicaManagementEndpoints
         IReplicaConflictRepository conflictRepository,
         CancellationToken cancellationToken)
     {
-        var serviceProblem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var (service, serviceProblem) = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (serviceProblem != null)
+        if (service is null)
         {
             return (default, serviceProblem);
         }
@@ -420,7 +430,7 @@ internal static class ReplicaManagementEndpoints
 
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
         if (record is null ||
-            !string.Equals(record.Value.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            !ReplicaServiceNames.Identify(service, record.Value.ServiceId))
         {
             return (default, ProblemDetailsHelpers.CreateAdminProblem(
                 context,
