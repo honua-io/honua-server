@@ -148,10 +148,14 @@ API before the storage is fully first-class:
   promote `manage-styles` to full POST/DELETE; enable one-style-many-layers reuse. The Phase 1
   API contract is preserved.
 - **Phase 3: cross-repo rollout.** geospatial-grpc `StyleRef` (proto-first) → SDK styleId clients
-  → **honua-console** styleId picker → MCP `honua://styles/{styleId}`
-  resources/tools. *(Note: the originally planned embedded Studio/Maputnik editor in
-  `honua-studio` / `honua-console` — and the earlier archived admin UI routing — are
-  superseded by live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).)* Mobile annotation
+  → **honua-console** styleId picker + embedded Studio editor → MCP `honua://styles/{styleId}`
+  resources/tools. The editor is implemented in **honua-studio** and that Studio component is
+  hosted by **honua-console**; these are complementary responsibilities, not a re-home into
+  Console. The Studio editor is **dual-mode**: MapLibre/Maputnik visual authoring **and**
+  GeoServices renderer (`drawingInfo`) authoring, both writing the one canonical style over
+  `/ogc/styles` (the server round-trips MapLibre ↔ GeoServices renderers per ADR-0002).
+  *(Amended 2026-12-21: the Studio editor is superseded by
+  [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).)* Mobile annotation
   styling stays intentionally orthogonal (documented, not unified).
 - **Parallel: OGC API Maps styled-map for vector layers** — separate from the Styles API; tracked
   as its own issue against the renderer-dispatch architecture.
@@ -183,9 +187,11 @@ API before the storage is fully first-class:
 ## Related ADRs
 - **ADR-0002** (MapLibre as Canonical Style Format) — canonical-format decision stands; its
   one-style-per-layer *storage* framing is superseded by the first-class model as the target.
-- **ADR-0007** (Embedded Maputnik Style Editor) — *superseded by live
-  [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)*; the Console styleId picker
-  consumes `/ogc/styles` directly.
+- **ADR-0007** (Embedded Maputnik Style Editor) — the editor is implemented in **honua-studio**
+  and embedded by **honua-console** (not owned by Console); it is **dual-mode**: MapLibre/Maputnik +
+  GeoServices renderer (`drawingInfo`) authoring. The Console styleId picker and the embedded Studio
+  editor consume `/ogc/styles`. *(Amended 2026-12-21: ADR-0007 and the Studio editor are superseded by
+  [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).)*
 - **ADR-0040** (Metadata v2 Canonical Graph) — this ADR resolves its open design question #8;
   the producer + storage for `Type=Style` / `StyleObjectIds` is the Phase 2 epic.
 

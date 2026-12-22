@@ -11,7 +11,7 @@ Accepted
 > **Amendment (2026-12-21):** Environment variables with `__` separators remain the primary configuration mechanism on `origin/trunk` (`ConnectionStrings__DefaultConnection`, `HONUA_ADMIN_PASSWORD`, `Limits__*`). Stale details below:
 > - `Basemap__Provider` (`openfreemap`) has been removed; basemap tiles are configured dynamically via runtime settings (`DefaultBasemapUrl` / `BasemapToken`) and proxied at `/api/v1/admin/server/basemap/tiles/{z}/{x}/{y}`.
 > - Several `Limits__*` names and defaults have drifted in `src/Honua.Core/Core/Configuration/LimitsOptions.cs` and `TileLimits.cs` (for example: `Limits__Query__MaxRecordCount` default `10000`, `Limits__Geometry__MaxVerticesPerGeometry` default `50000`, `Limits__Edits__MaxFeaturesPerEdit` default `500`, `Limits__Edits__MaxPayloadSize` default `26214400` / 25 MB, `Limits__Attachments__MaxAttachmentSize` default `5242880` / 5 MB, `Limits__Connections__MaxConcurrentQueries` default `200`, `Limits__Attachments__AllowedMimeTypes` default `image/*,application/pdf,text/plain,text/csv,application/json`). Check `LimitsOptions.cs` and `ConfigurationDocumentationService.cs` for authoritative keys and defaults.
-> - Kubernetes examples below are historical; ECS Fargate is the sole certified deployment target.
+> - Kubernetes examples below are historical; ECS Fargate through the CloudFormation install is the only certified deployment target.
 
 ## Context
 Honua will primarily run in Docker containers. Configuration options:

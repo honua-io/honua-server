@@ -11,7 +11,7 @@ Accepted
 > **Amendment (2026-12-21):** Core strategies stand on `origin/trunk`: Native AOT (`<PublishAot>true</PublishAot>` in `src/Honua.Server/Honua.Server.csproj`), source-generated JSON (roughly 300 `JsonSerializerContext` definitions across `src/`), `[LoggerMessage]`, raw Npgsql, `ArrayPool`/`stackalloc`, and `IMemoryCache`. Stale/superseded parts below:
 > - **L2 distributed caching (`DistributedResponseCache`, `IDistributedCache`, Phase 2 "Distributed caching") is superseded** — the retired external cache has been removed from Honua Server (see ADR-0082 / ADR-0083).
 > - The `SslMode.Disable` snippet is insecure and stale.
-> - "Serverless deployment" framing reflects an earlier target; ECS Fargate is the sole certified deployment target.
+> - "Serverless deployment" framing reflects an earlier target; ECS Fargate through the CloudFormation install is the only certified deployment target.
 > - **Ad hoc spatial response caching (`CacheKeyGenerator` / `CachedFeatureStore` below) is superseded:** per `AGENTS.md`, Honua does not exact-cache ad hoc spatial requests (bbox, geometry, CQL2 spatial, OData `geo.*`) — cache keys must vary on every behavior-changing input (including `OutFields`, `OrderBy`, auth/scope, and CRS), and response caching focuses on tile-matrix paths instead.
 > - The `PerformanceTrackingMiddleware` snippet and Phase 1–3 roadmap are illustrative/historical.
 

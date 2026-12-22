@@ -12,8 +12,9 @@ Accepted (2026-07)
 Clarified (2026-10): the local developer loop below is separate from server job execution.
 
 > **Amendment (2026-12-21):**
-> - **Certified server deployment vs. custom-code substrate:** ECS Fargate is
->   the only certified deployment target for `honua-server`. This ADR constrains
+> - **Certified server deployment vs. custom-code substrate:** ECS Fargate
+>   through the CloudFormation install is the only certified deployment target
+>   for `honua-server`. This ADR constrains
 >   only untrusted `custom-code` GP jobs, which remain enforced on AWS Batch
 >   running **Fargate** tasks (`ControlPlaneOptionsValidator` cites ADR-0063;
 >   `docker/worker-customcode-python` and `docker/worker-customcode-dotnet`

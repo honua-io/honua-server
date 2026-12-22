@@ -382,7 +382,7 @@ verification authority and did not change branch protection, shard filters, test
 results, or the independent shard-local build fallback.
 
 - A single current-head producer built one exact `Honua.Server.Tests` payload
-  (~173 MiB) with the expected plan and receipt.
+  (~173 MB) with the expected plan and receipt.
 - Two-shard A/B showed no parity or reuse failures: 14 versus 12 rounded
   runner-minutes (~14.3% improvement), 380 s versus 80 s to first test, 383 s
   versus 109 s p90 to first test, and 394 s versus 120 s wall time (producer

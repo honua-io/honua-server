@@ -16,7 +16,7 @@ Proposed
 > - `WebAppFixture` mixins live in `tests/dotnet/Honua.TestKit/Mixins/`.
 > - Several protocol-adjacent suites (`Cog`, `Coverages`, `Elevation`, `Grpc`, `Mcp`,
 >   `Terrain`, `Tiles`, `Wfs`, `Zarr`) remain in `tests/dotnet/Honua.Server.Tests/Features/Protocols/`,
->   and `Honua.Server.Tests` now contains 2,113 `.cs` files (vs. ~653 at writing).
+>   and `Honua.Server.Tests` now contains 2,121 `.cs` files (vs. ~653 at writing).
 
 ## Context
 
