@@ -239,8 +239,8 @@ internal sealed partial class HonuaFeatureService
                 SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, FeatureEditGate.ValidationSnapshot(stored).Attributes)));
             if (!result.IsValid)
             {
-                yield return new(FeatureEditOperationKind.Update, index,
-                    BoundEditValidationMessage(result.ErrorMessage, "Invalid feature data."));
+                var message = FeatureEditGate.HidesStoredValues(stored) ? FeatureEditGate.UnreadableDomainMessage : result.ErrorMessage;
+                yield return new(FeatureEditOperationKind.Update, index, BoundEditValidationMessage(message, "Invalid feature data."));
             }
         }
     }

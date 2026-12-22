@@ -46,7 +46,7 @@ public static partial class FeatureEditGate
                 var validation = ValidateCalculatedFields(check, row, result);
                 if (!validation.IsValid)
                 {
-                    rejected.Add(new(row.Kind, row.Index, validation.ErrorMessage!));
+                    rejected.Add(new(row.Kind, row.Index, DomainMessage(check, row, validation.ErrorMessage!)));
                     continue;
                 }
                 replacements[(row.Kind, row.Index)] = WithCalculatedFields(feature, validation.Value!);

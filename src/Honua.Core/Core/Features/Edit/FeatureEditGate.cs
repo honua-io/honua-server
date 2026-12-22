@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.AttributeRules;
@@ -15,6 +16,8 @@ public sealed record FeatureEditCheck(MetadataV2Object Resource, FeatureEditHook
 
     public IUnsupportedExpressionSink? UnsupportedExpressions { get; init; }
 
+    public IReadOnlySet<long> PartlyReadableRows { get; init; } = FrozenSet<long>.Empty;
+
     public IReadOnlyList<FeatureEditHookRejection> Rejections { get; init; } = [];
 }
 
@@ -26,6 +29,26 @@ public static partial class FeatureEditGate
 
     public static Feature ValidationSnapshot(Feature feature)
         => feature with { Attributes = feature.EditValidationAttributes ?? feature.Attributes };
+
+    // The usual message can name the subtype or a stored value, which a caller who cannot read that field must not learn.
+    public const string UnreadableDomainMessage = "A field value is outside the domain that applies to this feature.";
+
+    public static bool HidesStoredValues(Feature stored)
+        => stored.EditValidationAttributes is { } full &&
+           full.Keys.Except(stored.Attributes.Keys, StringComparer.OrdinalIgnoreCase).Any();
+
+    private static string DomainMessage(FeatureEditCheck check, FeatureEditRow row, string message)
+        => row.ObjectId is { } id && check.PartlyReadableRows.Contains(id) ? UnreadableDomainMessage : message;
+
+    private static IEnumerable<FeatureEditHookRejection> SubtypeDomainRejections(FeatureEditCheck check)
+    {
+        var rows = FeatureEditRows.Enumerate(check.Batch).ToLookup(static row => (row.Kind, row.Index));
+        return ValidateSubtypeDomains(check.Resource, check.Batch, check.EffectiveAttributes)
+            .Select(rejection => rejection with
+            {
+                Message = DomainMessage(check, rows[(rejection.Kind, rejection.Index)].First(), rejection.Message),
+            });
+    }
 
     // A partial update is checked as the stored row with the update's values applied.
     public static IReadOnlyDictionary<string, object?> EffectiveAttributes(
@@ -61,7 +84,7 @@ public static partial class FeatureEditGate
             .. ValidateGeometryDimensions(check.Resource, batch)
                 .Concat(ValidateVertexDimensions(batch))
                 .Concat(ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes))
-                .Concat(ValidateSubtypeDomains(check.Resource, batch, check.EffectiveAttributes))
+                .Concat(SubtypeDomainRejections(check))
                 .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index))
                 .DistinctBy(rejection => (rejection.Kind, rejection.Index)),
         ];

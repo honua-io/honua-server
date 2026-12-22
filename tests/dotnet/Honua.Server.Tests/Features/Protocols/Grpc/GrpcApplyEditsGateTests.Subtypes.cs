@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
+using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using NSubstitute;
@@ -51,6 +54,25 @@ public sealed partial class GrpcApplyEditsGateTests
         var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update(declaredDate)]), Context(harness));
 
         response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
+    }
+
+    // Under red the subtype's own domain refuses the value; under blue the field's does.
+    [UnitTheory]
+    [InlineData("red", "S")]
+    [InlineData("blue", "XL")]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_WithAMaskedSubtype_IsRefusedWithoutDescribingIt(string restrictingSubtype, string size)
+    {
+        var full = ImmutableDictionary<string, object?>.Empty.Add("name", "stored").Add("color", "red").Add("size", "S");
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), StoredId, Arg.Any<CancellationToken>()).Returns(
+            Feature.Create(StoredId, null, full.Remove("color")) with { EditValidationAttributes = full });
+        var harness = Harness(reader, SubtypedShirtResource(restrictingSubtype));
+
+        var refused = await CallAsync(harness, RollbackRequest(updates: [Update(size)]));
+
+        refused!.Status.Detail.Should().EndWith(FeatureEditGate.UnreadableDomainMessage);
+        _written.Should().BeEmpty();
     }
 
     // The stored subtype allows S and refuses XL.
