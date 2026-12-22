@@ -29,19 +29,28 @@ internal sealed class HeldTransaction : IAsyncDisposable
     {
         var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         var transaction = await connection.BeginTransactionAsync();
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        var held = new HeldTransaction(connection, transaction);
+        await held.ExecuteAsync(sql, values);
+        return held;
+    }
+
+    public async Task ExecuteAsync(string sql, params object[] values)
+    {
+        await using var command = new NpgsqlCommand(sql, _connection, _transaction);
         foreach (var value in values)
         {
             command.Parameters.AddWithValue(value);
         }
 
         await command.ExecuteNonQueryAsync();
-        return new HeldTransaction(connection, transaction);
     }
+
+    public async Task WaitForARequestAsync()
+        => (await WaitForAsync(waiters: 1, TimeSpan.FromSeconds(20))).Should().BeTrue("the request should wait for this transaction");
 
     public async Task CommitOnceARequestWaitsAsync()
     {
-        (await WaitForAsync(waiters: 1, TimeSpan.FromSeconds(20))).Should().BeTrue("the request should wait for this transaction");
+        await WaitForARequestAsync();
         await _transaction.CommitAsync();
     }
 

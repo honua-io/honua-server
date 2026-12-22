@@ -262,45 +262,52 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
         feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.8, 1e-6);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
     [Operation(Operations.Append)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
-    public async Task Append_UpsertsOfTheSameRowsInOppositeOrder_AllApply()
+    public async Task Append_UpsertWaitingForARow_DoesNotHoldTheLayerLockYet(int versions)
     {
         var marker = "vorder_" + Guid.NewGuid().ToString("N")[..8];
-        string[] stored = [marker + "_a", marker + "_b"];
-        foreach (var name in stored)
+        var objectId = await FirstAddObjectIdAsync(
+            await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(marker)), ("f", "json")));
+        var version = versions > 0 ? await CreateVersionAsync("admin." + marker) : string.Empty;
+        var layerLock = await ReadLayerLockAsync(marker + "_probe");
+
+        await using (var otherUpsert = await HeldTransaction.BeginAsync(
+            _fixture, "SELECT 1 FROM features WHERE objectid = $1 FOR UPDATE", objectId))
         {
-            await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(name)), ("f", "json"));
+            var append = PostUpsertAsync(version, marker, marker + "_new");
+            await otherUpsert.WaitForARequestAsync();
+            await otherUpsert.ExecuteAsync("SELECT pg_advisory_xact_lock($1)", layerLock);
+            await otherUpsert.CommitOnceARequestWaitsAsync();
+            await AssertNothingFailedAsync(await append);
         }
 
-        var firstVersion = await CreateVersionAsync("admin." + marker + "_1");
-        var secondVersion = await CreateVersionAsync("admin." + marker + "_2");
-        (string Added, string? Version, string[] Updated)[] upserts =
-        [
-            (marker + "_1", null, stored),
-            (marker + "_2", null, [.. stored.Reverse()]),
-            (marker + "_3", firstVersion, stored),
-            (marker + "_4", firstVersion, [.. stored.Reverse()]),
-            (marker + "_5", secondVersion, [.. stored.Reverse()]),
-        ];
+        (await QueryCountAsync(marker + "_new", version)).Should().Be(1);
+    }
 
-        var responses = await Task.WhenAll(upserts.Select(upsert => PostFormAsync($"{LayerBase}/append",
-            ("edits", BuildUpsertJson([.. upsert.Updated, upsert.Added])), ("upsert", "true"), ("upsertMatchingField", "name"),
-            ("gdbVersion", upsert.Version ?? string.Empty), ("f", "json"))));
+    private async Task<long> ReadLayerLockAsync(string newName)
+    {
+        await using var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features");
+        var append = PostUpsertAsync(string.Empty, newName);
+        var layerLock = await heldInserts.ReadAdvisoryLockOfTheWaiterAsync();
+        await heldInserts.CommitOnceARequestWaitsAsync();
+        await AssertNothingFailedAsync(await append);
+        return layerLock;
+    }
 
-        foreach (var response in responses)
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(body);
-            document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
-            document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
-        }
+    private Task<HttpResponseMessage> PostUpsertAsync(string gdbVersion, params string[] names)
+        => PostFormAsync($"{LayerBase}/append",
+            ("edits", BuildUpsertJson(names)), ("upsert", "true"), ("upsertMatchingField", "name"), ("gdbVersion", gdbVersion), ("f", "json"));
 
-        foreach (var upsert in upserts)
-        {
-            (await QueryCountAsync(upsert.Added, upsert.Version)).Should().Be(1, upsert.Added);
-        }
+    private static async Task AssertNothingFailedAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+        document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
     }
 
     private Task<HeldTransaction> BeginDescribingInVersionAsync(long objectId, string versionGuid)
