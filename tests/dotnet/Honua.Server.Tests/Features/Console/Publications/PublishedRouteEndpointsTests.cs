@@ -5,12 +5,15 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Publishing.Content.Abstractions;
 using Honua.Core.Features.Publishing.Content.Domain;
 using Honua.Core.Features.Publishing.Content.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -28,6 +31,7 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     public PublishedRouteEndpointsTests()
     {
         _fixture = new WebAppFixture()
+            .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ConfigureWebHost(builder =>
             {
                 builder.UseEnvironment("Test");
@@ -74,6 +78,26 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         await PublishAsync("private-map", ContentPublicationKind.Map);
 
         var response = await _anonymousClient.GetAsync("/api/v1/published/private-map");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    public async Task VisibilityRestrictedByAnotherTask_AnonymousRead_IsRefusedOnTheNextRequest()
+    {
+        var detail = await PublishAsync("withdrawn-map", ContentPublicationKind.Map);
+        await SetVisibilityPublicAsync(detail.Route.PublicationId);
+        (await _anonymousClient.GetAsync("/api/v1/published/withdrawn-map")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Another task writes the shared store without reaching this task's caches.
+        await _fixture.GetService<IContentPublicationService>().UpdatePolicyAsync(
+            detail.Route.PublicationId,
+            new UpdatePublicationPolicyRequest { Visibility = ContentPublicationVisibility.Private },
+            WebAppFixture.SharedAdminActorId,
+            correlationId: null);
+
+        var response = await _anonymousClient.GetAsync("/api/v1/published/withdrawn-map");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -159,15 +183,11 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/published/{*routeSlug}")]
     public async Task GeneratedApp_ReopenOlderRevision_AfterRouteMoved_ReturnsThatRevision()
     {
-        var detail = await PublishAsync("demo-app", ContentPublicationKind.App, manifestId: "manifest-v1", bundleId: "bundle-v1");
+        var detail = await PublishAppAsync("demo-app", "manifest-v1", "bundle-v1");
         await SetVisibilityPublicAsync(detail.Route.PublicationId);
 
         // Republish to v2 with a new manifest; the active route now points at v2.
-        var republishBody = JsonSerializer.Serialize(
-            new RepublishContentRequest { AppManifestId = "manifest-v2", AppBundleArtifactId = "bundle-v2" },
-            ContentPublicationJsonContext.Default.RepublishContentRequest);
-        var republish = await _adminClient.PostAsync($"/api/v1/console/publications/{detail.Route.PublicationId}/republish", JsonContent(republishBody));
-        republish.StatusCode.Should().Be(HttpStatusCode.OK);
+        await RepublishAsync(detail.Route.PublicationId, new RepublishContentRequest { AppManifestId = "manifest-v2", AppBundleArtifactId = "bundle-v2" });
 
         // Active read sees v2.
         var active = await DeserializeAsync(
@@ -184,12 +204,61 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         previewView.AppManifestId.Should().Be("manifest-v1");
     }
 
-    private async Task<ContentPublicationDetail> PublishAsync(
-        string slug, ContentPublicationKind kind, string? manifestId = null, string? bundleId = null)
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    [Endpoint("POST /api/v1/console/publications")]
+    [Endpoint("POST /api/v1/console/publications/{publicationId}/republish")]
+    public async Task PublishedMap_ServesTheDocumentOfEachRevision()
     {
-        var body = JsonSerializer.Serialize(
-            new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId },
-            ContentPublicationJsonContext.Default.PublishContentRequest);
+        const string original = """{ "version": 8, "name": "original" }""";
+        const string revised = """{ "version": 8, "name": "revised" }""";
+        var publicationId = (await PublishMapDocumentAsync("document-map", original)).Route.PublicationId;
+        await SetVisibilityPublicAsync(publicationId);
+        (await ReadDocumentAsync("document-map")).Should().Be(original);
+
+        await RepublishAsync(publicationId, new RepublishContentRequest { ContentPayload = revised });
+        (await ReadDocumentAsync("document-map")).Should().Be(revised);
+        (await ReadDocumentAsync("document-map?version=1")).Should().Be(original);
+
+        await RepublishAsync(publicationId, new RepublishContentRequest { Title = "Renamed" });
+        (await ReadDocumentAsync("document-map")).Should().Be(revised, "a title change must not drop the published document");
+    }
+
+    private async Task<string?> ReadDocumentAsync(string routeAndQuery)
+    {
+        using var response = await _anonymousClient.GetAsync("/api/v1/published/" + routeAndQuery);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var view = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return view.RootElement.TryGetProperty("contentPayload", out var payload) ? payload.GetString() : null;
+    }
+
+    private async Task RepublishAsync(string publicationId, RepublishContentRequest request)
+    {
+        var body = JsonSerializer.Serialize(request, ContentPublicationJsonContext.Default.RepublishContentRequest);
+        using var response = await _adminClient.PostAsync($"/api/v1/console/publications/{publicationId}/republish", JsonContent(body));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private Task<ContentPublicationDetail> PublishAsync(string slug, ContentPublicationKind kind)
+        => PostPublicationAsync(new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug });
+
+    private Task<ContentPublicationDetail> PublishAppAsync(string slug, string manifestId, string bundleId)
+        => PostPublicationAsync(new PublishContentRequest
+        {
+            Kind = ContentPublicationKind.App,
+            RouteSlug = slug,
+            Title = slug,
+            AppManifestId = manifestId,
+            AppBundleArtifactId = bundleId
+        });
+
+    private Task<ContentPublicationDetail> PublishMapDocumentAsync(string slug, string contentPayload)
+        => PostPublicationAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = slug, Title = slug, ContentPayload = contentPayload });
+
+    private async Task<ContentPublicationDetail> PostPublicationAsync(PublishContentRequest request)
+    {
+        var body = JsonSerializer.Serialize(request, ContentPublicationJsonContext.Default.PublishContentRequest);
         var response = await _adminClient.PostAsync("/api/v1/console/publications", JsonContent(body));
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         return (await DeserializeAsync(response, ContentPublicationJsonContext.Default.ContentPublicationDetail))!;

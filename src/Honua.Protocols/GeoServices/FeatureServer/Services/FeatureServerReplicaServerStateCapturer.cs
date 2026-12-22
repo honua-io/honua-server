@@ -49,7 +49,7 @@ internal sealed class FeatureServerReplicaServerStateCapturer : IReplicaServerSt
             {
                 states[key] = new ReplicaConflictServerStateCapture(
                     FeatureServerEndpoints.CaptureStateEnvelope(found),
-                    FeatureStateToken.Compute(found));
+                    FeatureStateToken.FromReadSnapshot(found));
             }
         }
 
@@ -77,7 +77,7 @@ internal sealed class FeatureServerReplicaServerStateCapturer : IReplicaServerSt
             if (feature is { } found)
             {
                 tokens[target.ObjectId] = new ReplicaConflictStateTokenCapture(
-                    FeatureStateToken.Compute(found),
+                    FeatureStateToken.FromReadSnapshot(found),
                     found.Id);
             }
         }

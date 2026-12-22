@@ -139,6 +139,16 @@ internal static class ResponseCacheUtilities
         await invalidator.InvalidateQueryResponsesAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
+    // A saved policy can hide rows or fields that the origin, the CDN and promoted exports still hold, whichever Layers it names.
+    internal static async Task InvalidateAfterReadPolicyChangeAsync(HttpContext context)
+    {
+        if (TryGetRequestServices(context, out var services) &&
+            services.GetService<OutputCacheInvalidationService>() is { } invalidation)
+        {
+            await invalidation.InvalidateEverythingAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
     internal static CachedResponse CreateCachedResponse(byte[] payload, string contentType, IETagService etagService)
     {
         ArgumentNullException.ThrowIfNull(payload);

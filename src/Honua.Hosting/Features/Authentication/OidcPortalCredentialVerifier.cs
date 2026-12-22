@@ -17,7 +17,7 @@ namespace Honua.Infrastructure.Authentication;
 
 internal sealed class OidcConfigurationManagerCache
 {
-    private readonly ConcurrentDictionary<string, ConfigurationManager<OpenIdConnectConfiguration>> _managers =
+    private readonly ConcurrentDictionary<string, MultiAuthorityConfigurationManager> _managers =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<HttpClient> _httpClientProvider;
 
@@ -52,15 +52,23 @@ internal sealed class OidcConfigurationManagerCache
     internal static OidcConfigurationManagerCache CreatePublicOnly()
         => new(OidcBackchannelHttpHandler.GetSharedPublicOnlyClient);
 
-    public ConfigurationManager<OpenIdConnectConfiguration> GetOrCreate(
-        string metadataAddress,
-        bool requireHttps)
+    public MultiAuthorityConfigurationManager GetOrCreate(
+        IReadOnlyCollection<AuthorityDefinition> authorities,
+        OidcAuthenticationOptions options)
     {
-        return _managers.GetOrAdd(metadataAddress, addr =>
-            new ConfigurationManager<OpenIdConnectConfiguration>(
-                addr,
-                new OpenIdConnectConfigurationRetriever(),
-                new HttpDocumentRetriever(_httpClientProvider()) { RequireHttps = requireHttps }));
+        ArgumentNullException.ThrowIfNull(authorities);
+        ArgumentNullException.ThrowIfNull(options);
+        return _managers.GetOrAdd(
+            string.Join(' ', authorities.Select(static definition => definition.Authority)),
+            _ => new MultiAuthorityConfigurationManager(
+                authorities,
+                options.RequireHttps ? DiscoveryEndpointPolicy.Strict : DiscoveryEndpointPolicy.AllowHttp,
+                new JwksRefreshOptions
+                {
+                    UnknownKidRefreshCooldown = options.TokenValidation.UnknownKidRefreshCooldown,
+                    AutomaticRefreshInterval = ConfigurationManager<OpenIdConnectConfiguration>.DefaultAutomaticRefreshInterval,
+                    BackchannelHttpClient = _httpClientProvider(),
+                }));
     }
 }
 
@@ -246,13 +254,12 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
         string? providerKey,
         CancellationToken cancellationToken)
     {
-        var parameters = await ResolveParametersAsync(providerKey, cancellationToken).ConfigureAwait(false);
-        if (parameters is null)
+        if (await ResolveValidationAsync(providerKey, cancellationToken).ConfigureAwait(false) is not { } validation)
         {
             return null;
         }
 
-        var result = await _handler.ValidateTokenAsync(token, parameters).ConfigureAwait(false);
+        var result = await validation.Handler.ValidateTokenAsync(token, validation.Parameters).ConfigureAwait(false);
         if (!result.IsValid || result.ClaimsIdentity is null)
         {
             if (_logger.IsEnabled(LogLevel.Information))
@@ -268,7 +275,9 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
         return result;
     }
 
-    private async Task<TokenValidationParameters?> ResolveParametersAsync(
+    private readonly record struct SourceTokenValidation(JsonWebTokenHandler Handler, TokenValidationParameters Parameters);
+
+    private async Task<SourceTokenValidation?> ResolveValidationAsync(
         string? providerKey,
         CancellationToken cancellationToken)
     {
@@ -297,82 +306,41 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
         {
             // Static symmetric signing key: no metadata discovery. Issuer and audience
             // pairing above still apply, including a selected provider.
-            return parameters;
+            return new SourceTokenValidation(_handler, parameters);
         }
 
-        if (authorities.Count == 0)
+        return authorities.Count == 0
+            ? null
+            : await ResolveDiscoveryValidationAsync(parameters, authorities, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The bearer scheme's manager and handler bind each issuer to its own keys and refresh them when a provider rotates.
+    private async Task<SourceTokenValidation?> ResolveDiscoveryValidationAsync(
+        TokenValidationParameters parameters,
+        IReadOnlyList<string> authorities,
+        CancellationToken cancellationToken)
+    {
+        var manager = _configurationManagerCache.GetOrCreate(
+            [.. authorities.Select(authority => new AuthorityDefinition
+            {
+                Authority = authority,
+                IssuerAliases = ResolveIssuerAliases(authority),
+            })],
+            _oidcOptions);
+        try
         {
+            await manager.GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            OidcAuthenticationLog.PortalCredentialMetadataUnavailable(_logger, ex.Message);
             return null;
         }
 
-        var keysByIssuer = new Dictionary<string, List<SecurityKey>>(StringComparer.OrdinalIgnoreCase);
-        Exception? firstFailure = null;
-        foreach (var authority in authorities)
-        {
-            var metadataAddress = authority.TrimEnd('/') + "/.well-known/openid-configuration";
-            try
-            {
-                var configuration = await _configurationManagerCache
-                    .GetOrCreate(metadataAddress, _oidcOptions.RequireHttps)
-                    .GetConfigurationAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                var signingKeys = configuration.SigningKeys?.ToList() ?? [];
-                if (signingKeys.Count == 0)
-                {
-                    continue;
-                }
-
-                // RFC 8414 §3.3 / OIDC Discovery §4.3: ignore discovery documents whose advertised
-                // issuer does not match the queried authority or its configured aliases.
-                if (!MultiAuthorityConfigurationManager.IsAllowedDiscoveryIssuer(
-                        configuration.Issuer,
-                        authority,
-                        ResolveIssuerAliases(authority)))
-                {
-                    continue;
-                }
-
-                // Bind the keys to the discovery issuer and to the authority URL. A union
-                // assigned to IssuerSigningKeys would let issuer A's token validate with
-                // issuer B's key, and a null resolver result falls back to that union.
-                MultiAuthorityConfigurationManager.AddIssuerKeys(keysByIssuer, configuration.Issuer, signingKeys);
-                MultiAuthorityConfigurationManager.AddIssuerKeys(keysByIssuer, authority, signingKeys);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // One unreachable authority must not hide the keys of the others.
-                firstFailure ??= ex;
-            }
-        }
-
-        if (keysByIssuer.Count == 0)
-        {
-            OidcAuthenticationLog.PortalCredentialMetadataUnavailable(
-                _logger,
-                firstFailure?.Message ?? "no signing keys");
-            return null;
-        }
-
-        var merged = parameters.Clone();
-        merged.IssuerSigningKeys = null;
-        merged.TryAllIssuerSigningKeys = false;
-        merged.IssuerSigningKeyResolver = (_, securityToken, _, _) =>
-        {
-            var issuer = securityToken?.Issuer;
-            if (string.IsNullOrWhiteSpace(issuer))
-            {
-                return [];
-            }
-
-            if (keysByIssuer.TryGetValue(issuer.Trim(), out var matched))
-            {
-                return matched;
-            }
-
-            var trimmed = issuer.Trim().TrimEnd('/');
-            return keysByIssuer.TryGetValue(trimmed, out matched) ? matched : [];
-        };
-        return merged;
+        var bound = parameters.Clone();
+        manager.BindIssuerSigningKeys(bound);
+        manager.BindDiscoveredIssuers(bound);
+        return new SourceTokenValidation(new JwksAutoRefreshTokenHandler(manager), bound);
     }
 
     private IReadOnlyList<string>? ResolveIssuerAliases(string authority)

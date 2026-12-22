@@ -488,6 +488,49 @@ public class ImageServerIdentifyHandlerTests
 
     [UnitTest]
     [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_WithExtractBandRenderingRule_PassesTheBandSelectionToStore()
+    {
+        SetupSuccessfulIdentify();
+        var request = new IdentifyRequest
+        {
+            Geometry = "10.5,20.3",
+            GeometryType = "esriGeometryPoint",
+            F = "json",
+            RenderingRule = """{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[2,0]}}"""
+        };
+
+        var result = await _handler.IdentifyAsync(CreateImageServerContext(), 1, request);
+
+        result.Should().BeOfType<JsonHttpResult<IdentifyResponse>>();
+        await _rasterStore.Received().IdentifyAsync(
+            1, 100, Arg.Any<double>(), Arg.Any<double>(), Arg.Any<int?>(),
+            Arg.Is<RasterIdentifyRendering?>(rendering => rendering != null && rendering.Value.Bands!.SequenceEqual(new[] { 3, 1 })),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Identify)]
+    [InlineData("""{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[3]}}""")]
+    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1],"Raster":{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[2,0]}}}}""")]
+    public async Task IdentifyAsync_WithInapplicableBandSelection_ReturnsBadRequest(string renderingRule)
+    {
+        SetupSuccessfulIdentify();
+        var context = CreateImageServerContext();
+        var request = new IdentifyRequest
+        {
+            Geometry = "10.5,20.3",
+            GeometryType = "esriGeometryPoint",
+            F = "json",
+            RenderingRule = renderingRule
+        };
+
+        var result = await _handler.IdentifyAsync(context, 1, request);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
     public async Task IdentifyAsync_WithNotImplementedRenderingRule_Returns501()
     {
         _rasterStore.QueryRastersAsync(default, default, default)

@@ -337,6 +337,7 @@ internal static partial class WmsRequestHandlers
                 stableOrderField?.Name,
                 stableOrderField?.Type);
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             started = trace.Start();
             var layerReader = prepared is null
                 ? await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken).ConfigureAwait(false)

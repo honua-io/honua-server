@@ -51,6 +51,25 @@ public sealed class MetadataV2LifecycleRoutingTests
     }
 
     [UnitTest]
+    public void WmtsResolver_WithWmtsDisabledOnPublication_OmitsLayerWhileWmsRemains()
+    {
+        var baseSnapshot = CreateSnapshot(publicationLifecycle: MetadataV2LifecycleStatus.Active);
+        var updatedPublications = baseSnapshot.Graph.Publications
+            .Select(pub => pub with { DisabledProtocols = [ServiceProtocols.Wmts] })
+            .ToArray();
+        var snapshot = new MetadataV2GraphSnapshot(
+            baseSnapshot.Graph with { Publications = updatedPublications },
+            "\"test-disabled\"",
+            DateTimeOffset.UtcNow);
+        var service = snapshot.Graph.Services.Single();
+
+        InvokeLayerResolver(typeof(WmtsRequestHandlers), "ResolveWmtsLayers", snapshot, service)
+            .Length.Should().Be(0);
+        InvokeLayerResolver(typeof(WmsRequestHandlers), "ResolveWmsLayers", snapshot, service)
+            .Length.Should().Be(1);
+    }
+
+    [UnitTest]
     public void WmsAndWmtsResolvers_WithRetiredService_OmitLayer()
     {
         var snapshot = CreateSnapshot(
@@ -143,7 +162,7 @@ public sealed class MetadataV2LifecycleRoutingTests
             // service lifecycle under test so a retired service is not confused with
             // that default.
             Status = new MetadataV2Status { Lifecycle = serviceLifecycle },
-            Protocols = ["WCS", "Wms"]
+            Protocols = ["WCS", "Wms", "Wmts"]
         };
         var resource = new MetadataV2Object
         {

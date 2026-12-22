@@ -38,7 +38,7 @@ public sealed partial class HandParsedConfigurationSectionTests
             // `readable` keeps literals so the configuration keys are still recoverable. Because
             // both strippers preserve length, offsets found in one index correctly into the other.
             var structural = ConfigurationSourceModel.StripCommentsAndLiterals(source);
-            var readable = ConfigurationSourceModel.StripComments(source);
+            var readable = ArchitectureTestHelpers.StripComments(source);
             var namespaceName = ConfigurationSourceModel.MatchNamespace(structural);
             var usingNamespaces = ConfigurationSourceModel.MatchUsingNamespaces(structural);
 

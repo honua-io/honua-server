@@ -60,7 +60,12 @@ public sealed class FeatureServerSpatialLimitsTests : IClassFixture<FeatureServe
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
             "?geometry=-122.4200,37.7700,-122.4100,37.7800&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&f=json");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = System.Text.Json.JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(System.Text.Json.JsonValueKind.Array);
     }
 
     [IntegrationTest]
@@ -74,7 +79,12 @@ public sealed class FeatureServerSpatialLimitsTests : IClassFixture<FeatureServe
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
             $"?geometry={geometry}&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&f=json");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = System.Text.Json.JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(System.Text.Json.JsonValueKind.Array);
     }
 
     // The limit is 10 sq km. Each geometry below covers under 10 sq km only when the CRS unit is read

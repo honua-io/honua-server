@@ -324,9 +324,9 @@ internal sealed partial class GeoServerImportService
         var publishSchema = target.Schema;
         var publishTable = target.Table;
         MigrationFeatureCopyOutcome? copyOutcome = null;
-        if (request.ApplyMode && _catalogWriter != null && IsSafeIdentifier(layer.Name))
+        if (request.ApplyMode && _catalogWriter != null)
         {
-            var copyTargetTable = BuildFeatureCopyTargetTable(target, layer);
+            var copyTargetTable = BuildFeatureCopyTargetTable(target);
             try
             {
                 copyOutcome = await _catalogWriter.CopyFeatureDataAsync(
@@ -340,6 +340,14 @@ internal sealed partial class GeoServerImportService
                         },
                         cancellationToken)
                     .ConfigureAwait(false);
+
+                if (copyOutcome.Status == MigrationFeatureCopyStatus.TargetHoldsOtherData)
+                {
+                    return CreateExecutionStepResult(
+                        step,
+                        "manual-review",
+                        $"Target table honua_data.{copyTargetTable} already holds data that was not copied from this layer's source table, so it was neither reused nor overwritten.");
+                }
 
                 if (copyOutcome.Status == MigrationFeatureCopyStatus.Copied ||
                     copyOutcome.Status == MigrationFeatureCopyStatus.AlreadyApplied)
@@ -969,12 +977,11 @@ internal sealed partial class GeoServerImportService
         return $"style:{service}:{styleName}";
     }
 
-    private static string BuildFeatureCopyTargetTable(LayerCatalogTarget sourceTarget, GeoServerLayerInfo layer)
+    private static string BuildFeatureCopyTargetTable(LayerCatalogTarget sourceTarget)
     {
-        var sourceTable = string.IsNullOrWhiteSpace(sourceTarget.Table) ? layer.Name : sourceTarget.Table;
         var candidate = string.Equals(sourceTarget.Schema, "public", StringComparison.OrdinalIgnoreCase)
-            ? layer.Name.ToLowerInvariant()
-            : $"{sourceTarget.Schema}_{sourceTable}".ToLowerInvariant();
+            ? sourceTarget.Table.ToLowerInvariant()
+            : $"{sourceTarget.Schema}_{sourceTarget.Table}".ToLowerInvariant();
 
         if (candidate.Length <= PostgresIdentifierMaxLength)
         {

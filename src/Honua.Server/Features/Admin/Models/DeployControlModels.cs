@@ -383,6 +383,12 @@ public sealed class SubmitDeployOperationRequest
     public string? Reason { get; init; }
 }
 
+public sealed class ReleaseRestoreCellRequest
+{
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+}
+
 public sealed class PromoteDeployOperationRequest
 {
     [JsonPropertyName("reason")]

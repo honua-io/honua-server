@@ -8,18 +8,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!--
-      Honua.Ai is the carved-out AI surface (AiBuilder + Grounding +
-      NlQuery + AnalysisContent) extracted from Honua.Server so the
-      composition root no longer carries the deterministic-grounding
-      engine, the OpenAI plan-provider client, the analysis-content
-      durable store, and the AiBuilder fixture catalog. Namespaces are
-      preserved (Honua.Server.Features.{AiBuilder,Grounding,NlQuery,
-      AnalysisContent}) so Server's DI composition keeps compiling
-      without a using-clause sweep — the same pattern Honua.Cloud.Aws,
-      Honua.Cloud.Azure, and Honua.Jobs already use.
-
-      The McpPlanAnalysisModels DTO surface lives here alongside
-      AiBuilder's FixturePlanAnalysisService and MCP's PlanAnalysisTool.
+      Honua.Ai carries the MCP protocol server, deterministic grounding,
+      NlQuery, AnalysisContent and the AiBuilder fixture catalog NlQuery
+      replays.
     -->
     <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Ai</RootNamespace>
@@ -49,7 +40,7 @@
 
   <ItemGroup>
     <!-- Asp.Versioning.Http drives the WithApiVersionSet / HasApiVersion
-         extensions used by AnalysisContent and Spec grounding endpoints.
+         extensions used by the AnalysisContent endpoints.
          Mirrors the Server csproj's existing reference. -->
     <PackageReference Include="Asp.Versioning.Http" />
   </ItemGroup>
@@ -66,8 +57,6 @@
          resource ids. -->
     <EmbeddedResource Include="..\..\tests\fixtures\ai-builder\spatial-query-contract-v1.json"
                       LogicalName="Honua.Ai.AiBuilder.Fixtures.spatial-query-contract-v1.json" />
-    <EmbeddedResource Include="..\..\tests\fixtures\ai-builder\operations-dashboard-contract-v1.json"
-                      LogicalName="Honua.Ai.AiBuilder.Fixtures.operations-dashboard-contract-v1.json" />
     <!-- Evidence-based feature catalog (ADR-0054). The committed,
          drift-gated artifact is embedded so the read-only MCP resource
          honua://catalog/features can serve it from a deployed server that has no

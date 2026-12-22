@@ -177,6 +177,7 @@ public sealed partial class FeatureStreamEndpointsTests
     private WebAppFixture BaselineCapabilityFixture(IFeatureReader reader, int maximumSnapshotFeatures = 5)
         => new WebAppFixture()
             .WithTestAuthorization()
+            .UseDatabaseOf(_fixture.Postgres)
             .ShareSchemaWith(_fixture)
             .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ReplaceService<IMetadataV2GraphProvider>(ServiceLevelAccessStreamLayerCatalog.BuildMetadataProvider())

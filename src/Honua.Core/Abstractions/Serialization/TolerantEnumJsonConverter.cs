@@ -40,6 +40,7 @@ internal class TolerantEnumJsonConverter<TEnum> : JsonConverter<TEnum>
         catch (JsonException) when (reader.TokenType == JsonTokenType.String ||
             JsonIntegerToken.IsInteger(ref reader))
         {
+            return PreservedEnumValue<TEnum>.FromUnknownToken(ref originalReader);
         }
 
         return PreservedEnumValue<TEnum>.FromUnknownToken(ref originalReader);

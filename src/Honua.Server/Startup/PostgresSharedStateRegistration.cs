@@ -225,6 +225,8 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresWorkflowRunStore>();
         services.TryAddSingleton<PostgresFeatureChangeCompactor>();
         services.AddRetentionSweep<PostgresFeatureChangeCompactor>();
+        services.TryAddSingleton<PostgresFeatureChangeOutboxRetention>();
+        services.AddRetentionSweep<PostgresFeatureChangeOutboxRetention>();
     }
 
     // The lease store needs the system database; a host without one has no shared leases.

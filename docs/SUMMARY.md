@@ -221,7 +221,6 @@
 - [Analysis content, artifacts & reports](reference/analysis-artifacts-and-reports.md)
 - [Spec plan/apply engine](reference/spec-engine.md)
 - [Spec grammar v1.0](developer/spec-grammar/spec-grammar-v1.0.md)
-- [Spec grounding v1.0](developer/spec-grounding/spec-grounding-v1.0.md)
 - [OpenAPI specs & explorer](reference/openapi-and-explorer.md)
 - [Interactive API documentation](developer/api-specs/README.md)
 - [Versioning & support](reference/versioning-and-support.md)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Db.Postgres.Features.Alerts;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,7 +22,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests
         {
             var states = new PostgresAlertStateStore(new TestConnectionProvider(database.DataSource), NullLogger<PostgresAlertStateStore>.Instance);
 
-            var candidates = await states.GetDwellCandidatesAsync(now, 1000);
+            var candidates = await states.GetDwellCandidatesAsync(new AlertDwellCandidateQuery(now, AlertEvaluationScopes.EveryRule, 1000));
 
             candidates.Where(static state => state.LayerId == ClockLayerId).Select(static state => state.ObjectId)
                 .Should().BeEquivalentTo([1L, 2L], "future timers are re-evaluated at once; object 3 is still inside its cooldown");

@@ -19,7 +19,7 @@ using Moq;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class LayerReconciliationServiceTests
+public sealed partial class LayerReconciliationServiceTests
 {
     [Trait("Tier", "Fast")]
     [Theory]

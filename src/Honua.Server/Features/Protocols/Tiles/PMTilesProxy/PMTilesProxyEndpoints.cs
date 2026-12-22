@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -26,6 +27,7 @@ internal static partial class PMTilesProxyEndpoints
                 ["GET", "HEAD"],
                 HandleProxy)
             .WithName("PMTilesProxy")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithDisplayName("PMTiles Range Proxy")
             .WithSummary("Range-proxied access to a published PMTiles artifact")
             .WithDescription("Serves a published PMTiles artifact to callers authorized for its current source layer, with HTTP range support for MapLibre and PMTiles browser clients.")

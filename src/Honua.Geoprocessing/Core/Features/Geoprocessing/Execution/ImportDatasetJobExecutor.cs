@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
@@ -184,6 +185,14 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         {
             return JobExecutionResult.Failed(
                 $"{HandledProcessId} failed: import/publishing services are not configured for the active provider.");
+        }
+
+        var destinationDenial = await ImportDestinationAccess
+            .FindDenialAsync(DestinationOf(services, submitterContext, request), cancellationToken).ConfigureAwait(false);
+        if (destinationDenial is not null)
+        {
+            Log.DestinationDenied(_logger, job.OperationId);
+            return JobExecutionResult.Failed($"{HandledProcessId} destination denied: {destinationDenial}");
         }
 
         // Step 2 + 3 — validate+chunk and import. The size guard runs
@@ -552,6 +561,15 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         return true;
     }
 
+    private static ImportDestination DestinationOf(
+        IServiceProvider services, JobSecurityContext? submitter, ImportDatasetInputs request) => new()
+        {
+            Services = services,
+            Submitter = submitter,
+            Schema = string.IsNullOrWhiteSpace(request.TargetSchema) ? ResolveOperationalSchema(services) : request.TargetSchema.Trim(),
+            TableName = request.TableName
+        };
+
     private static string ResolveOperationalSchema(IServiceProvider services)
     {
         // Mirror PostgresSchemaConfiguration.FromConfiguration: imports default
@@ -748,6 +766,10 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         [LoggerMessage(9206, LogLevel.Warning,
             "Import dataset executor job {OperationId}: extent refresh did not complete")]
         public static partial void ExtentRefreshFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9209, LogLevel.Warning,
+            "Import dataset executor refused job {OperationId}: the submitter may not reload the destination layer")]
+        public static partial void DestinationDenied(ILogger logger, string operationId);
 
         [LoggerMessage(9208, LogLevel.Error,
             "Import dataset executor job {OperationId}: a layer published from the imported table was not refreshed")]

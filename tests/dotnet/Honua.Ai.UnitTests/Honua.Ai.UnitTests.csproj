@@ -14,10 +14,6 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="coverlet.collector">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Newtonsoft.Json.Schema" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
@@ -37,9 +33,6 @@
     <Content Include="../Honua.Ai.Tests/ConformanceSchemas/**/*.yaml" Link="ConformanceSchemas/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Honua.Server.Tests/Features/NlQuery/NlQueryTestResources.cs" Link="Shared/NlQueryTestResources.cs" />
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="../Shared/ProtocolUnits/Ai/SpecGroundingTestSupport.cs" Link="Shared/SpecGroundingTestSupport.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/ProtocolUnits/Ai/McpServiceCollectionExtensionsTests.Shared.cs" Link="Shared/McpServiceCollectionExtensionsTests.Shared.cs" />

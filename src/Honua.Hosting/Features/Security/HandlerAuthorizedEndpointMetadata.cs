@@ -3,9 +3,10 @@
 
 namespace Honua.Infrastructure.Security;
 
-// Marks endpoints marked AllowAnonymous for audit visibility whose handlers enforce caller
-// authentication before reading bodies, so pre-auth form-body caps still apply to unauthenticated
-// requests.
+// Marks a route that accepts edit-sized bodies from signed-in callers while its handler, not routing,
+// authorizes the caller. The handler may read the body before it knows whether the caller may write, so
+// an anonymous caller is held to the read-only body ceiling and the pre-auth form cap after authentication.
+// Before authentication, the search for a form-body token stops at that same read-only ceiling.
 internal sealed class HandlerAuthorizedEndpointMetadata
 {
     private HandlerAuthorizedEndpointMetadata()

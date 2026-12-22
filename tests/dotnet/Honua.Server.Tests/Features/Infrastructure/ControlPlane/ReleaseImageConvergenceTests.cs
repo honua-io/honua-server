@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 [Trait("Tier", "Fast")]
-public sealed class ReleaseImageConvergenceTests
+public sealed partial class ReleaseImageConvergenceTests
 {
     private const string Digest =
         "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -673,10 +673,15 @@ public sealed class ReleaseImageConvergenceTests
 
         public int HealthyTargets { get; set; } = 2;
 
+        public string[] OtherTargetStates { get; set; } = [];
+
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(string targetGroupArn, string? region, CancellationToken cancellationToken = default)
             => Task.FromResult(new AwsAlbTargetHealthState
             {
-                Targets = Enumerable.Range(0, HealthyTargets).Select(_ => new AwsAlbTargetHealth { TargetId = "target", State = "healthy" }).ToArray()
+                Targets = Enumerable.Repeat("healthy", HealthyTargets)
+                    .Concat(OtherTargetStates)
+                    .Select(state => new AwsAlbTargetHealth { TargetId = "target", State = state })
+                    .ToArray()
             });
     }
 
@@ -696,7 +701,7 @@ public sealed class ReleaseImageConvergenceTests
 
         public Exception? RegisterException { get; init; }
 
-        public Exception? UpdateServiceException { get; init; }
+        public Exception? UpdateServiceException { get; set; }
 
         public int MigrationExitCode { get; init; }
 

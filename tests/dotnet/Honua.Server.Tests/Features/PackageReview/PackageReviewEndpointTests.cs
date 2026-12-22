@@ -17,6 +17,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -187,6 +188,80 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
         apiResponse.Data!.Status.Should().Be(PackageReviewStatus.Ready);
         apiResponse.Data.RequiresApproval.Should().BeFalse();
         apiResponse.Data.Findings.Should().NotContain(f => f.Code == "approval_required");
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
+    public async Task ReviewEndpoints_AnonymousCaller_Returns401()
+    {
+        await using var fixture = new WebAppFixture().ConfigureWebHost(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        });
+        await fixture.InitializeAsync();
+        using var client = fixture.CreateClient();
+        client.DefaultRequestHeaders.Clear();
+
+        var request = new PackageReviewRequest { PackageFamily = PackageReviewFamilies.Query, PackageId = "pkg-anon" };
+        foreach (var path in new[] { "/api/v1/admin/reviews/validate", "/api/v1/admin/reviews/preview" })
+        {
+            using var content = Serialize(request);
+            using var response = await client.PostAsync(path, content);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
+    public async Task ReviewEndpoints_ReadOnlyApiKey_Returns403()
+    {
+        await using var fixture = new WebAppFixture().ConfigureWebHost(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        });
+        await fixture.InitializeAsync();
+        var store = fixture.Services.GetRequiredService<Honua.Infrastructure.Authentication.IAdminApiKeyStore>();
+        var readKey = await store.CreateAsync(
+            "package-review-readonly",
+            ["admin:read"],
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            "test",
+            CancellationToken.None);
+        using var client = fixture.CreateClient();
+        client.DefaultRequestHeaders.Clear();
+        client.DefaultRequestHeaders.Add("X-API-Key", readKey.Key);
+
+        var request = new PackageReviewRequest { PackageFamily = PackageReviewFamilies.Query, PackageId = "pkg-ro" };
+        foreach (var path in new[] { "/api/v1/admin/reviews/validate", "/api/v1/admin/reviews/preview" })
+        {
+            using var content = Serialize(request);
+            using var response = await client.PostAsync(path, content);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
+    public async Task ValidatePackage_DistinctTenants_ProduceDistinctReviewIds()
+    {
+        var service = _fixture.Services.GetRequiredService<Honua.Core.Features.PackageReview.Abstractions.IPackageReviewService>();
+        var request = new PackageReviewRequest { PackageFamily = PackageReviewFamilies.Query, PackageId = "pkg-tenant-scope" };
+        var tenantA = await service.ReviewAsync(request, new PackageReviewContext { TenantId = "tenant-a", ActorId = "user-1" });
+        var tenantB = await service.ReviewAsync(request, new PackageReviewContext { TenantId = "tenant-b", ActorId = "user-1" });
+
+        tenantA.ReviewId.Should().NotBe(tenantB.ReviewId);
     }
 
     private static PackageReviewRequest CreateAnalysisPlanRequest(string packageId, string payloadJson)

@@ -14,6 +14,16 @@ namespace Honua.Db.Postgres.Features.Alerts;
 
 internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
 {
+    // Notifications of a deleted rule are kept as evidence but are never delivered, so they are
+    // neither claimed, redriven nor counted as backlog.
+    private const string HasDeliverableEvent = """
+        EXISTS (
+            SELECT 1
+            FROM honua.alert_events e
+            WHERE e.event_id = d.event_id
+              AND (e.source = 'ops' OR e.rule_id IS NOT NULL))
+        """;
+
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresAlertDispatchStore> _logger;
 
@@ -76,20 +86,15 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         // is older than the claim TTL has no live worker and is safe to
         // re-claim (poor man's lease, mirroring the feature-change outbox's
         // claim_expires_at + RecoverExpiredClaimsAsync pattern).
-        const string sql = """
+        const string sql = $"""
             WITH claim AS (
                 SELECT dispatch_id
-                FROM honua.alert_dispatch
+                FROM honua.alert_dispatch d
                 WHERE (
                     (status IN (0, 3) AND next_attempt_at <= @now)
                     OR (status = 1 AND updated_at < @now - INTERVAL '5 minutes')
                   )
-                  AND EXISTS (
-                    SELECT 1
-                    FROM honua.alert_events e
-                    WHERE e.event_id = alert_dispatch.event_id
-                      AND (e.source = 'ops' OR e.rule_id IS NOT NULL)
-                  )
+                  AND {HasDeliverableEvent}
                   AND (
                     @channel_type IS NULL
                     OR (@exclude_channel = true AND channel_type <> @channel_type)
@@ -318,7 +323,7 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         // One grouped scan supplies both the per-channel projection and the aggregate
         // totals folded below. The `status <> 2` predicate lets the planner use the
         // partial active index and skip delivered rows entirely.
-        const string sql = """
+        const string sql = $"""
             SELECT
                 d.channel_type,
                 COALESCE(s.is_paused, false) AS is_paused,
@@ -329,6 +334,7 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
             FROM honua.alert_dispatch d
             LEFT JOIN honua.alert_channel_state s ON s.channel_type = d.channel_type
             WHERE d.status <> 2
+              AND {HasDeliverableEvent}
             GROUP BY d.channel_type, s.is_paused
             ORDER BY d.channel_type
             """;
@@ -415,17 +421,12 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         // Pending (0), reset the attempt counter and last error, and make them due now.
         // Bounded by @limit so one redrive pass stays a short transaction; idempotent
         // because a pass with no dead-letters updates nothing and returns 0.
-        const string sql = """
+        const string sql = $"""
             WITH candidates AS (
                 SELECT dispatch_id
-                FROM honua.alert_dispatch
+                FROM honua.alert_dispatch d
                 WHERE status = 4
-                  AND EXISTS (
-                    SELECT 1
-                    FROM honua.alert_events e
-                    WHERE e.event_id = alert_dispatch.event_id
-                      AND (e.source = 'ops' OR e.rule_id IS NOT NULL)
-                  )
+                  AND {HasDeliverableEvent}
                 ORDER BY dispatch_id
                 LIMIT @limit
             )

@@ -390,34 +390,9 @@ internal static partial class AdminApiKeyEndpoints
             return false;
         }
 
-        if (request.Permissions.Any(string.IsNullOrWhiteSpace))
+        if (AdminApiKeyGrantVocabulary.FormRefusal(request.Permissions) is { } formRefusal)
         {
-            validationMessage = "Validation failed: permission labels are required";
-            return false;
-        }
-
-        if (request.Permissions.Any(static permission => permission.Length > 200))
-        {
-            validationMessage = "Validation failed: permission labels must be 200 characters or fewer";
-            return false;
-        }
-
-        if (request.Permissions.Any(AdminApiKeyPermission.IsApprovedOperationGrant))
-        {
-            validationMessage = "Validation failed: approved-operation grants are minted internally";
-            return false;
-        }
-
-        // Resource grants must name a target. Reject a bare "write:"/"read:" (or
-        // "{prefix}{service}/" / "{prefix}/{layer}") so an operator cannot mint a key
-        // that authenticates but matches no resource. Only read grants accept the
-        // "read:*" and "read:{service}/*" wildcards; write grants never do.
-        if (request.Permissions.Any(static permission => LayerScopedWriteKey.IsMalformedResourceGrant(permission)))
-        {
-            validationMessage =
-                "Validation failed: resource grants must be 'write:{service}', 'write:{service}/{layer}', " +
-                "'read:{service}', 'read:{service}/{layer}', 'read:{service}/*', 'read:*' or " +
-                "'execute:{service}/{canonical-process-id}' (no execution wildcards)";
+            validationMessage = formRefusal;
             return false;
         }
 

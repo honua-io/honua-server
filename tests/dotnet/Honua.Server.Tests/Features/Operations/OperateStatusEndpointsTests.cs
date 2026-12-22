@@ -63,13 +63,13 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = json.RootElement;
 
-        root.GetProperty("schemaVersion").GetString().Should().Be("1.1");
+        root.GetProperty("schemaVersion").GetString().Should().Be("1.2");
         root.TryGetProperty("generatedAt", out _).Should().BeTrue();
         root.GetProperty("status").GetString().Should().BeOneOf("healthy", "degraded", "unhealthy");
         root.GetProperty("reasons").ValueKind.Should().Be(JsonValueKind.Array);
 
         var domains = root.GetProperty("domains");
-        foreach (var domain in new[] { "deploys", "jobs", "alerts", "migrations", "findings", "telemetryBackends" })
+        foreach (var domain in new[] { "deploys", "jobs", "alerts", "migrations", "findings", "telemetryBackends", "agentUsage" })
         {
             domains.TryGetProperty(domain, out var view).Should().BeTrue($"domain '{domain}' must be present");
             view.GetProperty("source").GetString().Should().NotBeNullOrWhiteSpace(
@@ -89,6 +89,21 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
         retainedTail.GetProperty("scope").GetString().Should().Be("replica-local");
         retainedTail.GetProperty("isPlatformSli").GetBoolean().Should().BeFalse();
         retainedTail.GetProperty("configuredTarget").GetDouble().Should().Be(0.995);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/operate/status")]
+    public async Task GetStatus_AgentUsage_IsReplicaLocalWithIntentCaptureOffByDefault()
+    {
+        using var status = JsonDocument.Parse(await (await _client.GetAsync("/api/v1/operate/status")).Content.ReadAsStringAsync());
+        var agentUsage = status.RootElement.GetProperty("domains").GetProperty("agentUsage");
+
+        agentUsage.GetProperty("available").GetBoolean().Should().BeTrue();
+        agentUsage.GetProperty("scope").GetString().Should().Be("replica-local");
+        agentUsage.GetProperty("windowMinutes").GetInt32().Should().Be(60);
+        agentUsage.GetProperty("intentCaptureEnabled").GetBoolean().Should().BeFalse();
+        agentUsage.GetProperty("topByRequests").ValueKind.Should().Be(JsonValueKind.Array);
+        agentUsage.GetProperty("topByRefusals").ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]

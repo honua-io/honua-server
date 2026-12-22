@@ -94,6 +94,35 @@ public sealed class PublicExportRevocationTests
     }
 
     [UnitTest]
+    public async Task RequestRevocation_WhenPendingRecordPassedDeleteAndExportWasPromotedAgain_DeletesTheNewCopy()
+    {
+        var harness = RevocationHarness.Create(new RevocationScenario
+        {
+            AnonymousAllowed = false,
+            InvalidationOutcomes = [new CdnInvalidationResult(CdnInvalidationOutcome.Failed, "Throttled")]
+        });
+        var stalled = new PublicExportRevocationRecord
+        {
+            RevocationId = "rev-stalled",
+            PublicationId = "parcels",
+            Reason = PublicExportRevocationService.ReasonAccessRestricted,
+            ChangeId = "chg-first",
+            State = PublicExportRevocationState.CatalogRewritten,
+            AttemptCount = 3,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await harness.StateStore.SaveRevocationAsync(stalled, CancellationToken.None);
+
+        await harness.Service.RequestRevocationAsync(
+            new PublicExportRevocationRequest("parcels", PublicExportRevocationService.ReasonAccessRestricted, "chg-second"),
+            CancellationToken.None);
+
+        harness.PublicStorage.Objects.Keys.Should().NotContain(k => k.StartsWith("data/publications/parcels/", StringComparison.Ordinal));
+        (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None)).Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task InvalidationFailure_PostsOpsNoticeAndRetriesToCompletion()
     {
         var harness = RevocationHarness.Create(new RevocationScenario

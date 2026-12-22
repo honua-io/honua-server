@@ -28,6 +28,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(CreateMetadataReleaseOperationRequest))]
 [JsonSerializable(typeof(SubmitDeployOperationRequest))]
 [JsonSerializable(typeof(PromoteDeployOperationRequest))]
+[JsonSerializable(typeof(ReleaseRestoreCellRequest))]
 [JsonSerializable(typeof(RollbackDeployOperationRequest))]
 [JsonSerializable(typeof(PlatformReleaseConvergeRequest))]
 [JsonSerializable(typeof(PlatformReleaseConvergeResponse))]

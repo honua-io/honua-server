@@ -313,11 +313,6 @@ internal static partial class MapServerEndpoints
         }
     }
 
-    internal static string DescribeExportTilesTransferLimit(long requestedTileCount, int maxTiles)
-        => string.Create(
-            CultureInfo.InvariantCulture,
-            $"exportTiles requested {requestedTileCount} tiles, which exceeds the permitted maximum of {maxTiles}. Use estimateExportTilesSize to inspect the full count. The package was not created.");
-
     private static async Task<(ExportTilesPlan? Plan, IResult? Error)> TryBuildExportTilesPlanAsync(
         HttpContext context,
         CancellationToken cancellationToken,
@@ -405,7 +400,7 @@ internal static partial class MapServerEndpoints
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context,
-                DescribeExportTilesTransferLimit(totalTileCount, maxTiles)));
+                TileExportGridPlanner.DescribeTransferLimit(totalTileCount, maxTiles)));
         }
 
         // Bound the build to maxTiles tiles so a whole-world estimate cannot allocate the

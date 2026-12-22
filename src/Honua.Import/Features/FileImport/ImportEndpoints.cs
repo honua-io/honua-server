@@ -4,7 +4,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
@@ -816,7 +815,7 @@ internal static partial class ImportEndpoints
                     ? importRequest.TargetSchema
                     : importResult.Schema;
                 var snapshotTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
-                    ? ResolvePhysicalImportedTableName(importRequest.TableName)
+                    ? ImportedTableNames.Current(importRequest.TableName)
                     : importResult.PhysicalTableName;
                 if (!await RefreshPublishedSnapshotAsync(context, snapshotSchema, snapshotTable, CancellationToken.None))
                 {
@@ -960,15 +959,6 @@ internal static partial class ImportEndpoints
             CloudFileId = uploadResult.File.FileId,
             UploadId = uploadId
         };
-    }
-
-    private static string ResolvePhysicalImportedTableName(string tableName)
-    {
-        var sanitized = System.Text.RegularExpressions.Regex.Replace(tableName, "[^a-zA-Z0-9_]", "_");
-        var physical = "imported_" + sanitized.ToLowerInvariant();
-        if (physical.Length <= 40) return physical;
-        var hash = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(physical)))[..12];
-        return $"{physical[..(40 - hash.Length - 1)]}_{hash}";
     }
 
     private static async Task ReportAcceptedUploadAsync(

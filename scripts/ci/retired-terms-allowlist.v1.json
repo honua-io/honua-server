@@ -10,12 +10,6 @@
     {
       "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.LayerMetadata.cs",
       "rule": "dataset-reference",
-      "line": "        return resourceIds.Length == 1 && snapshot.Index.ResourcesById.TryGetValue(resourceIds[0], out var resource)",
-      "reason": "Existing canonical metadata contract; vocabulary migration is deferred to rc.3."
-    },
-    {
-      "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.LayerMetadata.cs",
-      "rule": "dataset-reference",
       "line": "    private static string[] FindLayerMetadataResourceIds(MetadataV2GraphSnapshot snapshot,",
       "reason": "Existing canonical metadata contract; vocabulary migration is deferred to rc.3."
     },
@@ -23,12 +17,6 @@
       "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.LayerMetadata.cs",
       "rule": "layer-type",
       "line": "            publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer &&",
-      "reason": "Existing canonical metadata contract; vocabulary migration is deferred to rc.3."
-    },
-    {
-      "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.LayerMetadata.cs",
-      "rule": "dataset-reference",
-      "line": "        .Select(publication => publication.ResourceId).Distinct(StringComparer.Ordinal).ToArray();",
       "reason": "Existing canonical metadata contract; vocabulary migration is deferred to rc.3."
     },
     {
@@ -41,12 +29,6 @@
       "path": "tests/dotnet/Honua.Server.Tests/Features/Admin/ProposalEndpointsTests.HumanApproval.cs",
       "rule": "dataset-reference",
       "line": "                ResourceId = proposal.ProposalId,",
-      "reason": "AuditLogFilter.ResourceId is the current audit query contract; its API rename belongs to the planned Admin contract migration."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Infrastructure/Monitoring/ProposalEvidenceSecurityJourneyTests.cs",
-      "rule": "dataset-reference",
-      "line": "            new AuditLogFilter { ResourceId = proposal.ProposalId, PageSize = 20 });",
       "reason": "AuditLogFilter.ResourceId is the current audit query contract; its API rename belongs to the planned Admin contract migration."
     },
     {
@@ -122,12 +104,6 @@
       "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
     },
     {
-      "path": "docs/gis/data/feature-catalog.json",
-      "rule": "layer-membership",
-      "line": "        \"Honua.Server.Tests.Features.Protocols.PublicPublicationIdentityTests.WfsCapabilities_StorageRebound_UsesDistinctEncodedPublicationIds\",",
-      "reason": "Transition aid naming the current graph publication identity, including regression identifiers and their generated inventory. The coordinated C# kind rename updates these names; public protocol IDs already use the graph Layer ID."
-    },
-    {
       "path": "src/Honua.Core/Abstractions/Features/Metadata/Domain/V2/MetadataV2GraphSnapshotExtensions.cs",
       "rule": "dataset-reference",
       "line": "        var resourceIds = candidates.Select(static resource => resource.Metadata.Id).ToHashSet(StringComparer.Ordinal);",
@@ -176,18 +152,6 @@
       "reason": "ResourceId is the current metadata graph reference and the names that carry it through canonical APIs and regression fixtures. Retain that schema until the approved kind and wire/SQL migration steps; no new alias is introduced."
     },
     {
-      "path": "src/Honua.Server/Features/Admin/DiscoveryMetadataTarget.cs",
-      "rule": "dataset-reference",
-      "line": "            snapshot.Graph.Publications.Where(publication => resourceIds.Contains(publication.ResourceId)))));",
-      "reason": "ResourceId is the current metadata graph reference and the names that carry it through canonical APIs and regression fixtures. Retain that schema until the approved kind and wire/SQL migration steps; no new alias is introduced."
-    },
-    {
-      "path": "src/Honua.Server/Features/Admin/DiscoveryMetadataTarget.cs",
-      "rule": "dataset-reference",
-      "line": "        return ResourceValidationResult.Success(new DiscoveryMetadataTarget(resource.Metadata, resourceIds, new HashSet<string>(), Impact(snapshot,",
-      "reason": "ResourceId is the current metadata graph reference and the names that carry it through canonical APIs and regression fixtures. Retain that schema until the approved kind and wire/SQL migration steps; no new alias is introduced."
-    },
-    {
       "path": "src/Honua.Server/Features/Admin/Share/ShareAdminEndpoints.cs",
       "rule": "dataset-reference",
       "line": "            new ShareItemRef { ResourceId = NullIfWhiteSpace(resourceId), ServiceName = serviceName, LayerId = serviceLayerIndex },",
@@ -232,12 +196,6 @@
     {
       "path": "src/Honua.Server/Features/Operations/ServicePublishExecutor.cs",
       "rule": "dataset-reference",
-      "line": "            resourceIds[\"storageLayerId\"] = layerText;",
-      "reason": "ResourceIds is the current canonical operation-result map. This change splits selectors inside that map; the operation DTO vocabulary changes in the approved later admin/jobs migration."
-    },
-    {
-      "path": "src/Honua.Server/Features/Operations/ServicePublishExecutor.cs",
-      "rule": "dataset-reference",
       "line": "        Dictionary<string, string> resourceIds)",
       "reason": "ResourceIds is the current canonical operation-result map. Synchronous and queued publishing both return its persisted service index; regression assertions retain the current DTO until the approved admin/jobs vocabulary migration."
     },
@@ -258,18 +216,6 @@
       "rule": "dataset-reference",
       "line": "        var resourceIds = new Dictionary<string, string>(StringComparer.Ordinal)",
       "reason": "ResourceIds is the current canonical operation-result map. Synchronous and queued publishing both return its persisted service index; regression assertions retain the current DTO until the approved admin/jobs vocabulary migration."
-    },
-    {
-      "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/skills/contracts/live-surface.json",
-      "rule": "map-envelope",
-      "line": "      \"requiredFields\": [\"mapPackageId\"], \"requiredProperties\": [\"styleId\", \"themeId\", \"sourceBindings\", \"initialView\"]",
-      "reason": "Pinned upstream MCP skill contract: mapPackageId is the current standard wire field. Keep the reviewed vendor bytes unchanged until the upstream vocabulary change is qualified and vendored."
-    },
-    {
-      "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/skills/contracts/live-surface.json",
-      "rule": "map-envelope",
-      "line": "      \"requiredFields\": [\"mapPackageId\"], \"requiredProperties\": [\"width\", \"height\"]",
-      "reason": "Pinned upstream MCP skill contract: mapPackageId is the current standard wire field. Keep the reviewed vendor bytes unchanged until the upstream vocabulary change is qualified and vendored."
     },
     {
       "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20MutationScenarioTests.cs",
@@ -494,18 +440,6 @@
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
-      "path": "src/Honua.Core/Abstractions/Features/Metadata/Domain/V2/MetadataV2Graph.cs",
-      "rule": "layer-type",
-      "line": "    public PreservedEnumValue<MetadataV2LayerType> PublicationTypeValue { get; init; } = MetadataV2LayerType.OgcCollection;",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "src/Honua.Core/Abstractions/Features/Metadata/Domain/V2/MetadataV2GraphIndex.cs",
-      "rule": "dataset-reference",
-      "line": "        ILookup<string, MetadataV2Object> resourcesByStyleResourceId)",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
       "path": "src/Honua.Core/Abstractions/Features/Metadata/Domain/V2/MetadataV2GraphIndex.cs",
       "rule": "dataset-reference",
       "line": "    public ILookup<string, MetadataV2Object> ResourcesByStyleResourceId { get; }",
@@ -616,12 +550,6 @@
     {
       "path": "src/Honua.Db/Postgres/Features/Admin/PostgreSqlLayerPublishingService.MetadataV2Graph.cs",
       "rule": "layer-type",
-      "line": "                publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer &&",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "src/Honua.Db/Postgres/Features/Admin/PostgreSqlLayerPublishingService.MetadataV2Graph.cs",
-      "rule": "layer-type",
       "line": "               publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer);",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
@@ -671,12 +599,6 @@
       "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.cs",
       "rule": "layer-type",
       "line": "               publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer);",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "src/Honua.Server/Features/Admin/ServiceSettingsEndpoints.cs",
-      "rule": "layer-type",
-      "line": "                        publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer &&",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
@@ -863,12 +785,6 @@
       "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Metadata/PostgresMetadataV2GraphStoreFreshDbTests.cs",
       "rule": "layer-type",
       "line": "                    PublicationType = MetadataV2LayerType.StacCollection,",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.UnitTests/Features/Admin/PostgreSqlLayerPublishingServiceSqlTests.cs",
-      "rule": "layer-type",
-      "line": "            PublicationType = MetadataV2LayerType.OgcCollection,",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
@@ -1454,12 +1370,6 @@
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
-      "path": "tests/dotnet/Honua.Server.Tests/Admin/LayerPublicationEditingMetadataTests.cs",
-      "rule": "layer-type",
-      "line": "            candidate.LayerIndex == _layerId && candidate.PublicationType == MetadataV2LayerType.EsriFeatureLayer);",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
       "path": "tests/dotnet/Honua.Server.Tests/Admin/LayerPublishJobTests.cs",
       "rule": "layer-type",
       "line": "                        storageBindingId: \"other-binding\", publicationType: MetadataV2LayerType.EsriFeatureLayer)",
@@ -1481,12 +1391,6 @@
       "path": "tests/dotnet/Honua.Server.Tests/Admin/LayerPublishingIntegrationTests.cs",
       "rule": "dataset-reference",
       "line": "            publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer).ResourceId;",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Admin/LayerPublishingIntegrationTests.cs",
-      "rule": "layer-type",
-      "line": "            publication.PublicationType == MetadataV2LayerType.StacCollection);",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
@@ -1664,27 +1568,9 @@
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Cog/CogRegistrationTileTests.cs",
-      "rule": "layer-type",
-      "line": "                    storageBindingId: \"binding-c\", publicationType: MetadataV2LayerType.EsriImageLayer)",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
       "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Styles.cs",
       "rule": "dataset-reference",
       "line": "        _styles.GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == secondResourceId),",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Styles.cs",
-      "rule": "dataset-reference",
-      "line": "        await _styles.Received(1).GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == resourceId),",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/PublicPublicationIdentityTests.Styles.cs",
-      "rule": "dataset-reference",
-      "line": "        await _styles.Received(1).GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == secondResourceId),",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
@@ -1697,12 +1583,6 @@
       "path": "tests/dotnet/Honua.Server.Tests/Features/Protocols/Zarr/DatacubeTileEndpointTests.cs",
       "rule": "layer-type",
       "line": "                publicationType: MetadataV2LayerType.OgcCollection)",
-      "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Sharing/SharingCommunityTests.cs",
-      "rule": "layer-type",
-      "line": "                storageBindingId: \"private-binding\", publicationType: MetadataV2LayerType.EsriFeatureLayer)",
       "reason": "Existing metadata property or wire contract retained during the identifiers-only stage 2.1a rename; property and schema migration is the separately assigned stage 2.1b."
     },
     {
@@ -2318,12 +2198,6 @@
       "reason": "rc.2 graph readers and writers still require this legacy member; canonical aliases share its value with explicit legacy-presence precedence."
     },
     {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/Admin/ServiceSettingsAttachmentAuthoringTests.cs",
-      "rule": "graph-resource",
-      "line": "        JsonElement.DeepEquals(response, schemas.GetProperty(\"MetadataV2ResourceEditing\")).Should().BeTrue();",
-      "reason": "Regression verifies the canonical schema remains equal to the published legacy wire schema during vocabulary migration."
-    },
-    {
       "path": "scripts/ci/surface-vocabulary.v1.json",
       "rule": "serving-target",
       "line": "    {\"id\": \"layer\", \"object\": \"Layer\", \"terms\": [\"publication\", \"serving target\", \"hosted layer\", \"slot\", \"feature class\"]},",
@@ -2430,18 +2304,6 @@
       "rule": "map-envelope",
       "line": "| Report Map embed reference | `mapPackageUri` | `mapUri` |",
       "reason": "Breaking-change table explicitly names retired identities so users can replace them with the canonical Map/App contract."
-    },
-    {
-      "path": "src/Honua.Core/Core/Features/Studio/Services/StudioPackageLifecycleService.VersionIdentity.cs",
-      "rule": "app-envelope",
-      "line": "            RenameVersionIdentity(body, \"appPackageId\", \"appId\");",
-      "reason": "Private history-to-draft projection reads immutable historical identity keys without exposing public aliases or rewriting stored versions."
-    },
-    {
-      "path": "src/Honua.Core/Core/Features/Studio/Services/StudioPackageLifecycleService.VersionIdentity.cs",
-      "rule": "map-envelope",
-      "line": "        RenameVersionIdentity(body, \"mapPackageId\", \"mapId\");",
-      "reason": "Private history-to-draft projection reads immutable historical identity keys without exposing public aliases or rewriting stored versions."
     },
     {
       "path": "src/Honua.Server/Migrations/232_RenameMapAppDraftIdentities.sql",
@@ -2828,82 +2690,10 @@
       "reason": "Pinned upstream JSON Schema explicitly rejects the retired identity; additionalProperties remains extensible for other fields."
     },
     {
-      "path": "tests/dotnet/Honua.Ai.UnitTests/Source/OperationsDashboardPlanAnalysisTests.cs",
-      "rule": "app-envelope",
-      "line": "        body.TryGetProperty(\"appPackage\", out _).Should().BeFalse();",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
       "path": "tests/dotnet/Honua.Core.Tests/Features/PackageReview/PackageReviewVocabularyTests.cs",
       "rule": "dataset-reference",
       "line": "        var descriptor = new CapabilityRegistry().Find(CapabilityRegistry.McpResourceIdPrefix + family);",
       "reason": "MCP protocol resource capability ID, not a Dataset identity."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/MapAppVocabularyTests.cs",
-      "rule": "app-envelope",
-      "line": "                .Replace(\"appId\", \"appPackageId\", StringComparison.Ordinal)",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/MapAppVocabularyTests.cs",
-      "rule": "app-envelope",
-      "line": "        Assert.False(json.RootElement.TryGetProperty(\"appPackageId\", out _));",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/MapAppVocabularyTests.cs",
-      "rule": "map-envelope",
-      "line": "            body = body.Replace(\"mapId\", \"mapPackageId\", StringComparison.Ordinal)",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/MapAppVocabularyTests.cs",
-      "rule": "map-envelope",
-      "line": "        Assert.False(json.RootElement.TryGetProperty(\"mapPackageId\", out _));",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/MapAppVocabularyTests.cs",
-      "rule": "map-envelope",
-      "line": "        Assert.False(json.TryGetProperty(\"mapPackageUri\", out _));",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "app-envelope",
-      "line": "    [InlineData(\"{\\\"appPackageId\\\":\\\"old\\\",\\\"appId\\\":\\\"new\\\"}\")]",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "app-envelope",
-      "line": "    [InlineData(StudioPackageFamily.App, \"honua_app_package.v1\", \"honua_app.v1\")]",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "map-envelope",
-      "line": "            Body = JsonElement.Parse(\"{\\\"appId\\\":\\\"app-one\\\",\\\"mapPackageId\\\":\\\"map-one\\\",\\\"mapId\\\":\\\"map-one\\\"}\"),",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "map-envelope",
-      "line": "        Assert.False(body.TryGetProperty(\"mapPackageId\", out _));",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "map-envelope",
-      "line": "    [InlineData(\"{\\\"mapPackageId\\\":\\\"old\\\",\\\"mapId\\\":\\\"new\\\"}\")]",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "map-envelope",
-      "line": "    [InlineData(StudioPackageFamily.Map, \"honua_map_package.v1\", \"honua_map.v1\")]",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
     },
     {
       "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppReportVocabularyMigrationTests.cs",
@@ -2957,36 +2747,6 @@
       "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppResultVocabularyMigrationTests.cs",
       "rule": "map-envelope",
       "line": "                WHERE package::jsonb ? 'mapPackageId' OR package::jsonb ? 'appPackageId'",
-      "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppStudioDraftVocabularyMigrationTests.cs",
-      "rule": "app-envelope",
-      "line": "            ('app-draft', 'app', 7, '{\"family\":\"app\",\"format\":\"honua_app_package.v1\",\"body\":{\"appPackageId\":\"app-stable\",\"mapPackageId\":\"map-stable\",\"format\":\"honua_app_package.v1\"}}');",
-      "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppStudioDraftVocabularyMigrationTests.cs",
-      "rule": "map-envelope",
-      "line": "                SELECT envelope #>> '{body,mapSpec,mapPackageId}' FROM \"{schema}\".studio_package_drafts WHERE family = 'map'",
-      "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppStudioDraftVocabularyMigrationTests.cs",
-      "rule": "map-envelope",
-      "line": "            ('app-draft', 'app', 7, '{\"family\":\"app\",\"format\":\"honua_app_package.v1\",\"body\":{\"appPackageId\":\"app-stable\",\"mapPackageId\":\"map-stable\",\"format\":\"honua_app_package.v1\"}}');",
-      "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppStudioDraftVocabularyMigrationTests.cs",
-      "rule": "map-envelope",
-      "line": "            ('immutable-digest', decode('010203', 'hex'), '{\"family\":\"map\",\"body\":{\"mapPackageId\":\"map-stable\",\"format\":\"honua_map_package.v1\"}}');",
-      "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
-    },
-    {
-      "path": "tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppStudioDraftVocabularyMigrationTests.cs",
-      "rule": "map-envelope",
-      "line": "            ('map-draft', 'map', 7, '{\"family\":\"map\",\"format\":\"honua_map_package.v1\",\"body\":{\"mapPackageId\":\"map-stable\",\"format\":\"honua_map_package.v1\",\"mapSpec\":{\"mapPackageId\":\"opaque-user-value\"}}}'),",
       "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
     },
     {
@@ -3068,57 +2828,15 @@
       "reason": "Migration fixture retains retired persisted inputs to prove canonical conversion, preservation and conflict rejection."
     },
     {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/PackageReview/PackageReviewEndpointTests.cs",
-      "rule": "map-envelope",
-      "line": "              \"map\": {{CliMapPackageJson(\"\\\"status\\\": \\\"Draft\\\", \\\"createdAt\\\": \\\"2026-09-15T00:00:00Z\\\",\")}}",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/PackageReview/PackageReviewEndpointTests.cs",
-      "rule": "map-envelope",
-      "line": "            $$\"\"\"{\"map\": {{CliMapPackageJson(\"\\\"status\\\": \\\"Shipped\\\",\")}}}\"\"\");",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/PackageReview/PackageReviewEndpointTests.cs",
-      "rule": "map-envelope",
-      "line": "        // status and createdAt are optional in honua_map.v1 and in the CLI's HonuaMapPackage.",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
-      "path": "tests/dotnet/Honua.Server.Tests/Features/PackageReview/PackageReviewEndpointTests.cs",
-      "rule": "map-envelope",
-      "line": "        using var response = await PostPublishAsync(host.Client, $$\"\"\"{\"map\": {{CliMapPackageJson(string.Empty)}}}\"\"\");",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
       "path": "docs/reference/release-notes/2026.1-rc.2.md",
       "rule": "map-envelope",
       "line": "| 236 | Report Map embeds use `mapUri` in place of `mapPackageUri`. |",
       "reason": "Upgrade table identifies the retired field so operators can understand the forward-only rename."
     },
     {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "app-envelope",
-      "line": "        var oldId = family == StudioPackageFamily.App ? \"appPackageId\" : \"mapPackageId\";",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
-      "path": "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.Vocabulary.cs",
-      "rule": "map-envelope",
-      "line": "        var oldId = family == StudioPackageFamily.App ? \"appPackageId\" : \"mapPackageId\";",
-      "reason": "Regression fixture asserts legacy immutable history reopens with canonical identities, rejects conflicting identities and preserves historical bytes."
-    },
-    {
       "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetFeature.cs",
       "rule": "dataset-reference",
       "line": "                        ResourceId = resourceId,",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/OgcClassicReadableLayerNameTests.cs",
-      "rule": "dataset-reference",
-      "line": "            $\"{GetFeatureQuery}{WebAppFixture.TestOgcLayerName}&RESOURCEID={featureId}\");",
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     },
     {
@@ -3197,12 +2915,6 @@
       "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetPropertyValue.cs",
       "rule": "dataset-reference",
       "line": "        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor, enforceResourceIdTypeMatch, requireResourceIdQualifier);",
-      "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.cs",
-      "rule": "dataset-reference",
-      "line": "            if (ParseFeatureId(rawResourceId, queriedType, enforceTypeMatch, requireTypeQualifier) is { } parsed)",
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
     },
     {
@@ -3420,18 +3132,6 @@
       "rule": "dataset-reference",
       "line": "            ET.SubElement(ET.SubElement(action, \"fes:Filter\"), \"fes:ResourceId\", {\"rid\": f\"{prefix}.{typename}.{oid}\"})",
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
-    },
-    {
-      "path": "src/Honua.Protocols/GeoServices/VersionManagementServer/VersionManagementServerEndpoints.Sessions.cs",
-      "rule": "dataset-reference",
-      "line": "            ResourceId = $\"{record.ServiceId}/{record.VersionGuid}\",",
-      "reason": "AuditEvent.ResourceId is the existing audit log contract property identifying the purged version lock, not a Honua Dataset reference."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.GeoServices.UnitTests/Source/VersionManagementServer/VersionManagementMissingOpsUnitTests.cs",
-      "rule": "dataset-reference",
-      "line": "            ResourceId = \"res-1\",",
-      "reason": "Uses the existing canonical MetadataV2StorageBinding/MetadataV2Layer contract before the deferred vocabulary migration."
     }
   ]
 }

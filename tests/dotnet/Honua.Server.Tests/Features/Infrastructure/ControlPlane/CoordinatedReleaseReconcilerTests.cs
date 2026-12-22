@@ -73,6 +73,26 @@ public sealed class CoordinatedReleaseReconcilerTests
             .Should().Be(CoordinatedReleaseStepStatus.Succeeded);
     }
 
+    [UnitTest]
+    public async Task Reconcile_ContainerRolledBackDuringItsObservationWindow_UnwindsInsteadOfPromoting()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var operation = await CreateAsync(store);
+        var container = new FakeContainerStep { ObserveOutcome = CoordinatedStepOutcome.Observing };
+        var metadata = new FakeMetadataStep();
+        var reconciler = CreateReconciler(store, container, metadata);
+
+        var held = await DriveAsync(store, operation.OperationId, reconciler, autoApprove: true);
+        container.ObserveOutcome = CoordinatedStepOutcome.RolledBack;
+        var final = await DriveAsync(store, operation.OperationId, reconciler, autoApprove: true);
+
+        held.Status.Should().Be(WorkflowOperationStatus.Reconciling, "promotion waits for the container's observation window");
+        held.CoordinatedRelease!.CurrentStep.Should().Be(CoordinatedReleaseStep.Smoke);
+        final.Status.Should().Be(WorkflowOperationStatus.RolledBack);
+        metadata.RollbackCalls.Should().Be(1, "the metadata applied on top of the rolled-back container is unwound");
+        container.RollbackCalls.Should().Be(0, "the container child already rolled itself back");
+    }
+
     [Fact]
     public async Task Reconcile_ContainerSwapGate_HoldsUntilApproved()
     {
@@ -475,7 +495,7 @@ public sealed class CoordinatedReleaseReconcilerTests
         public int RollbackCalls { get; private set; }
         public long StartedAtTicks { get; private set; }
         public long RolledBackAtTicks { get; private set; }
-        public CoordinatedStepOutcome ObserveOutcome { get; init; } = CoordinatedStepOutcome.Succeeded;
+        public CoordinatedStepOutcome ObserveOutcome { get; set; } = CoordinatedStepOutcome.Succeeded;
         public bool ThrowOnRollback { get; init; }
         public int RollbackPollsBeforeTerminal { get; init; }
         public int ObserveRollbackCalls { get; private set; }

@@ -299,7 +299,8 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentException("DateBin must be specified for date-type binning.", nameof(bin));
         }
 
-        return BuildDateBinsQuery(layerId, query, bin.DateBin.Value, geometryStorageType);
+        return BuildDateBinsQuery(
+            layerId, query, bin.DateBin.Value with { OutStatistics = bin.OutStatistics }, geometryStorageType);
     }
 
     private CoreParameterizedQuery BuildClassificationBinsQuery(
@@ -355,7 +356,7 @@ internal sealed partial class FeatureQueryBuilder
                 }
 
                 var statFieldExpr = GetFieldExpression(stat.OnStatisticField);
-                var aggregateExpr = BuildAggregateExpression(stat.StatisticType, statFieldExpr);
+                var aggregateExpr = BuildAggregateExpression(stat.StatisticType, statFieldExpr, stat.FieldType);
                 sql.Append(CultureInfo.InvariantCulture,
                     $", {aggregateExpr} AS {SanitizeAlias(stat.OutStatisticFieldName)}");
             }

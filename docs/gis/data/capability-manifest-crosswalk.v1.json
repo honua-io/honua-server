@@ -9,11 +9,11 @@
     "adjudication": "docs/gis/data/capability-manifest-adjudication.v1.json"
   },
   "summary": {
-    "manifestIdCount": 49,
-    "resolvedCount": 40,
+    "manifestIdCount": 48,
+    "resolvedCount": 39,
     "byResolution": {
       "declared-gap": 1,
-      "direct": 21,
+      "direct": 20,
       "entitlement": 8,
       "mapped": 7,
       "not-licensable": 8,
@@ -26,13 +26,6 @@
       "category": "control-plane",
       "kind": "Feature",
       "capability": "admin.multi-tenancy",
-      "resolution": "direct"
-    },
-    {
-      "manifestId": "ai.grounding",
-      "category": "ai",
-      "kind": "Feature",
-      "capability": "ai.grounding",
       "resolution": "direct"
     },
     {

@@ -4,6 +4,7 @@
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
@@ -138,6 +139,55 @@ public sealed class PublicExportPromotionTests
         catalog["stac_version"]!.GetValue<string>().Should().Be("1.1.0");
         catalog["links"]!.AsArray().Select(n => n!["href"]!.GetValue<string>())
             .Should().Contain("./publications/parcels/v1/collection.json");
+    }
+
+    [UnitTest]
+    public async Task PromoteAsync_WithEarlierRevocationStillRequested_FinishesItBeforeCopying()
+    {
+        var harness = PromotionHarness.Create();
+        await harness.StateStore.SaveRevocationAsync(new PublicExportRevocationRecord
+        {
+            RevocationId = "rev-stalled",
+            PublicationId = "parcels",
+            Reason = PublicExportRevocationService.ReasonAccessRestricted,
+            ChangeId = "chg-earlier",
+            State = PublicExportRevocationState.Requested,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        }, CancellationToken.None);
+
+        var result = await harness.Promoter.PromoteAsync(harness.Input, CancellationToken.None);
+
+        result.Status.Should().Be(PublicExportDeliveryStatus.Promoted);
+        (await harness.StateStore.ListPendingRevocationsAsync(CancellationToken.None)).Should().BeEmpty();
+        harness.PublicStorage.Objects.Keys.Should().Contain("data/publications/parcels/v1/collection.json");
+        (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None)).Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task PromoteAsync_WhenEarlierRevocationCannotFinish_StaysSignedInWithoutCopying()
+    {
+        var harness = PromotionHarness.Create(new PromotionScenario
+        {
+            InvalidationResult = new CdnInvalidationResult(CdnInvalidationOutcome.Failed, "Throttled")
+        });
+        await harness.StateStore.SaveRevocationAsync(new PublicExportRevocationRecord
+        {
+            RevocationId = "rev-stalled",
+            PublicationId = "parcels",
+            Reason = PublicExportRevocationService.ReasonAccessRestricted,
+            ChangeId = "chg-earlier",
+            State = PublicExportRevocationState.CatalogRewritten,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        }, CancellationToken.None);
+
+        var result = await harness.Promoter.PromoteAsync(harness.Input, CancellationToken.None);
+
+        result.Status.Should().Be(PublicExportDeliveryStatus.StaysSignedIn);
+        result.Reason.Should().Be(PublicExportPromoter.RevocationPendingReason);
+        harness.PublicStorage.Objects.Keys.Should().NotContain(k => k.StartsWith("data/publications/parcels/", StringComparison.Ordinal));
+        (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None)).Should().BeNull();
     }
 
     [UnitTest]

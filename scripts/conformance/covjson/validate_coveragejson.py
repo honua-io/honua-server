@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "certification"))
 from covjson_core import (  # noqa: E402,F401
     DEFAULT_PIN_PATH,
     canonical_json_bytes,
@@ -24,6 +25,9 @@ from covjson_doc import (  # noqa: E402,F401
     verify_validator_checkout,
 )
 from covjson_evidence import run_live_suite, verify_evidence  # noqa: E402,F401
+from nightly_producer_run import producer_run  # noqa: E402
+
+WORKFLOW = "coveragejson-conformance-nightly.yml"
 
 
 def _add_run_parser(sub: argparse._SubParsersAction) -> None:
@@ -37,7 +41,7 @@ def _add_run_parser(sub: argparse._SubParsersAction) -> None:
         ("--candidate-cut-at", {"required": True}), ("--fixture-revision", {}),
         ("--auth-policy-revision", {}), ("--timeout-seconds", {"type": float, "default": 30.0}),
         ("--validator-dir", {"type": Path}), ("--output-dir", {"type": Path, "required": True}),
-        ("--pin", {"type": Path, "default": DEFAULT_PIN_PATH}),
+        ("--pin", {"type": Path, "default": DEFAULT_PIN_PATH}), ("--nightly-dispatch-id", {"default": ""}),
     ):
         run_cmd.add_argument(flag, **kwargs)
 
@@ -76,6 +80,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0 if not errors else 1
     if args.command == "run":
         raw_results, evidence, passed = run_live_suite({
+            "producer_run": producer_run(args.nightly_dispatch_id, WORKFLOW),
             "base_url": args.base_url, "collection_id": args.collection_id,
             "point_coords": args.point_coords, "multipoint_coords": args.multipoint_coords,
             "cube_bbox": args.cube_bbox, "output_dir": args.output_dir,

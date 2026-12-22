@@ -30,7 +30,7 @@ internal static class McpWorkflowViewCatalog
         Name = DefaultViewName,
         Title = "Bounded discovery workflow",
         Description = "The default bounded search, describe, propose, execute, and inspect surface.",
-        Revision = "default.v2",
+        Revision = "default.v3",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -52,10 +52,9 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "propose-execute",
                 Title = "Propose and execute",
-                Description = "Compile, validate and dry-run a bounded plan, propose running it for one human approval, and inspect the job.",
+                Description = "Validate and dry-run a bounded plan, propose running it for one human approval, and inspect the job.",
                 Rules =
                 [
-                    McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),
                     McpWorkflowViewMemberRule.Exact("honua_validate_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_dry_run_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_execute_plan"),
@@ -75,7 +74,7 @@ internal static class McpWorkflowViewCatalog
             + "confirm readiness, connect and import a source, publish services, results, and maps, verify access, apply "
             + "canonical style and render, and run bounded geoprocessing. Select this view to receive only the descriptors "
             + "that path needs; the full paginated catalog is an explicit escape hatch.",
-        Revision = "setup.v8",
+        Revision = "setup.v9",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -149,7 +148,6 @@ internal static class McpWorkflowViewCatalog
                     "Plan, validate and dry-run a bounded analysis, propose running it for one human approval, then track the job and read its results.",
                 Rules =
                 [
-                    McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),
                     McpWorkflowViewMemberRule.Exact("honua_validate_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_dry_run_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_execute_plan"),
@@ -479,9 +477,8 @@ internal static class McpWorkflowViewCatalog
         Name = AnalyzeViewName,
         Title = "Analyze",
         Description =
-            "Ground a question, hand-author a plan when honua_plan_analysis returns engine fixture, "
-            + "then validate, execute, and read the job.",
-        Revision = "analyze.v2",
+            "Ground a question, hand-author a plan, then validate, execute, and read the job.",
+        Revision = "analyze.v3",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -506,7 +503,6 @@ internal static class McpWorkflowViewCatalog
                 Description = "Validate a plan and propose running it; once a person approves, read its results. A published-layer buffer is analytics.buffer-aggregate.",
                 Rules =
                 [
-                    McpWorkflowViewMemberRule.Exact("honua_plan_analysis"),
                     McpWorkflowViewMemberRule.Exact("honua_validate_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_dry_run_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_execute_plan"),

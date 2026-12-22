@@ -165,7 +165,7 @@ internal static partial class FeatureServerEndpoints
                     [statsFieldError ?? "outStatistics references an unknown field."]);
             }
 
-            dateBin = dateBin with { OutStatistics = outStats };
+            dateBin = dateBin with { OutStatistics = BindToSchemaFields(resource, outStats) };
         }
 
         // Translate the where clause through the shared filter pipeline (matching

@@ -11,6 +11,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -107,6 +108,7 @@ internal static class Wfs20DispatcherEndpoint
         // also depends on credentials, so the dispatcher prevents client storage for every caller.
         // Mirrors the WMTS and WCS classic endpoints, which opt out the same way.
         endpoints.MapMethods("/wfs", SupportedHttpMethods, HandleWfsRequest)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithMetadata(new HeadRequestRejectedEndpointMetadata(SupportedHttpMethods, ShouldRejectHead))
             .WithDisplayName("WFS 2.0 Service")
             .WithName("Wfs20Service")
@@ -197,9 +199,9 @@ internal static class Wfs20DispatcherEndpoint
                 "Invalid WFS XML request body.",
                 "request");
         }
-        catch (RequestBodyTooLargeException)
+        catch (RequestBodyTooLargeException ex)
         {
-            return StandardErrorHelpers.CreatePayloadTooLarge(context, "Request payload is too large.");
+            return StandardErrorHelpers.CreatePayloadTooLarge(context, ex.Message);
         }
         catch (ResourceAccessDeniedException)
         {
@@ -1196,6 +1198,12 @@ internal static class Wfs20DispatcherEndpoint
         if (context.Request.HasFormContentType)
         {
             var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+            if (form.Sum(static field => field.Key.Length + field.Value.Sum(static value => (long)(value?.Length ?? 0)))
+                > MaxXmlRequestBodyBytes)
+            {
+                throw new RequestBodyTooLargeException();
+            }
+
             foreach (var key in form.Keys)
             {
                 var value = form[key].FirstOrDefault();
@@ -1207,39 +1215,12 @@ internal static class Wfs20DispatcherEndpoint
             return new WfsRequestParameters(query, values);
         }
 
-        context.Request.EnableBuffering();
-        var maxXmlBodyBytes = Math.Min(MaxXmlRequestBodyBytes, RequestBodySizeGuard.ResolveMaxBodyBytes(context));
-        var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
-            context,
-            maxXmlBodyBytes,
-            cancellationToken).ConfigureAwait(false);
-        if (context.Request.Body.CanSeek)
-        {
-            context.Request.Body.Position = 0;
-        }
-
-        if (bodyRead.TooLarge)
-        {
-            throw new RequestBodyTooLargeException();
-        }
-
-        var body = bodyRead.Body;
-
-        if (string.IsNullOrWhiteSpace(body))
+        var document = await WfsXmlRequestBody.ReadAsync(context, cancellationToken).ConfigureAwait(false);
+        if (document is null)
         {
             BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
             return new WfsRequestParameters(query, values);
-        }
-
-        XDocument document;
-        try
-        {
-            document = SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace, maxXmlBodyBytes);
-        }
-        catch (XmlException ex)
-        {
-            throw new InvalidDataException("Invalid WFS XML request body.", ex);
         }
 
         var root = document.Root ?? throw new InvalidDataException("Invalid WFS XML request body.");

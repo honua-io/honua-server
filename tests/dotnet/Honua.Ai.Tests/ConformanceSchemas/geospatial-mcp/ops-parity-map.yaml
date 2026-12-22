@@ -55,6 +55,8 @@ routes:
     human-only: "Submitting a staged deploy operation is an operator control; agents propose operations and observe status instead."
   "POST /api/v1/admin/deploy/operations/{operationId}/promote":
     human-only: "Promoting a staged deploy operation is an operator control; agents propose operations and observe status instead."
+  "POST /api/v1/admin/deploy/operations/{operationId}/release-cell":
+    human-only: "Releasing the cell held by a failed restore is an operator control; agents observe operation status instead."
   "POST /api/v1/admin/deploy/operations/{operationId}/rollback":
     tool: honua_propose_rollback
   "POST /api/v1/admin/platform-release/converge":

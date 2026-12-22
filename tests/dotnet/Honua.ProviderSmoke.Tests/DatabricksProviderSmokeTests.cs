@@ -3,74 +3,25 @@
 
 namespace Honua.ProviderSmoke.Tests;
 
+// The Databricks layer is a secondary provider behind a DuckDB primary, so every shared
+// case, CQL2 and OData filters included, crosses the secondary-provider routing path.
 [Trait("Provider", "Databricks")]
+[Trait("Evidence", "StubHttpHandler")]
 public sealed class DatabricksProviderSmokeTests(DatabricksProviderWebAppFixture fixture)
-    : IClassFixture<DatabricksProviderWebAppFixture>
+    : PrimaryProviderSmokeTestsBase, IClassFixture<DatabricksProviderWebAppFixture>
 {
-    private const string PreTranslatedSqlFilterUnsupportedReason =
-        "Documented secondary-provider limitation matching SqlServerProviderSmokeTests: " +
-        "no Databricks ISqlFilterTranslator is registered in the shared pipeline, so OGC API " +
-        "CQL2 and OData $filter emit a primary-provider SqlFilter with Where=null that " +
-        "DatabricksFeatureQueryBuilder explicitly rejects with NotSupportedException. " +
-        "FeatureServer's canonical where= path works and is covered by " +
-        "FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures.";
-
-    private HttpClient Client => fixture.Client;
+    protected override HttpClient Client => fixture.Client;
 
     [IntegrationTest]
     [Protocol(ProtocolNames.FeatureServer)]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures()
+    public async Task FeatureServer_QueryWithWhereClause_IsAnsweredByTheWarehouse()
     {
+        var before = fixture.StubHandler.RequestCount;
+
         await ProviderSmokeProtocolChecks.AssertFeatureServerWhereAsync(Client);
-        fixture.StubHandler.RequestCount.Should().BeGreaterThan(0);
+
+        fixture.StubHandler.RequestCount.Should().BeGreaterThan(before);
     }
-
-    [IntegrationTest]
-    [Protocol(ProtocolNames.FeatureServer)]
-    [Operation(Operations.Query)]
-    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public Task FeatureServer_QueryWithBbox_ReturnsWindowedFeatures()
-        => ProviderSmokeProtocolChecks.AssertFeatureServerBboxAsync(Client);
-
-    [IntegrationTest]
-    [Protocol(ProtocolNames.OgcApiFeatures)]
-    [Operation(Operations.Query)]
-    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public Task OgcFeatures_Items_ReturnsAllSeededFeatures()
-        => ProviderSmokeProtocolChecks.AssertOgcFeaturesItemsAsync(Client);
-
-    [IntegrationTest(Skip = PreTranslatedSqlFilterUnsupportedReason)]
-    [Protocol(ProtocolNames.OgcApiFeatures)]
-    [Operation(Operations.CqlFilter)]
-    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public Task OgcFeatures_ItemsWithCql2Filter_NotSupportedForDatabricks() => Task.CompletedTask;
-
-    [IntegrationTest]
-    [Protocol(ProtocolNames.ODataV4)]
-    [Operation(Operations.Query)]
-    [Endpoint("GET /odata/Features({layerId})")]
-    public Task OData_Features_ReturnsAllSeededFeatures()
-        => ProviderSmokeProtocolChecks.AssertODataFeaturesAsync(Client);
-
-    [IntegrationTest(Skip = PreTranslatedSqlFilterUnsupportedReason)]
-    [Protocol(ProtocolNames.ODataV4)]
-    [Operation(Operations.ODataFilter)]
-    [Endpoint("GET /odata/Features({layerId})?$filter=name eq 'value'")]
-    public Task OData_FeaturesWithFilter_NotSupportedForDatabricks() => Task.CompletedTask;
-
-    [IntegrationTest]
-    [Protocol(ProtocolNames.OgcApiTiles)]
-    [Operation(Operations.GetTileMetadata)]
-    [Endpoint("GET /tiles/{layerId}/tile.json")]
-    public Task Tiles_TileJson_ReturnsMetadata()
-        => ProviderSmokeProtocolChecks.AssertTileJsonAsync(Client);
-
-    [IntegrationTest]
-    [Protocol(ProtocolNames.OgcApiTiles)]
-    [Operation(Operations.GetTile)]
-    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public Task Tiles_RasterTile_ReturnsNonEmptyPng()
-        => ProviderSmokeProtocolChecks.AssertRasterTileAsync(Client);
 }

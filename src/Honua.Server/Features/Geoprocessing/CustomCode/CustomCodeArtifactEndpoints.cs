@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -43,6 +44,7 @@ internal static class CustomCodeArtifactEndpoints
             .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("UploadCustomCodeArtifact")
+            .WithMetadata(StreamedUploadEndpointMetadata.WithCeiling(MaximumArtifactBytes))
             .WithSummary("Upload an immutable output using a job and attempt bound callback credential")
             .Produces(StatusCodes.Status201Created)
             .Produces(StatusCodes.Status200OK)
@@ -55,6 +57,7 @@ internal static class CustomCodeArtifactEndpoints
         endpoints.MapGet("/api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}", DownloadAsync)
             .WithTags("Geoprocessing")
             .WithName("DownloadCustomCodeArtifact")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download an authorized immutable custom-code output")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -70,6 +73,7 @@ internal static class CustomCodeArtifactEndpoints
             .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("DownloadPackModelWeights")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Stream release-pinned model weights using a redeemed job-attempt capability credential")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -574,7 +578,7 @@ internal static class CustomCodeArtifactEndpoints
 
     private static bool LiveAttempt(ExecutionJobRecord? job, int attempt, string credential)
         => job is not null && job.Spec.Kind == ExecutionJobKind.Geoprocessing
-            && CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
+            && RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile)
             && job.AttemptCount == attempt
             && (job.Status == ExecutionJobStatus.Running
                 || (job.Status == ExecutionJobStatus.Queued

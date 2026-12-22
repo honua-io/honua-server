@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Exports;
 using Honua.Infrastructure.Authentication;
@@ -21,6 +22,7 @@ internal static class ExportReadEndpoints
             .WithSummary("Resolve an Export to its current Version's collection document");
         group.MapMethods("/{version}/{fileName}", ["GET", "HEAD"], VersionAsync)
             .WithName("GetExportVersionFile")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Read an authorized Export collection document or file with byte ranges");
         return endpoints;
     }

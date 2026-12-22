@@ -129,6 +129,56 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task DurableCloudRestore_SubmissionRefusedBeforeCreation_CheckpointsTheRefusal()
+    {
+        var phase = await CheckpointedPhaseAfterUnconfirmedSubmissionAsync(
+            new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed) { RefusedBeforeCreation = true });
+
+        phase.Should().Be(RestoreDeployAdmission.RdsRefusedPhase);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task DurableCloudRestore_UnconfirmedSubmissionThatMayHaveCreated_StaysAtSubmission()
+    {
+        var phase = await CheckpointedPhaseAfterUnconfirmedSubmissionAsync(
+            new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed));
+
+        phase.Should().Be("submitting-rds");
+    }
+
+    private static async Task<string> CheckpointedPhaseAfterUnconfirmedSubmissionAsync(RdsRestoreSubmission submission)
+    {
+        var harness = NewHarness();
+        harness.Submission = submission;
+        var saved = new WorkflowOperationRecord
+        {
+            OperationId = "restore-1",
+            Kind = WorkflowOperationKind.PreMigrationRestore,
+            Status = WorkflowOperationStatus.Reconciling,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            PreMigrationRestore = new PreMigrationRestoreContext { Phase = "acting", ApprovedBy = "approver", Payload = "{}" }
+        };
+        var store = Substitute.For<IWorkflowOperationStore>();
+        store.GetAsync(saved.OperationId, Arg.Any<CancellationToken>()).Returns(_ => saved);
+        store.TrySetAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                saved = call.Arg<WorkflowOperationRecord>();
+                return true;
+            });
+        var starter = new DurableRestoreWorker.CheckpointStarter(store, null!, null!, saved);
+
+        var completion = await harness.Coordinator.ExecuteAsync(Payload(SnapshotId), Request(), starter, CancellationToken.None);
+
+        completion.Code.Should().Be(PreMigrationRestoreCodes.ProviderFailed);
+        harness.Events.Should().Contain("begin");
+        return saved.PreMigrationRestore!.Phase;
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task CloudRestore_PointsTheSecretAndReadsBackBeforeStarting()
     {
         var harness = NewHarness();
@@ -442,7 +492,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
         var directory = Directory.CreateTempSubdirectory("honua-audit-").FullName;
         try
         {
-            var path = Path.Combine(directory, "audit.jsonl");
+            var path = Path.Join(directory, "audit.jsonl");
             var audit = new FilePreMigrationRestoreAudit(Options.Create(new RestoreCellOptions { AuditPath = path }));
             var line = new PreMigrationRestoreAuditLine
             {
@@ -590,6 +640,8 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
         public RdsNewInstance Restored { get; set; } = new(true, "db.internal", null);
 
+        public RdsRestoreSubmission Submission { get; set; } = new(false, null, PreMigrationRestoreCodes.ProviderFailed);
+
         public RdsRestoreRequest? RestoreRequest { get; set; }
 
         public bool CustomerOk { get; set; } = true;
@@ -653,7 +705,10 @@ public sealed class PreMigrationRestoreCoordinatorTests
         }
 
         public Task<RdsRestoreSubmission> BeginAsync(RdsRestoreRequest request, CancellationToken cancellationToken)
-            => Task.FromResult(new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ProviderFailed));
+        {
+            harness.Events.Add("begin");
+            return Task.FromResult(harness.Submission);
+        }
 
         public Task<RdsNewInstance> ObserveAsync(string instanceId, string resourceId, CancellationToken cancellationToken)
             => Task.FromResult(new RdsNewInstance(false, null, PreMigrationRestoreCodes.ProviderFailed));

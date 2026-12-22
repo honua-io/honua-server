@@ -56,6 +56,10 @@ public sealed record OperationGatewayRequest
 
     public string? IdempotencyKey { get; init; }
 
+    // Binds the idempotency key to what this request asks for: a later request under the same key
+    // with another fingerprint is refused instead of being handed the earlier proposal.
+    public string? IdempotencyRequestFingerprint { get; init; }
+
     public OperationProposalPlan? Plan { get; init; }
 
     public string? ExecutionPayload { get; init; }
@@ -99,6 +103,8 @@ public sealed record OperationGatewayResult
     public string? ExecutionOperationId { get; init; }
 
     public string? Message { get; init; }
+
+    public bool IsIdempotencyConflict { get; init; }
 
     public IReadOnlyList<string> BlockingReasons { get; init; } = [];
 }

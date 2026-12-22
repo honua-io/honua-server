@@ -35,7 +35,7 @@ internal static class OidcTokenValidationParametersFactory
 
         var issuers = new HashSet<string>(StringComparer.Ordinal);
         var audiences = new HashSet<string>(StringComparer.Ordinal);
-        var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var authorities = new List<string>();
 
         foreach (var provider in OidcProviderCatalog.GetProviders(options, runtimeProviders))
@@ -79,7 +79,7 @@ internal static class OidcTokenValidationParametersFactory
                 }
 
                 var issuer = securityToken?.Issuer;
-                if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(issuer, out var allowedForIssuer))
+                if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(AudiencePairingKey(issuer), out var allowedForIssuer))
                 {
                     return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
                 }
@@ -127,7 +127,8 @@ internal static class OidcTokenValidationParametersFactory
     internal static bool AcceptClientIdAudience(OidcAuthenticationOptions options, SecurityToken? token)
     {
         if (options.Generic is not { IsValid: true, AcceptClientIdAsAudience: true } provider ||
-            !string.Equals(token?.Issuer, provider.Authority?.Trim(), StringComparison.Ordinal))
+            token?.Issuer is not { } issuer || provider.Authority is not { } authority ||
+            !string.Equals(AudiencePairingKey(issuer), AudiencePairingKey(authority), StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -171,7 +172,7 @@ internal static class OidcTokenValidationParametersFactory
 
         var issuers = new HashSet<string>(StringComparer.Ordinal);
         var audiences = new HashSet<string>(StringComparer.Ordinal);
-        var pairing = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var pairing = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         AddProviderBinding(provider, options, issuers, audiences, pairing, authorities: []);
 
         var narrowed = parameters.Clone();
@@ -183,6 +184,10 @@ internal static class OidcTokenValidationParametersFactory
                 audiences.Contains(audience));
         return narrowed;
     }
+
+    // Discovery accepts an issuer that spells the authority with or without a trailing slash, and both
+    // spellings must select that provider's audiences rather than the union of every provider's.
+    private static string AudiencePairingKey(string issuer) => issuer.Trim().TrimEnd('/');
 
     private static void AddProviderBinding(
         OidcProviderRegistration provider,
@@ -223,10 +228,11 @@ internal static class OidcTokenValidationParametersFactory
         foreach (var issuer in providerIssuers)
         {
             issuers.Add(issuer);
-            if (!audiencesByIssuer.TryGetValue(issuer, out var set))
+            var pairingKey = AudiencePairingKey(issuer);
+            if (!audiencesByIssuer.TryGetValue(pairingKey, out var set))
             {
                 set = new HashSet<string>(StringComparer.Ordinal);
-                audiencesByIssuer[issuer] = set;
+                audiencesByIssuer[pairingKey] = set;
             }
 
             foreach (var audience in providerAudiences)

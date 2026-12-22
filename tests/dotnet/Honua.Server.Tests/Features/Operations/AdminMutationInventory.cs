@@ -120,6 +120,7 @@ internal static class AdminMutationInventory
         new("registerSceneDataset", Classification.MigrationBacklog, "Pending ADR 0089 migration (Scenes family)."),
         new("registerZarrStore", Classification.MigrationBacklog, "Pending ADR 0089 migration (Zarr Stores family)."),
         new("rejectOperationProposal", Classification.ControlPlaneOrAuth, "Human proposal rejection gate; cannot be agent-approved."),
+        new("releaseRestoreCell", Classification.ControlPlaneOrAuth, "Human-approved failed-restore cell release; API keys and MCP tokens cannot call it."),
         new("removeClientCertificateRevocation", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),
         new("removeInvestigationLink", Classification.MigrationBacklog, "Pending ADR 0089 migration (Investigations family)."),
         new("removeInvestigationPin", Classification.MigrationBacklog, "Pending ADR 0089 migration (Investigations family)."),

@@ -18,6 +18,7 @@ public sealed class SecureConnectionResolverSslModeTests
     [Trait("Tier", "Fast")]
     [SecurityTest]
     [Theory]
+    [InlineData("Disable")]
     [InlineData("Allow")]
     [InlineData("Prefer")]
     public async Task ResolveConnectionStringAsync_SslRequiredWithFallbackMode_ThrowsInvalidOperation(string sslMode)

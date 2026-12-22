@@ -354,7 +354,7 @@ internal static class OgcCommonUtilities
                 var displayTitle = WebUtility.HtmlEncode(linkTitle ?? rel ?? href);
                 var relLabel = !string.IsNullOrEmpty(rel) ? $" <span class=\"rel\">[{WebUtility.HtmlEncode(rel)}]</span>" : string.Empty;
                 var htmlHref = type != null && !type.Contains("html", StringComparison.OrdinalIgnoreCase)
-                    ? href + (href.Contains('?') ? "&" : "?") + "f=html"
+                    ? ToHtmlNavigationHref(href, rel)
                     : href;
 
                 sb.Append($"<li><a href=\"{WebUtility.HtmlEncode(htmlHref)}\">{displayTitle}{relLabel}</a></li>");
@@ -371,6 +371,31 @@ internal static class OgcCommonUtilities
             return string.Empty;
         }
     }
+
+    // Links on an HTML page navigate as HTML, so their format becomes html. Alternate links
+    // name another representation of the same resource and keep their own format.
+    internal static string ToHtmlNavigationHref(string href, string? rel)
+    {
+        if (string.Equals(rel, "alternate", StringComparison.OrdinalIgnoreCase))
+        {
+            return href;
+        }
+
+        var fragmentStart = href.IndexOf('#', StringComparison.Ordinal);
+        var fragment = fragmentStart >= 0 ? href[fragmentStart..] : string.Empty;
+        var withoutFragment = fragmentStart >= 0 ? href[..fragmentStart] : href;
+        var queryStart = withoutFragment.IndexOf('?', StringComparison.Ordinal);
+        var path = queryStart >= 0 ? withoutFragment[..queryStart] : withoutFragment;
+        var parameters = queryStart >= 0
+            ? withoutFragment[(queryStart + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Where(static parameter => !IsFormatParameter(parameter))
+            : [];
+        return $"{path}?{string.Join('&', parameters.Append("f=html"))}{fragment}";
+    }
+
+    private static bool IsFormatParameter(string parameter)
+        => parameter.Equals("f", StringComparison.OrdinalIgnoreCase)
+           || parameter.StartsWith("f=", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsSafeHtmlHref(string? href)
     {

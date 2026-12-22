@@ -8,6 +8,8 @@ using Honua.Ai.Protocols.Mcp;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -202,6 +204,32 @@ public sealed class McpAgentUsageTrackerTests
     {
         var classified = McpAgentUsageTracker.ClassifyRefusal(code);
         McpAgentUsageTracker.RefusalValue(classified).Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void AddMcpAgentUsage_NoInstallSetting_LeavesIntentCaptureOff()
+        => SnapshotFromInstallSettings(captureSetting: null).IntentCaptureEnabled.Should().BeFalse();
+
+    [UnitTest]
+    public void AddMcpAgentUsage_InstallSettingOn_CapturesIntentForConfiguredWindow()
+    {
+        var snapshot = SnapshotFromInstallSettings(captureSetting: "true");
+
+        snapshot.IntentCaptureEnabled.Should().BeTrue();
+        snapshot.Window.Should().Be(TimeSpan.FromMinutes(15));
+    }
+
+    private static McpAgentUsageSnapshot SnapshotFromInstallSettings(string? captureSetting)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Mcp:AgentUsage:CaptureAgentIntent"] = captureSetting,
+                ["Mcp:AgentUsage:DefaultWindowMinutes"] = "15",
+            })
+            .Build();
+        using var provider = new ServiceCollection().AddMcpAgentUsage(configuration).BuildServiceProvider();
+        return provider.GetRequiredService<McpAgentUsageTracker>().Snapshot();
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

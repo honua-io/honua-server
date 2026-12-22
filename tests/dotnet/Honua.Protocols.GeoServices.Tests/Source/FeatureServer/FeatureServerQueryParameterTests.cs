@@ -174,7 +174,6 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     [Theory]
     [InlineData("gdbVersion=sde.DEFAULT")]
     [InlineData("quantizationParameters=1")]
-    [InlineData("datumTransformation=4326")]
     [InlineData("returnExceededLimitFeatures=true")]
     [InlineData("returnTrueCurves=true")]
     [Operation(Operations.Query)]
@@ -186,6 +185,24 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(JsonValueKind.Array);
+    }
+
+    // 4326 is a CRS WKID, not a datum transformation WKID, and GeoServicesDatumTransformationResolver
+    // rejects unsupported datumTransformation WKIDs rather than silently substituting.
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_WithUnsupportedDatumTransformationWkid_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&datumTransformation=4326");
+
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorDetailContainsAsync(
+            response, 400, "datumTransformation WKID 4326 is not supported");
     }
 
     // ReturnExceededLimitFeatures must be accepted (not 400) alongside
@@ -201,6 +218,10 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         content.Should().NotContain("Unsupported query parameters");
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("count", out var count).Should().BeTrue(content);
+        count.ValueKind.Should().Be(JsonValueKind.Number);
     }
 
     // A negative resultRecordCount must still be rejected.
@@ -232,6 +253,14 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         content.Should().NotContain("cannot exceed");
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.GetArrayLength().Should().BeLessThanOrEqualTo(10000);
+        if (doc.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded))
+        {
+            exceeded.ValueKind.Should().BeOneOf(JsonValueKind.True, JsonValueKind.False);
+        }
     }
 
     // An unknown geometryType must be rejected, not coerced to an envelope.
@@ -259,6 +288,8 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
 
         var queryResponse = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
         queryResponse.Should().NotBeNull();
@@ -276,7 +307,12 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
         var payload = await response.Content.ReadAsByteArrayAsync();
-        payload.Should().NotBeEmpty();
+        var decoded = FeatureCollectionPBufferAssertions.Decode(payload);
+        var features = decoded.QueryResult.FeatureResult;
+        features.Should().NotBeNull("f=pbf query must emit featureResult");
+        features!.ObjectIdFieldName.Should().NotBeNullOrWhiteSpace();
+        features.FieldCount.Should().BeGreaterThan(0);
+        features.FeatureCount.Should().BeGreaterThan(0);
     }
 
     [IntegrationTest]
@@ -1629,5 +1665,9 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(JsonValueKind.Array);
     }
 }

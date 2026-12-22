@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
@@ -27,6 +28,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public required AxisOrder AxisOrder { get; init; }
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public required string CrsUri { get; init; }
+        public MetadataV2Layer? Publication { get; init; }
     }
 
     private StreamingCsvItemsResult CreateStreamingCsvResult(
@@ -55,6 +57,7 @@ internal sealed partial class OgcFeaturesQueryHandler
             ExposedFields = query.ExposedFields,
             Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false)
         };
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(query.Publication);
         await foreach (var feature in store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken)
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {

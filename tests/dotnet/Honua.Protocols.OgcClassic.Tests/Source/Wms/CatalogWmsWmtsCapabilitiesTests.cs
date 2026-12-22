@@ -129,6 +129,25 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
     }
 
     [IntegrationTest]
+    [Protocol(TestProtocols.Wmts10)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/services/{serviceId}/wmts")]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetCapabilities")]
+    public async Task ServiceWmts_GetCapabilities_DynamicDrawingService_AdvertisesOnlyKvpEncoding()
+    {
+        await WithFixtureAsync(async fixture =>
+        {
+            var (doc, ids) = await FetchWmtsIdentifiersAsync(fixture.Client, "/ogc/services/dynamic_svc/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0");
+            ids.Should().Contain("dynamic_svc:Dynamic_Map");
+            doc.Descendants().Where(e => e.Name.LocalName == "ResourceURL").Should().BeEmpty();
+            doc.Descendants().Where(e => e.Name.LocalName == "ServiceMetadataURL").Should().BeEmpty();
+            doc.Descendants().Where(e => e.Name.LocalName == "Value")
+                .Select(e => e.Value)
+                .Should().Contain("KVP").And.NotContain("RESTful");
+        });
+    }
+
+    [IntegrationTest]
     [Protocol(TestProtocols.Wms13)]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /ogc/wms")]

@@ -11,6 +11,8 @@ internal static class ContentPublicationBodyValidator
 {
     public static void Validate(ContentPublicationKind kind, string? contentPayload)
     {
+        RejectNulCharacter(contentPayload);
+
         if (kind is not (ContentPublicationKind.Report or ContentPublicationKind.Dashboard))
         {
             return;
@@ -84,6 +86,17 @@ internal static class ContentPublicationBodyValidator
             {
                 throw new ContentPublicationValidationException(errors);
             }
+        }
+    }
+
+    private static void RejectNulCharacter(string? contentPayload)
+    {
+        if (contentPayload?.Contains('\0') == true)
+        {
+            throw new ContentPublicationValidationException(
+                "contentPayload must not contain the NUL character (U+0000).",
+                code: "publication.contentPayload.nulCharacter",
+                path: "/contentPayload");
         }
     }
 

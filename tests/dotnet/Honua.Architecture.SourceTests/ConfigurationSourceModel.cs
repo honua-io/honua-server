@@ -258,51 +258,6 @@ internal static partial class ConfigurationSourceModel
         return separator < 0 ? typeName : typeName[(separator + 1)..];
     }
 
-    internal static string StripComments(string source)
-    {
-        var result = new StringBuilder(source.Length);
-        var index = 0;
-        while (index < source.Length)
-        {
-            var current = source[index];
-            if (current == '/' && index + 1 < source.Length && source[index + 1] == '/')
-            {
-                while (index < source.Length && source[index] != '\n')
-                {
-                    result.Append(' ');
-                    index++;
-                }
-
-                continue;
-            }
-
-            if (current == '/' && index + 1 < source.Length && source[index + 1] == '*')
-            {
-                result.Append("  ");
-                index += 2;
-                while (index < source.Length)
-                {
-                    if (source[index] == '*' && index + 1 < source.Length && source[index + 1] == '/')
-                    {
-                        result.Append("  ");
-                        index += 2;
-                        break;
-                    }
-
-                    result.Append(source[index] == '\n' ? '\n' : ' ');
-                    index++;
-                }
-
-                continue;
-            }
-
-            result.Append(current);
-            index++;
-        }
-
-        return result.ToString();
-    }
-
     internal static string StripCommentsAndLiterals(string source)
     {
         var result = new StringBuilder(source.Length);

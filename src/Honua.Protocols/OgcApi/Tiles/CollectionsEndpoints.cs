@@ -241,7 +241,7 @@ internal static class CollectionsEndpoints
             MetadataV2Layer publication)
     {
         if (!lookup.Snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-            !ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol) ||
+            !ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiTilesProtocol) ||
             !lookup.Snapshot.IsRoutable(publication))
         {
             return (null, false, false);

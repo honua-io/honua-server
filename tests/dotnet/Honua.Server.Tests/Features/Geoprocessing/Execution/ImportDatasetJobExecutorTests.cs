@@ -2,9 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Security.Abstractions;
@@ -90,13 +93,12 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
     [Endpoint("POST /ogc/processes/{processId}/execution")]
     public async Task ExecuteAsync_StagedGeoJson_ImportsFlattensRefreshesAndRecordsProvenance()
     {
-        // Arrange — resolve the executor exactly as the worker host would.
-        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
+        // Arrange — RunAsAsync resolves the executor exactly as the worker host would.
         var context = new RecordingJobExecutionContext("op-import-dataset");
         var job = BuildJobRecord();
 
         // Act — run the full durable pipeline end-to-end.
-        var result = await executor.ExecuteAsync(job, context, CancellationToken.None);
+        var result = await RunAsAsync("admin", job, context);
 
         // Assert — terminal success and ordered progress to 100%.
         result.Status.Should().Be(
@@ -151,7 +153,6 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
     [Endpoint("POST /ogc/processes/{processId}/execution")]
     public async Task ExecuteAsync_MissingRequiredInput_FailsWithoutPublishing()
     {
-        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
         var context = new RecordingJobExecutionContext("op-import-missing");
 
         // Omit the required 'layerName' input.
@@ -159,7 +160,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         parameters.Remove($"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.layerName");
         var job = BuildJobRecord(parameters);
 
-        var result = await executor.ExecuteAsync(job, context, CancellationToken.None);
+        var result = await RunAsAsync("admin", job, context);
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.ErrorMessage.Should().Contain("layerName");
@@ -171,8 +172,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
     [Endpoint("POST /ogc/processes/{processId}/execution")]
     public async Task ExecuteAsync_SecondRun_ReplacesTheRowsAndRefreshesTheLayerItPublished()
     {
-        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
-        var first = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("import-first"), CancellationToken.None);
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-first"));
         first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
         var layerId = await ReadPublishedLayerIdAsync();
         await File.WriteAllTextAsync(_stagedFilePath, """
@@ -180,7 +180,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
             {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
             """);
 
-        var second = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("import-second"), CancellationToken.None);
+        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-second"));
 
         second.Status.Should().Be(ExecutionJobStatus.Succeeded, second.ErrorMessage);
         (await ReadPublishedLayerIdAsync()).Should().Be(layerId);
@@ -189,6 +189,67 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId";
         command.Parameters.AddWithValue("layerId", layerId);
         (await command.ExecuteScalarAsync()).Should().Be(1L, "the layer's snapshot follows the replaced rows");
+    }
+
+    [IntegrationTheory]
+    [InlineData("as-configured")]
+    [InlineData("upper-case")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_SecondRunBySubmitterWithoutWriteAccessToThePublishedLayer_IsRefusedAndKeepsTheRows(
+        string schemaSpelling)
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-owner"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var layerId = await ReadPublishedLayerIdAsync();
+        await File.WriteAllTextAsync(_stagedFilePath, """
+            {"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
+            """);
+
+        var parameters = BuildBaseParameters();
+        if (schemaSpelling == "upper-case")
+        {
+            parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.targetSchema"] =
+                _operationalSchema.ToUpperInvariant();
+        }
+
+        var second = await RunAsAsync("analyst", BuildJobRecord(parameters), new RecordingJobExecutionContext("import-other"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        second.ErrorMessage.Should().Contain("destination denied");
+        (await ReadPublishedLayerIdAsync()).Should().Be(layerId);
+        await AssertImportedTableHasRowsAsync();
+        (await PublishedFieldNamesAsync(layerId)).Should().Contain("name");
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId";
+        command.Parameters.AddWithValue("layerId", layerId);
+        (await command.ExecuteScalarAsync()).Should().Be(3L, "the refused run must not touch the layer's rows");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_WithoutSubmitter_IsRefusedBeforeImporting()
+    {
+        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
+
+        var result = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("import-anonymous"), CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorMessage.Should().Contain("destination denied");
+        (await ReadPublishedLayerIdAsync()).Should().Be(0);
+    }
+
+    private async Task<JobExecutionResult> RunAsAsync(string role, ExecutionJobRecord job, IJobExecutionContext context)
+    {
+        using var scope = JobSecurityScope.Begin(new JobSecurityContext(
+            PrincipalId: $"import-{role}",
+            TenantId: null,
+            Claims: [new JobSecurityClaim(ClaimTypes.Role, role)]));
+        return await _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>()
+            .ExecuteAsync(job, context, CancellationToken.None);
     }
 
     private ExecutionJobRecord BuildJobRecord(Dictionary<string, string>? parameters = null) =>
@@ -217,8 +278,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         var parameters = BuildBaseParameters();
         parameters.Remove($"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.targetSrid");
 
-        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
-        var result = await executor.ExecuteAsync(BuildJobRecord(parameters), new RecordingJobExecutionContext("projected-import-kept"), CancellationToken.None);
+        var result = await RunAsAsync("admin", BuildJobRecord(parameters), new RecordingJobExecutionContext("projected-import-kept"));
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
         var stored = await ReadPublishedGeometryAsync();
@@ -234,8 +294,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
     {
         await WriteProjectedSourceAsync();
 
-        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
-        var result = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("projected-import-reprojected"), CancellationToken.None);
+        var result = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("projected-import-reprojected"));
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
         var stored = await ReadPublishedGeometryAsync();

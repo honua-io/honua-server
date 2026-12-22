@@ -452,6 +452,7 @@ internal static partial class MapServerEndpoints
                         sqlFilter,
                         stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                         stableOrderFieldType: stableOrderField?.Type);
+                    using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                     started = trace.Start();
                     var layerReader = prepared is null
                         ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)

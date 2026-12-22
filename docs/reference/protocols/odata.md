@@ -47,7 +47,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | `$search` | Implemented | Full-text across string fields; AND/OR/NOT and quoted phrases. |
 | `$apply` | Implemented | `aggregate`, `groupby`, `filter`, `compute` transformations, composable into a `/`-separated pipeline. See [$apply aggregation](#apply-aggregation). |
 | `$deltatoken` | Implemented | Durable authorized query snapshots via `@odata.deltaLink`; see change tracking below. |
-| `$format` | Partial | `json` / `application/json` only. |
+| `$format` | Partial | `json` / `application/json`, and `parquet` for Features. A GeoParquet response holds one page (`$top`, capped to the server page size); when more rows remain, its `Link` header carries the `rel="next"` URL. |
 
 ## Change tracking
 

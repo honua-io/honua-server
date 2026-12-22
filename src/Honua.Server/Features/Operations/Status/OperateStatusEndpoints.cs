@@ -21,7 +21,7 @@ internal static class OperateStatusEndpoints
             .WithSummary("Get the server-authoritative aggregated operational status")
             .WithDescription(
                 "Returns a server-computed overall verdict (healthy/degraded/unhealthy), per-domain "
-                + "rollups (deploys, jobs, alerts, migrations, findings, telemetry backends), the platform "
+                + "rollups (deploys, jobs, alerts, migrations, findings, telemetry backends, agent usage), the platform "
                 + "SLO source posture, and a separately named replica-local retained-tail diagnostic. "
                 + "Accepts a read-only ops:read "
                 + "credential as well as admin keys.")

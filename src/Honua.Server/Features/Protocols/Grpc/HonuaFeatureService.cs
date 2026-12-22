@@ -127,15 +127,16 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         _editReceipts = editReceipts;
     }
 
-    internal static void ConfigureReadOnlyEndpoints(IEndpointConventionBuilder builder)
+    internal static void DeclareRequestKinds(IEndpointConventionBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Add(endpoint =>
         {
-            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route }
-                && IsReadOnlyRpcRoute(route))
+            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route })
             {
-                endpoint.Metadata.Add(ReadOnlyRequestMetadata.Instance);
+                endpoint.Metadata.Add(IsReadOnlyRpcRoute(route)
+                    ? ReadOnlyRequestMetadata.Instance
+                    : HandlerAuthorizedEndpointMetadata.Instance);
             }
         });
     }
@@ -407,6 +408,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         try
         {
+            await InvalidateEditedLayerAsync(layer, reported).ConfigureAwait(false);
             await PublishFeatureChangeEventsAsync(
                 request.ServiceId ?? "unknown",
                 layer.StorageLayerId,
@@ -671,6 +673,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             Geometry = update.Geometry ?? stored.Geometry,
             PreserveOmittedMaskedAttributes = true
         };
+
+    private Task InvalidateEditedLayerAsync(GrpcLayerContext layer, FeatureEditResult committed)
+        => committed.CreateResults.Concat(committed.UpdateResults).Concat(committed.DeleteResults).Any(row => row.IsSuccess)
+            ? _mutationEventService.InvalidatePublishedLayerAsync(layer.Publication, layer.StorageLayerId)
+            : Task.CompletedTask;
 
     private async Task PublishFeatureChangeEventsAsync(
         string serviceId,

@@ -48,7 +48,6 @@ internal sealed class DoubleSlashPathNormalizationStartupFilter : IStartupFilter
         new("/saml"),
         new("/internal"),
         new("/v1/spec"),
-        new("/v1/grounding/spec"),
     ];
 
     private static readonly PathString[] VersionedControlPlaneSegments =

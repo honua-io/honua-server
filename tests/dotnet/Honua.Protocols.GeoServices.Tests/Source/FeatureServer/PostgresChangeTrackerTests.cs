@@ -192,6 +192,49 @@ public sealed class PostgresChangeTrackerTests : IClassFixture<WebAppFixture>
 
     [IntegrationTest]
     [Operation(Operations.ExtractChanges)]
+    public async Task GetChangesInWindow_WithKeysetCursorOnSharedGeneration_PagesWithoutGapsOrDuplicates()
+    {
+        const int layerId = 990138;
+        var tracker = _fixture.GetService<IChangeTracker>();
+        var baseline = await tracker.GetCurrentGenerationAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var sharedGenCmd = new Npgsql.NpgsqlCommand(
+            "SELECT nextval('honua.sync_generation');", connection);
+        var sharedGen = (long)(await sharedGenCmd.ExecuteScalarAsync())!;
+        await using var insert = new Npgsql.NpgsqlCommand("""
+            INSERT INTO honua.feature_changes (generation, layer_id, objectid, operation)
+            SELECT $1, 990138, objectid, 1
+            FROM generate_series(9301, 9304) AS objectid
+            ORDER BY objectid DESC;
+            """, connection);
+        insert.Parameters.AddWithValue(sharedGen);
+        await insert.ExecuteNonQueryAsync();
+        var through = await tracker.GetCurrentGenerationAsync();
+
+        var page1 = await tracker.GetChangesInWindowAsync(new FeatureChangeWindow
+        {
+            SinceGeneration = baseline,
+            ThroughGeneration = through,
+            LayerIds = [layerId],
+            Limit = 2
+        });
+        var last = page1[^1];
+        var page2 = await tracker.GetChangesInWindowAsync(new FeatureChangeWindow
+        {
+            SinceGeneration = Math.Max(baseline, last.Generation - 1),
+            ThroughGeneration = through,
+            LayerIds = [layerId],
+            Limit = 2,
+            AfterGeneration = last.Generation,
+            AfterObjectId = last.ObjectId
+        });
+
+        page1.Select(change => change.ObjectId).Should().Equal(9301L, 9302L);
+        page2.Select(change => change.ObjectId).Should().Equal(9303L, 9304L);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
     public async Task GetChangesInWindow_WhenSameFeatureChangesLater_CollapsesOnlyInsideTheWindow()
     {
         const int layerId = 990136;

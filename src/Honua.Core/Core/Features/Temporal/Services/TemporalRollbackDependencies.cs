@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Temporal.Abstractions;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.Temporal.Services;
 
@@ -15,7 +14,5 @@ public sealed class TemporalRollbackDependencies
 
     public required IChangeTracker ChangeTracker { get; init; }
 
-    public required ITemporalCorrectiveJobSink JobSink { get; init; }
-
-    public IServiceScopeFactory? ScopeFactory { get; init; }
+    public required ITemporalRollbackAnnouncer Announcer { get; init; }
 }

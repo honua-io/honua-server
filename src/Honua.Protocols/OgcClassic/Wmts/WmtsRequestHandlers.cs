@@ -75,9 +75,6 @@ internal static partial class WmtsRequestHandlers
         public MetadataV2GraphSnapshot? Snapshot { get; init; }
     }
 
-    private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
-
     [Flags]
     private enum WmtsCapabilitiesSections
     {
@@ -169,7 +166,7 @@ internal static partial class WmtsRequestHandlers
             }
 
             var svcDef = serviceResult.Resource!;
-            if (!IsProtocolEnabled(svcDef, WmtsProtocolName))
+            if (!ServiceProtocols.IsProtocolEnabled(svcDef, WmtsProtocolName))
             {
                 return StandardErrorHelpers.CreateNotFound(context, $"{WmtsProtocolName} is not enabled for this service.");
             }
@@ -748,6 +745,7 @@ internal static partial class WmtsRequestHandlers
             CustomGridGeometry = customGridGeometry,
             BypassCache = ShouldDisableWmtsCaching(context)
         };
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         return await WmtsTileCache.GetOrRenderAsync(
             new WmtsTileCache.WmtsTileGetOrRenderRequest
             {
@@ -1078,6 +1076,7 @@ internal static partial class WmtsRequestHandlers
             return queryError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
         return FormatWmtsFeatureInfoResponse(
             queryResult.Items,
@@ -1098,6 +1097,7 @@ internal static partial class WmtsRequestHandlers
         {
             var resource = snapshot.ResolveResource(publication);
             if (!snapshot.IsRoutable(publication)
+                || !ServiceProtocols.IsProtocolEnabled(service, publication, WmtsProtocolName)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
@@ -1365,6 +1365,10 @@ internal static partial class WmtsRequestHandlers
         var credentialedWmtsEndpoint = BaseUrlResolver.PreserveToken(request, wmtsEndpoint);
         var wmtsKvpUrlPrefix = $"{credentialedWmtsEndpoint}{(credentialedWmtsEndpoint.Contains('?') ? '&' : '?')}";
         var wmtsRestUrlPrefix = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/");
+        // Dynamic drawing has no RESTful tile routes, so only KVP is advertised for it.
+        var advertisesRestful = MetadataV2MapServerDrawing.TryResolveCachedDrawing(authoredService, out var cachedDrawing)
+            && cachedDrawing;
+        var restfulUrlPrefix = advertisesRestful ? wmtsRestUrlPrefix : null;
         var serviceMetadataUrl = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{WmtsVersion}/WMTSCapabilities.xml");
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         sb.AppendLine("<Capabilities xmlns=\"http://www.opengis.net/wmts/1.0\"");
@@ -1407,16 +1411,7 @@ internal static partial class WmtsRequestHandlers
             sb.AppendLine("    <ows:Operation name=\"GetCapabilities\">");
             sb.AppendLine("      <ows:DCP>");
             sb.AppendLine("        <ows:HTTP>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsKvpUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>KVP</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsRestUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>RESTful</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
+            AppendWmtsGetEncodings(sb, wmtsKvpUrlPrefix, restfulUrlPrefix);
             sb.AppendLine("        </ows:HTTP>");
             sb.AppendLine("      </ows:DCP>");
             sb.AppendLine("      <ows:Parameter name=\"AcceptVersions\">");
@@ -1445,32 +1440,14 @@ internal static partial class WmtsRequestHandlers
             sb.AppendLine("    <ows:Operation name=\"GetTile\">");
             sb.AppendLine("      <ows:DCP>");
             sb.AppendLine("        <ows:HTTP>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsKvpUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>KVP</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsRestUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>RESTful</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
+            AppendWmtsGetEncodings(sb, wmtsKvpUrlPrefix, restfulUrlPrefix);
             sb.AppendLine("        </ows:HTTP>");
             sb.AppendLine("      </ows:DCP>");
             sb.AppendLine("    </ows:Operation>");
             sb.AppendLine("    <ows:Operation name=\"GetFeatureInfo\">");
             sb.AppendLine("      <ows:DCP>");
             sb.AppendLine("        <ows:HTTP>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsKvpUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>KVP</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
-            sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(wmtsRestUrlPrefix)).AppendLine("\">");
-            sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
-            sb.AppendLine("              <ows:AllowedValues><ows:Value>RESTful</ows:Value></ows:AllowedValues>");
-            sb.AppendLine("            </ows:Constraint>");
-            sb.AppendLine("          </ows:Get>");
+            AppendWmtsGetEncodings(sb, wmtsKvpUrlPrefix, restfulUrlPrefix);
             sb.AppendLine("        </ows:HTTP>");
             sb.AppendLine("      </ows:DCP>");
             sb.AppendLine("    </ows:Operation>");
@@ -1491,7 +1468,7 @@ internal static partial class WmtsRequestHandlers
 
             var legendLayers = new HashSet<int>();
             var styleCatalog = request.HttpContext.RequestServices.GetService<ILayerStyleCatalog>();
-            if (IsProtocolEnabled(service, "Wms") && styleCatalog is not null)
+            if (ServiceProtocols.IsProtocolEnabled(service, "Wms") && styleCatalog is not null)
             {
                 var styleSources = new RasterStyleSources(
                     styleCatalog, request.HttpContext.RequestServices.GetService<IGeoServicesStyleConverter>());
@@ -1571,10 +1548,14 @@ internal static partial class WmtsRequestHandlers
                 AppendWmtsTileMatrixSetLink(sb, TileGridKind.WebMercatorQuad, wmtsMaxZoom);
                 AppendWmtsTileMatrixSetLink(sb, TileGridKind.WorldCrs84Quad, wmtsMaxZoom);
                 AppendWmtsCustomTileMatrixSetLinks(sb, tileMatrixSetRegistry, wmtsMaxZoom);
-                sb.Append("      <ResourceURL format=\"image/png\" resourceType=\"tile\" template=\"")
-                    .Append(EscapeXml(tileTemplate))
-                    .AppendLine("\" />");
-                if (isQueryable)
+                if (advertisesRestful)
+                {
+                    sb.Append("      <ResourceURL format=\"image/png\" resourceType=\"tile\" template=\"")
+                        .Append(EscapeXml(tileTemplate))
+                        .AppendLine("\" />");
+                }
+
+                if (advertisesRestful && isQueryable)
                 {
                     sb.Append("      <ResourceURL format=\"text/plain\" resourceType=\"FeatureInfo\" template=\"")
                         .Append(EscapeXml(featureInfoTextTemplate))
@@ -1607,7 +1588,7 @@ internal static partial class WmtsRequestHandlers
             sb.AppendLine("  </Themes>");
         }
 
-        if (includeServiceMetadataUrl)
+        if (includeServiceMetadataUrl && advertisesRestful)
         {
             sb.Append("  <ServiceMetadataURL xlink:href=\"").Append(EscapeXml(serviceMetadataUrl)).AppendLine("\" />");
         }
@@ -2244,6 +2225,24 @@ internal static partial class WmtsRequestHandlers
 
     private static long MaxValidTileIndex(long matrixSize)
         => matrixSize <= 0 ? -1 : matrixSize - 1;
+
+    private static void AppendWmtsGetEncodings(StringBuilder sb, string kvpUrlPrefix, string? restfulUrlPrefix)
+    {
+        AppendWmtsGetEncoding(sb, kvpUrlPrefix, "KVP");
+        if (restfulUrlPrefix is not null)
+        {
+            AppendWmtsGetEncoding(sb, restfulUrlPrefix, "RESTful");
+        }
+    }
+
+    private static void AppendWmtsGetEncoding(StringBuilder sb, string urlPrefix, string encoding)
+    {
+        sb.Append("          <ows:Get xlink:href=\"").Append(EscapeXml(urlPrefix)).AppendLine("\">");
+        sb.AppendLine("            <ows:Constraint name=\"GetEncoding\">");
+        sb.Append("              <ows:AllowedValues><ows:Value>").Append(encoding).AppendLine("</ows:Value></ows:AllowedValues>");
+        sb.AppendLine("            </ows:Constraint>");
+        sb.AppendLine("          </ows:Get>");
+    }
 
     private static int GetWmtsMaxTileRowIndex(int tileMatrix)
         => tileMatrix < 0 ? 0 : (int)((1L << tileMatrix) - 1);

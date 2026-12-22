@@ -38,7 +38,7 @@ public sealed class ServerSurfacePlaneTests
         "/api/v{version:apiVersion}/admin", "/api/v1/admin",
         "/api/v{version:apiVersion}/console", "/api/v1/console",
         "/admin/", "/rest/admin/", "/mcp", "/.well-known/oauth-protected-resource/mcp",
-        "/scim/", "/saml", "/monitoring", "/metrics", "/v1/spec", "/v1/grounding/spec", "/healthz/metrics",
+        "/scim/", "/saml", "/monitoring", "/metrics", "/v1/spec", "/healthz/metrics",
         "/api/v{version:apiVersion}/operations", "/api/v{version:apiVersion}/operate",
         "/api/v{version:apiVersion}/agent", "/api/v{version:apiVersion}/metrics",
     ];
@@ -230,7 +230,7 @@ public sealed class ServerSurfacePlaneTests
     private static readonly string[] AdminGetPaths =
     [
         "/api/v1/admin/capabilities", "/api/v1/admin/version", "/api/v1/admin/config",
-        "/api/v1/admin/openapi.json", "/api/v1/admin/auth/config", "/api/v1/admin/connections//layers",
+        "/api/v1/admin/openapi.json", "/api/v1/admin/auth/config", "/api/v1/admin/connections/conn-1/layers",
         "/api/v1/admin/cloud-rasters", "/api/v1/admin/zarr-stores",
         "/admin/auth/callback", "/api/v1/console/session", "/api/v1/console/content",
         "/api/v1/console/share/link/test-token", "/scim/v2/ServiceProviderConfig", "/scim/v2/Users",
@@ -255,9 +255,6 @@ public sealed class ServerSurfacePlaneTests
 
         using var specValidate = new StringContent("{}", Encoding.UTF8, "application/json");
         (await client.PostAsync("/v1/spec/validate", specValidate)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        using var specMutate = new StringContent("{}", Encoding.UTF8, "application/json");
-        (await client.PostAsync("/v1/grounding/spec/mutate", specMutate)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     private static async Task AssertPublicRoutesNotFoundAsync(HttpClient client)

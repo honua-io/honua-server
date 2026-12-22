@@ -234,6 +234,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemsQueryStarted(_logger, collectionId, effectiveLimit, effectiveOffset);
             var stopwatch = Stopwatch.StartNew();
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
             if (hasCompatibleStreamingStore && string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
@@ -244,7 +245,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     ExposedFields = exposedFields,
                     AxisOrder = outputAxisOrder,
                     ProjectedProperties = projectedProperties,
-                    CrsUri = outputCrsUri
+                    CrsUri = outputCrsUri,
+                    Publication = publication
                 }, cancellationToken);
             }
 
@@ -291,7 +293,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
                             effectiveLimit,
                             effectiveOffset,
                             _maxOffset,
-                            cancellationToken);
+                            cancellationToken)
+                        {
+                            Publication = publication
+                        };
                     }
 
                     return new StreamingItemsResult(
@@ -313,7 +318,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         outputCrsUri,
                         cancellationToken)
                     {
-                        CountedPage = preflight.Page
+                        CountedPage = preflight.Page,
+                        Publication = publication
                     };
                 }
 
@@ -729,6 +735,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemQueryStarted(_logger, collectionId, featureId);
             var stopwatch = Stopwatch.StartNew();
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
             var resourceSrid = resource.ReadSrid() ?? 4326;
             var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);
@@ -1365,6 +1372,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private readonly OgcFeaturesGeometryServices _geometryServices;
         private readonly CancellationToken _requestCancellationToken;
 
+        public MetadataV2Layer? Publication { get; init; }
+
         public StreamingItemsResult(
             IStreamingFeatureStore streamingFeatureStore,
             MetadataV2Object resource,
@@ -1407,6 +1416,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
         public async Task ExecuteAsync(HttpContext httpContext)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             httpContext.Response.ContentType = _outputFormat;
             httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(_crsUri);
 
@@ -1553,6 +1563,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private readonly int _maxOffset;
         private readonly CancellationToken _requestCancellationToken;
 
+        public MetadataV2Layer? Publication { get; init; }
+
         public StreamingGmlItemsResult(
             IStreamingFeatureStore streamingFeatureStore,
             IReadOnlySet<string> hiddenFields,
@@ -1588,6 +1600,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
         public async Task ExecuteAsync(HttpContext httpContext)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 httpContext.RequestAborted,
                 _requestCancellationToken);

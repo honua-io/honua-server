@@ -73,6 +73,7 @@ internal static partial class WmsRequestHandlers
     {
         public async Task<Feature?> ReadFirstFeatureAsync(IFeatureReader reader, FeatureQuery query, CancellationToken cancellationToken)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             if (reader is IStreamingFeatureStore streaming)
             {
                 await foreach (var feature in streaming.StreamFeaturesAsync(StorageLayerId, query, cancellationToken)

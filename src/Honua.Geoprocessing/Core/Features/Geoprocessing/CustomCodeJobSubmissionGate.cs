@@ -194,7 +194,7 @@ internal sealed class CustomCodeJobSubmissionGate
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.SourceModeEnvName)] = "baked";
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RuntimeEnvName)] = activePack.Release.Lock.Process.Runtime;
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = activePack.Release.Lock.Process.Entrypoint;
-        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = $"s3://honua-broker/{jobId}";
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = CustomCodeJobContract.BrokerOutputPrefix(jobId);
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.ParamsJsonEnvName)] =
             System.Text.Json.JsonSerializer.Serialize(
                 stepInputs,
@@ -280,7 +280,7 @@ internal sealed class CustomCodeJobSubmissionGate
         stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.SourceModeEnvName)] = "baked";
         stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RuntimeEnvName)] = CustomCodeJobContract.PythonRuntime;
         stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = "packs.gpu_raster_ops.tool:execute";
-        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = $"s3://honua-broker/{jobId}";
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = CustomCodeJobContract.BrokerOutputPrefix(jobId);
 
         var mappedParams = new Dictionary<string, string>(StringComparer.Ordinal)
         {

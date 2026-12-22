@@ -215,17 +215,6 @@ settings out of the environment:
       ]
     }
   },
-  "StudioAiProxy": {
-    "Enabled": true,
-    "DefaultProvider": "bedrock",
-    "Providers": {
-      "bedrock": {
-        "Kind": "bedrock",
-        "Region": "us-east-1",
-        "Model": "us.anthropic.claude-sonnet-4-6"
-      }
-    }
-  },
   "Geocoding": {
     "Providers": {
       "AmazonLocation": {
