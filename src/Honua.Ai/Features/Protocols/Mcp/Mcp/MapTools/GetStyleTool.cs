@@ -9,6 +9,7 @@ using Honua.Core.Features.Styling.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
@@ -194,6 +195,11 @@ internal sealed class GetStyleTool : IMcpTool
             Encodings = SupportedEncodings.Select(supported =>
             {
                 var inlineBody = supported.Encoding == selected ? selectedBody : null;
+                if (inlineBody is not null && selected == OgcStyleEncoding.GlStyle)
+                {
+                    inlineBody = StyleGlyphs.EnsureReferenced(inlineBody);
+                }
+
                 return new McpStyleEncodingRef
                 {
                     Encoding = supported.Wire,

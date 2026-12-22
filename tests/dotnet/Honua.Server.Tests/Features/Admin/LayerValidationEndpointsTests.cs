@@ -13,6 +13,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -20,6 +21,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Protocol(TestProtocols.Admin)]
 public sealed class LayerValidationEndpointsTests : IAsyncLifetime
 {
+    private const MetadataV2LayerType FeatureLayerType = MetadataV2LayerType.EsriFeatureLayer;
     private readonly WebAppFixture _fixture = new();
     private HttpClient _client = null!;
     private string _schema = string.Empty;
@@ -147,6 +149,223 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
             check.Expected == "missing_field = 'test'" &&
             check.Actual != null &&
             check.Actual.Contains("missing_field", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/validation")]
+    public async Task GetLayerValidation_WithSecondGeometryColumn_ValidatesConfiguredColumnAndSrid()
+    {
+        var table = $"layer_val_multi_{Guid.NewGuid():N}";
+        await ExecuteSqlAsync($"CREATE TABLE {QuoteIdentifier(table)} (id integer PRIMARY KEY, name text NOT NULL, centroid geometry(Point, 4326) NOT NULL, geom geometry(Point, 3857) NOT NULL);");
+        try
+        {
+            var layerId = Random.Shared.Next(100_000, int.MaxValue);
+            await AddValidationLayerAsync(new ValidationLayerSpec
+            {
+                LayerId = layerId,
+                Name = table,
+                Locator = $"{_schema}.{table}",
+                Srid = 3857,
+                GeometryField = "geom",
+                Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("name", MetadataV2FieldType.String), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
+                Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["schemaName"] = Elem(_schema), ["tableName"] = Elem(table), ["primaryKeyColumn"] = Elem("id"), ["geometryColumn"] = Elem("geom"), ["storageSrid"] = Elem(3857) }
+            });
+
+            using var response = await _client.GetAsync($"/api/v1/admin/metadata/layers/{layerId}/validation");
+            response.Be200Ok();
+            var result = await ReadValidationResponseAsync(response);
+            result.Data!.IsValid.Should().BeTrue();
+            result.Data.Checks.Should().Contain(check => check.Code == "geometry-column" && check.Severity == "pass");
+            result.Data.Checks.Should().Contain(check => check.Code == "storage-srid" && check.Severity == "pass");
+        }
+        finally
+        {
+            await ExecuteSqlAsync($"DROP TABLE IF EXISTS {QuoteIdentifier(table)};");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/validation")]
+    public async Task GetLayerValidation_WithManagedFeatureStoreLayer_ReturnsValid()
+    {
+        var layerId = Random.Shared.Next(100_000, int.MaxValue);
+        await AddValidationLayerAsync(new ValidationLayerSpec
+        {
+            LayerId = layerId,
+            Name = "Managed Layer",
+            Locator = "features",
+            Srid = 4326,
+            GeometryField = "geometry",
+            Fields = [Field("objectid", MetadataV2FieldType.Integer, "id.primary"), Field("population", MetadataV2FieldType.Integer), Field("geometry", MetadataV2FieldType.Geometry, "geometry.primary")],
+            Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["tableName"] = Elem("features"), ["primaryKeyColumn"] = Elem("objectid"), ["geometryColumn"] = Elem("geometry"), ["storageSrid"] = Elem(4326), ["attributesColumn"] = Elem("attributes"), ["layerDiscriminatorColumn"] = Elem("layer_id") }
+        });
+
+        using var response = await _client.GetAsync($"/api/v1/admin/metadata/layers/{layerId}/validation");
+        response.Be200Ok();
+        var result = await ReadValidationResponseAsync(response);
+        result.Data!.IsValid.Should().BeTrue();
+        result.Data.Checks.Should().Contain(check => check.Code == "storage-table" && check.Severity == "pass");
+        result.Data.Checks.Should().Contain(check => check.Code == "attributes-column" && check.Severity == "pass");
+        result.Data.Checks.Should().Contain(check => check.Code == "layer-discriminator-column" && check.Severity == "pass");
+        result.Data.Checks.Should().Contain(check => check.Code == "declared-field" && check.Expected == "population" && check.Severity == "pass");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/validation")]
+    public async Task GetLayerValidation_WithDocumentSourceTable_ValidatesTheMappedTable()
+    {
+        var table = $"layer_val_document_{Guid.NewGuid():N}";
+        await ExecuteSqlAsync($"CREATE TABLE {QuoteIdentifier(table)} (parcel_id integer PRIMARY KEY, layer_id integer NOT NULL, attributes jsonb NOT NULL, shape geometry(Point, 3857));");
+        try
+        {
+            var layerId = Random.Shared.Next(100_000, int.MaxValue);
+            await AddValidationLayerAsync(DocumentSourceLayer(layerId, _schema, table));
+
+            using var response = await _client.GetAsync($"/api/v1/admin/metadata/layers/{layerId}/validation");
+            response.Be200Ok();
+            var result = await ReadValidationResponseAsync(response);
+            result.Data!.Checks.Should().NotContain(check => check.Severity == "error");
+            result.Data.Checks.Should().Contain(check => check.Code == "storage-table" && check.Message.Contains($"{_schema}.{table}", StringComparison.Ordinal));
+            result.Data.Checks.Should().Contain(check => check.Code == "declared-field" && check.Expected == "population" && check.Actual == "attributes");
+        }
+        finally
+        {
+            await ExecuteSqlAsync($"DROP TABLE IF EXISTS {QuoteIdentifier(table)};");
+        }
+    }
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WithSourceTableNamedLikeTheManagedStore_LooksUpTheMappedTable()
+    {
+        var discovery = Substitute.For<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>();
+        SubstituteExtensions.Returns(
+            discovery.DiscoverTableAsync(Arg.Any<System.Data.Common.DbConnection>(), Arg.Any<Honua.Core.Features.Admin.Domain.TableDiscoveryLookup>(), Arg.Any<CancellationToken>()),
+            new Honua.Core.Features.Admin.Domain.TableInfo { Schema = "parcels", Table = "features" });
+        var service = new Honua.Server.Features.Admin.Services.LayerValidationService(
+            new Honua.Server.Features.Admin.Services.LayerValidationDependencies(
+                discovery, Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>()),
+            Substitute.For<Honua.Core.Queries.Filters.IFilterExpressionService>(),
+            new TestMetadataV2GraphProvider(BuildValidationGraph(DocumentSourceLayer(9002, "parcels", "features"))));
+
+        await service.ValidateLayerAsync(9002, CancellationToken.None);
+
+        await discovery.DidNotReceiveWithAnyArgs().DiscoverManagedFeatureTableAsync(default!, default!, default);
+        await discovery.Received(1).DiscoverTableAsync(
+            Arg.Any<System.Data.Common.DbConnection>(),
+            Arg.Is<Honua.Core.Features.Admin.Domain.TableDiscoveryLookup>(lookup => lookup.Schema == "parcels" && lookup.Table == "features"),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static ValidationLayerSpec DocumentSourceLayer(int layerId, string schema, string table) => new()
+    {
+        LayerId = layerId,
+        Name = "Document source",
+        Locator = $"{schema}.{table}",
+        Srid = 3857,
+        GeometryField = "shape",
+        Fields = [Field("parcel_id", MetadataV2FieldType.Integer, "id.primary"), Field("population", MetadataV2FieldType.Integer), Field("shape", MetadataV2FieldType.Geometry, "geometry.primary")],
+        Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal) { ["schemaName"] = Elem(schema), ["tableName"] = Elem(table), ["primaryKeyColumn"] = Elem("parcel_id"), ["geometryColumn"] = Elem("shape"), ["storageSrid"] = Elem(3857), ["attributesColumn"] = Elem("attributes"), ["layerDiscriminatorColumn"] = Elem("layer_id"), ["sourceBacked"] = Elem("true") }
+    };
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WithExternalConnectionId_UsesConnectionResolverInsteadOfServerConnection()
+        => await AssertUnresolvableConnectionIsReportedAsync(new Honua.Core.Exceptions.ResourceNotFoundException("missing"));
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WithInactiveExternalConnection_ReportsConnectionError()
+        => await AssertUnresolvableConnectionIsReportedAsync(new Honua.Core.Exceptions.DataConnectionInactiveException("inactive"));
+
+    private static async Task AssertUnresolvableConnectionIsReportedAsync(Exception resolutionFailure)
+    {
+        var externalConnectionId = Guid.NewGuid();
+        var graph = BuildValidationGraph(new ValidationLayerSpec
+        {
+            LayerId = 9001,
+            Name = "External",
+            Locator = "public.ext_table",
+            Srid = 4326,
+            GeometryField = "geom",
+            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
+            Options = [],
+            ConnectionId = externalConnectionId.ToString("D")
+        });
+        var serverConnections = Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>();
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        SubstituteExtensions.Returns(
+            resolver.ResolveConnectionStringAsync(externalConnectionId, Arg.Any<CancellationToken>()),
+            _ => Task.FromException<string>(resolutionFailure));
+        var service = new Honua.Server.Features.Admin.Services.LayerValidationService(
+            new Honua.Server.Features.Admin.Services.LayerValidationDependencies(
+                Substitute.For<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>(), serverConnections, resolver),
+            Substitute.For<Honua.Core.Queries.Filters.IFilterExpressionService>(),
+            new TestMetadataV2GraphProvider(graph));
+
+        var result = await service.ValidateLayerAsync(9001, CancellationToken.None);
+
+        result.IsValid.Should().BeTrue();
+        result.Resource!.IsValid.Should().BeFalse();
+        result.Resource.Checks.Should().Contain(check => check.Code == "storage-connection" && check.Severity == "error");
+        await serverConnections.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
+    }
+
+    private sealed record ValidationLayerSpec
+    {
+        public required int LayerId { get; init; }
+        public required string Name { get; init; }
+        public required string Locator { get; init; }
+        public required int Srid { get; init; }
+        public required string GeometryField { get; init; }
+        public required MetadataV2Field[] Fields { get; init; }
+        public required Dictionary<string, JsonElement> Options { get; init; }
+        public string? ConnectionId { get; init; }
+    }
+
+    private static JsonElement Elem<T>(T value) => JsonSerializer.SerializeToElement(value);
+
+    private static MetadataV2Field Field(string name, MetadataV2FieldType type, string? role = null)
+        => new() { Name = name, Type = type, Nullable = role is null, SemanticRoles = role is null ? [] : [role] };
+
+    private async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task AddValidationLayerAsync(ValidationLayerSpec spec)
+    {
+        var provider = _fixture.GetService<IMetadataV2GraphProvider>() as TestMetadataV2GraphProvider
+            ?? throw new InvalidOperationException("Test V2 graph provider was not registered.");
+        var snapshot = await provider.GetCurrentAsync();
+        var addition = BuildValidationGraph(spec);
+        provider.SetGraph(snapshot.Graph with
+        {
+            Resources = [.. snapshot.Graph.Resources, .. addition.Resources],
+            StorageBindings = [.. snapshot.Graph.StorageBindings, .. addition.StorageBindings],
+            Services = [.. snapshot.Graph.Services, .. addition.Services],
+            Publications = [.. snapshot.Graph.Publications, .. addition.Publications],
+            Revision = snapshot.Graph.Revision + 1
+        });
+    }
+
+    private static MetadataV2Graph BuildValidationGraph(ValidationLayerSpec spec)
+    {
+        var idText = spec.LayerId.ToString(CultureInfo.InvariantCulture);
+        var resourceId = $"resource.layer-validation.{spec.LayerId}";
+        var bindingId = $"storage.layer-validation.{spec.LayerId}";
+        var serviceId = $"service.layer-validation.{spec.LayerId}";
+        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
+        return new MetadataV2Graph
+        {
+            Resources = [new MetadataV2Object { Metadata = new() { Id = resourceId, Name = spec.Name }, Type = MetadataV2ObjectType.FeatureDataset, Status = active, StorageBindingIds = [bindingId], SchemaFields = spec.Fields, Spatial = new() { SpatialReference = new() { Srid = spec.Srid }, StorageCrs = new() { Srid = spec.Srid }, GeometryType = MetadataV2GeometryType.Point, PrimaryGeometryField = spec.GeometryField } }],
+            StorageBindings = [new MetadataV2StorageBinding { Metadata = new() { Id = bindingId, Name = bindingId }, ResourceId = resourceId, ConnectionId = spec.ConnectionId, Status = active, StorageType = MetadataV2StorageType.RelationalTable, Locator = spec.Locator, StorageLayerId = spec.LayerId, Options = spec.Options }],
+            Services = [new MetadataV2Service { Metadata = new() { Id = serviceId, Name = $"svc_{spec.LayerId}" }, Status = active, Route = "/api/v1/admin/metadata/layers" }],
+            Publications = [new MetadataV2Layer { Metadata = new() { Id = $"publication.layer-validation.{spec.LayerId}", Name = idText }, ServiceId = serviceId, ResourceId = resourceId, StorageBindingId = bindingId, Status = active, Identifier = new() { Value = idText, IsNumeric = true }, PublicationType = FeatureLayerType, IsPrimary = true }]
+        };
     }
 
     private static async Task<ApiResponse<LayerValidationResponse>> ReadValidationResponseAsync(
@@ -292,7 +511,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
                 Value = layerIdText,
                 IsNumeric = true
             },
-            PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+            PublicationType = FeatureLayerType,
             IsPrimary = true
         };
 

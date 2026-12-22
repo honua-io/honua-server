@@ -96,6 +96,19 @@ public sealed class OpsExternalEventResourceConditionTests
         Findings(Start.AddHours(2), lowStorage, extended).Should().BeEmpty();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseStoppedByFullStorage_StaysCriticalUntilStorageIsExtended()
+    {
+        var full = Report("aws.rds", "RDS DB Instance Event", """{"EventCategories":["availability"],"EventID":"RDS-EVENT-0221"}""") with { Resource = Database };
+        var restarted = full with { Detail = """{"EventCategories":["availability"],"EventID":"RDS-EVENT-0006"}""", After = TimeSpan.FromHours(1) };
+        var extended = full with { Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""", After = TimeSpan.FromHours(2) };
+
+        Findings(Start.AddDays(3), full, restarted)
+            .Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Critical);
+        Findings(Start.AddHours(3), full, extended).Should().BeEmpty();
+    }
+
     [UnitTheory]
     [InlineData("aws.batch", "Batch Job State Change", """{"status":"FAILED"}""", 24)]
     [InlineData("aws.ecs", "ECS Task State Change", """{"lastStatus":"STOPPED","containers":[{"exitCode":1}]}""", 24)]

@@ -204,14 +204,14 @@ internal sealed partial class ConsoleJobService
                     ? new ConsoleJobStepArtifact { Label = ClientLabel(reference) }
                     : new ConsoleJobStepArtifact
                     {
-                        Label = string.IsNullOrWhiteSpace(artifact.Label) ? artifact.ArtifactId : artifact.Label,
+                        Label = string.IsNullOrWhiteSpace(artifact.Label) ? SafeArtifactIdentifier(artifact.ArtifactId) : artifact.Label,
                         Kind = artifact.Kind.ToString(),
                         SizeBytes = artifact.SizeBytes
                     });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                ArtifactLookupFailed(logger, reference, ex);
+                ArtifactLookupFailed(logger, SafeArtifactIdentifier(reference), ex);
                 summary.Add(new ConsoleJobStepArtifact { Label = ClientLabel(reference) });
             }
         }
@@ -223,7 +223,9 @@ internal sealed partial class ConsoleJobService
 
     // A staged feature stream reference names internal storage objects, so it is never shown as a label.
     private static string ClientLabel(string reference)
-        => Honua.Geoprocessing.Execution.FeatureStreamArtifact.IsStreamReference(reference) ? StagedFeatureResultLabel : reference;
+        => Honua.Geoprocessing.Execution.FeatureStreamArtifact.IsStreamReference(reference)
+            ? StagedFeatureResultLabel
+            : SafeArtifactIdentifier(reference);
 
     // The per-job scratch workspace path (`<scratchRoot>/<operationId>`) is not stored on
     // the durable job record exposed over HTTP, so we cannot always reconstruct the exact

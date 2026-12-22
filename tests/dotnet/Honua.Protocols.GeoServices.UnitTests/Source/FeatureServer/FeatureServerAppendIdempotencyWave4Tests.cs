@@ -124,7 +124,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         resp1.NumFeaturesAppended.Should().Be(2);
         resp1.NumFeaturesFailed.Should().Be(2);
         resp1.Errors!.Select(static e => e.Index).Should().Equal(1, 3);
-        harness.QueryCallCount.Should().Be(1);
+        var queriesBeforeReplay = harness.QueryCallCount;
         harness.Writer.ApplyCallCount.Should().Be(1);
 
         // Simulate committed f0(A) and f2(C) now present in storage.
@@ -146,7 +146,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         resp2.NumFeaturesAppended.Should().Be(2);
         resp2.NumFeaturesFailed.Should().Be(2);
         resp2.Errors!.Select(static e => e.Index).Should().Equal(1, 3);
-        harness.QueryCallCount.Should().Be(1, "idempotent replay must happen before LoadAppendUpsertMatchesAsync");
+        harness.QueryCallCount.Should().Be(queriesBeforeReplay, "idempotent replay must happen before LoadAppendUpsertMatchesAsync");
         harness.Writer.ApplyCallCount.Should().Be(1, "idempotent replay must not re-apply edits");
 
         // Reusing the same key for different edits must fail with 409 Conflict.

@@ -1129,6 +1129,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFeatureLockEnforcementTests.Delete_WhileAnotherEditorHoldsTheLease_Returns423AndTheFeatureSurvives",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFieldClientConcurrencyTests.MutateFeature_CreateUpdateDelete_PublishesCommittedChanges",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFieldClientConcurrencyTests.MutateFeature_OfflineClientUsesStaleVersion_PreservesOnlineEdit",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowOnlyASiblingLayerHides_IsApplied",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowTheLayerHides_IsNotFound",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.InvalidMutations_AreRejectedWithoutChangingStoredState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.MutationLifecycle_CreateReplacePatchDelete_RoundTripsEachState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesTransactionTests.DeleteFeature_WhenEventPublishFails_ReturnsNoContent",
@@ -1659,6 +1661,24 @@
       "capability": "scene.catalog"
     },
     {
+      "id": "get-api-styles-glyphs-fontstack-range-pbf",
+      "route": "/api/styles/glyphs/{fontstack}/{range}.pbf",
+      "method": "GET",
+      "family": "MVT \u002B TileJSON \u002B PMTiles",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromLabelingInfo_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromSld_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StandaloneLabelStyle_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StoredWithoutGlyphs_NamesGlyphsAnyoneCanFetch"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "vector-tiles-mvt",
+      "maturity": "implemented",
+      "capability": "serve.vector-tiles"
+    },
+    {
       "id": "get-api-styles-layerid-json",
       "route": "/api/styles/{layerId}.json",
       "method": "GET",
@@ -1676,6 +1696,9 @@
         "Honua.Server.Tests.Features.Protocols.Tiles.TileJsonEndpointTests.GetStyle_OwnedTileSource_AdvertisesTileRouteZoomRange",
         "Honua.Server.Tests.Features.Protocols.Tiles.TileJsonEndpointTests.GetStyle_PublicationId_DoesNotAdvertiseStorageAliasDeprecation",
         "Honua.Server.Tests.Features.Protocols.Tiles.TileJsonEndpointTests.GetStyle_ReturnsMapLibreStyle",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromLabelingInfo_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromSld_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StoredWithoutGlyphs_NamesGlyphsAnyoneCanFetch",
         "Honua.Server.Tests.Features.Styling.SavedLayerPresentationRenderingTests.SavedDrawingInfo_IsServedByTheCollectionStyleLink",
         "Honua.Server.Tests.Features.Styling.WithheldFieldStyleDocumentTests.MapLibreStyle_OmitsLayersAndPaintThatReadAMaskedField"
       ],
@@ -4016,6 +4039,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FieldSettings_AliasEditedInConsole_KeepsThePublishedDomainUntilItIsCleared",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FieldSettings_PublishedDomainSentBackUnchanged_KeepsEveryServedField",
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetLayerFields_WithoutAuth_Returns401",
         "Honua.Server.Tests.Features.Admin.AdminLayerSharedLayerIndexTests.GetConfiguration_ServiceIndexDiffersFromStorage_UsesStorageId",
         "Honua.Server.Tests.Features.Admin.LayerFieldConfigurationEndpointsTests.UpdateLayerFields_WithAliasDomainAndHiddenField_PersistsKeepsOmittedValuesAndHydratesCatalog",
@@ -4160,7 +4185,8 @@
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.GetLayerStyle_ReturnsMapLibreAndDrawingInfo",
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UnstyledLayer_ReadsAtVersionZero_AndFirstPutLandsAsRevisionOne",
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UpdateLayerStyle_WithMapLibreStyle_UpdatesAndReturnsStyle",
-        "Honua.Server.Tests.Features.Protocols.PublicPublicationIdentityTests.StorageStyle_DistinctResourcesShareStorage_RejectsAmbiguousTarget"
+        "Honua.Server.Tests.Features.Protocols.PublicPublicationIdentityTests.StorageStyle_DistinctResourcesShareStorage_RejectsAmbiguousTarget",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StoredWithoutGlyphs_NamesGlyphsAnyoneCanFetch"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetLayerStyle_WithoutAuth_Returns401"
@@ -4199,8 +4225,11 @@
         "Honua.Server.Tests.Features.Admin.AdminLayerSharedLayerIndexTests.GetMetadata_AmbiguousStorageHandle_ReturnsConflict",
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WhenDeclaredColumnIsDropped_ReturnsInvalid",
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithAttributeOnlyStorage_ReturnsValid",
+        "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithDocumentSourceTable_ValidatesTheMappedTable",
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithInvalidSavedPermanentFilter_ReturnsInvalid",
-        "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithMatchingStorage_ReturnsValid"
+        "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithManagedFeatureStoreLayer_ReturnsValid",
+        "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithMatchingStorage_ReturnsValid",
+        "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithSecondGeometryColumn_ValidatesConfiguredColumnAndSrid"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -6079,6 +6108,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.PerItemTraffic_ServiceNameMatch_IsCaseSensitive",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.PerItemTraffic_WithoutResourceId_MatchesServiceAndLayerBuckets",
+        "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReportNotCollectedStatus",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReturnAggregateAndPerItemSummaryAndSeries",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminTrafficUnavailableTests.TrafficEndpoints_WhenStoreUnavailable_ReturnServiceUnavailable"
       ],
@@ -6096,6 +6126,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.PerItemTraffic_WithoutResourceId_MatchesServiceAndLayerBuckets",
+        "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReportNotCollectedStatus",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReturnAggregateAndPerItemSummaryAndSeries",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminTrafficUnavailableTests.TrafficEndpoints_WhenStoreUnavailable_ReturnServiceUnavailable"
       ],
@@ -6221,6 +6252,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReportNotCollectedStatus",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReturnAggregateAndPerItemSummaryAndSeries",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminTrafficUnavailableTests.TrafficEndpoints_WhenStoreUnavailable_ReturnServiceUnavailable"
       ],
@@ -6237,6 +6269,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReportNotCollectedStatus",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficEndpoints_ReturnAggregateAndPerItemSummaryAndSeries",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.TrafficSeries_BucketCountBoundary_AllowsExactlyMaxAndRejectsOneTickOver",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminTrafficUnavailableTests.TrafficEndpoints_WhenStoreUnavailable_ReturnServiceUnavailable"
@@ -11289,6 +11322,11 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_CachedBeforeGlyphsWereAdded_IsSentAgainAndItsNewTagStillGuardsSaves",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromLabelingInfo_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromSld_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StandaloneLabelStyle_NamesGlyphsAnyoneCanFetch",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StoredWithoutGlyphs_NamesGlyphsAnyoneCanFetch",
         "Honua.Server.Tests.Features.Styling.OgcStylesDepthTests.GetConformanceAndStylesheet_EnforceQueryParameterAndAcceptValidation",
         "Honua.Server.Tests.Features.Styling.OgcStylesDepthTests.GetStylesheet_AcceptApplicationJson_ReturnsMapLibreAlias",
         "Honua.Server.Tests.Features.Styling.OgcStylesDepthTests.GetStylesheet_AcceptEsriDrawingInfo_ReturnsBackGeneratedRenderer",
@@ -11324,6 +11362,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_CachedBeforeGlyphsWereAdded_IsSentAgainAndItsNewTagStillGuardsSaves",
         "Honua.Server.Tests.Features.Styling.OgcStylesEndpointTests.SharedStyle_ImpactMatchesEtag_AndStaleSaveConflicts",
         "Honua.Server.Tests.Features.Styling.OgcStylesEndpointTests.SharedStyle_ImpactReview_RequiresStyleManagementRights"
       ],
@@ -20403,6 +20442,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFeatureLockEnforcementTests.Patch_WhileAnotherEditorHoldsTheLease_Returns423AndLeavesTheStoredRowUnchanged",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFieldClientConcurrencyTests.MutateFeature_CreateUpdateDelete_PublishesCommittedChanges",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFieldClientConcurrencyTests.MutateFeature_OfflineClientUsesStaleVersion_PreservesOnlineEdit",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowOnlyASiblingLayerHides_IsApplied",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowTheLayerHides_IsNotFound",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.InvalidMutations_AreRejectedWithoutChangingStoredState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.MutationLifecycle_CreateReplacePatchDelete_RoundTripsEachState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesStringIdentifierEndpointTests.PatchItem_WithMismatchedPublicIdProperty_ReturnsBadRequest",
@@ -23318,7 +23359,8 @@
         "Honua.Server.Tests.Features.Admin.SldImportExportEndpointsTests.ImportSld_Sld11WithSeNamespace_DetectsVersionAndStores",
         "Honua.Server.Tests.Features.Admin.SldImportExportEndpointsTests.ImportSld_TextSymbolizer_StoresSymbolLayerWithTextProperties",
         "Honua.Server.Tests.Features.Admin.SldImportExportEndpointsTests.ImportSld_XxeAttempt_ReturnsBadRequestWithoutLeak",
-        "Honua.Server.Tests.Features.Admin.SldImportExportEndpointsTests.RoundTripSld_PreservesPolygonFillSubset"
+        "Honua.Server.Tests.Features.Admin.SldImportExportEndpointsTests.RoundTripSld_PreservesPolygonFillSubset",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromSld_NamesGlyphsAnyoneCanFetch"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23533,7 +23575,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_DispatchesScanJob_Returns202",
-        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithNonexistentId_Returns404"
+        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithNonexistentId_Returns404",
+        "Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional.MultidimensionalCoverageEndpointTests.Refresh_WithoutANativeWorker_IsRefusedWithoutQueueingAScan"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -24476,6 +24519,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.ResolveConflict_AcceptClientOnARowOnlyASiblingLayerHides_Applies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.ResolveConflict_AcceptClientOnRowWithMaskedField_Applies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaConflictReviewEndpointTests.ResolveConflict_AcceptClientAfterLastWriteWins_ReportsNoNewServerState",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaConflictReviewEndpointTests.ResolveConflict_AcceptClientOnServerDeletedFeature_ReturnsConflict",
@@ -25471,6 +25515,8 @@
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_LayerWithEditorTracking_StampsTheSubmitter",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_RejectedByAPluginHook_ReportsTheReasonWithoutAWrite",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_UpdateToAMissingFeature_IsRejectedAsNotFound",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_UpdateToARowOnlyASiblingLayerHides_IsWritten",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_UpdateToARowTheLayerHides_IsRejectedAsNotFound",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithIdempotency_ReplaysSamePayloadAndRejectsChangedPayload",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithMultipartAttachmentRejectedByFieldPolicy_ReturnsRejectedResponse",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithMultipartAttachment_PersistsFeatureAttachmentAndMinimizedSubmissionRecord",
@@ -25782,6 +25828,8 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_InvalidPinnedFormAnswers_LeavesTaskAndEvidenceUnchanged",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_LaterWriteFails_RollsBackEveryRecord",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_LiteralEscapedBackslashZeroSequenceInAnswer_IsAccepted",
+        "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedAssetOnlyASiblingLayerHides_IsWritten",
+        "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedAssetTheLayerHides_DoesNotWriteTheAsset",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedInspection_UpdatesFeatureOnlyForNewerObservation",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedResourceBecomesReadOnly_DoesNotWriteCompletion",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedUpdateRejectedByConstraintRule_DoesNotWriteCompletion",
@@ -26290,6 +26338,8 @@
         "Honua.Server.Tests.Features.Protocols.OData.ODataAdvancedFeaturesTests.Batch_WithPutRequest_ReplacesFeature",
         "Honua.Server.Tests.Features.Protocols.OData.ODataAdvancedFeaturesTests.Batch_WithSingleGetRequest_ReturnsFeature",
         "Honua.Server.Tests.Features.Protocols.OData.ODataAdvancedOperationsTests.Batch_WithEmptyRequests_ReturnsClientErrorOrUnauthorized",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchLayerFilterEditTests.Batch_EditOfARowOnlyASiblingLayerHides_IsApplied",
+        "Honua.Server.Tests.Features.Protocols.OData.ODataBatchLayerFilterEditTests.Batch_EditOfARowTheLayerHides_IsNotFound",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBoundProviderEndpointTests.Batch_ConnectionBoundWrite_RejectsBeforeShadowMutation",
         "Honua.Server.Tests.Features.Protocols.OData.ODataChangesetEditionGateTests.MultipartBatch_ChangesetWrite_UnderCommunity_CreatesFeature",
         "Honua.Server.Tests.Features.Protocols.OData.ODataMultipartBatchOrderTests.JsonBatch_AtomicityGroupSplitByAnotherRequest_IsRefusedBeforeAnyPartRuns",
@@ -26651,6 +26701,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesEndpointsTests.Execute_UnsupportedArtifactKind_Returns400",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesEndpointsTests.Execute_WithoutDurableJobStore_ReturnsTypedCapabilityUnavailableRefusal",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_AsyncOnlyProcess_TreatsRespondSyncAsUnknownPreference",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_NativeOperationWithoutANativeWorker_NamesTheMissingWorkerAndStoresNoJob",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_RasterProcessDirect_CreatesSameJobAsPlanWrapped",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_RetryWithTheSameIdempotencyKey_ReturnsTheOriginalJob",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes.OgcProcessesExecutionSubmissionTests.Execute_WhenCreateFails_DoesNotReturnCreated",
@@ -26704,6 +26755,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_StandaloneLabelStyle_NamesGlyphsAnyoneCanFetch",
         "Honua.Server.Tests.Features.Styling.OgcStylesAuthorizationTests.PostStyle_Authenticated_BodyOverUploadLimit_Returns413",
         "Honua.Server.Tests.Features.Styling.OgcStylesAuthorizationTests.PostStyle_WithoutApiKey_Returns401",
         "Honua.Server.Tests.Features.Styling.OgcStylesDepthTests.PostAndPutStyle_RequireContentTypeAndEchoPreferenceAppliedOnStrictCollectionPut",
@@ -28285,7 +28337,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaDeliveryWindowTests.SynchronizeReplica_UploadBetweenRetriedWindows_DoesNotReportAnUndeliveredGeneration",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.CreateReplica_GeometryLayerQueriesAndReplicaSR_ScopeDataDeltasAndReplicaInfo",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.SynchronizeReplica_UpdateAcrossTheScopeBoundary_DeletesRowsThatLeftTheScope",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.ResolveConflict_AcceptClientOnARowOnlyASiblingLayerHides_Applies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.ResolveConflict_AcceptClientOnRowWithMaskedField_Applies",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.SynchronizeReplica_ConflictOnARowOnlyASiblingLayerHides_RecordsTheServerVersion",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.SynchronizeReplica_LastWriteWinsConflictOnRowWithMaskedField_Applies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.SynchronizeReplica_ManualReviewUpdateOfRowWithMaskedField_Applies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldTests.SynchronizeReplica_StoredScopeFieldMaskedAfterCreation_RejectsAsBadRequest",
@@ -28433,6 +28487,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertOnAFloatField_UpdatesTheEqualKeyAndAddsTheNeighbouringOne",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertOnALayerPublishedFromASourceTable_IsRefusedBeforeAnyKeyLookup",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertWithANewKeyTwiceInOneBatch_IsRefusedNamingTheKeyAndAddsNothing",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Append_UpsertOfARowNoLayerServes_AddsItWithoutDisclosingTheStoredRow",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Append_UpsertOfARowOnlyASiblingLayerHides_UpdatesIt",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Append_UpsertOfARowTheLayerHides_IsRefusedAndAddsNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.LayerAppend_InvalidEditsJson_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.LayerAppend_MissingEdits_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.LayerAppend_ValidRequest_ReturnsSuccess",
@@ -28550,6 +28607,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerFeatureLockEnforcementTests.ApplyEdits_UpdateByTheLeaseHolder_Succeeds",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerFeatureLockEnforcementTests.ApplyEdits_UpdateWhileAnotherEditorHoldsTheLease_IsRejectedAndLeavesTheStoredRowUnchanged",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerFeatureLockEnforcementTests.LeaseNamespaceIsTheRouteServiceAndLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.ApplyEdits_UpdateOfARowOnlyASiblingLayerHides_ChangesIt",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.ApplyEdits_UpdateOfARowTheLayerHides_LeavesIt",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMutationScenarioTests.ApplyEdits_AddWithoutGlobalId_AssignsServerGlobalIdAndCreator",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMutationScenarioTests.ApplyEdits_ConcurrentAttributeOnlyUpdates_PreserveGeometryAndReportSuccess",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMutationScenarioTests.ApplyEdits_ConcurrentDistinctPartialUpdates_RereadAfterLockedSnapshotChanges",
@@ -28651,6 +28710,8 @@
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.WritableFeatureGuard_PublicPathsWithoutWriteToken_RequireAuthorization",
         "Honua.Server.Tests.Features.FeatureStore.SourceBackedLayerEditRefusalTests.Edit_ExistingRowOfLayerServedFromSourceTable_IsRefusedBeforeTargetsAreRead",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerCalculateBatchAtomicityTests.Calculate_LaterBatchFailure_RetryOfIncrementIncreasesStoredValuesOnce",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Calculate_ARowOnlyASiblingLayerHides_ChangesIt",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.Calculate_ARowTheLayerHides_LeavesIt",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.Calculate_Get_IsRefusedAndLeavesRowsUnchanged",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.Calculate_InvalidCalcExpression_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.Calculate_MissingCalcExpression_ReturnsBadRequest",
@@ -28694,6 +28755,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerDeleteFeaturesBatchTests.DeleteFeatures_BatchedWhereWithIdempotencyKey_RefusesAndDeletesNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerDeleteFeaturesBatchTests.DeleteFeatures_LastBatchFails_LeavesEveryMatchInPlace",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerDeleteFeaturesBatchTests.DeleteFeatures_WhereMatchesMoreThanOneEditBatch_DeletesEveryMatch",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.DeleteFeatures_WhereMatchesARowOnlyASiblingLayerHides_DeletesIt",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerLayerFilterEditTests.DeleteFeatures_WhereMatchesARowTheLayerHides_LeavesIt",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMutationScenarioTests.MutationEndpoints_AcceptValidEdits_AndRoundTripEachState",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMutationScenarioTests.MutationEndpoints_RejectInvalidEdits_WithoutChangingStoredState",
         "Honua.Server.Tests.Features.Security.CrossProtocolPermissionMatrixTests.DeleteFeatures_DeleteGrantOverridesCoarseDenyForObjectIdsPath",
@@ -29090,6 +29153,8 @@
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_TextFileWithScriptContent_IsStored",
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_TextMimeTypeWithDefaultAllowList_IsStoredAndDownloadable",
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_ThenDownload_RoundTripsBinaryBytesExactly",
+        "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_ToARowOnlyASiblingLayerHides_IsAccepted",
+        "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_ToARowTheLayerHides_IsNotFound",
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_WhenLayerDoesNotSupportAttachments_DoesNotStore",
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_WhenOnlyQueryIsDeclared_DoesNotStore",
         "Honua.Server.Tests.AttachmentEndpointTests.AddAttachment_WildcardPartContentType_IsRefused",
@@ -31734,6 +31799,10 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_Transaction_WithInsertUpdateAndDelete_ReturnsTransactionSummary",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_Transaction_WithXmlLockingAttribute_ReturnsExceptionReport",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20HiddenFieldTests.Transaction_HiddenFieldIsPreservedOnUpdate",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20LayerFilterEditTests.Transaction_OnARowOnlyASiblingLayerHides_IsApplied",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20LayerFilterEditTests.Transaction_OnARowTheLayerHides_ChangesNothing",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20LayerFilterEditTests.Transaction_OnTwoLayersOfOneResource_AppliesActionsInDocumentOrder",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20LayerFilterEditTests.Transaction_OnTwoLayersOfOneResource_ChecksEachRowUnderItsOwnLayer",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MaskedFieldSchemaTests.GetFeature_XmlMultiQuery_OmitsMaskedField",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MutationScenarioTests.Transaction_InsertUpdateReplaceDelete_RoundTripsEachState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20MutationScenarioTests.Transaction_InvalidInsertAndDelete_AreRejectedWithoutChangingStoredState",
@@ -32367,6 +32436,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FieldSettings_AliasEditedInConsole_KeepsThePublishedDomainUntilItIsCleared",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FieldSettings_PublishedDomainSentBackUnchanged_KeepsEveryServedField",
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutLayerFields_WithoutAuth_Returns401",
         "Honua.Server.Tests.Features.Admin.AdminLayerSharedLayerIndexTests.UpdateConfiguration_SharedIndexWithDistinctStorageIds_UpdatesOnlyRequestedStorage",
         "Honua.Server.Tests.Features.Admin.AdminLayerSharedLayerIndexTests.UpdateLayerFields_LayerIdSharedByTwoResources_Returns409AndChangesNeither",
@@ -32503,6 +32574,7 @@
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UpdateLayerStyle_WithInvalidMapLibreColor_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UpdateLayerStyle_WithInvalidMapLibreStyle_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UpdateLayerStyle_WithMapLibreStyle_UpdatesAndReturnsStyle",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_LabelsConvertedFromLabelingInfo_NamesGlyphsAnyoneCanFetch",
         "Honua.Server.Tests.Features.Styling.StyleCatalogPhase2Tests.OneCatalogStyle_CanBeReferencedByManyLayers",
         "Honua.Server.Tests.Features.Styling.StyleCatalogPhase2Tests.UpdatingLayerStyle_PopulatesStyleResourceIdsWithTypeStyleResource"
       ],
@@ -33395,6 +33467,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFeatureLockEnforcementTests.Replace_WhileAnotherEditorHoldsTheLease_Returns423AndLeavesTheStoredRowUnchanged",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFeatureLockEnforcementTests.Update_AndTheGeoServicesWriteForTheSameRow_AreBlockedByOneLease",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesFieldClientConcurrencyTests.MutateFeature_OfflineClientUsesStaleVersion_PreservesOnlineEdit",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowOnlyASiblingLayerHides_IsApplied",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesLayerFilterEditTests.Edit_OfARowTheLayerHides_IsNotFound",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.InvalidMutations_AreRejectedWithoutChangingStoredState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMutationScenarioTests.MutationLifecycle_CreateReplacePatchDelete_RoundTripsEachState",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesSpatialReferenceTests.ProjectedCollection_AbsentContentCrs_DefaultsToCrs84ForGetPutRoundTrip",
@@ -33434,6 +33508,7 @@
         "Honua.Server.Tests.Features.Styling.CategorisedRendererProtocolTests.UniqueValueRenderer_IsListedPerClassByWmsGetLegendGraphic",
         "Honua.Server.Tests.Features.Styling.CategorisedRendererProtocolTests.UniqueValueRenderer_IsListedPerClassWithLabelsByMapServerLegend",
         "Honua.Server.Tests.Features.Styling.CategorisedRendererProtocolTests.UniqueValueRenderer_ReadsBackWithLabelsAndMarkerStyles",
+        "Honua.Server.Tests.Features.Styling.LabelStyleGlyphsTests.ServedStyle_CachedBeforeGlyphsWereAdded_IsSentAgainAndItsNewTagStillGuardsSaves",
         "Honua.Server.Tests.Features.Styling.OgcStylesAuthorizationTests.PutStyle_WithInvalidApiKey_Returns401",
         "Honua.Server.Tests.Features.Styling.OgcStylesAuthorizationTests.PutStyle_WithoutApiKey_Returns401",
         "Honua.Server.Tests.Features.Styling.OgcStylesDepthTests.PostAndPutStyle_RequireContentTypeAndEchoPreferenceAppliedOnStrictCollectionPut",

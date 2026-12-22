@@ -133,6 +133,7 @@ public static partial class EndpointRegistry
         new("POST", "/elevation/{datasetId}/viewshed"),
 
         new("GET", "/api/styles/{layerId}.json"),
+        new("GET", "/api/styles/glyphs/{fontstack}/{range}.pbf"),
 
         // Durable PMTiles publish range proxy.
         new("GET", "/api/v1/tiles/pmtiles/{*artifactId}"),

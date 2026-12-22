@@ -384,12 +384,14 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
     public enum IncompleteEvidence
     {
         WorkflowOperations,
+        ManagedCompose,
         SelfCheck,
         FailedJobs,
     }
 
     [IntegrationTheory]
     [InlineData(IncompleteEvidence.WorkflowOperations)]
+    [InlineData(IncompleteEvidence.ManagedCompose)]
     [InlineData(IncompleteEvidence.SelfCheck)]
     [InlineData(IncompleteEvidence.FailedJobs)]
     public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(IncompleteEvidence evidence)
@@ -405,10 +407,10 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         {
             IncompleteEvidence.SelfCheck => await FailedSelfCheckPostureAsync(clock),
             IncompleteEvidence.FailedJobs => await UnreadFailedJobsPostureAsync(clock),
-            _ => EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
-                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
-                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]),
+            IncompleteEvidence.ManagedCompose => UnreadableSourcePosture(clock,
+                ManagedComposeObserver.SourceId, EvidencePostureVocabulary.BackendKinds.Composite),
+            _ => UnreadableSourcePosture(clock,
+                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations, EvidencePostureVocabulary.BackendKinds.DurableStore),
         };
         findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
         {
@@ -419,6 +421,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var notifications = CreateNotifications(Substitute.For<IAlertOutboxWriter>(), new AlertOptions());
         OpsNotificationReminderRunner Runner(IOpsFindingsEvidenceSource source) => new(store, source,
             harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
+        await Runner(findings).RunAsync(CancellationToken.None);
+        clock.Now += PostgresOpsNotificationStore.FindingAbsenceGrace;
         await Runner(findings).RunAsync(CancellationToken.None);
         (await store.ListDueAsync(clock.Now.AddMinutes(1), 100)).Should().ContainSingle()
             .Which.EpisodeId.Should().Be(original.EpisodeId);
@@ -481,6 +485,13 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         NoticeNumber = noticeNumber,
         Revision = 1,
     };
+
+    private static EvidencePosture UnreadableSourcePosture(TimeProvider clock, string sourceId, string backendKind)
+        => EvidencePostureFactory.Build(clock.GetUtcNow(), [
+            EvidencePostureFactory.Complete(EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "job-store", clock.GetUtcNow(), TimeSpan.FromDays(1)),
+            EvidencePostureFactory.Unavailable(sourceId, backendKind, "unreadable",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
 
     private static async Task<EvidencePosture> FailedSelfCheckPostureAsync(TimeProvider clock)
     {

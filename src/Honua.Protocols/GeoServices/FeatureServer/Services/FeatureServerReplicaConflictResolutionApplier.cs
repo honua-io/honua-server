@@ -6,6 +6,7 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -168,6 +169,7 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
             return new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(identity.Value.Publication);
         var current = await GeoServicesFeatureObjectIdResolver.ResolveAsync(
                 _featureReader,
                 _filterExpressionService,
@@ -187,7 +189,10 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
     private readonly record struct LayerIdentity(
         string ObjectIdField,
         HashSet<string> SchemaFields,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        internal MetadataV2Layer? Publication { get; init; }
+    }
 
     // The object-id field is resolved within this service, because a layer index such as 0 is reused across services and can pin the update under another service's attribute name.
     private async Task<LayerIdentity?> ResolveLayerAsync(
@@ -206,7 +211,8 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         return new LayerIdentity(
             GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(triple.Resource),
             triple.Resource.SchemaFields.Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
-            triple.Resource);
+            triple.Resource)
+        { Publication = triple.Publication };
     }
 
     private static GeoServicesFeature PinToConflictFeature(
