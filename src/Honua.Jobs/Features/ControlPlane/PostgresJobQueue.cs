@@ -9,7 +9,7 @@ using NpgsqlTypes;
 
 namespace Honua.ControlPlane;
 
-// The local job queue as a query over execution_jobs (ADR-0081). A job is in the queue
+// The local job queue as a query over execution_jobs (ADR-0096). A job is in the queue
 // while queue_visible_at is set and claimable while it is also Queued and visible.
 internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconciler
 {

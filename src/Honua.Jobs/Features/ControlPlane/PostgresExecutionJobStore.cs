@@ -9,7 +9,7 @@ using NpgsqlTypes;
 
 namespace Honua.ControlPlane;
 
-// Execution jobs in PostgreSQL (ADR-0081). Every statement is its own transaction and every
+// Execution jobs in PostgreSQL (ADR-0096). Every statement is its own transaction and every
 // expiry and stamp uses the database clock.
 internal sealed partial class PostgresExecutionJobStore : IExecutionJobStore, IJobStoreClock, IReconcilableJobSource, IAdmissionSubmissionCounter, IBoundedExecutionJobStore
 {
