@@ -30,7 +30,7 @@ def _testng(counts: tuple[int, int, int, int], ignored: int | None = None) -> st
 
 
 class ExecuteWcs20RunnerTests(unittest.TestCase):
-    """U5-15 & U5-17: execute-wcs20-tests.sh must exit non-zero and parse ignored=."""
+    """execute-wcs20-tests.sh must exit non-zero on failures and parse ignored=."""
 
     def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> subprocess.CompletedProcess[str]:
         section = _extract_section(SCRIPTS_DIR / "execute-wcs20-tests.sh", 'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"')
@@ -74,7 +74,7 @@ class ExecuteWcs20RunnerTests(unittest.TestCase):
 
 
 class ExecuteWfs1RunnerTests(unittest.TestCase):
-    """U5-16 & U5-17: execute-wfs1-tests.sh must gate on skipped, ignored, and runner exit code."""
+    """execute-wfs1-tests.sh must gate on skipped, ignored, and runner exit code."""
 
     def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> tuple[subprocess.CompletedProcess[str], str]:
         script_path = SCRIPTS_DIR / "execute-wfs1-tests.sh"
@@ -129,7 +129,7 @@ class ExecuteWfs1RunnerTests(unittest.TestCase):
 
 
 class ExecuteWfs20RunnerTests(unittest.TestCase):
-    """U5-17: execute-wfs20-tests.sh must parse ignored= and verify root total=."""
+    """execute-wfs20-tests.sh must parse ignored= and verify root total=."""
 
     def _run_parse_and_gate(self, xml: str, test_exit_code: int = 0) -> tuple[subprocess.CompletedProcess[str], str]:
         section = _extract_section(SCRIPTS_DIR / "execute-wfs20-tests.sh", 'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"')
