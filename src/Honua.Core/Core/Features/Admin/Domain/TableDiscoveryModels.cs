@@ -12,6 +12,13 @@ public sealed record TableDiscoveryLookup
     public string? GeometryColumn { get; init; }
 }
 
+public sealed record ManagedFeatureTableLookup
+{
+    public string? Schema { get; init; }
+
+    public string? GeometryColumn { get; init; }
+}
+
 public sealed class TableInfo
 {
     public required string Schema { get; init; }

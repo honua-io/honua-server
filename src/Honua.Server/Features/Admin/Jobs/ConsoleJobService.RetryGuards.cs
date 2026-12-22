@@ -29,23 +29,18 @@ internal sealed partial class ConsoleJobService
             : EvaluateRetryGuards(job);
     }
 
+    private sealed record DiagnosticRetryRequest(ExecutionJobRecord Job, RetryDispatch Dispatch);
+
     private async Task<(bool Allowed, string? DisabledReason)> ResolveDiagnosticRetryOutcomeAsync(
-        ExecutionJobRecord job,
-        RetryDispatch dispatch,
-        bool canExecute,
+        DiagnosticRetryRequest request,
         CancellationToken cancellationToken)
     {
-        if (!canExecute)
+        if (!request.Dispatch.IsAllowed)
         {
-            return (false, "execute permission required");
+            return (false, ResolveRetryDisabledReason(canExecute: true, request.Dispatch.DisabledReason));
         }
 
-        if (!dispatch.IsAllowed)
-        {
-            return (false, ResolveRetryDisabledReason(canExecute, dispatch.DisabledReason));
-        }
-
-        var eligibility = await EvaluateRetryEligibilityAsync(job, cancellationToken).ConfigureAwait(false);
+        var eligibility = await EvaluateRetryEligibilityAsync(request.Job, cancellationToken).ConfigureAwait(false);
         return eligibility.IsAllowed
             ? (true, null)
             : (false, eligibility.RefusalReason ?? "not retryable");

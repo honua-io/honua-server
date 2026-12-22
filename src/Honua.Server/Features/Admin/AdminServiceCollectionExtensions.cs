@@ -39,6 +39,7 @@ public static class AdminServiceCollectionExtensions
         // Register enhanced configuration discovery service
         services.TryAddScoped<ConfigurationDiscoveryService>();
 
+        services.TryAddScoped<LayerValidationDependencies>();
         services.TryAddScoped<LayerValidationService>();
         services.TryAddScoped<Honua.Core.Features.Admin.Abstractions.IImportedDataConnection, ImportedDataConnection>();
 

@@ -430,7 +430,6 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("totalRequests").GetInt64().Should().Be(9);
             doc.RootElement.GetProperty("byInteractionType").GetProperty("openData").GetInt64().Should().Be(4);
-            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var item = await _client.GetAsync($"/api/v1/admin/services/parcels/layers/7/share/traffic?{range}&resourceId=content-parcels");
@@ -440,7 +439,6 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
             doc.RootElement.GetProperty("itemRef").GetProperty("resourceId").GetString().Should().Be("content-parcels");
             doc.RootElement.GetProperty("totalRequests").GetInt64().Should().Be(5);
             doc.RootElement.GetProperty("byInteractionType").GetProperty("export").GetInt64().Should().Be(2);
-            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var aggregateSeries = await _client.GetAsync($"/api/v1/admin/share/traffic/series?{range}&bucketMinutes=60");
@@ -449,7 +447,6 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("buckets").GetArrayLength().Should().Be(2);
             doc.RootElement.GetProperty("buckets")[0].GetProperty("total").GetInt64().Should().Be(9);
-            doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
 
         var itemSeries = await _client.GetAsync($"/api/v1/admin/services/parcels/layers/7/share/traffic/series?{range}&resourceId=content-parcels&bucketMinutes=60");
@@ -458,6 +455,29 @@ public sealed partial class ShareAdminEndpointsTests : IAsyncLifetime
         {
             doc.RootElement.GetProperty("buckets")[0].GetProperty("total").GetInt64().Should().Be(5);
             doc.RootElement.GetProperty("buckets")[1].GetProperty("total").GetInt64().Should().Be(0);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/share/traffic")]
+    [Endpoint("GET /api/v1/admin/share/traffic/series")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/share/traffic")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/share/traffic/series")]
+    public async Task TrafficEndpoints_ReportNotCollectedStatus()
+    {
+        const string range = "periodStart=2026-05-25T00:00:00Z&periodEnd=2026-05-25T02:00:00Z";
+        string[] urls =
+        [
+            $"/api/v1/admin/share/traffic?{range}",
+            $"/api/v1/admin/share/traffic/series?{range}&bucketMinutes=60",
+            $"/api/v1/admin/services/parcels/layers/7/share/traffic?{range}&resourceId=content-parcels",
+            $"/api/v1/admin/services/parcels/layers/7/share/traffic/series?{range}&resourceId=content-parcels&bucketMinutes=60"
+        ];
+        foreach (var url in urls)
+        {
+            using var response = await _client.GetAsync(url);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var doc = await ReadJsonAsync(response);
             doc.RootElement.GetProperty("collectionStatus").GetString().Should().Be("not-collected");
         }
     }

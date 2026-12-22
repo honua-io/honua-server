@@ -161,15 +161,32 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     public async Task<TableInfo?> DiscoverManagedFeatureTableAsync(
         DbConnection connection,
-        string? schema,
-        string? geometryColumn,
+        ManagedFeatureTableLookup lookup,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(lookup);
         var postgres = connection.RequireNpgsqlConnection();
-        var requestedSchema = string.IsNullOrWhiteSpace(schema) ? null : schema.Trim();
-        string targetSchema;
+        var targetSchema = await ResolveManagedFeatureSchemaAsync(postgres, lookup.Schema, cancellationToken)
+            .ConfigureAwait(false);
+        if (targetSchema is null)
+        {
+            return null;
+        }
 
+        return await DescribeManagedFeatureTableAsync(
+                postgres,
+                new ManagedFeatureTableLookup { Schema = targetSchema, GeometryColumn = lookup.GeometryColumn },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<string?> ResolveManagedFeatureSchemaAsync(
+        NpgsqlConnection postgres,
+        string? schema,
+        CancellationToken cancellationToken)
+    {
+        var requestedSchema = string.IsNullOrWhiteSpace(schema) ? null : schema.Trim();
         if (options.ServerFeatureTable is not null)
         {
             var serverTable = await options.ServerFeatureTable.FindOnAsync(postgres, cancellationToken).ConfigureAwait(false);
@@ -178,26 +195,15 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 return null;
             }
 
-            if (requestedSchema is not null && !string.Equals(serverTable.Schema, requestedSchema, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            targetSchema = serverTable.Schema;
-        }
-        else
-        {
-            var configuredSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(_schemaConfiguration.MetadataSchema);
-            if (requestedSchema is not null && !string.Equals(requestedSchema, configuredSchema, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            targetSchema = configuredSchema;
+            return requestedSchema is null || string.Equals(serverTable.Schema, requestedSchema, StringComparison.OrdinalIgnoreCase)
+                ? serverTable.Schema
+                : null;
         }
 
-        return await DescribeManagedFeatureTableAsync(postgres, targetSchema, geometryColumn, cancellationToken)
-            .ConfigureAwait(false);
+        var configuredSchema = PostgresSchemaConfiguration.ResolveFeatureStoreSchema(_schemaConfiguration.MetadataSchema);
+        return requestedSchema is null || string.Equals(requestedSchema, configuredSchema, StringComparison.OrdinalIgnoreCase)
+            ? configuredSchema
+            : null;
     }
 
     private const string ManagedFeatureTableLookupSql = """
@@ -234,51 +240,47 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private async Task<TableInfo?> DescribeManagedFeatureTableAsync(
         NpgsqlConnection connection,
-        string schema,
-        string? geometryColumn,
+        ManagedFeatureTableLookup lookup,
         CancellationToken cancellationToken)
     {
-        (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography)? found = null;
-        await using (var command = new NpgsqlCommand(ManagedFeatureTableLookupSql, connection))
-        {
-            command.Parameters.AddWithValue("schema", schema);
-            command.Parameters.AddWithValue("table", DatabaseSchema.FeaturesTable);
-            command.Parameters.Add("geometryColumn", NpgsqlDbType.Text).Value =
-                string.IsNullOrWhiteSpace(geometryColumn) ? DBNull.Value : geometryColumn.Trim();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                found = (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt32(4), reader.GetBoolean(5));
-            }
-        }
-
-        if (found is { } spatial)
-        {
-            return new TableInfo
-            {
-                Schema = spatial.Schema,
-                Table = spatial.Table,
-                GeometryColumn = spatial.GeometryColumn,
-                GeometryType = spatial.GeometryType,
-                Srid = spatial.Srid,
-                IsGeography = spatial.IsGeography,
-                EstimatedRows = await GetEstimatedRowCountAsync(connection, spatial.Schema, spatial.Table, cancellationToken).ConfigureAwait(false),
-                Columns = await GetTableColumnsAsync(connection, spatial.Schema, spatial.Table, cancellationToken).ConfigureAwait(false)
-            };
-        }
-
-        if (!await RelationExistsAsync(connection, new PostGisTableLookup { Schema = schema, Table = DatabaseSchema.FeaturesTable }, cancellationToken).ConfigureAwait(false))
+        var schema = lookup.Schema!;
+        var spatial = await FindManagedSpatialTableAsync(connection, lookup, cancellationToken).ConfigureAwait(false);
+        if (spatial is null
+            && !await RelationExistsAsync(connection, new PostGisTableLookup { Schema = schema, Table = DatabaseSchema.FeaturesTable }, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
         return new TableInfo
         {
-            Schema = schema,
-            Table = DatabaseSchema.FeaturesTable,
+            Schema = spatial?.Schema ?? schema,
+            Table = spatial?.Table ?? DatabaseSchema.FeaturesTable,
+            GeometryColumn = spatial?.GeometryColumn,
+            GeometryType = spatial?.GeometryType,
+            Srid = spatial?.Srid,
+            IsGeography = spatial?.IsGeography ?? false,
             EstimatedRows = await GetEstimatedRowCountAsync(connection, schema, DatabaseSchema.FeaturesTable, cancellationToken).ConfigureAwait(false),
             Columns = await GetTableColumnsAsync(connection, schema, DatabaseSchema.FeaturesTable, cancellationToken).ConfigureAwait(false)
         };
+    }
+
+    private static async Task<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography)?> FindManagedSpatialTableAsync(
+        NpgsqlConnection connection,
+        ManagedFeatureTableLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(ManagedFeatureTableLookupSql, connection);
+        command.Parameters.AddWithValue("schema", lookup.Schema!);
+        command.Parameters.AddWithValue("table", DatabaseSchema.FeaturesTable);
+        command.Parameters.Add("geometryColumn", NpgsqlDbType.Text).Value =
+            string.IsNullOrWhiteSpace(lookup.GeometryColumn) ? DBNull.Value : lookup.GeometryColumn.Trim();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt32(4), reader.GetBoolean(5));
     }
 
     private const string NonSpatialTableLookupSql = """

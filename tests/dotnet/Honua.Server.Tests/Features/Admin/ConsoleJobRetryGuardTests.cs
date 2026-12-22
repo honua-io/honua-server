@@ -113,8 +113,24 @@ public sealed class ConsoleJobRetryGuardTests
     [UnitTest]
     public async Task GetActionsAndDiagnostics_UnpublishedExport_ReportRetryDisallowed()
     {
-        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-10);
-        var job = new ExecutionJobRecord
+        var job = CreateUnpublishedExportJob("exp-1", out var createdAt);
+        using var services = BuildUnpublishedExportServices(job, createdAt);
+        var console = CreateConsole(services);
+
+        var actions = await console.GetActionsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+        var diagnostics = await console.GetDiagnosticsAsync(new DefaultHttpContext(), job.OperationId, null, null, CancellationToken.None);
+
+        var retry = actions!.Actions.Single(action => action.Name == "retry");
+        retry.Allowed.Should().BeFalse();
+        retry.DisabledReason.Should().Contain("unpublished");
+        diagnostics!.Attempt.Retry.Allowed.Should().BeFalse();
+        diagnostics.Attempt.Retry.DisabledReason.Should().Contain("unpublished");
+    }
+
+    private static ExecutionJobRecord CreateUnpublishedExportJob(string exportId, out DateTimeOffset createdAt)
+    {
+        createdAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        return new ExecutionJobRecord
         {
             OperationId = "export-job-1",
             Status = ExecutionJobStatus.Failed,
@@ -131,10 +147,14 @@ public sealed class ConsoleJobRetryGuardTests
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     [TileCacheJobParameterKeys.Operation] = TileCacheExecutionSpecBuilder.ExportOperation,
-                    [TileCacheJobParameterKeys.ExportId] = "exp-1"
+                    [TileCacheJobParameterKeys.ExportId] = exportId
                 }
             }
         };
+    }
+
+    private static ServiceProvider BuildUnpublishedExportServices(ExecutionJobRecord job, DateTimeOffset createdAt)
+    {
         var markerBytes = JsonSerializer.SerializeToUtf8Bytes(
             new ExportUnpublishedMarker
             {
@@ -145,28 +165,16 @@ public sealed class ConsoleJobRetryGuardTests
             },
             ExportVersionJsonContext.Default.ExportUnpublishedMarker);
         var storage = Substitute.For<ICloudFileStorage>();
-        var cloudOptions = new CloudStorageOptions();
-        var unpublishedKey = ExportStore.Create(storage, cloudOptions, "exp-1").UnpublishedKey;
+        var unpublishedKey = ExportStore.Create(storage, new CloudStorageOptions(), "exp-1").UnpublishedKey;
         storage.DownloadAsync(unpublishedKey, Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<Stream?>(new MemoryStream(markerBytes)));
-        var store = CreateJobStore(job, _ => { });
-        var collection = new ServiceCollection()
-            .AddSingleton(store)
+        return new ServiceCollection()
+            .AddSingleton(CreateJobStore(job, _ => { }))
             .AddSingleton(Substitute.For<IJobQueue>())
             .AddSingleton(storage)
             .Configure<CloudStorageOptions>(_ => { })
-            .Configure<GeoprocessingExecutorOptions>(_ => { });
-        using var services = collection.BuildServiceProvider();
-        var console = CreateConsole(services);
-
-        var actions = await console.GetActionsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
-        var diagnostics = await console.GetDiagnosticsAsync(new DefaultHttpContext(), job.OperationId, null, null, CancellationToken.None);
-
-        var retry = actions!.Actions.Single(action => action.Name == "retry");
-        retry.Allowed.Should().BeFalse();
-        retry.DisabledReason.Should().Contain("unpublished");
-        diagnostics!.Attempt.Retry.Allowed.Should().BeFalse();
-        diagnostics.Attempt.Retry.DisabledReason.Should().Contain("unpublished");
+            .Configure<GeoprocessingExecutorOptions>(_ => { })
+            .BuildServiceProvider();
     }
 
     [UnitTest]
@@ -201,33 +209,8 @@ public sealed class ConsoleJobRetryGuardTests
     public async Task GetStepsAndDiagnostics_UseConsistentRedactedLabelForNonLinkReference()
     {
         const string reference = "data:text/plain;base64,aGk=";
-        var job = CustomCodeJob([reference]) with
-        {
-            Status = ExecutionJobStatus.Succeeded
-        };
-        var store = CreateJobStore(job, _ => { });
-        var logStore = Substitute.For<IExecutionLogStore>();
-        logStore.TailAsync(job.OperationId, Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(new ExecutionLogTail
-            {
-                TotalCount = 1,
-                Items =
-                [
-                    new ExecutionLogEntry
-                    {
-                        Timestamp = DateTimeOffset.UtcNow,
-                        Level = ExecutionLogLevel.Info,
-                        Phase = "Complete",
-                        Message = "Completed"
-                    }
-                ]
-            });
-        var collection = new ServiceCollection()
-            .AddSingleton(store)
-            .AddSingleton(logStore)
-            .AddSingleton(Substitute.For<IJobQueue>())
-            .Configure<GeoprocessingExecutorOptions>(_ => { });
-        using var services = collection.BuildServiceProvider();
+        var job = CustomCodeJob([reference]) with { Status = ExecutionJobStatus.Succeeded };
+        using var services = BuildStepServices(job);
         var console = CreateConsole(services);
 
         var artifacts = await console.GetArtifactsAsync(new DefaultHttpContext(), job.OperationId, null, 10, CancellationToken.None);
@@ -244,44 +227,44 @@ public sealed class ConsoleJobRetryGuardTests
     public async Task GetStepsAsync_ArtifactLookupFailure_LogsRedactedIdentifier()
     {
         const string reference = "data:text/plain;base64,aGk=";
-        var job = CustomCodeJob([reference]) with
-        {
-            Status = ExecutionJobStatus.Succeeded
-        };
-        var store = CreateJobStore(job, _ => { });
+        var job = CustomCodeJob([reference]) with { Status = ExecutionJobStatus.Succeeded };
+        var artifactStore = Substitute.For<IArtifactStore>();
+        artifactStore.GetAsync(reference, Arg.Any<CancellationToken>())
+            .Returns<Task<Artifact?>>(_ => throw new InvalidOperationException("lookup failed"));
+        var logger = Substitute.For<ILogger<ConsoleJobService>>();
+        using var services = BuildStepServices(job, artifactStore);
+
+        var steps = await CreateConsole(services, logger).GetStepsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        steps!.Steps.Single().Artifacts!.Single().Label.Should().StartWith("redacted-");
+        var logged = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments()[2]?.ToString() ?? string.Empty)
+            .ToArray();
+        logged.Should().Contain(message => message.Contains("redacted-", StringComparison.Ordinal));
+        logged.Should().NotContain(message => message.Contains(reference, StringComparison.Ordinal));
+    }
+
+    private static ServiceProvider BuildStepServices(ExecutionJobRecord job, IArtifactStore? artifactStore = null)
+    {
         var logStore = Substitute.For<IExecutionLogStore>();
         logStore.TailAsync(job.OperationId, Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new ExecutionLogTail
             {
                 TotalCount = 1,
-                Items =
-                [
-                    new ExecutionLogEntry
-                    {
-                        Timestamp = DateTimeOffset.UtcNow,
-                        Level = ExecutionLogLevel.Info,
-                        Phase = "Complete",
-                        Message = "Completed"
-                    }
-                ]
+                Items = [new ExecutionLogEntry { Timestamp = DateTimeOffset.UtcNow, Level = ExecutionLogLevel.Info, Phase = "Complete", Message = "Completed" }]
             });
-        var artifactStore = Substitute.For<IArtifactStore>();
-        artifactStore.GetAsync(reference, Arg.Any<CancellationToken>())
-            .Returns<Task<Artifact?>>(_ => throw new InvalidOperationException("lookup failed"));
-        var capturingLogger = new CapturingLogger<ConsoleJobService>();
         var collection = new ServiceCollection()
-            .AddSingleton(store)
+            .AddSingleton(CreateJobStore(job, _ => { }))
             .AddSingleton(logStore)
-            .AddSingleton(artifactStore)
-            .AddSingleton(Substitute.For<IJobQueue>());
-        using var services = collection.BuildServiceProvider();
-        var console = CreateConsole(services, capturingLogger);
+            .AddSingleton(Substitute.For<IJobQueue>())
+            .Configure<GeoprocessingExecutorOptions>(_ => { });
+        if (artifactStore is not null)
+        {
+            collection.AddSingleton(artifactStore);
+        }
 
-        var steps = await console.GetStepsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
-
-        steps!.Steps.Single().Artifacts!.Single().Label.Should().StartWith("redacted-");
-        capturingLogger.Messages.Should().Contain(message => message.Contains("redacted-", StringComparison.Ordinal));
-        capturingLogger.Messages.Should().NotContain(message => message.Contains(reference, StringComparison.Ordinal));
+        return collection.BuildServiceProvider();
     }
 
     [UnitTest]
@@ -301,7 +284,7 @@ public sealed class ConsoleJobRetryGuardTests
             .AddSingleton(Substitute.For<IJobQueue>())
             .Configure<GeoprocessingExecutorOptions>(_ => { });
         using var services = collection.BuildServiceProvider();
-        var console = CreateConsole(services, allowExecute: false);
+        var console = CreateReadOnlyConsole(services);
 
         var detail = await console.GetDetailAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -327,7 +310,7 @@ public sealed class ConsoleJobRetryGuardTests
             .AddSingleton(Substitute.For<IJobQueue>())
             .Configure<GeoprocessingExecutorOptions>(_ => { });
         using var services = collection.BuildServiceProvider();
-        var console = CreateConsole(services, allowExecute: true);
+        var console = CreateConsole(services);
 
         var detail = await console.GetDetailAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
 
@@ -451,21 +434,26 @@ public sealed class ConsoleJobRetryGuardTests
 
     private static ConsoleJobService CreateConsole(
         IServiceProvider services,
-        ILogger<ConsoleJobService>? logger = null,
-        bool allowExecute = true)
+        ILogger<ConsoleJobService>? logger = null)
+        => BuildConsoleService(services, logger, _ => AccessDecision.Allowed());
+
+    private static ConsoleJobService CreateReadOnlyConsole(IServiceProvider services)
+        => BuildConsoleService(services, null, request =>
+            request.Operation == OperatorOperation.Execute
+                ? AccessDecision.Forbidden("execute permission required")
+                : AccessDecision.Allowed());
+
+    private static ConsoleJobService BuildConsoleService(
+        IServiceProvider services,
+        ILogger<ConsoleJobService>? logger,
+        Func<OperatorAuthorizationRequest, AccessDecision> decide)
     {
         var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
         authorization.EvaluateAsync(
                 Arg.Any<ClaimsPrincipal>(),
                 Arg.Any<OperatorAuthorizationRequest>(),
                 Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var request = call.Arg<OperatorAuthorizationRequest>();
-                return request.Operation == OperatorOperation.Execute && !allowExecute
-                    ? AccessDecision.Forbidden("execute permission required")
-                    : AccessDecision.Allowed();
-            });
+            .Returns(call => decide(call.Arg<OperatorAuthorizationRequest>()));
         var approval = Substitute.For<IOperatorApprovalEvaluator>();
         approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
             .Returns(ApprovalRequirement.NotRequired());
@@ -474,23 +462,6 @@ public sealed class ConsoleJobRetryGuardTests
             new OperatorApprovalGate(authorization, approval, NullLogger<OperatorApprovalGate>.Instance),
             logger ?? NullLogger<ConsoleJobService>.Instance,
             TimeProvider.System);
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<string> Messages { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Messages.Add(formatter(state, exception));
     }
 
     private static string Receipt(int index, long bytes) => new CustomCodeArtifactDescriptor

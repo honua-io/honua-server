@@ -30,8 +30,7 @@ public interface ITableDiscoveryService
 
     Task<TableInfo?> DiscoverManagedFeatureTableAsync(
         DbConnection connection,
-        string? schema,
-        string? geometryColumn,
+        ManagedFeatureTableLookup lookup,
         CancellationToken cancellationToken = default)
         => Task.FromResult<TableInfo?>(null);
 
