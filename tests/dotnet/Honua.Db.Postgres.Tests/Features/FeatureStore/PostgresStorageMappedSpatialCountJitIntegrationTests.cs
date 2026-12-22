@@ -371,7 +371,7 @@ public sealed class PostgresStorageMappedSpatialCountJitIntegrationTests(Postgre
         _provider,
         new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         CreateResource(knownGeometry), CreateMapping(sourceBacked),
-        connection: null, connectionEncryptionService: null,
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null),
         preferSerialBoundedSpatialReads: false, disableJitForSourceSpatialCounts: enabled,
         preferSerialSourceSpatialCounts: false);
 

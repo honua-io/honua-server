@@ -13,6 +13,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -284,7 +285,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         services.AddSingleton<IConfiguration>(configuration);
         Honua.Db.Postgres.ServiceCollectionExtensions.AddPostgreSqlServices(
             services, configuration, TestCoreSchemaMigrations.Manifest);
-        services.AddSingleton(Substitute.For<IMetadataV2GraphProvider>());
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(new MetadataV2Graph()));
         services.AddSingleton(Substitute.For<IConnectionEncryptionService>());
         services.AddSingleton(Substitute.For<ISecureConnectionResolver>());
         services.AddSingleton(Substitute.For<IConnectionSecretResolver>());

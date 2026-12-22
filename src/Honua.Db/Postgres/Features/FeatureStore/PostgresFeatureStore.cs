@@ -37,8 +37,6 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
     private readonly ObjectPool<Dictionary<string, object?>>? _dictionaryPool;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
     private readonly IFilterExpressionService? _filterExpressionService;
-    private readonly IRowLevelSecurityFilterSource? _rlsFilterSource;
-    private readonly IFieldMaskSource? _fieldMaskSource;
     private readonly ILogger<PostgresStorageMappedFeatureReader>? _storageMappedReaderLogger;
     private readonly string? _managedFeatureSchema;
     private readonly bool? _preferSerialBoundedSpatialReads;
@@ -100,8 +98,6 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
         _disableJitForSourceSpatialCounts = disableJitForSourceSpatialCounts;
         _preferSerialSourceSpatialCounts = preferSerialSourceSpatialCounts;
-        _rlsFilterSource = rlsFilterSource;
-        _fieldMaskSource = fieldMaskSource;
         _readSecurity = new LayerReadSecurityResolver(v2Provider, filterExpressionService, rlsFilterSource, fieldMaskSource);
     }
 
@@ -132,10 +128,9 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             binding.StorageMapping,
             binding.Connection,
             _connectionEncryptionService,
+            _readSecurity,
             _storageMappedReaderLogger,
             _filterExpressionService,
-            _rlsFilterSource,
-            _fieldMaskSource,
             _managedFeatureSchema,
             _boundConnectionProvider,
             _preferSerialBoundedSpatialReads,

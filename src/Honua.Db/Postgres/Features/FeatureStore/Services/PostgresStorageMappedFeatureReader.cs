@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -77,10 +76,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         FeatureStorageMapping mapping,
         DataConnection? connection,
         IConnectionEncryptionService? connectionEncryptionService,
+        LayerReadSecurityResolver readSecurity,
         ILogger? logger = null,
         IFilterExpressionService? filterExpressionService = null,
-        IRowLevelSecurityFilterSource? rlsFilterSource = null,
-        IFieldMaskSource? fieldMaskSource = null,
         string? managedFeatureSchema = null,
         PostgresBoundConnectionProvider? boundConnectionProvider = null,
         bool? preferSerialBoundedSpatialReads = null,
@@ -104,13 +102,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _boundConnectionProvider = boundConnectionProvider;
         _connectionEncryptionService = connectionEncryptionService;
         _filterExpressionService = filterExpressionService;
-        // The reader is bound to its resource, so the shared resolver needs no layer-id lookup
-        // (and therefore no graph provider); it resolves the policy from the resource directly.
-        _readSecurity = new LayerReadSecurityResolver(
-            v2Provider: null,
-            filterExpressionService,
-            rlsFilterSource,
-            fieldMaskSource);
+        // The reader is bound to its resource, not to a published layer, so the resolver must hold the graph
+        // to find the filters of the layers that publish it.
+        _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _logger = logger ?? NullLogger.Instance;
         _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
         _qualifiedTableName = QuoteQualifiedTableName(_mapping);
@@ -1028,16 +1022,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         await ValidateManagedPartitionAsync(cancellationToken).ConfigureAwait(false);
         await ValidateVersionedReadAsync(query, cancellationToken).ConfigureAwait(false);
 
+        var target = await _readSecurity.ResolveTargetAsync(_resource, cancellationToken).ConfigureAwait(false);
         if (query.EnforcedSqlFilter is null &&
-            _resource.PermanentFilter is { Expression: { Length: > 0 } } &&
-            _filterExpressionService is null)
+            _filterExpressionService is null &&
+            target.PermanentFilters().Any())
         {
             throw new InvalidOperationException(
                 $"Permanent filter enforcement is unavailable for source-backed resource '{_resource.Metadata.Id}'.");
         }
 
         return RememberDriftHiddenFields(
-            await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false));
+            await _readSecurity.ApplyAsync(target, query, cancellationToken).ConfigureAwait(false));
     }
 
     // OGC API Features `datetime` (and any temporal query) lands here as a

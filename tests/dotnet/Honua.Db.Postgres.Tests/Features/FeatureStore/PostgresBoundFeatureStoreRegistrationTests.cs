@@ -14,6 +14,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -60,7 +61,7 @@ public sealed class PostgresBoundFeatureStoreRegistrationTests(PostgresFixture f
         // Keep the real feature-store factory and its query/data/cache collaborators,
         // primary provider, bound provider, data-source cache, and gate. Only public
         // catalog/security boundaries are substituted to avoid server bootstrap.
-        services.AddSingleton(Substitute.For<IMetadataV2GraphProvider>());
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(new MetadataV2Graph()));
         services.AddSingleton(Substitute.For<IConnectionEncryptionService>());
         services.AddSingleton(Substitute.For<ISecureConnectionResolver>());
         services.AddSingleton(Substitute.For<IConnectionSecretResolver>());

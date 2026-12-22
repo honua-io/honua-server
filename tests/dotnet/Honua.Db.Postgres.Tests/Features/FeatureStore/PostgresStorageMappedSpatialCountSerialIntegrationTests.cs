@@ -537,7 +537,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         _provider,
         new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         CreateResource(knownGeometry, geometryType), CreateMapping(sourceBacked) with { TableName = observe ? "read_points" : "points" },
-        connection: null, connectionEncryptionService: null,
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null),
         preferSerialBoundedSpatialReads: false,
         disableJitForSourceSpatialCounts: disableJit, preferSerialSourceSpatialCounts: enabled);
 
