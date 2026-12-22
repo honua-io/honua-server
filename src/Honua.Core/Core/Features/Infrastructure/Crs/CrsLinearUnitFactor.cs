@@ -62,6 +62,14 @@ public static partial class CrsLinearUnitFactor
         _ => 1d
     };
 
+    public static double NormalizeMetersPerUnit(double metersPerUnit)
+        => double.IsFinite(metersPerUnit) && metersPerUnit > 0d
+            ? metersPerUnit
+            : 1d;
+
+    public static double ConvertMetersToNativeUnits(double distanceMeters, double metersPerUnit)
+        => distanceMeters / NormalizeMetersPerUnit(metersPerUnit);
+
     public static double Resolve(string? proj4Text, string? wkt, bool isGeographic)
     {
         if (!isGeographic && TryToMeter(proj4Text, out var metersPerUnit))

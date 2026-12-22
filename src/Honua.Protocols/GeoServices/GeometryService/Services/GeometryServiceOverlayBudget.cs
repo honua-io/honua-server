@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Crs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -122,21 +123,13 @@ internal sealed class GeometryServiceOverlayBudget
 
         var preflightDistance = crs.Kind == BufferBudgetCrsKind.WebMercator
             ? ScaleMetersForWebMercator(geometry.EnvelopeInternal, distanceMeters)
-            : ConvertMetersToNativeUnits(distanceMeters, crs.MetersPerNativeUnit);
+            : CrsLinearUnitFactor.ConvertMetersToNativeUnits(distanceMeters, crs.MetersPerNativeUnit);
         if (!double.IsFinite(preflightDistance))
         {
             throw new ArgumentException("Buffer distance overflows after unit conversion.");
         }
 
         CheckBufferCurves(geometry, preflightDistance, new BufferParameters());
-    }
-
-    private static double ConvertMetersToNativeUnits(double distanceMeters, double metersPerNativeUnit)
-    {
-        var factor = double.IsFinite(metersPerNativeUnit) && metersPerNativeUnit > 0d
-            ? metersPerNativeUnit
-            : 1.0;
-        return distanceMeters / factor;
     }
 
     private static double ScaleMetersForWebMercator(Envelope envelope, double distanceMeters)

@@ -155,7 +155,7 @@ internal sealed class PostgresGeometryOperationService(
 
         return (
             "ST_Buffer(ST_SetSRID($1::geometry, $2), $3)",
-            ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit));
+            CrsLinearUnitFactor.ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit));
     }
 
     private static bool IsProjectionDomainError(PostgresException exception)
@@ -612,19 +612,6 @@ internal sealed class PostgresGeometryOperationService(
         $fn$;
         """;
 
-    private static double ConvertMetersToNativeUnits(double distanceMeters, double metersPerUnit)
-    {
-        var normalizedMetersPerUnit = NormalizeMetersPerUnit(metersPerUnit);
-        return distanceMeters / normalizedMetersPerUnit;
-    }
-
-    private static double NormalizeMetersPerUnit(double metersPerUnit)
-    {
-        return double.IsFinite(metersPerUnit) && metersPerUnit > 0
-            ? metersPerUnit
-            : 1.0;
-    }
-
     private static async Task<CrsMetrics> GetCrsMetricsAsync(DbConnection connection, int srid, CancellationToken ct)
     {
         if (IsWebMercatorSrid(srid))
@@ -658,7 +645,7 @@ internal sealed class PostgresGeometryOperationService(
 
         var isGeographic = !reader.IsDBNull(0) && reader.GetBoolean(0);
         var metersPerUnit = reader.IsDBNull(1) ? 1.0 : reader.GetDouble(1);
-        var metrics = new CrsMetrics(isGeographic, NormalizeMetersPerUnit(metersPerUnit));
+        var metrics = new CrsMetrics(isGeographic, CrsLinearUnitFactor.NormalizeMetersPerUnit(metersPerUnit));
         _crsMetricsCache.TryAdd(srid, metrics);
         return metrics;
     }
