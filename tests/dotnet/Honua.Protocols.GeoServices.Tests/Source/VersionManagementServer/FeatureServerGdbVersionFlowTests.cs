@@ -233,7 +233,7 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
     public async Task Append_UpsertWhileAnotherEditorChangesTheRowInAVersion_KeepsBothChanges(int earlierEdits)
     {
         var marker = "vboth_" + Guid.NewGuid().ToString("N")[..8];
-        var seed = await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(marker)), ("f", "json"));
+        var seed = await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildDescribedAddsJson(marker)), ("f", "json"));
         var objectId = await FirstAddObjectIdAsync(seed);
         var versionGuid = await CreateVersionAsync("admin." + marker);
         if (earlierEdits > 0)
@@ -276,6 +276,9 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
             """,
             objectId,
             Guid.Parse(versionGuid));
+
+    private static string BuildDescribedAddsJson(string name)
+        => JsonSerializer.Serialize(new[] { new { attributes = new Dictionary<string, object?> { ["name"] = name, ["description"] = "before" } } });
 
     private static string BuildUpsertJson(params string[] names)
         => JsonSerializer.Serialize(names.Select(static name => new
