@@ -14,7 +14,7 @@ import tempfile
 import types
 import unittest
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -250,6 +250,7 @@ class MultidimFacetTests(unittest.TestCase):
         checks = _run_cell(StubConfig(open_fn, probe_fn), "multidim")
         for facet in ("positive", "auth", "metadata", "boundary", "crs-axis", "media-schema"):
             self.assertEqual(checks[facet]["outcome"], "fail", f"{facet}: {checks[facet]}")
+        self.assertIn("not exercisable", checks["boundary"]["detail"])
 
     def test_accepts_valid_4x4_north_up_fixture_and_valid_auth(self):
         expected_north_up = [
@@ -261,7 +262,7 @@ class MultidimFacetTests(unittest.TestCase):
         valid_spec = FakeDatasetSpec(
             size=(4, 4),
             band=FakeBandSpec(expected_north_up, nodata=-9999.0, dtype="Float32"),
-            metadata={"units": "degC"},
+            metadata={"TITLE": "Roster Zarr"},
             srs_code="4326",
             geotransform=(-122.50, 0.05, 0.0, 37.85, 0.0, -0.05),
         )
@@ -271,10 +272,14 @@ class MultidimFacetTests(unittest.TestCase):
                 raise RuntimeError("HTTP error code : 404")
             if "5201" in path and headers not in ({"X-API-Key": "valid"}, {"Authorization": "Bearer valid"}):
                 raise RuntimeError("HTTP error code : 401")
+            if path.startswith("OGCAPI:"):
+                return FakeDataset(replace(valid_spec, band=replace(valid_spec.band, nodata=None)))
             return FakeDataset(valid_spec)
 
-        def probe_fn(_target, _headers=None):
-            return 200, {"content-type": "image/tiff; application=geotiff"}, b"II*\x00" + b"0" * 16
+        def probe_fn(target, _headers=None):
+            if not target.endswith("?f=geotiff"):
+                return 200, {"content-type": "application/prs.coverage+json"}, b"{}"
+            return 200, {"content-type": "image/tiff"}, b"II*\x00" + b"0" * 16
 
         checks = _run_cell(StubConfig(open_fn, probe_fn), "multidim")
         for facet in ("positive", "negative", "auth", "metadata", "boundary", "crs-axis", "media-schema"):

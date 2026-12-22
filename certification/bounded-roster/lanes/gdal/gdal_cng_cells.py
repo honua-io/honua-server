@@ -316,6 +316,10 @@ EXPECTED_SST_T0 = [22.0, 23.0, 24.0, 25.0, 18.0, 19.0, 20.0, 21.0,
                    14.0, 15.0, 16.0, 17.0, -9999.0, 11.0, 12.0, 13.0]
 
 
+def _coverage_geotiff_url(target: str) -> str:
+    return target + "/coverage?f=geotiff"
+
+
 def _multidim_auth_probe(headers) -> object:
     error = gdalkit.open_failure("OGCAPI:" + url("/ogc/coverages/collections/5201"), headers,
                                  flags=gdal.OF_RASTER, open_options=["API=COVERAGE"])
@@ -326,13 +330,16 @@ def _check_multidim_meta_or_crs(target: str, facet: str, check) -> None:
     with gdalkit.session(None, **TIMEOUT):
         dataset = gdal.OpenEx("OGCAPI:" + target, gdal.OF_RASTER, open_options=["API=COVERAGE"])
         expect(dataset is not None, f"could not reopen coverage for {facet} check")
-        band = dataset.GetRasterBand(1)
-        combined = {**(dataset.GetMetadata() or {}), **(band.GetMetadata() or {})}
-        nodata, srs, gt = band.GetNoDataValue(), dataset.GetSpatialRef(), dataset.GetGeoTransform()
+        metadata, srs, gt = dataset.GetMetadata() or {}, dataset.GetSpatialRef(), dataset.GetGeoTransform()
         del dataset
     if facet == "metadata":
-        expect(bool(combined) and nodata == -9999.0, f"missing metadata/nodata: {combined}, nodata={nodata!r}")
-        check.detail = f"meta={combined}; nodata={nodata}"
+        # The OGCAPI driver exposes no nodata value; the GeoTIFF payload declares it.
+        with gdalkit.session(None, **TIMEOUT):
+            payload = gdal.Open(_vsicurl(_coverage_geotiff_url(target)))
+            nodata = payload.GetRasterBand(1).GetNoDataValue()
+            del payload
+        expect(metadata.get("TITLE") == "Roster Zarr" and nodata == -9999.0, f"metadata={metadata}, nodata={nodata!r}")
+        check.detail = f"metadata={metadata}; nodata={nodata}"
     else:
         code = srs.GetAuthorityCode(None) if srs else None
         expect(code == "4326" and -122.6 <= gt[0] <= -122.3 and 37.6 <= gt[3] <= 37.9, f"EPSG:{code}; gt={gt}")
@@ -348,11 +355,10 @@ def _open_multidim_positive(target: str, check) -> dict:
         expect(dataset is not None and (dataset.RasterXSize, dataset.RasterYSize) == (4, 4),
                f"expected (4, 4) coverage slice for {target}")
         values = _read_float32_grid(dataset)
-        nodata = dataset.GetRasterBand(1).GetNoDataValue()
         del dataset
-    expect(len(values) == 16 and all(abs(a - e) < 1e-3 for a, e in zip(values, EXPECTED_SST_T0)) and nodata == -9999.0,
-           f"t0 mismatch: values={values}, nodata={nodata!r}")
-    opened = {"size": (4, 4), "values": values, "nodata": nodata}
+    expect(len(values) == 16 and all(abs(a - e) < 1e-3 for a, e in zip(values, EXPECTED_SST_T0)),
+           f"t0 mismatch: values={values}")
+    opened = {"size": (4, 4), "values": values}
     check.detail = f"{opened}"
     return opened
 
@@ -369,11 +375,12 @@ def multidim() -> None:
                 protocol_version="OGC API - Coverages 1.0", protocol_profile="registered Zarr datacube")
     target = url("/ogc/coverages/collections/5200")
     cell.primary_request_url = target + "/coverage"
+    opened = None
     with cell.check("positive", "open the registered Zarr datacube as a coverage and read the t0 slice") as c:
         opened = _open_multidim_positive(target, c)
     for facet, name in (("negative", "an unknown datacube collection is a 404"),
                         ("auth", "the protected datacube requires a credential"),
-                        ("metadata", "variables, dimensions and CF units are described"),
+                        ("metadata", "the coverage is titled and its payload declares the fill value"),
                         ("boundary", "an edge subset reads the boundary cells"),
                         ("crs-axis", "latitude/longitude axes map to the lon/lat extent"),
                         ("media-schema", "coverage payloads decode as GeoTIFF")):
@@ -390,7 +397,7 @@ def multidim() -> None:
                 if facet == "boundary":
                     _check_multidim_boundary(opened["values"], c)
                 elif facet == "media-schema":
-                    status, headers, body = _http_probe(target + "/coverage")
+                    status, headers, body = _http_probe(_coverage_geotiff_url(target))
                     ct = headers.get("content-type", "").lower()
                     expect(status == 200 and "tiff" in ct and _is_tiff(body), f"status={status}, ct={ct!r}")
                     c.detail = f"{status} {ct} ({len(body)}B)"
