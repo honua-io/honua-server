@@ -150,6 +150,46 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         text = (WORKFLOWS / "ogc-api-building-block-conformance.yml").read_text()
         self.assertNotIn("pull_request", text)
 
+    def test_maps_conformance_receives_source_sha_and_fails_closed(self):
+        import os
+        import subprocess
+        call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]
+        self.assertEqual(call["with"], {"source_sha": "${{ inputs.source_sha }}"})
+        maps = workflow("ogc-maps-conformance.yml")
+        steps = maps["jobs"]["ogc-maps-conformance"]["steps"]
+        checkout = next(step for step in steps if step.get("name") == "Checkout code")
+        self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_sha || github.sha }}")
+        gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        base_env = {
+            **os.environ,
+            "RUN_EXIT_CODE": "0",
+            "RESULTS_AVAILABLE": "true",
+            "TOTAL_TESTS": "5",
+            "PASSED_TESTS": "5",
+            "FAILED_TESTS": "0",
+            "SKIPPED_TESTS": "0",
+        }
+        cases = {
+            "pass": ({}, 0),
+            "crashed-runner": ({"RUN_EXIT_CODE": "1"}, 1),
+            "missing-exit-code": ({"RUN_EXIT_CODE": ""}, 1),
+            "missing-results": ({"RESULTS_AVAILABLE": "false"}, 1),
+            "empty-results": ({"TOTAL_TESTS": "0", "PASSED_TESTS": "0"}, 1),
+            "skipped-tests": ({"PASSED_TESTS": "4", "SKIPPED_TESTS": "1"}, 1),
+            "failed-tests": ({"PASSED_TESTS": "4", "FAILED_TESTS": "1"}, 1),
+            "count-mismatch": ({"PASSED_TESTS": "4"}, 1),
+            "non-numeric-count": ({"SKIPPED_TESTS": ""}, 1),
+        }
+        for name, (overrides, expected_rc) in cases.items():
+            with self.subTest(case=name):
+                proc = subprocess.run(
+                    ["bash", "-c", gate["run"]],
+                    env={**base_env, **overrides},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

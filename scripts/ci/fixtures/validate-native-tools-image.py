@@ -232,8 +232,15 @@ class NativeToolsTests(unittest.TestCase):
         self.assertIn('artifacts/test-results/', upload)
         self.assertIn('name: Run Worker GDAL tests', consumer)
         main = consumer.split('- name: Run Worker GDAL tests', 1)[1].split('- name:', 1)[0]
-        self.assertNotIn('--filter', main)
+        self.assertIn('--filter "Category!=GDAL&Category!=RasterExecutionProof&Category!=PdalExecutionProof"', main)
         self.assertIn('Honua.Worker.Gdal.Tests.csproj', main)
+        pdal = consumer.split('- name: Prove PDAL execution with production native tools', 1)[1].split('- name:', 1)[0]
+        self.assertIn("Category=PdalExecutionProof", pdal)
+        pdal_guard = consumer.split('- name: Prove the PDAL execution cases ran, not skipped', 1)[1].split('- name:', 1)[0]
+        self.assertIn('assert-trx-executed.py', pdal_guard)
+        self.assertIn('--min-passed 1', pdal_guard)
+        self.assertIn('--max-skipped 0', pdal_guard)
+        self.assertLess(consumer.index('scripts/ci/pull-gdal-proof-image.sh'), consumer.index('- name: Run Worker GDAL tests'))
         self.assertIn('aot-build:', (ROOT / '.github/workflows/ci.yml').read_text())
 
     def test_unquiescent_lookup_never_starts_fallback(self):

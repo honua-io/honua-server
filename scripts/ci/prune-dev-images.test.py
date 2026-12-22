@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -141,7 +142,10 @@ class WorkflowTests(unittest.TestCase):
         # A secret is masked in every log line; a variable would print in a step's env header.
         self.assertEqual(notify["env"], {"TARGET": "${{ secrets.DEV_IMAGE_DISPATCH_REPOSITORY }}"})
         self.assertNotIn("vars.DEV_IMAGE_DISPATCH_REPOSITORY", (ROOT / ".github/workflows/dev-image.yml").read_text())
-        token, send = notify["steps"]
+        guard, token, send = notify["steps"]
+        self.assertIn("TARGET", guard["run"])
+        self.assertIn("exit 1", guard["run"])
+        self.assertNotIn("if", guard)
         self.assertTrue(token["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(token["with"]["repositories"], "${{ env.TARGET }}")
         self.assertEqual(token["with"]["permission-contents"], "write")
@@ -149,7 +153,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("TARGET", send["env"])
         self.assertIn("/dispatches", send["run"])
         for step in (token, send):
-            self.assertEqual(step["if"], "env.TARGET != ''")
+            self.assertNotIn("if", step)
+
+        # Executing the guard script with an empty or unset TARGET must fail closed without printing a secret.
+        for env in ({}, {"TARGET": ""}):
+            missing = subprocess.run(["bash", "-euo", "pipefail", "-c", guard["run"]],
+                                     env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("DEV_IMAGE_DISPATCH_REPOSITORY", missing.stdout + missing.stderr)
+        present = subprocess.run(["bash", "-euo", "pipefail", "-c", guard["run"]],
+                                 env={"TARGET": "example-target"}, capture_output=True, text=True)
+        self.assertEqual(present.returncode, 0)
+        self.assertNotIn("example-target", present.stdout + present.stderr)
 
     def test_prune_keeps_seven_days(self):
         self.assertEqual(MODULE.RETENTION, dt.timedelta(days=7))
