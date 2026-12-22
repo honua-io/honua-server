@@ -122,6 +122,26 @@ public sealed class FeatureServerQueryDateBinsAccessTests : IAsyncLifetime
         (await ReadBucketCountsAsync(filtered)).Should().Equal(1L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.QueryDateBins)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryDateBins")]
+    public async Task QueryDateBins_PublishedLayerFilter_LimitsBucketCounts()
+    {
+        SecureLayer();
+        _fixture.MutateV2Graph(static graph => graph with
+        {
+            Publications = [.. graph.Publications.Select(static layer => layer.LayerIndex == WebAppFixture.TestLayerId
+                ? layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "objectid = 1" } }
+                : layer)],
+        });
+        using var client = _fixture.CreateClient(
+            c => c.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword));
+
+        using var filtered = await client.GetAsync(DateBinsPath + DateBinsParameters);
+
+        (await ReadBucketCountsAsync(filtered)).Should().Equal(1L);
+    }
+
     private AccessPolicy SecureLayer()
     {
         var secured = new AccessPolicy { AllowAnonymous = false };

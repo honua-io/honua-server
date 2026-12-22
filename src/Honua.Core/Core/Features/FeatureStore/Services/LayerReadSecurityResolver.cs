@@ -65,14 +65,19 @@ public sealed class LayerReadSecurityResolver
         return query;
     }
 
-    public Task<FeatureQuery> ApplyAsync(
+    public async Task<FeatureQuery> ApplyAsync(
         MetadataV2Object resource,
         FeatureQuery query,
         CancellationToken cancellationToken)
-        => ApplyAsync(
-            new LayerReadSecurityTarget(resource, LayerDefinitionFilterScope.CurrentFor(resource)),
+        => await ApplyAsync(
+            await ResolveTargetAsync(resource, cancellationToken).ConfigureAwait(false),
             query,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+
+    public Task<LayerReadSecurityTarget> ResolveTargetAsync(
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+        => LayerReadSecurityTarget.ResolveAsync(_v2Provider, resource, cancellationToken);
 
     public async Task<FeatureQuery> ApplyAsync(
         LayerReadSecurityTarget target,
@@ -173,10 +178,8 @@ public sealed class LayerReadSecurityResolver
             return;
         }
 
-        var scopedLayer = LayerDefinitionFilterScope.CurrentFor(resource);
         if (rejectPermanentFilter
-            && (!string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression)
-                || !string.IsNullOrWhiteSpace(scopedLayer?.PermanentFilter?.Expression)))
+            && (await ResolveTargetAsync(resource, cancellationToken).ConfigureAwait(false)).PermanentFilters().Any())
         {
             throw new NotSupportedException(
                 $"Layer {layerId} has a permanent (row-visibility) filter configured, but the {providerDisplayName} provider cannot enforce it: " +
@@ -281,12 +284,12 @@ public sealed class LayerReadSecurityResolver
         return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
     }
 
-    private Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
+    private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
-        => ResolveEnforcedSqlFilterAsync(
-            new LayerReadSecurityTarget(resource, LayerDefinitionFilterScope.CurrentFor(resource)),
-            cancellationToken);
+        => await ResolveEnforcedSqlFilterAsync(
+            await ResolveTargetAsync(resource, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
 
     private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         LayerReadSecurityTarget target,

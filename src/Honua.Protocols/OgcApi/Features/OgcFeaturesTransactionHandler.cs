@@ -11,6 +11,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -66,6 +67,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             }
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
             var (layerId, snapshot, bound, bindingError) = await dependencies.BindAsync(context, layerValidation, cancellationToken)
                 .ConfigureAwait(false);
@@ -487,6 +489,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var (layerValidation, (layerId, row), handler) = target!;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var (objectId, existing) = row;
             using var activity = StartUpdateActivity("replace", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
@@ -712,6 +715,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var (layerValidation, (layerId, row), handler) = target!;
             var resource = layerValidation.Resource!;
             var publication = layerValidation.Publication!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var (objectId, existing) = row;
             using var activity = StartUpdateActivity("patch", layerId);
             var expectedFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(existing, resource);
