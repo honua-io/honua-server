@@ -196,6 +196,17 @@ public sealed class SubtypeDomainValidatorTests
         return row;
     }
 
+    [UnitTest]
+    public void FieldsWithSubtypeDomain_EditorTrackedSubtype_ExcusesNoField()
+    {
+        var resource = PipeResource() with { Editing = new MetadataV2ObjectEditing { EditorField = "pipe_type" } };
+        var stored = new Dictionary<string, object?> { ["pipe_type"] = 2L };
+        var update = new AttributeUpdate(new Dictionary<string, object?> { ["material"] = "Y" }, stored);
+
+        SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, update).Should().BeEmpty();
+        SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, update.Submitted).Should().BeEmpty();
+    }
+
     private static MetadataV2Object PipeResource() => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = "pipes", Name = "pipes" },

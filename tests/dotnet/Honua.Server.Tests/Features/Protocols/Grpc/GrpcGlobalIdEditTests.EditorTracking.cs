@@ -61,13 +61,55 @@ public sealed partial class GrpcGlobalIdEditTests
         AssertStampedSince(update.Attributes["last_edited_date"], before);
     }
 
-    // The stored subtype replaces the domain of "name", but the stamp changes the subtype to one that does not.
     [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
     public async Task ApplyEdits_UpdateWhoseSubtypeIsStamped_IsJudgedByTheFieldsOwnDomain()
+        => await AssertRefusedAsync(StampedSubtypeResource(), ForgedTrackingFeature(ResolvedObjectId));
+
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task ApplyEdits_CalculatedValueWhoseSubtypeIsStamped_IsJudgedByTheFieldsOwnDomain()
+    {
+        var resource = StampedSubtypeResource();
+        var update = new Proto.Feature { Id = ResolvedObjectId };
+        update.Attributes["note"] = new Proto.AttributeValue { StringValue = "changed" };
+
+        await AssertRefusedAsync(resource with
+        {
+            SchemaFields = [.. resource.SchemaFields, new MetadataV2Field { Name = "note", Type = MetadataV2FieldType.String, Nullable = true }],
+            AttributeRules =
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "calculate-name",
+                    Type = MetadataV2AttributeRuleType.Calculation,
+                    FieldName = "name",
+                    ScriptExpression = "'kept'",
+                    IsEnabled = true,
+                },
+            ],
+        }, update);
+    }
+
+    private async Task AssertRefusedAsync(MetadataV2Object resource, Proto.Feature update)
+    {
+        UseLayer(resource, capabilities: null);
+        _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("name", "kept").Add("last_edited_user", "someone-else")));
+        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
+        request.Updates.Add(update);
+
+        var response = await _sut.ApplyEdits(request, CallContext("update"));
+
+        response.UpdateResults.Should().ContainSingle().Which.Error.Message.Should().Contain("'name'");
+        AssertNothingWritten();
+    }
+
+    // The stored subtype replaces the domain of "name"; the stamp changes the subtype to one that does not.
+    private static MetadataV2Object StampedSubtypeResource()
     {
         var resource = TrackedResource(MetadataV2FieldType.DateTime);
-        UseLayer(resource with
+        return resource with
         {
             SchemaFields = [.. resource.SchemaFields.Select(static field =>
                 field.Name == "name" ? field with { Domain = MetadataV2FieldDomainFixtures.CodedValue("own") } : field)],
@@ -88,16 +130,7 @@ public sealed partial class GrpcGlobalIdEditTests
                     },
                 ],
             },
-        }, capabilities: null);
-        _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
-            .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("name", "kept").Add("last_edited_user", "someone-else")));
-        var request = new Proto.ApplyEditsRequest { ServiceId = "test", LayerId = 0 };
-        request.Updates.Add(ForgedTrackingFeature(ResolvedObjectId));
-
-        var response = await _sut.ApplyEdits(request, CallContext("update"));
-
-        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeFalse();
-        AssertNothingWritten();
+        };
     }
 
     // The stored editor is outside the subtype's domain, but the stamp replaces it with the caller, which is inside.
