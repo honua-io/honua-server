@@ -71,7 +71,11 @@ internal static class OidcTokenValidationParametersFactory
             }
         }
 
-        AddAgentAudiences(options.AgentAudiences, configuredProviderCount, audiences, audiencesByIssuer);
+        // Unbound agent audiences can only be paired unambiguously when at most one provider is configured.
+        if (configuredProviderCount <= 1)
+        {
+            AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
+        }
 
         parameters.ValidIssuers = issuers.ToArray();
         parameters.ValidAudiences = audiences.ToArray();
@@ -108,16 +112,9 @@ internal static class OidcTokenValidationParametersFactory
 
     private static void AddAgentAudiences(
         string[] agentAudiences,
-        int configuredProviderCount,
         HashSet<string> audiences,
         Dictionary<string, HashSet<string>> audiencesByIssuer)
     {
-        // Unbound agent audiences can only be paired unambiguously when at most one provider is configured.
-        if (configuredProviderCount > 1)
-        {
-            return;
-        }
-
         foreach (var agentAudience in agentAudiences)
         {
             if (string.IsNullOrWhiteSpace(agentAudience))
