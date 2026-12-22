@@ -15,6 +15,11 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     private const string LiveOnlyRowTimestamp = "2031-06-15T00:00:00Z";
 
+    // Tile 3/2/5 of WebMercatorQuad holds (50, 50) and not the row present at publish, at (1, 1).
+    private string FarRowWmtsTile =>
+        $"/rest/services/{_serviceName}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
+        + $"&LAYER={_serviceName}:Layer_{_tableName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=3&TILEROW=2&TILECOL=5";
+
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Protocol(TestProtocols.Admin, TestProtocols.MapServer)]
@@ -56,10 +61,7 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         await PublishThenInsertFarRowAsync();
 
-        // Tile 3/2/5 of WebMercatorQuad holds (50, 50) and not the row present at publish, at (1, 1).
-        var image = await GetImageAsync(
-            $"/rest/services/{_serviceName}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
-            + $"&LAYER={_serviceName}:Layer_{_tableName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=3&TILEROW=2&TILECOL=5");
+        var image = await GetImageAsync(FarRowWmtsTile);
 
         CountDrawnPixels(image).Should().BePositive();
     }
@@ -94,6 +96,40 @@ public sealed partial class LayerPublishingIntegrationTests
         var image = await GetImageAsync($"{tile}?afterEdit=1");
 
         CountDrawnPixels(image).Should().BePositive();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Protocol(TestProtocols.Admin, TestProtocols.MapServer)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
+    public async Task WmtsGetTile_RowInsertedAfterTileWasServed_IsDrawn()
+    {
+        TrackPublishedLayer(await PublishLayerAsync(SourceTablePublishRequest("Live source WMTS tile")));
+        CountDrawnPixels(await GetImageAsync(FarRowWmtsTile)).Should().Be(0);
+        await InsertPostGisFeatureAsync("Far feature", 500, 50, 50);
+
+        // The extra parameter misses the output cache, as a request after its eviction would.
+        var image = await GetImageAsync($"{FarRowWmtsTile}&afterEdit=1");
+
+        CountDrawnPixels(image).Should().BePositive();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Tile)]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mvt)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    public async Task VectorTile_RowInsertedAfterTileWasServed_IsIncluded()
+    {
+        TrackPublishedLayer(await PublishLayerAsync(SourceTablePublishRequest("Live source vector tile")));
+        var tile = $"/tiles/{_layerId}/0/0/0.mvt";
+        var before = await _client.GetByteArrayAsync(tile);
+        before.Should().NotBeEmpty();
+        await InsertPostGisFeatureAsync("Far feature", 500, 50, 50);
+
+        // The generation parameter misses the output cache, as a request after its eviction would.
+        var after = await _client.GetByteArrayAsync($"{tile}?g=after-edit");
+
+        after.Length.Should().BeGreaterThan(before.Length);
     }
 
     [IntegrationTest]

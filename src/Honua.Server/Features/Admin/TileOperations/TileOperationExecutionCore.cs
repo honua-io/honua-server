@@ -169,6 +169,10 @@ internal sealed partial class TileOperationExecutionCore
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
         var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
+        if (seedCache is not null && layerIds.Where(layerId => !seedCache.CanStoreTilesOf(tileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
+        {
+            warningList.Add($"Tiles were not stored for layers read from a source table, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
+        }
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -248,7 +252,8 @@ internal sealed partial class TileOperationExecutionCore
 
                 try
                 {
-                    var unit = new TileSeedUnit { Source = tileSources[layerId], LayerId = layerId, Z = member.Z, X = member.X, Y = member.Y, Cache = seedCache };
+                    var source = tileSources[layerId];
+                    var unit = new TileSeedUnit { Source = source, LayerId = layerId, Z = member.Z, X = member.X, Y = member.Y, Cache = seedCache?.CanStoreTilesOf(source) == true ? seedCache : null };
                     await (warmMode ? ProcessWarmUnitAsync(unit, cancellationToken) : ProcessSeedUnitAsync(unit, cancellationToken)).ConfigureAwait(false);
                     successful++;
                 }

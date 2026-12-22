@@ -169,7 +169,8 @@ internal static class MvtTileCache
 
         var snapshot = await services.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(request.StorageLayerId, out var resource) ||
-            !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression))
+            !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression) ||
+            !CloudTileCache.CanStoreTilesOf(snapshot, request.StorageLayerId))
         {
             return null;
         }

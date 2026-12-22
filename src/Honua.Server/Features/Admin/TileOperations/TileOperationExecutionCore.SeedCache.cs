@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
@@ -36,10 +37,12 @@ internal sealed partial class TileOperationExecutionCore
         public CloudStorageOptions? StorageOptions { get; init; }
         public required string ServiceKey { get; init; }
         public required string MatrixSetId { get; init; }
-        public required string MetadataEtag { get; init; }
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
         public required long Generation { get; init; }
         public required string ScopeKey { get; init; }
         public TileOptions? TileOptions { get; init; }
+
+        public bool CanStoreTilesOf(TileSource source) => CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
     }
 
     private sealed record TileSeedUnit
@@ -104,7 +107,7 @@ internal sealed partial class TileOperationExecutionCore
             StorageOptions = storageOptions,
             ServiceKey = string.IsNullOrWhiteSpace(input.Request.ServiceId) ? "all" : input.Request.ServiceId,
             MatrixSetId = string.IsNullOrWhiteSpace(input.Request.TileMatrixSetId) ? "WebMercatorQuad" : input.Request.TileMatrixSetId,
-            MetadataEtag = snapshot.Etag,
+            Snapshot = snapshot,
             Generation = generation,
             ScopeKey = scopeKey,
             TileOptions = input.TileOptions
@@ -193,7 +196,7 @@ internal sealed partial class TileOperationExecutionCore
         {
             ServiceKey = cache.ServiceKey,
             MatrixSetId = cache.MatrixSetId,
-            MetadataEtag = cache.MetadataEtag,
+            MetadataEtag = cache.Snapshot.Etag,
             Generation = cache.Generation,
             ScopeKey = cache.ScopeKey,
             LayerId = unit.LayerId,
@@ -235,5 +238,5 @@ internal sealed partial class TileOperationExecutionCore
             .Add("z", unit.Z.ToString(CultureInfo.InvariantCulture))
             .Add("x", unit.X.ToString(CultureInfo.InvariantCulture))
             .Add("y", unit.Y.ToString(CultureInfo.InvariantCulture))
-            .Add("metadataEtag", cache.MetadataEtag);
+            .Add("metadataEtag", cache.Snapshot.Etag);
 }

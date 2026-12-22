@@ -86,6 +86,22 @@ public sealed class TileSeedCachePersistenceTests
         objects.Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [InlineData("seed")]
+    [InlineData("warm")]
+    public async Task Execute_SourceBackedLayer_CompletesWithoutWritingAndSaysSo(string operation)
+    {
+        var provider = CreateTileProvider(SampleMvt);
+        var (storage, objects) = CreateFakeStorage();
+        using var services = BuildServices(provider, storage, new TileStorageScenario { ConnectionId = "connection" });
+
+        var result = await ExecuteOperationAsync(services, operation);
+
+        result.Status.Should().Be(OperationStatus.Completed, result.ErrorMessage);
+        objects.Should().BeEmpty();
+        result.Warnings.Should().ContainSingle(warning => warning.Contains("source table", StringComparison.Ordinal));
+    }
+
     [UnitTest]
     public void BuildSeededMvtObjectKey_DifferentGenerationOrScope_ProducesDistinctKeys()
     {
@@ -148,20 +164,28 @@ public sealed class TileSeedCachePersistenceTests
     }
 
     private static ServiceProvider CreateEnabledServices(ITileProvider provider, ICloudFileStorage storage)
-        => BuildServices(provider, storage, new CloudStorageOptions { Enabled = true });
+        => BuildServices(provider, storage, new TileStorageScenario());
 
     private static ServiceProvider CreateDisabledServices(ITileProvider provider, ICloudFileStorage storage)
-        => BuildServices(provider, storage, new CloudStorageOptions { Enabled = false });
+        => BuildServices(provider, storage, new TileStorageScenario { CacheEnabled = false });
+
+    private sealed record TileStorageScenario
+    {
+        public bool CacheEnabled { get; init; } = true;
+
+        // Set for a layer read from a customer's table through a data connection.
+        public string? ConnectionId { get; init; }
+    }
 
     private static ServiceProvider BuildServices(
         ITileProvider provider,
         ICloudFileStorage storage,
-        CloudStorageOptions storageOptions)
+        TileStorageScenario scenario)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddConnection("connection", "seeded", provider: DataProviderNames.Postgis)
             .AddResource("resource", "seeded-layer")
-            .AddStorageBinding("binding", "resource", "public.seeded", connectionId: "connection", storageLayerId: 41)
+            .AddStorageBinding("binding", "resource", "public.seeded", connectionId: scenario.ConnectionId, storageLayerId: 41)
             .AddService("service", "seeded")
             .AddPublication("publication", "service", "resource", layerIndex: 0, storageBindingId: "binding")
             .BuildProvider();
@@ -188,7 +212,7 @@ public sealed class TileSeedCachePersistenceTests
         services.AddSingleton(provider);
         services.AddSingleton(new FeatureProviderQueryRouter(connections, new FeatureDataProviderRegistry([dataProvider])));
         services.AddSingleton(storage);
-        services.AddSingleton(Options.Create(storageOptions));
+        services.AddSingleton(Options.Create(new CloudStorageOptions { Enabled = scenario.CacheEnabled }));
         return services.BuildServiceProvider();
     }
 

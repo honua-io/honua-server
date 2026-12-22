@@ -731,7 +731,7 @@ internal static partial class WmtsRequestHandlers
             Publication = layer.Publication,
             Resource = layer.Resource,
             StorageLayerId = layer.StorageLayerId,
-            SnapshotEtag = layer.Snapshot?.Etag ?? string.Empty,
+            Snapshot = layer.Snapshot,
             ServiceSrid = serviceSrid,
             MaxFeatures = MaxFeaturesPerLayer,
             Style = styleValue!,

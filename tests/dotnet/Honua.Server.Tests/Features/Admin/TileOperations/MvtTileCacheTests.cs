@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -207,6 +208,27 @@ public sealed class MvtTileCacheTests
     }
 
     [UnitTest]
+    public async Task ExecuteAsync_SourceBackedLayer_RendersEveryRequestAndStoresNothing()
+    {
+        var provider = Substitute.For<ITileProvider>();
+        provider.GetMvtTileAsync(
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
+                Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
+                Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>())
+            .Returns(SampleMvt);
+        var (storage, objects) = CreateFakeStorage();
+        using var services = CreateServices(storage, bindingOptions: SourceBackedBinding);
+
+        await ExecuteTileAsync(services, provider, style: null);
+        await ExecuteTileAsync(services, provider, style: null);
+
+        objects.Should().BeEmpty();
+        await provider.Received(2).GetMvtTileAsync(
+            41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
+            Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task ExecuteAsync_ScopedPublicationFilter_BypassesSharedMvtCache()
     {
         var provider = Substitute.For<ITileProvider>();
@@ -269,11 +291,17 @@ public sealed class MvtTileCacheTests
         result.Should().NotBeNull();
     }
 
-    private static ServiceProvider CreateServices(ICloudFileStorage storage, IRowLevelSecurityFilterSource? rlsSource = null)
+    private static readonly Dictionary<string, JsonElement> SourceBackedBinding =
+        new() { [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true) };
+
+    private static ServiceProvider CreateServices(
+        ICloudFileStorage storage,
+        IRowLevelSecurityFilterSource? rlsSource = null,
+        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null)
     {
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "parcels", MetadataV2ObjectType.FeatureDataset)
-            .AddStorageBinding("bind-1", "res-1", "parcels", storageLayerId: 41)
+            .AddStorageBinding("bind-1", "res-1", "parcels", storageLayerId: 41, options: bindingOptions)
             .AddService("svc-1", "parcels", protocols: [ServiceProtocols.OgcApiTiles])
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 0)
             .BuildProvider();
