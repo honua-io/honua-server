@@ -44,7 +44,6 @@ internal sealed record ODataSearchDependencies(
 
 internal sealed partial class ODataSearchService
 {
-    private const string ODataProtocol = "OData";
     private const int MaxSearchTerms = 8;
     private const int MaxSearchTermLength = 128;
     private const int MaxSearchableStringFields = 16;
@@ -617,7 +616,7 @@ internal sealed partial class ODataSearchService
                 snapshot, snapshot.Graph.Publications, tenantId)
             .Where(p => snapshot.IsRoutable(p) &&
                         snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc) &&
-                        IsODataProtocolEnabled(svc))
+                        ODataProtocolConstants.IsEnabled(svc, p))
             .ToArray();
 
         var candidates = visiblePublications
@@ -645,12 +644,6 @@ internal sealed partial class ODataSearchService
         return snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service)
             ? service.Metadata.Name
             : publication.ServiceId;
-    }
-
-    private static bool IsODataProtocolEnabled(MetadataV2Service service)
-    {
-        return service.Protocols.Any(protocol =>
-            string.Equals(protocol, ODataProtocol, StringComparison.OrdinalIgnoreCase));
     }
 
     private sealed record AccessibleODataLayer(

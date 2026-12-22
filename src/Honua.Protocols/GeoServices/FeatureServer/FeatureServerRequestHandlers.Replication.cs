@@ -2245,7 +2245,7 @@ internal static partial class FeatureServerEndpoints
         return
         [
             ..snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(snapshot.IsRoutable)
+                .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
                 .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                     context, publication, snapshot.ResolveResource(publication), service))
                 .Select(publication =>
