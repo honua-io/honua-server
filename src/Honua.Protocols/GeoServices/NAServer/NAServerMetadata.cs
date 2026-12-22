@@ -202,7 +202,7 @@ internal static class NAServerMetadata
                     : "esriNAOutputLineNone";
                 break;
             case "LocationAllocation":
-                document["problemType"] = "esriNAMinimizeImpedance";
+                document["problemType"] = "esriMFPMinimizeImpedance";
                 document["travelDirection"] = "esriNATravelDirectionFromFacility";
                 document["defaultCutoff"] = null;
                 document["outputLineType"] = "esriNAOutputLineStraight";
@@ -422,6 +422,38 @@ internal static class NAServerMetadata
         }
 
         return new string(id);
+    }
+
+    internal static string? ResolveAdvertisedTravelMode(
+        string? requestedMode,
+        RoutingProviderCapabilities capabilities)
+    {
+        if (string.IsNullOrWhiteSpace(requestedMode))
+        {
+            return requestedMode;
+        }
+
+        var trimmed = requestedMode.Trim();
+        var modes = capabilities.SupportedTravelModes;
+        for (var i = 0; i < modes.Count; i++)
+        {
+            if (string.Equals(modes[i], trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return modes[i];
+            }
+        }
+
+        for (var i = 0; i < modes.Count; i++)
+        {
+            var mode = modes[i];
+            if (string.Equals(TravelModeId(mode), trimmed, StringComparison.Ordinal) ||
+                string.Equals((i + 1).ToString(CultureInfo.InvariantCulture), trimmed, StringComparison.Ordinal))
+            {
+                return mode;
+            }
+        }
+
+        return trimmed;
     }
 
     private static string TravelModeType(string name)

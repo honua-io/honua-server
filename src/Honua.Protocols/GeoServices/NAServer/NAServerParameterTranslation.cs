@@ -547,11 +547,13 @@ internal static partial class NAServerParameterTranslation
                     throw new NAServerParameterException($"'{name}' must be a finite number.");
                 }
 
-                if (parsed >= 0)
+                if (parsed < 0)
                 {
-                    weight = parsed;
-                    return true;
+                    throw new NAServerParameterException($"'{name}' must be non-negative.");
                 }
+
+                weight = parsed;
+                return true;
             }
         }
 
@@ -769,11 +771,10 @@ internal static partial class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' point geometry must have numeric 'x' and 'y'.");
         }
 
-        var xv = x.GetDouble();
-        var yv = y.GetDouble();
-        if (!double.IsFinite(xv) || !double.IsFinite(yv))
+        if (!x.TryGetDouble(out var xv) || !y.TryGetDouble(out var yv) ||
+            !double.IsFinite(xv) || !double.IsFinite(yv))
         {
-            throw new NAServerParameterException($"'{parameterName}' point geometry coordinates must be finite.");
+            throw new NAServerParameterException($"'{parameterName}' point geometry coordinates must be finite numbers.");
         }
 
         totalVertices++;
@@ -922,13 +923,18 @@ internal static partial class NAServerParameterTranslation
                 break;
             }
 
+            if (!ordinate.TryGetDouble(out var parsed))
+            {
+                throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be valid numbers.");
+            }
+
             if (vx is null)
             {
-                vx = ordinate.GetDouble();
+                vx = parsed;
             }
             else
             {
-                vy = ordinate.GetDouble();
+                vy = parsed;
                 break;
             }
         }
@@ -965,7 +971,8 @@ internal static partial class NAServerParameterTranslation
     }
 
     internal static int ParseOutSr(IReadOnlyDictionary<string, string> parameters)
-        => ParseSpatialReference(parameters, "outSR") ?? DefaultSrid;
+        => SpatialReferenceExtensions.NormalizeWebMercatorSrid(
+            ParseSpatialReference(parameters, "outSR", preferLatestWkid: true) ?? DefaultSrid);
 
     // Input ordinates use the spatial reference declared on the features the operation consumes, latestWkid wins over a legacy wkid PostGIS cannot transform, Web Mercator alias 102100 resolves to EPSG:3857, and conflicting declarations are rejected.
     private static int ParseInSr(

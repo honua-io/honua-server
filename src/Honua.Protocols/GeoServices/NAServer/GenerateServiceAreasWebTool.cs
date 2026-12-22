@@ -92,6 +92,10 @@ internal static class GenerateServiceAreasWebTool
                 return StandardErrorHelpers.CreateBadRequest(context, "Requested travel direction is not supported by the configured routing provider.");
             }
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
             {
