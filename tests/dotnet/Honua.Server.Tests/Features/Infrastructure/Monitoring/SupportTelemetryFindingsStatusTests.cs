@@ -27,11 +27,12 @@ public sealed class SupportTelemetryFindingsStatusTests
     public async Task CollectAsync_EmptyFindings_CarryTheEvidenceStatus(string status)
     {
         var findings = Substitute.For<IOpsFindingsEvidenceSource>();
+        var now = DateTimeOffset.UtcNow;
         findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
         {
-            EvaluatedAt = DateTimeOffset.UtcNow,
+            EvaluatedAt = now,
             Findings = [],
-            Posture = new EvidencePosture { Status = status, Sources = [] },
+            Posture = EvidencePostureFactory.Build(now, Source("alerts", status, now), Source("optional", "notConfigured", now)),
         });
 
         var snapshot = await CollectAsync(findings);
@@ -67,6 +68,23 @@ public sealed class SupportTelemetryFindingsStatusTests
         health.GetProperty("readiness").GetString().Should().Be("unknown");
         health.GetProperty("overallStatus").GetString().Should().Be("unknown");
     }
+
+    private static EvidenceSourceEnvelope Source(string id, string completeness, DateTimeOffset observedAt) => new()
+    {
+        SourceId = id,
+        BackendKind = EvidencePostureVocabulary.BackendKinds.DurableStore,
+        BackendId = $"{id}-store",
+        Completeness = completeness,
+        ReasonCodes = completeness switch
+        {
+            "partial" => [EvidencePostureVocabulary.ReasonCodes.PartialResult],
+            "unavailable" => [EvidencePostureVocabulary.ReasonCodes.SourceUnavailable],
+            "notConfigured" => [EvidencePostureVocabulary.ReasonCodes.NotConfigured],
+            _ => [],
+        },
+        ObservedAt = observedAt,
+        LastSuccessfulAt = observedAt,
+    };
 
     private static async Task<JsonElement> CollectAsync(IOpsFindingsService? findings, bool includeOpsFindings = true)
     {

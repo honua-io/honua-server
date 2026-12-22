@@ -183,7 +183,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
             if (findingsService is IOpsFindingsEvidenceSource evidenceSource)
             {
                 var evaluation = await evidenceSource.EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false);
-                return new(evaluation.Posture.Status, evaluation.Findings.Select(MapFinding).ToArray());
+                return new(ConfiguredSourcesStatus(evaluation), evaluation.Findings.Select(MapFinding).ToArray());
             }
 
             // Without evidence nothing shows which sources were read, so the list may be missing findings.
@@ -199,6 +199,14 @@ internal sealed class SupportTelemetrySnapshotCollector(
             return OpsFindingsSection.Empty(EvidencePostureVocabulary.Completeness.Unavailable);
         }
     }
+
+    // A source this server does not use says nothing about the findings that were read.
+    private static string ConfiguredSourcesStatus(OpsFindingsEvaluation evaluation)
+        => EvidencePostureFactory.Build(
+            evaluation.EvaluatedAt,
+            evaluation.Posture.Sources.Where(source =>
+                source.BackendKind != EvidencePostureVocabulary.BackendKinds.Composite
+                && source.Completeness != EvidencePostureVocabulary.Completeness.NotConfigured).ToArray()).Status;
 
     private static SupportTelemetryOpsFindingPayload MapFinding(OpsFinding finding) => new()
     {
