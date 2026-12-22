@@ -6,32 +6,7 @@
     "scripts/docker/test-day2-chaos-and-recovery.py": "CLI chaos harness, not a unit test suite (distinct from test_day2_chaos_and_recovery.py)."
   },
   "unwired_tests": {
-    "scripts/certification/test_verify_fixture_expansion_v2.py": "Pending P1.7 CI wiring.",
-    "scripts/certification/test_verify_fixture_manifest.py": "Pending P1.7 CI wiring.",
-    "scripts/certification/test_verify_terminal_error_receipts.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/analyzer-baseline/test_capture.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/cut-rootfs-retry.test.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/fixtures/generate_agent_notes.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/fixtures/validate_mcp_answer_provenance.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/fixtures/validate_open311_spec.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/fixtures/validate_zarr_plan_explain.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/generate-capability-concepts.test.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/gp-kind-lifecycle-matrix.test.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/review_paths.test.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test-multi-project-shard.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test-shard-projects.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test-summarize-arm64-gc-benchmark.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test_aot_container_fixture.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test_gp_devkit_publication.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test_run_aot_soak.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/test_verify_aot_runtime_parity.py": "Pending P1.7 CI wiring.",
-    "scripts/ci/tests/test_check_retired_terms.py": "Pending P1.7 CI wiring.",
-    "scripts/conformance/edr/tests/test_edr_diagnostic.py": "Pending P1.7 CI wiring.",
-    "scripts/conformance/geozarr/test_validate_geozarr_profile.py": "Pending P1.7 CI wiring.",
-    "scripts/docker/test_day2_chaos_and_recovery.py": "Pending P1.7 CI wiring.",
-    "scripts/docker/test_is_deterministic_aot_failure.py": "Pending P1.7 CI wiring.",
-    "scripts/docker/test_production_compose.py": "Pending P1.7 CI wiring.",
-    "scripts/qualification/test_metadata_release_installed.py": "Pending P1.7 CI wiring."
+    "scripts/certification/test_verify_fixture_expansion_v2.py": "Blocked on FIX2-AUTH-04 owningCapabilityMaturity drift (honua-server#11589).",
+    "scripts/ci/analyzer-baseline/test_capture.py": "Build-host test requiring compiled AnalyzerBaseline.dll path as argv[1]."
   }
 }
