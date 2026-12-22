@@ -944,8 +944,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             && _authorizer.CaptureReadScope(principal, _rbacOptions).IncludesLegacy
                 ? CreateJobId(resolvedKey, ownerId, null) : null;
         // Work nothing here can run is refused before approval, so no proposal is stored for it.
+        var checksNativeWorkerAfterRouting = MayRouteToGpuRuntime(plan);
         if (!isCustomCode
-            && !MayRouteToGpuRuntime(plan)
+            && !checksNativeWorkerAfterRouting
             && await FindUnservedNativeProcessAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false) is { } unservedProcessId
             && (resolvedKey is null || !await ConfirmKeyedReplayAsync(cancellationToken).ConfigureAwait(false)))
         {
@@ -1196,7 +1197,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 }
             }
 
-            if (!rasterGpuEscalated && MayRouteToGpuRuntime(plan))
+            if (!rasterGpuEscalated && checksNativeWorkerAfterRouting)
             {
                 await EnsureNativeWorkerAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false);
             }

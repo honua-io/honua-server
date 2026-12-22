@@ -30,20 +30,40 @@ internal sealed record LayerSinkWrite(NpgsqlTransaction Transaction, LayerSinkTa
             rows.Select(row => row.WellKnownBinary).ToArray();
         command.Parameters.Add("srids", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value =
             rows.Select(row => row.SourceSrid).ToArray();
+        AddFieldParameters(command, chunk);
+        return command;
+    }
+
+    public NpgsqlCommand CreateFieldsCommand(string sql)
+    {
+        var command = new NpgsqlCommand(sql, Transaction.Connection, Transaction);
+        AddFieldParameters(command, Range.All);
+        return command;
+    }
+
+    private void AddFieldParameters(NpgsqlCommand command, Range chunk)
+    {
         command.Parameters.Add("fieldValues", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value = Payload.FieldValues[chunk];
         command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value =
-            rows.Select(row => row.AttributesJson).ToArray();
-        return command;
+            Load.Rows.Take(chunk).Select(row => row.AttributesJson).ToArray();
     }
 }
 
 internal static class LayerSinkRowSql
 {
-    // Field values are cast to their column types by name.
     public static string IncomingRows(LayerSinkTable table) => $"""
         unnest(@wkbs, @srids, @fieldValues, @attributes) WITH ORDINALITY AS incoming(wkb, srid, field_values, attributes, ordinal)
-        CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, incoming.field_values) AS fields
+        {TypedFields(table)}
         """;
+
+    public static string IncomingFields(LayerSinkTable table) => $"""
+        unnest(@fieldValues, @attributes) AS incoming(field_values, attributes)
+        {TypedFields(table)}
+        """;
+
+    // Field values are cast to their column types by name.
+    private static string TypedFields(LayerSinkTable table)
+        => $"CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, incoming.field_values) AS fields";
 
     // Geometry is transformed from the SRID each feature carries into the destination's SRID.
     public static string Geometry(LayerSinkTable table)

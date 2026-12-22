@@ -30,11 +30,11 @@ internal sealed class LayerSinkUpsert(LayerSinkWrite write)
     {
         var sql = $"""
             SELECT EXISTS (
-                SELECT 1 FROM {LayerSinkRowSql.IncomingRows(_table)}
+                SELECT 1 FROM {LayerSinkRowSql.IncomingFields(_table)}
                 GROUP BY {string.Join(", ", _keyFields.Select(IncomingKey))}
                 HAVING count(*) > 1)
             """;
-        await using var command = write.CreateCommand(sql, Range.All);
+        await using var command = write.CreateFieldsCommand(sql);
         if ((bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!)
         {
             throw new HonuaLayerSinkRejectedException(
