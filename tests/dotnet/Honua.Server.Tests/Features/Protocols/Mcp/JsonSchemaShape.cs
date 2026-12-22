@@ -74,7 +74,12 @@ internal static class JsonSchemaShape
             }
 
             var outcomes = alternatives.EnumerateArray().Select(alternative => Violations(alternative, payload, path)).ToArray();
-            return outcomes.Any(outcome => outcome.Count == 0) ? [] : outcomes[0];
+            return outcomes.Count(outcome => outcome.Count == 0) switch
+            {
+                0 => outcomes[0],
+                > 1 when keyword == "oneOf" => [$"{path} matches more than one alternative"],
+                _ => [],
+            };
         });
 
     private static IEnumerable<string> AllowedTypes(JsonElement type)

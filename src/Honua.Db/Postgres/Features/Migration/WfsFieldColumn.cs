@@ -14,6 +14,8 @@ namespace Honua.Db.Postgres.Features.Migration;
 // together: a prepared statement does not check that a parameter's .NET type matches its column.
 internal sealed class WfsFieldColumn
 {
+    private const string CalendarDateFormat = "yyyy-MM-dd";
+
     private static readonly WfsFieldColumn Text = new("TEXT", NpgsqlDbType.Text, ToText);
     private static readonly WfsFieldColumn Bigint = new("BIGINT", NpgsqlDbType.Bigint, element => ToInteger<long>(element));
     private static readonly WfsFieldColumn Integer = new("INTEGER", NpgsqlDbType.Integer, element => ToInteger<int>(element));
@@ -82,15 +84,12 @@ internal sealed class WfsFieldColumn
         => element.ValueKind == JsonValueKind.String ? element.GetString()! : element.GetRawText();
 
     private static T ToInteger<T>(JsonElement element)
-        where T : struct, IBinaryInteger<T>, IMinMaxValue<T>
-        => decimal.TryParse(ToText(element), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            && decimal.IsInteger(number)
-            && number >= decimal.CreateChecked(T.MinValue)
-            && number <= decimal.CreateChecked(T.MaxValue)
-                ? T.CreateChecked(number)
-                : throw Mismatch("a whole number in range");
+        where T : struct, IBinaryInteger<T>
+        => T.TryParse(ToText(element), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : throw Mismatch("a whole number in range");
 
-    private static double ToDouble(JsonElement element) => ToText(element) switch
+    private static double ToDouble(JsonElement element) => ToText(element).Trim() switch
     {
         "INF" or "+INF" => double.PositiveInfinity,
         "-INF" => double.NegativeInfinity,
@@ -99,7 +98,7 @@ internal sealed class WfsFieldColumn
         _ => throw Mismatch("a number"),
     };
 
-    private static bool ToBoolean(JsonElement element) => ToText(element) switch
+    private static bool ToBoolean(JsonElement element) => ToText(element).Trim() switch
     {
         "true" or "1" => true,
         "false" or "0" => false,
@@ -107,36 +106,39 @@ internal sealed class WfsFieldColumn
     };
 
     private static DateTimeOffset ToUtcTimestamp(JsonElement element)
-        => element.ValueKind == JsonValueKind.String
-            && DateTimeOffset.TryParse(element.GetString(), CultureInfo.InvariantCulture,
+        => ToText(element).Trim() is var text && StartsWithCalendarDate(text)
+            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)
                 ? instant
                 : throw Mismatch("a date and time");
 
     private static DateOnly ToDate(JsonElement element)
-    {
-        var (date, time) = ToLocalDateAndTime(element, "a calendar date");
-        return time == TimeOnly.MinValue ? date : throw Mismatch("a calendar date");
-    }
+        => ToText(element).Trim() is var text && StartsWithCalendarDate(text)
+            && ToSourceClock(text) is { } value && value.TimeOfDay == TimeSpan.Zero
+                ? DateOnly.FromDateTime(value)
+                : throw Mismatch("a calendar date");
 
-    private static TimeOnly ToTime(JsonElement element) => ToLocalDateAndTime(element, "a time of day").Time;
+    private static TimeOnly ToTime(JsonElement element)
+        => ToText(element).Trim() is [_, _, ':', ..] text && ToSourceClock(text) is { } value
+            ? TimeOnly.FromDateTime(value)
+            : throw Mismatch("a time of day");
+
+    // The .NET parsers fill in a missing year, month or day; a source value without one must be refused instead.
+    private static bool StartsWithCalendarDate(string text)
+        => text.Length >= CalendarDateFormat.Length
+            && DateOnly.TryParseExact(text.AsSpan(0, CalendarDateFormat.Length), CalendarDateFormat,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
     // The source's own calendar date and clock time, without shifting either to another time zone.
-    private static (DateOnly Date, TimeOnly Time) ToLocalDateAndTime(JsonElement element, string expected)
+    private static DateTime? ToSourceClock(string text)
     {
-        if (element.ValueKind != JsonValueKind.String)
-        {
-            throw Mismatch(expected);
-        }
-
         try
         {
-            var value = XmlConvert.ToDateTimeOffset(element.GetString()!).DateTime;
-            return (DateOnly.FromDateTime(value), TimeOnly.FromDateTime(value));
+            return XmlConvert.ToDateTimeOffset(text).DateTime;
         }
         catch (FormatException)
         {
-            throw Mismatch(expected);
+            return null;
         }
     }
 

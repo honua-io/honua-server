@@ -4,6 +4,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -125,6 +126,16 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
             unrelated.Be200Ok();
         }
 
+        using (var rename = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 0, "renamed")))
+        {
+            rename.Be200Ok();
+        }
+
+        using (var anotherClash = await PutRelationshipAsync(client, 0, OriginRelationship(relatedLayer: 2, 0)))
+        {
+            anotherClash.Be400BadRequest();
+        }
+
         using (var repair = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 1)))
         {
             repair.Be200Ok();
@@ -133,9 +144,30 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         await AssertServiceListsRelationshipsAsync(client, 3);
     }
 
-    private static LayerRelationshipUpdateItem OriginRelationship(int relatedLayer, int? geoServicesId) => new()
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    public async Task PutRelationships_ServiceWithoutFeatureServer_AllowsASharedId()
     {
-        Id = "relationship",
+        PrepareRelationshipBatchGraph();
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetRelationshipBatchGraph(graph with
+        {
+            Services = [.. graph.Services.Select(service => service with { Protocols = [ServiceProtocols.Wfs20] })],
+        });
+        using var client = _fixture.CreateAdminClient();
+
+        using var first = await PutRelationshipAsync(client, 0, OriginRelationship(relatedLayer: 1, 0));
+        using var second = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 0));
+
+        first.Be200Ok();
+        second.Be200Ok();
+    }
+
+    private static LayerRelationshipUpdateItem OriginRelationship(
+        int relatedLayer, int? geoServicesId, string id = "relationship") => new()
+    {
+        Id = id,
         Name = $"To layer {relatedLayer}",
         RelatedStorageLayerId = relatedLayer,
         OriginField = "objectid",

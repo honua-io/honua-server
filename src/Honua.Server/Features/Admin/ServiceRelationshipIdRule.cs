@@ -6,10 +6,11 @@ using Honua.Protocols.GeoServices.FeatureServer;
 
 namespace Honua.Server.Features.Admin;
 
-internal static partial class AdminLayerAuthoringEndpoints
+// GeoServices relationship ids are shared by all layers of a service.
+internal static class ServiceRelationshipIdRule
 {
     // Only clashes this change introduces are refused, so a service that already has one stays editable and repairable.
-    private static string? DescribeIntroducedRelationshipIdClash(
+    internal static string? DescribeIntroducedClash(
         MetadataV2GraphSnapshot current, MetadataV2GraphSnapshot candidate, IReadOnlyCollection<string> changedResourceIds)
     {
         foreach (var service in candidate.Graph.Services)
@@ -20,9 +21,11 @@ internal static partial class AdminLayerAuthoringEndpoints
                 continue;
             }
 
-            var existing = FeatureServerEndpoints.ResolveServiceRelationships(ServicePublications(service, current), current).Clashes;
-            var introduced = FeatureServerEndpoints.ResolveServiceRelationships(publications, candidate).Clashes.Except(existing).ToArray();
-            if (introduced is [var clash, ..])
+            var alreadyClashing = FeatureServerEndpoints.ResolveServiceRelationships(ServicePublications(service, current), current)
+                .Clashes.SelectMany(ClashingClasses).ToHashSet();
+            var introduced = FeatureServerEndpoints.ResolveServiceRelationships(publications, candidate)
+                .Clashes.FirstOrDefault(clash => !alreadyClashing.IsSupersetOf(ClashingClasses(clash)));
+            if (introduced is { } clash)
             {
                 var usedIds = publications.SelectMany(pair => pair.Resource.Relationships)
                     .Select(FeatureServerEndpoints.EffectiveRelationshipId)
@@ -37,10 +40,15 @@ internal static partial class AdminLayerAuthoringEndpoints
         return null;
     }
 
+    private static IEnumerable<(int Id, FeatureServerEndpoints.ServiceRelationshipClassIdentity Class)> ClashingClasses(
+        FeatureServerEndpoints.RelationshipIdClash clash)
+        => [(clash.Id, clash.Class), (clash.Id, clash.EstablishedClass)];
+
     private static (MetadataV2Layer Publication, MetadataV2Object Resource)[] ServicePublications(
         MetadataV2Service service, MetadataV2GraphSnapshot snapshot)
         => [.. snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication)
+                && ServiceProtocols.IsProtocolEnabled(service, publication, ServiceProtocols.FeatureServer))
             .Select(publication => (Publication: publication, Resource: snapshot.ResolveResource(publication)))
             .Where(pair => pair.Resource is not null)
             .Select(pair => (pair.Publication, pair.Resource!))];

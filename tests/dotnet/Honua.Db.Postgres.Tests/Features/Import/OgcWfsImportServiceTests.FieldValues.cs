@@ -36,6 +36,8 @@ public sealed partial class OgcWfsImportServiceTests
     [InlineData("xsd:boolean", "true", "boolean", "true")]
     [InlineData("xsd:boolean", "false", "boolean", "false")]
     [InlineData("xsd:boolean", "\"1\"", "boolean", "true")]
+    [InlineData("xsd:boolean", "\" true \"", "boolean", "true")]
+    [InlineData("xsd:double", "\" INF \"", "double precision", "Infinity")]
     [InlineData("xsd:date", "\"2024-02-29\"", "date", "2024-02-29")]
     [InlineData("xsd:date", "\"2024-02-29Z\"", "date", "2024-02-29")]
     [InlineData("xsd:date", "\"2024-02-29-10:00\"", "date", "2024-02-29")]
@@ -64,6 +66,8 @@ public sealed partial class OgcWfsImportServiceTests
 
     [Theory]
     [InlineData("xsd:long", "42.5")]
+    [InlineData("xsd:long", "1e-100")]
+    [InlineData("xsd:long", "42.00000000000000000000000000000000001")]
     [InlineData("xsd:long", "9223372036854775808")]
     [InlineData("xsd:int", "9223372036854775808")]
     [InlineData("xsd:unsignedLong", "18446744073709551615")]
@@ -75,7 +79,11 @@ public sealed partial class OgcWfsImportServiceTests
     [InlineData("xsd:boolean", "2")]
     [InlineData("xsd:date", "\"2024-02-30\"")]
     [InlineData("xsd:date", "\"2024-02-29T10:30:00Z\"")]
+    [InlineData("xsd:date", "\"00:00:00\"")]
+    [InlineData("xsd:date", "\"2024-02\"")]
     [InlineData("xsd:dateTime", "\"yesterday\"")]
+    [InlineData("xsd:dateTime", "\"10:30:00\"")]
+    [InlineData("xsd:time", "\"2024-02-29\"")]
     [InlineData("xsd:time", "\"25:00:00\"")]
     public async Task ImportFeaturesAsync_FieldValueOutsideItsType_IsRefusedAndNotStored(string xsdType, string sourceJson)
     {

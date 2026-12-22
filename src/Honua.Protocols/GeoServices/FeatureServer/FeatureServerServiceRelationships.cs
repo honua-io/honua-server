@@ -21,7 +21,6 @@ internal static partial class FeatureServerEndpoints
             : relationships.Classes;
     }
 
-    // Destination-side metadata is reversed when the relationship class is described from the other resource.
     internal static ServiceRelationships ResolveServiceRelationships(
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
         MetadataV2GraphSnapshot snapshot)
@@ -29,93 +28,96 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(publications);
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        var visible = new Dictionary<string, (int LayerId, MetadataV2Object Resource)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (publication, resource) in publications
-            .OrderByDescending(pair => pair.Publication.IsPrimary)
-            .ThenBy(pair => pair.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(pair.Resource) ?? -1))
-        {
-            if (!snapshot.IsRoutable(publication))
-            {
-                continue;
-            }
-
-            var layerId = publication.LayerIndex ?? snapshot.ResolveStorageLayerId(resource) ?? -1;
-            if (layerId >= 0)
-            {
-                visible.TryAdd(resource.Metadata.Id, (layerId, resource));
-            }
-        }
-
-        var result = new Dictionary<int, ServiceRelationshipInfo>();
+        var classes = new Dictionary<int, ServiceRelationshipInfo>();
         var identities = new Dictionary<int, (ServiceRelationshipClassIdentity Class, bool DestinationSide)>();
         var reciprocals = new HashSet<int>();
         var clashes = new List<RelationshipIdClash>();
-        // Prefer the origin declaration when reciprocal declarations have the same id.
-        var declarations = visible.Values
-            .SelectMany(local => local.Resource.Relationships.Select(relationship => (Local: local, Relationship: relationship)))
-            .OrderBy(pair => IsDestinationRelationshipRole(pair.Relationship.Role))
-            .ThenBy(pair => pair.Local.LayerId);
-        foreach (var (local, relationship) in declarations)
+        foreach (var declaration in RelationshipDeclarations(VisibleResources(publications, snapshot)))
         {
-            if (!visible.TryGetValue(relationship.RelatedResourceId, out var related))
+            var id = EffectiveRelationshipId(declaration.Relationship);
+            if (!identities.TryGetValue(id, out var existing))
             {
-                continue;
+                identities.Add(id, (declaration.Class, declaration.DestinationSide));
+                classes.Add(id, ToServiceRelationship(declaration));
             }
-
-            var role = MapEsriRelationshipRole(relationship.Role);
-            if (role is not ("esriRelRoleOrigin" or "esriRelRoleDestination"))
+            else if (existing.Class == declaration.Class && existing.DestinationSide != declaration.DestinationSide && reciprocals.Add(id))
             {
-                // Other canonical vocabularies do not establish GSR origin/destination roles.
-                continue;
-            }
-
-            var destinationSide = IsDestinationRelationshipRole(role);
-            var origin = destinationSide ? related : local;
-            var destination = destinationSide ? local : related;
-            var id = EffectiveRelationshipId(relationship);
-            var originPrimaryKey = destinationSide ? relationship.DestinationField : relationship.OriginField;
-            var originForeignKey = destinationSide ? relationship.OriginField : relationship.DestinationField;
-            var cardinality = MapEsriCardinality(relationship.Cardinality);
-            var identity = new ServiceRelationshipClassIdentity(origin.Resource.Metadata.Id,
-                destination.Resource.Metadata.Id, originPrimaryKey, originForeignKey,
-                cardinality, relationship.Composite);
-            if (identities.TryGetValue(id, out var existing))
-            {
-                if (existing.Class != identity || existing.DestinationSide == destinationSide || !reciprocals.Add(id))
-                {
-                    clashes.Add(new RelationshipIdClash(id, local.Resource.Metadata.Id, relationship.Id));
-                    continue;
-                }
-
                 // Resource-local names describe traversal in each direction, not
                 // the identity of the shared relationship class.
-                result[id].BackwardPathLabel = relationship.Name;
-                continue;
+                classes[id].BackwardPathLabel = declaration.Relationship.Name;
             }
-
-            identities.Add(id, (identity, destinationSide));
-            result.Add(id, new ServiceRelationshipInfo
+            else
             {
-                Id = id,
-                Name = relationship.Name,
-                BackwardPathLabel = relationship.Name,
-                ForwardPathLabel = relationship.Name,
-                OriginLayerId = origin.LayerId,
-                DestinationLayerId = destination.LayerId,
-                OriginPrimaryKey = originPrimaryKey,
-                OriginForeignKey = originForeignKey,
-                DestinationPrimaryKey = destination.Resource.VisibleSchemaFields()
-                    .FirstOrDefault(field => field.SemanticRoles.Any(semanticRole =>
-                        semanticRole.Equals("id.primary", StringComparison.OrdinalIgnoreCase)))?.Name
-                    ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(destination.Resource),
-                Cardinality = cardinality,
-                Composite = relationship.Composite,
-                Description = relationship.Description
-            });
+                clashes.Add(new RelationshipIdClash(id, declaration.Relationship.Id, declaration.Class, existing.Class));
+            }
         }
 
-        return new ServiceRelationships([.. result.Values.OrderBy(relationship => relationship.Id)], clashes);
+        return new ServiceRelationships([.. classes.Values.OrderBy(relationship => relationship.Id)], clashes);
     }
+
+    private static Dictionary<string, VisibleResource> VisibleResources(
+        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
+        MetadataV2GraphSnapshot snapshot)
+    {
+        var visible = new Dictionary<string, VisibleResource>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (publication, resource) in publications
+            .Where(pair => snapshot.IsRoutable(pair.Publication))
+            .OrderByDescending(pair => pair.Publication.IsPrimary)
+            .ThenBy(pair => pair.Publication.LayerIndex ?? snapshot.ResolveStorageLayerId(pair.Resource) ?? -1))
+        {
+            var layerId = publication.LayerIndex ?? snapshot.ResolveStorageLayerId(resource) ?? -1;
+            if (layerId >= 0)
+            {
+                visible.TryAdd(resource.Metadata.Id, new VisibleResource(layerId, resource));
+            }
+        }
+
+        return visible;
+    }
+
+    // The origin declaration comes first when reciprocal declarations have the same id.
+    private static IEnumerable<RelationshipDeclaration> RelationshipDeclarations(Dictionary<string, VisibleResource> visible)
+        => visible.Values
+            .SelectMany(local => local.Resource.Relationships.Select(relationship => (Local: local, Relationship: relationship)))
+            .OrderBy(pair => IsDestinationRelationshipRole(pair.Relationship.Role))
+            .ThenBy(pair => pair.Local.LayerId)
+            .Where(pair => visible.ContainsKey(pair.Relationship.RelatedResourceId)
+                // Other canonical vocabularies do not establish GSR origin/destination roles.
+                && MapEsriRelationshipRole(pair.Relationship.Role) is ("esriRelRoleOrigin" or "esriRelRoleDestination"))
+            .Select(pair => ToDeclaration(pair.Local, visible[pair.Relationship.RelatedResourceId], pair.Relationship));
+
+    // Destination-side metadata is reversed when the relationship class is described from the other resource.
+    private static RelationshipDeclaration ToDeclaration(
+        VisibleResource local, VisibleResource related, MetadataV2Relationship relationship)
+    {
+        var destinationSide = IsDestinationRelationshipRole(MapEsriRelationshipRole(relationship.Role));
+        var (origin, destination) = destinationSide ? (related, local) : (local, related);
+        var (originPrimaryKey, originForeignKey) = destinationSide
+            ? (relationship.DestinationField, relationship.OriginField)
+            : (relationship.OriginField, relationship.DestinationField);
+        return new RelationshipDeclaration(relationship, origin, destination, destinationSide, new ServiceRelationshipClassIdentity(
+            origin.Resource.Metadata.Id, destination.Resource.Metadata.Id, originPrimaryKey, originForeignKey,
+            MapEsriCardinality(relationship.Cardinality), relationship.Composite));
+    }
+
+    private static ServiceRelationshipInfo ToServiceRelationship(RelationshipDeclaration declaration) => new()
+    {
+        Id = EffectiveRelationshipId(declaration.Relationship),
+        Name = declaration.Relationship.Name,
+        BackwardPathLabel = declaration.Relationship.Name,
+        ForwardPathLabel = declaration.Relationship.Name,
+        OriginLayerId = declaration.Origin.LayerId,
+        DestinationLayerId = declaration.Destination.LayerId,
+        OriginPrimaryKey = declaration.Class.OriginPrimaryKey,
+        OriginForeignKey = declaration.Class.OriginForeignKey,
+        DestinationPrimaryKey = declaration.Destination.Resource.VisibleSchemaFields()
+            .FirstOrDefault(field => field.SemanticRoles.Any(semanticRole =>
+                semanticRole.Equals("id.primary", StringComparison.OrdinalIgnoreCase)))?.Name
+            ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(declaration.Destination.Resource),
+        Cardinality = declaration.Class.Cardinality,
+        Composite = declaration.Class.Composite,
+        Description = declaration.Relationship.Description
+    };
 
     // The id every GeoServices surface reports for a relationship: the configured one, or a stable hash of its string id.
     internal static int EffectiveRelationshipId(MetadataV2Relationship relationship)
@@ -124,9 +126,16 @@ internal static partial class FeatureServerEndpoints
     internal sealed record ServiceRelationships(ServiceRelationshipInfo[] Classes, IReadOnlyList<RelationshipIdClash> Clashes);
 
     // A declaration whose id already names a different relationship class of the same service.
-    internal readonly record struct RelationshipIdClash(int Id, string ResourceId, string RelationshipId);
+    internal sealed record RelationshipIdClash(
+        int Id, string RelationshipId, ServiceRelationshipClassIdentity Class, ServiceRelationshipClassIdentity EstablishedClass);
 
-    private sealed record ServiceRelationshipClassIdentity(
+    internal sealed record ServiceRelationshipClassIdentity(
         string OriginResourceId, string DestinationResourceId, string OriginPrimaryKey,
         string OriginForeignKey, string Cardinality, bool Composite);
+
+    private readonly record struct VisibleResource(int LayerId, MetadataV2Object Resource);
+
+    private sealed record RelationshipDeclaration(
+        MetadataV2Relationship Relationship, VisibleResource Origin, VisibleResource Destination,
+        bool DestinationSide, ServiceRelationshipClassIdentity Class);
 }
