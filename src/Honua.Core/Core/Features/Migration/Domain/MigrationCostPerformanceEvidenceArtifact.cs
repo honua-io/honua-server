@@ -3,7 +3,6 @@
 
 namespace Honua.Core.Features.Migration.Domain;
 
-/// <summary>Canonical phase names recorded during migration runs.</summary>
 public static class MigrationCostPerformancePhases
 {
     public const string Scan = "scan";
@@ -15,7 +14,6 @@ public static class MigrationCostPerformancePhases
     public const string Import = "import";
 }
 
-/// <summary>Canonical source-family identifiers for migration metrics.</summary>
 public static class MigrationCostPerformanceSourceFamilies
 {
     public const string GeoServicesRest = MigrationSourceKinds.GeoServicesRest;
@@ -29,7 +27,6 @@ public static class MigrationCostPerformanceSourceFamilies
     public const string Coverage = "coverage";
 }
 
-/// <summary>Canonical fixture-size labels for migration metrics.</summary>
 public static class MigrationCostPerformanceFixtureSizes
 {
     public const string Small = "small";
