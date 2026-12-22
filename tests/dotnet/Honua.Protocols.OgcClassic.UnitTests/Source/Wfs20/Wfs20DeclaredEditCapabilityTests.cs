@@ -149,7 +149,7 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         => RunOmittedSubtypeUpdateAsync(StoredKindCase.Visible);
 
     [UnitTest]
-    public Task BuildTransactionUpdatedFeatureAsync_OmittedMaskedSubtypeField_UsesTheStoredSubtypeDomain()
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedMaskedSubtypeField_KeepsTheFieldsOwnDomain()
         => RunOmittedSubtypeUpdateAsync(StoredKindCase.Masked);
 
     [UnitTest]
@@ -171,9 +171,9 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
             existing, resource, Changes("name", "Y"), CancellationToken.None);
 
-        if (kindCase == StoredKindCase.Missing)
+        if (kindCase != StoredKindCase.Visible)
         {
-            await update.Should().ThrowAsync<Exception>().WithMessage("*'name'*");
+            await update.Should().ThrowAsync<Exception>().Where(refusal => refusal.Message.Contains("'name'") && !refusal.Message.Contains("Subtype"));
         }
         else
         {

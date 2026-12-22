@@ -879,7 +879,7 @@ internal sealed partial class Wfs20Handler
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
         var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateUpdate(
             resource,
-            new AttributeUpdate(sanitizedChanges, FeatureEditGate.ValidationSnapshot(existing).Attributes),
+            new AttributeUpdate(sanitizedChanges, existing.Attributes),
             ValidationExtensions.AttributeValidationMode.Strict));
         if (resource.FindDeclaredIntegerPrimaryIdField() is { } serverAssignedKey)
         {

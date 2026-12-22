@@ -92,7 +92,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
 
     [UnitTheory]
     [InlineData("""{"properties":{"name":"Y"}}""", null, StatusCodes.Status200OK)]
-    [InlineData("""{"properties":{"name":"Y"}}""", "kind", StatusCodes.Status200OK)]
+    [InlineData("""{"properties":{"name":"Y"}}""", "kind", StatusCodes.Status400BadRequest)]
     [InlineData("""{"properties":{"name":"Z"}}""", null, StatusCodes.Status400BadRequest)]
     [InlineData("""{"properties":{"name":"Y","kind":null}}""", null, StatusCodes.Status400BadRequest)]
     public async Task HandlePatchFeatureAsync_OmittedSubtypeField_UsesTheStoredSubtypeDomain(

@@ -179,11 +179,12 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
     }
 
     [UnitTest]
-    public async Task Update_OmittedMaskedSubtypeField_UsesTheStoredSubtypeDomain()
+    public async Task Update_OmittedMaskedSubtypeField_KeepsTheFieldsOwnDomain()
     {
         var (updated, applyCount) = await RunSubtypeDomainUpdateAsync(SubtypeUpdateMode.MaskedPartial);
-        updated.IsSuccess.Should().BeTrue();
-        applyCount.Should().Be(1);
+        updated.IsSuccess.Should().BeFalse();
+        updated.ErrorMessage.Should().Contain("name").And.NotContain("Subtype");
+        applyCount.Should().Be(0);
     }
 
     [UnitTest]

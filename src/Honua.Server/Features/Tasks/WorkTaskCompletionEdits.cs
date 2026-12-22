@@ -63,7 +63,7 @@ internal sealed class WorkTaskCompletionEdits(
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateMappedFields(CompletionMappedEdit completion)
     {
         var resource = completion.Target.Resource!;
-        var update = new AttributeUpdate(completion.Mapped, FeatureEditGate.ValidationSnapshot(completion.StoredFeature).Attributes);
+        var update = new AttributeUpdate(completion.Mapped, completion.StoredFeature.Attributes);
         return FeatureAttributeValidator.Validate(resource, completion.Mapped, new AttributeValidationOptions(
             AttributeValidationProfile.GeoServices, AttributeMutationOperation.Update, ExactValueCoercion.CanonicalText)
         {

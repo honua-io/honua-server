@@ -851,7 +851,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     (properties ?? ImmutableDictionary<string, object?>.Empty)
                         .Where(property => property.Value is not null)
                         .ToImmutableDictionary(property => property.Key, property => property.Value, StringComparer.OrdinalIgnoreCase),
-                    FeatureEditGate.ValidationSnapshot(existing).Attributes.RemoveRange(removals)),
+                    existing.Attributes.RemoveRange(removals)),
                 ValidationExtensions.AttributeValidationMode.Json);
             if (!submittedAttributes.IsValid)
             {

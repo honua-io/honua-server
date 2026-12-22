@@ -8,7 +8,8 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Edit;
 
-// CarriedOver holds the stored values the written row keeps, masked ones included; a replaced row keeps few or none.
+// CarriedOver holds the stored values the written row keeps; a replaced row keeps few or none.
+// Only values the caller can read belong here, so the answer never depends on a subtype the caller may not know.
 public readonly record struct AttributeUpdate(
     IReadOnlyDictionary<string, object?> Submitted,
     IReadOnlyDictionary<string, object?> CarriedOver);

@@ -138,7 +138,7 @@ public sealed class FeatureServerEditGateParityTests
     public static TheoryData<PartialUpdateSubtypeCase> PartialUpdateSubtypeCases => new()
     {
         new() { StoredColor = "red", Size = "S", Outcome = SubtypeUpdateOutcome.Accepted },
-        new() { StoredColor = "red", Size = "S", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Accepted },
+        new() { StoredColor = "red", Size = "S", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
         new() { StoredColor = "red", Size = "L", Outcome = SubtypeUpdateOutcome.Rejected },
         new() { StoredColor = "red", Size = "L", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
         new() { StoredColor = "red", Size = "M", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
