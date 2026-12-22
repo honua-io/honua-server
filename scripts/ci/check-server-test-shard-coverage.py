@@ -782,12 +782,48 @@ def partition_claim_errors(parent_name, parent_filter, children, parsed, fqn,
     return errors
 
 
+def _report_multi_claims(multi: list[tuple[str, list[str]]], args: argparse.Namespace) -> None:
+    if not multi or not (args.report_multi or args.fail_on_multi):
+        return
+    if args.fail_on_multi:
+        print(f"::error::{len(multi)} class(es) claimed by more than one shard; "
+              "give each class a single owner in .github/ci-shards.json:",
+              file=sys.stderr)
+        for fqn, names in multi:
+            print(f"  - {fqn} -> {', '.join(names)}", file=sys.stderr)
+        return
+    print("\nClasses claimed by more than one shard (allowed but noted):")
+    for fqn, names in multi:
+        print(f"  {fqn} -> {', '.join(names)}")
+
+
+def _report_stale_exclusions(stale: list[tuple[str, str, str]], args: argparse.Namespace) -> None:
+    if not stale:
+        return
+    if args.fail_on_stale_exclusion:
+        print(f"::error::{len(stale)} exclusion clause(s) "
+              "no longer exclude anything — remove dead exclusions from "
+              ".github/ci-shards.json:", file=sys.stderr)
+        for name, csproj, clause in stale:
+            print(f"  - {name} [{csproj}]: FullyQualifiedName{clause}",
+                  file=sys.stderr)
+        return
+    print(f"\nNote: {len(stale)} exclusion clause(s) "
+          "no longer exclude anything (harmless, but dead config):")
+    for name, csproj, clause in stale:
+        print(f"  - {name} [{csproj}]: FullyQualifiedName{clause}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", action="store_true",
                         help="print the full class->shard map")
     parser.add_argument("--report-multi", action="store_true",
                         help="also report classes claimed by >1 shard")
+    parser.add_argument("--fail-on-multi", action="store_true",
+                        help="exit 1 if any class is claimed by >1 shard")
+    parser.add_argument("--fail-on-stale-exclusion", action="store_true",
+                        help="exit 1 if any negative exclusion clause excludes nothing")
     parser.add_argument("--skip-dangling-filters", action="store_true",
                         help="skip the dangling-filter half of the guard "
                              "(diagnostics only; CI must never pass this)")
@@ -968,10 +1004,7 @@ def main() -> int:
               f"orphans: {len(orphans)}  multi-claimed: {len(multi)}  "
               f"partition-errors: {len(partition_errors)}")
 
-    if args.report_multi and multi:
-        print("\nClasses claimed by more than one shard (allowed but noted):")
-        for fqn, names in multi:
-            print(f"  {fqn} -> {', '.join(names)}")
+    _report_multi_claims(multi, args)
 
     if orphans:
         print(f"::error::{len(orphans)} Honua.Server.Tests class(es) match NO "
@@ -1000,13 +1033,7 @@ def main() -> int:
     if not args.skip_dangling_filters:
         dangling = find_dangling_filters(shards, parsed, shard_csproj, classes)
 
-    # Stale exclusions cannot cause a zero-test shard, so they are reported
-    # loudly but do not fail the build.
-    if dangling["stale_negative"]:
-        print(f"\nNote: {len(dangling['stale_negative'])} exclusion clause(s) "
-              "no longer exclude anything (harmless, but dead config):")
-        for name, csproj, clause in dangling["stale_negative"]:
-            print(f"  - {name} [{csproj}]: FullyQualifiedName{clause}")
+    _report_stale_exclusions(dangling["stale_negative"], args)
 
     if dangling["unresolvable"]:
         print(f"::error::{len(dangling['unresolvable'])} shard filter(s) cannot "
@@ -1037,7 +1064,9 @@ def main() -> int:
                   file=sys.stderr)
 
     if orphans or partition_errors or dangling["unresolvable"] \
-            or dangling["empty_shards"] or dangling["dead_positive"]:
+            or dangling["empty_shards"] or dangling["dead_positive"] \
+            or (args.fail_on_multi and multi) \
+            or (args.fail_on_stale_exclusion and dangling["stale_negative"]):
         return 1
 
     if UNCLAIMED_PENDING_OWNERSHIP:

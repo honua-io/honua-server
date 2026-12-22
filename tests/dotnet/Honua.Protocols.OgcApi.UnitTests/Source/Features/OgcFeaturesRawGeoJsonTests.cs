@@ -178,7 +178,7 @@ public sealed class OgcFeaturesRawGeoJsonTests
     }
 
     [UnitTest]
-    public void CreateRawFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
+    public async Task CreateRawFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
     {
         var etagService = new ETagService();
         var resource = CreateResource(
@@ -190,7 +190,7 @@ public sealed class OgcFeaturesRawGeoJsonTests
         var context = new OgcFeaturesQueryHandler.RawPayloadContext(resource, ImmutableArray<Link>.Empty, 1);
 
         var first = OgcFeaturesQueryHandler.CreateRawFeatureCollectionPayload([feature], context);
-        Thread.Sleep(5);
+        await Task.Delay(5);
         var second = OgcFeaturesQueryHandler.CreateRawFeatureCollectionPayload([feature], context);
 
         var firstTag = OgcFeaturesQueryHandler.ComputeWeakETag(first.Bytes.Span[..first.StableHashLength], etagService);
@@ -210,7 +210,7 @@ public sealed class OgcFeaturesRawGeoJsonTests
     }
 
     [UnitTest]
-    public void CreateRawPointFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
+    public async Task CreateRawPointFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
     {
         var etagService = new ETagService();
         var resource = CreateResource(
@@ -223,7 +223,7 @@ public sealed class OgcFeaturesRawGeoJsonTests
         var context = new OgcFeaturesQueryHandler.RawPayloadContext(resource, ImmutableArray<Link>.Empty, 1);
 
         var first = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([feature], context);
-        Thread.Sleep(5);
+        await Task.Delay(5);
         var second = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload([feature], context);
 
         var firstTag = OgcFeaturesQueryHandler.ComputeWeakETag(first.Bytes.Span[..first.StableHashLength], etagService);
