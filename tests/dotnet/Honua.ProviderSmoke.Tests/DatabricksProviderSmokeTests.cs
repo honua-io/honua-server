@@ -6,6 +6,7 @@ namespace Honua.ProviderSmoke.Tests;
 // The Databricks layer is a secondary provider behind a DuckDB primary, so every shared
 // case, CQL2 and OData filters included, crosses the secondary-provider routing path.
 [Trait("Provider", "Databricks")]
+[Trait("Evidence", "StubHttpHandler")]
 public sealed class DatabricksProviderSmokeTests(DatabricksProviderWebAppFixture fixture)
     : PrimaryProviderSmokeTestsBase, IClassFixture<DatabricksProviderWebAppFixture>
 {
