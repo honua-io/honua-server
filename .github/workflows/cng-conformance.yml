@@ -280,6 +280,11 @@ jobs:
           HONUA_CNG_REQUIRE_GDAL_VERSION: '3.8.4'
         run: python3 -m unittest discover -s scripts/conformance/cng -p 'test_flatgeobuf_readback.py' -v
 
+      - name: Verify NetCDF fidelity checks with pinned dependencies
+        env:
+          HONUA_CNG_REQUIRE_NETCDF: '1'
+        run: python3 -m unittest discover -s scripts/conformance/cng -p 'test_netcdf_fidelity.py' -v
+
       - name: Run CNG conformance lane
         id: run
         env:
