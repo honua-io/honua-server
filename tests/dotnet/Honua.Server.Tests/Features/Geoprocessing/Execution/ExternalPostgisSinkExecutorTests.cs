@@ -327,6 +327,30 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
         Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_ConcurrentSameBatchId_InsertsRowsOnce()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(1, 2)),
+            new AttributesTable { { "name", "concurrent" } }));
+        var job = Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+            ("table", "external_concurrent_out"), ("targetSrid", "4326"), ("batchId", "concurrent-batch-1"));
+
+        var results = await Task.WhenAll(
+            executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None),
+            executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None));
+
+        Assert.All(results, r => Assert.True(r.Status == ExecutionJobStatus.Succeeded, r.ErrorMessage ?? "no error message"));
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var count = new NpgsqlCommand($"SELECT COUNT(*) FROM \"{_schemaName}\".external_concurrent_out", connection);
+        Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
+    }
+
     [Fact]
     public async Task ExecuteAsync_WithInlineConnectionString_FailsBeforeOpeningConnection()
     {

@@ -181,6 +181,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             {
                 var receiptKey = new ReceiptKey(schema, table, batchId);
                 await EnsureReceiptsTableAsync(tx, schema, cancellationToken).ConfigureAwait(false);
+                await AcquireReceiptLockAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false);
                 if (await TryReadReceiptAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false) is { } replay)
                 {
                     (written, rejected) = replay;
@@ -566,6 +567,19 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             """;
 
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task AcquireReceiptLockAsync(
+        NpgsqlTransaction transaction,
+        ReceiptKey key,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 0))",
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("lockKey", $"{key.Schema}.{key.Table}:{key.BatchId}");
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
