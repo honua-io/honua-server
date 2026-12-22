@@ -22,12 +22,13 @@ internal readonly record struct AuditChainObservedRow(AuditChainLink Link, strin
 {
     public bool CanRecordRetention { get; init; }
 
-    // An open gap verifies only under a keyed attestation of its rows, so these may be unnumbered.
-    public bool InOpenGap { get; init; }
+    // True when the chain key covers the row: its own digest is keyed, or a keyed attestation names it.
+    public bool CoveredByKey { get; init; }
 }
 
 // Row links prove that every row between two survivors is still present. Numbered rows, retention markers and the anchor
-// extend that to the oldest rows, the newest rows and the table as a whole.
+// extend that to the oldest rows, the newest rows and the table as a whole. During a rolling update a release that does
+// not number rows appends to the same chain; its rows sit between two numbers and take none.
 internal sealed class AuditChainHeadTracker
 {
     private readonly IReadOnlyList<AuditChainRetentionMarker> _retentionMarkers;
@@ -35,6 +36,9 @@ internal sealed class AuditChainHeadTracker
     private AuditChainRetentionMarker? _markerToConfirm;
     private AuditChainRetentionMarker? _pendingResume;
     private bool _started;
+    private bool _startedAfterRemovedRows;
+    private bool _anchorReached;
+    private bool _startedAfterAnchor;
 
     public AuditChainHeadTracker(AuditChainVerificationContext context)
     {
@@ -57,7 +61,7 @@ internal sealed class AuditChainHeadTracker
         }
 
         _started = true;
-        if (row.Link.ChainSequence is { } sequence)
+        if ((row.Link.ChainSequence ?? Head?.Sequence) is { } sequence)
         {
             Head = new AuditChainHead(sequence, row.Link.AuditId, row.EntryHash);
         }
@@ -78,11 +82,10 @@ internal sealed class AuditChainHeadTracker
                 marker.MarkerAuditId, $"retention record at audit_id {marker.MarkerAuditId} was not found in the chain.");
         }
 
-        var lastSequence = Head?.Sequence ?? 0;
-        return _anchor is { } anchor && lastSequence < anchor.Sequence
+        return _anchor is { } anchor && !_anchorReached
             ? new AuditChainBreak(
                 null,
-                $"the chain ends at chain_seq {lastSequence}, before the published head at chain_seq {anchor.Sequence}: rows were removed from the end of the log.")
+                $"the chain ends before the published head at chain_seq {anchor.Sequence}, audit_id {anchor.AuditId}: rows were removed from the end of the log.")
             : null;
     }
 
@@ -96,6 +99,7 @@ internal sealed class AuditChainHeadTracker
                 : new AuditChainBreak(auditId, $"chain_seq {row.Link.ChainSequence} at audit_id {auditId} does not start the chain.");
         }
 
+        _startedAfterRemovedRows = true;
         _pendingResume = FindCoveringMarker(auditId);
         _markerToConfirm = _pendingResume;
         return _pendingResume is not null
@@ -115,9 +119,15 @@ internal sealed class AuditChainHeadTracker
         var link = row.Link;
         if (link.ChainSequence is not { } sequence)
         {
-            return Head is null || row.InOpenGap
+            return Head is null || row.CoveredByKey
                 ? null
-                : new AuditChainBreak(link.AuditId, $"audit_id {link.AuditId} has no chain_seq after numbered rows.");
+                : new AuditChainBreak(link.AuditId, $"audit_id {link.AuditId} has no chain_seq after numbered rows and is not covered by the chain key.");
+        }
+
+        // The number reached before a chain that now starts at an unnumbered row went with the removed rows.
+        if (Head is null && _startedAfterRemovedRows)
+        {
+            return null;
         }
 
         var previous = Head?.Sequence ?? 0;
@@ -166,17 +176,38 @@ internal sealed class AuditChainHeadTracker
             : new AuditChainBreak(row.Link.AuditId, $"retention record at audit_id {row.Link.AuditId} is not a keyed row.");
     }
 
+    // The anchor names one row, numbered or not, and the chain must pass through exactly that row. Recorded retention may
+    // have removed it; the first number after it then has to be past the anchor's.
     private AuditChainBreak? CheckAnchor(in AuditChainObservedRow row)
     {
-        if (_anchor is not { } anchor || row.Link.ChainSequence != anchor.Sequence)
+        if (_anchor is not { } anchor || _anchorReached || row.Link.AuditId < anchor.AuditId)
         {
             return null;
         }
 
-        return row.Link.AuditId == anchor.AuditId && string.Equals(row.EntryHash, anchor.EntryHash, StringComparison.Ordinal)
-            ? null
-            : new AuditChainBreak(
-                row.Link.AuditId,
-                $"the row at chain_seq {anchor.Sequence} differs from the published chain head: the log was rewritten.");
+        if (row.Link.AuditId == anchor.AuditId)
+        {
+            _anchorReached = true;
+            return string.Equals(row.EntryHash, anchor.EntryHash, StringComparison.Ordinal) ? null : Rewritten(row, anchor);
+        }
+
+        _startedAfterAnchor |= !_started && _startedAfterRemovedRows;
+        if (!_startedAfterAnchor)
+        {
+            return Rewritten(row, anchor);
+        }
+
+        if (row.Link.ChainSequence is not { } sequence)
+        {
+            return null;
+        }
+
+        _anchorReached = true;
+        return sequence > anchor.Sequence ? null : Rewritten(row, anchor);
     }
+
+    private static AuditChainBreak Rewritten(in AuditChainObservedRow row, AuditChainAnchor anchor)
+        => new(
+            row.Link.AuditId,
+            $"the row at audit_id {row.Link.AuditId} differs from the published chain head at chain_seq {anchor.Sequence}, audit_id {anchor.AuditId}: the log was rewritten.");
 }

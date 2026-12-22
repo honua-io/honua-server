@@ -178,15 +178,32 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         await KeyedSink(schema).RecordAsync(Event("corr-6", "auth.success"));
     }
 
-    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous);
+    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous)
+    {
+        public byte[]? Key { get; init; }
+    }
 
     // Rows from a release that hashed rows but did not number them.
     private async Task<string> InsertUnnumberedRowAsync(string schema, UnnumberedRow row)
     {
         var (correlationId, at, previous) = row;
-        var hash = AuditEntryHasher.ComputeEntryHash(
-            previous, at, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
-            "/api/v1/admin/x", "auth.success", AuditOutcome.Success, correlationId, "10.0.0.1", "agent/1.0", "{}");
+        var entry = new AuditEntryHashInput
+        {
+            PreviousHash = previous,
+            Timestamp = at,
+            EventType = AuditEventType.Authentication,
+            Actor = "user-1",
+            ActorType = AuditActorType.UserId,
+            ResourceType = "http",
+            ResourceId = "/api/v1/admin/x",
+            Action = "auth.success",
+            Outcome = AuditOutcome.Success,
+            CorrelationId = correlationId,
+            RemoteIp = "10.0.0.1",
+            UserAgent = "agent/1.0",
+            Details = "{}",
+        };
+        var hash = row.Key is null ? AuditEntryHasher.ComputeEntryHash(entry) : AuditEntryHasher.ComputeEntryMac(row.Key, entry);
         var previousLiteral = previous is null ? "NULL" : $"'{previous}'";
         var timestamp = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         await ExecuteAsync(schema, $$"""

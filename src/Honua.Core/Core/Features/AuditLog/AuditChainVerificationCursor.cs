@@ -199,7 +199,7 @@ internal sealed class AuditChainVerificationCursor
         return AdvanceTo(new AuditChainObservedRow(link, context.EntryHash, context.PreviousHash)
         {
             CanRecordRetention = canRecordRetention,
-            InOpenGap = _openGap is not null,
+            CoveredByKey = matchedKeyed || _openGap is not null,
         });
     }
 
@@ -257,7 +257,7 @@ internal sealed class AuditChainVerificationCursor
         }
 
         _openGapRows++;
-        return AdvanceTo(new AuditChainObservedRow(link, entryHash, previousHash) { InOpenGap = true });
+        return AdvanceTo(new AuditChainObservedRow(link, entryHash, previousHash) { CoveredByKey = true });
     }
 
     private AuditIntegrityReport? AdvanceTo(in AuditChainObservedRow row)
