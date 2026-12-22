@@ -37,7 +37,7 @@ internal sealed class ProximityNearTableExecutor(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var feature = source[i];
-            var result = nearSearch.FindNearest(feature.Geometry);
+            var result = nearSearch.FindNearest(feature.Geometry, cancellationToken);
             if (!result.Found)
             {
                 continue; // GenerateNearTable omits inputs with no neighbour in range.

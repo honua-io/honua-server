@@ -4,6 +4,7 @@
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
+using NetTopologySuite.Index.Strtree;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Geoprocessing.Execution;
@@ -33,8 +34,10 @@ internal sealed class OverlayUnionExecutor(
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);
         var overlayUnion = OverlayExecutorSupport.UnionGeometry(overlayLayer);
 
+        var overlayIndex = SpatialJoinSupport.BuildIndex(overlayLayer, cancellationToken);
+        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
         var output = new List<IFeature>();
-        var overlay = new OverlaySide(overlayLayer, overlayUnion, overlayNames);
+        var overlay = new OverlaySide(overlayIndex, overlayUnion, overlayNames, budget);
 
         // Input-only remainder + intersection pieces.
         foreach (var feature in source)
@@ -71,7 +74,7 @@ internal sealed class OverlayUnionExecutor(
         return output;
     }
 
-    private static void AddInputPieces(
+    internal static void AddInputPieces(
         List<IFeature> output,
         IFeature inputFeature,
         OverlaySide overlay,
@@ -89,9 +92,10 @@ internal sealed class OverlayUnionExecutor(
             return;
         }
 
-        foreach (var other in overlay.Layer)
+        foreach (var other in overlay.Index.Query(geometry.EnvelopeInternal))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            overlay.Budget.ChargeCandidate();
             var otherGeometry = other.Geometry;
             if (otherGeometry is null || otherGeometry.IsEmpty || !geometry.Intersects(otherGeometry))
             {
@@ -110,5 +114,9 @@ internal sealed class OverlayUnionExecutor(
         }
     }
 
-    private sealed record OverlaySide(FeatureCollection Layer, NtsGeometry? Union, IReadOnlyDictionary<string, string> FieldNames);
+    internal sealed record OverlaySide(
+        STRtree<IFeature> Index,
+        NtsGeometry? Union,
+        IReadOnlyDictionary<string, string> FieldNames,
+        SpatialJoinSupport.MatchBudget Budget);
 }

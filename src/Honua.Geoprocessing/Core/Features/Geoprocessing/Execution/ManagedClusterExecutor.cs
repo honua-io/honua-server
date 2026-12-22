@@ -111,14 +111,8 @@ internal sealed class ManagedClusterExecutor(
             return labels;
         }
 
-        var index = new STRtree<int>();
-        for (var i = 0; i < points.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            index.Insert(EnvelopeAround(points[i], eps), i);
-        }
-
-        index.Build();
+        var index = BuildIndex(points, cancellationToken);
+        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
 
         var queue = new Queue<int>();
         var nextClusterId = 0;
@@ -130,7 +124,7 @@ internal sealed class ManagedClusterExecutor(
                 continue;
             }
 
-            var seed = QueryNeighbors(index, points, i, eps);
+            var seed = QueryNeighbors(index, points, i, eps, budget, cancellationToken);
             if (seed.Count < minPoints)
             {
                 labels[i] = NoiseClusterId;
@@ -151,7 +145,7 @@ internal sealed class ManagedClusterExecutor(
                 // labels[current] was assigned to clusterId at enqueue time; we
                 // are here purely to expand its neighborhood if it is a core
                 // point.
-                var neighbors = QueryNeighbors(index, points, current, eps);
+                var neighbors = QueryNeighbors(index, points, current, eps, budget, cancellationToken);
                 if (neighbors.Count >= minPoints)
                 {
                     AssignAndEnqueueNewMembers(queue, labels, neighbors, clusterId, skipIndex: -1);
@@ -277,17 +271,37 @@ internal sealed class ManagedClusterExecutor(
         return labels;
     }
 
-    private static List<int> QueryNeighbors(
+    internal static STRtree<int> BuildIndex(
+        List<MaterializedPoint> points,
+        CancellationToken cancellationToken)
+    {
+        var index = new STRtree<int>();
+        for (var i = 0; i < points.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var point = points[i];
+            index.Insert(new Envelope(point.X, point.X, point.Y, point.Y), i);
+        }
+
+        index.Build();
+        return index;
+    }
+
+    internal static List<int> QueryNeighbors(
         STRtree<int> index,
         List<MaterializedPoint> points,
         int origin,
-        double eps)
+        double eps,
+        SpatialJoinSupport.MatchBudget? budget = null,
+        CancellationToken cancellationToken = default)
     {
         var envelope = EnvelopeAround(points[origin], eps);
         var candidates = index.Query(envelope);
         var neighbors = new List<int>(candidates.Count);
         foreach (var candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            budget?.ChargeCandidate();
             var dx = points[candidate].X - points[origin].X;
             var dy = points[candidate].Y - points[origin].Y;
             if (ManagedDistance.IsWithin(dx, dy, eps))
@@ -299,8 +313,12 @@ internal sealed class ManagedClusterExecutor(
         return neighbors;
     }
 
-    private static Envelope EnvelopeAround(MaterializedPoint point, double eps)
-        => new(point.X - eps, point.X + eps, point.Y - eps, point.Y + eps);
+    internal static Envelope EnvelopeAround(MaterializedPoint point, double eps)
+        => new(
+            Math.BitDecrement(point.X - eps),
+            Math.BitIncrement(point.X + eps),
+            Math.BitDecrement(point.Y - eps),
+            Math.BitIncrement(point.Y + eps));
 
     private static ClusterAlgorithm ReadAlgorithm(StepInputReader inputs)
     {
@@ -391,5 +409,5 @@ internal sealed class ManagedClusterExecutor(
         }
     }
 
-    private readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y);
+    internal readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y);
 }

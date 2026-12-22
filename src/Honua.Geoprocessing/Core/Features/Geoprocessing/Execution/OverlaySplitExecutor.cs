@@ -44,12 +44,15 @@ internal sealed class OverlaySplitExecutor(
         return SplitByField(source, splitField, cancellationToken);
     }
 
-    private static List<IFeature> SplitByFeatures(
+    internal static List<IFeature> SplitByFeatures(
         FeatureCollection source,
         FeatureCollection splitLayer,
         string splitField,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SpatialJoinSupport.MatchBudget? budget = null)
     {
+        budget ??= new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
+        var sourceIndex = SpatialJoinSupport.BuildIndex(source, cancellationToken);
         var output = new List<IFeature>();
         for (var zoneIndex = 0; zoneIndex < splitLayer.Count; zoneIndex++)
         {
@@ -62,8 +65,10 @@ internal sealed class OverlaySplitExecutor(
             }
 
             var zoneKey = ResolveZoneKey(zone, splitField, zoneIndex);
-            foreach (var feature in source)
+            foreach (var feature in sourceIndex.Query(zoneGeometry.EnvelopeInternal))
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                budget.ChargeCandidate();
                 var geometry = feature.Geometry;
                 if (geometry is null || geometry.IsEmpty || !geometry.Intersects(zoneGeometry))
                 {

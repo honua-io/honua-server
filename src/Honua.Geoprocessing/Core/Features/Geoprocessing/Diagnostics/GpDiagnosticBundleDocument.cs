@@ -12,7 +12,48 @@ internal sealed class GpDiagnosticBundleDocument
 
     public const string EvidencePropertyName = "gpEvidence";
 
-    private const int MaxDocumentChars = 48 * 1024 * 1024;
+    internal const int MaxDocumentChars = 48 * 1024 * 1024;
+
+    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
+
+    internal static async Task<(byte[] Bytes, bool Truncated)> ReadBoundedAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+
+        using var buffer = new MemoryStream();
+        var chunk = new byte[Math.Min(81920, Math.Max(1, maxBytes))];
+        while (true)
+        {
+            var remaining = maxBytes - (int)buffer.Length;
+            var toRead = remaining == 0 ? 1 : Math.Min(chunk.Length, remaining);
+            var read = await stream.ReadAsync(chunk.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return (buffer.ToArray(), false);
+            }
+
+            if (remaining == 0)
+            {
+                return (buffer.ToArray(), true);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+    }
+
+    internal static string DecodeUtf8(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(Utf8Bom))
+        {
+            bytes = bytes[Utf8Bom.Length..];
+        }
+
+        return System.Text.Encoding.UTF8.GetString(bytes);
+    }
 
     private static readonly HashSet<string> Classifications = new(StringComparer.Ordinal)
     {

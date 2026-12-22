@@ -66,14 +66,15 @@ internal sealed class ManagedHotSpotExecutor(
 
         var standardDeviation = Math.Sqrt(variance);
 
-        var index = BuildIndex(points, distanceBand, cancellationToken);
+        var index = BuildIndex(points, cancellationToken);
+        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
 
         var output = new List<IFeature>(n);
         for (var i = 0; i < n; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var (neighbourValueSum, neighbourCount) = SumNeighbours(index, points, i, distanceBand);
+            var (neighbourValueSum, neighbourCount) = SumNeighbours(index, points, i, distanceBand, budget, cancellationToken);
             var (zScore, pValue, bin) = ComputeStatistic(
                 neighbourValueSum, neighbourCount, n, mean, standardDeviation);
 
@@ -156,23 +157,27 @@ internal sealed class ManagedHotSpotExecutor(
         return x >= 0.0 ? ans : 2.0 - ans;
     }
 
-    private static (double ValueSum, int Count) SumNeighbours(
+    internal static (double ValueSum, int Count) SumNeighbours(
         STRtree<int> index,
         List<MaterializedPoint> points,
         int origin,
-        double distanceBand)
+        double distanceBand,
+        SpatialJoinSupport.MatchBudget? budget = null,
+        CancellationToken cancellationToken = default)
     {
         var originPoint = points[origin];
         var envelope = new Envelope(
-            originPoint.X - distanceBand,
-            originPoint.X + distanceBand,
-            originPoint.Y - distanceBand,
-            originPoint.Y + distanceBand);
+            Math.BitDecrement(originPoint.X - distanceBand),
+            Math.BitIncrement(originPoint.X + distanceBand),
+            Math.BitDecrement(originPoint.Y - distanceBand),
+            Math.BitIncrement(originPoint.Y + distanceBand));
 
         double valueSum = 0;
         var count = 0;
         foreach (var candidate in index.Query(envelope))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            budget?.ChargeCandidate();
             var dx = points[candidate].X - originPoint.X;
             var dy = points[candidate].Y - originPoint.Y;
             if (ManagedDistance.IsWithin(dx, dy, distanceBand))
@@ -185,9 +190,8 @@ internal sealed class ManagedHotSpotExecutor(
         return (valueSum, count);
     }
 
-    private static STRtree<int> BuildIndex(
+    internal static STRtree<int> BuildIndex(
         List<MaterializedPoint> points,
-        double distanceBand,
         CancellationToken cancellationToken)
     {
         var index = new STRtree<int>();
@@ -195,13 +199,7 @@ internal sealed class ManagedHotSpotExecutor(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var point = points[i];
-            index.Insert(
-                new Envelope(
-                    point.X - distanceBand,
-                    point.X + distanceBand,
-                    point.Y - distanceBand,
-                    point.Y + distanceBand),
-                i);
+            index.Insert(new Envelope(point.X, point.X, point.Y, point.Y), i);
         }
 
         index.Build();
@@ -275,5 +273,5 @@ internal sealed class ManagedHotSpotExecutor(
         return value;
     }
 
-    private readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y, double Value);
+    internal readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y, double Value);
 }

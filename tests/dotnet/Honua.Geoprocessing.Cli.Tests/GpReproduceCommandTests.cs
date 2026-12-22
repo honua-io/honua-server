@@ -357,5 +357,47 @@ public sealed class GpReproduceCommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task RunAsync_Reproduce_OversizedBundleFile_RefusesWithSizeLimit()
+    {
+        var path = Path.Join(_root, "oversized.json");
+        using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            fs.SetLength(GpDiagnosticBundleDocument.MaxDocumentChars + 1L);
+        }
+
+        var (exit, _, stderr) = await InvokeAsync("reproduce", path);
+
+        exit.Should().NotBe(0);
+        stderr.Should().Contain("size limit");
+    }
+
+    [Fact]
+    public async Task ReadBoundedAsync_StreamExceedingLimit_ReturnsTruncatedAndStopsReading()
+    {
+        var data = new byte[4096];
+        Array.Fill(data, (byte)'a');
+        using var stream = new MemoryStream(data);
+
+        var (bytes, truncated) = await GpDiagnosticBundleDocument.ReadBoundedAsync(stream, 1024, CancellationToken.None);
+
+        truncated.Should().BeTrue();
+        bytes.Length.Should().Be(1024);
+        stream.Position.Should().Be(1025);
+    }
+
+    [Fact]
+    public async Task ReadBoundedAsync_StreamMatchingExactLimit_ReturnsNotTruncated()
+    {
+        var data = new byte[1024];
+        Array.Fill(data, (byte)'a');
+        using var stream = new MemoryStream(data);
+
+        var (bytes, truncated) = await GpDiagnosticBundleDocument.ReadBoundedAsync(stream, 1024, CancellationToken.None);
+
+        truncated.Should().BeFalse();
+        bytes.Length.Should().Be(1024);
+    }
+
     private readonly record struct CliResult(int ExitCode, string Stdout, string Stderr);
 }

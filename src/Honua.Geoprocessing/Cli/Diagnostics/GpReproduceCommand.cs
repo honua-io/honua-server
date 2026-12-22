@@ -44,10 +44,34 @@ internal static partial class GpReproduceCommand
             return 1;
         }
 
-        string json;
+        byte[] bundleBytes;
         try
         {
-            json = await File.ReadAllTextAsync(request.BundlePath, cancellationToken).ConfigureAwait(false);
+            await using var stream = new FileStream(
+                request.BundlePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 81920,
+                useAsync: true);
+            if (stream.CanSeek && stream.Length > GpDiagnosticBundleDocument.MaxDocumentChars)
+            {
+                error.WriteLine(
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentChars}-byte size limit.");
+                return 1;
+            }
+
+            var (bytes, truncated) = await GpDiagnosticBundleDocument
+                .ReadBoundedAsync(stream, GpDiagnosticBundleDocument.MaxDocumentChars, cancellationToken)
+                .ConfigureAwait(false);
+            if (truncated)
+            {
+                error.WriteLine(
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentChars}-byte size limit.");
+                return 1;
+            }
+
+            bundleBytes = bytes;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -55,11 +79,13 @@ internal static partial class GpReproduceCommand
             return 1;
         }
 
-        if (ContainsCredential(Encoding.UTF8.GetBytes(json)))
+        if (ContainsCredential(bundleBytes))
         {
             RefuseCredentials(error);
             return 1;
         }
+
+        var json = GpDiagnosticBundleDocument.DecodeUtf8(bundleBytes);
 
         GpDiagnosticBundleDocument document;
         try
