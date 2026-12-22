@@ -20,7 +20,7 @@ namespace Honua.ControlPlane;
 internal sealed partial class DeployWorkflowService
 {
     private const string RollbackSubmissionPendingPhase = "Rollback request accepted; submitting to deploy backend.";
-    private const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
+    internal const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
     private const string MaxStalenessParameterKey = "telemetry.max_staleness_seconds";
     private const string ErrorCountParameterKey = "telemetry.error_count.query";
 
@@ -1114,6 +1114,7 @@ internal sealed partial class DeployWorkflowService
                     CompletedAt = null,
                     CurrentPhase = RollbackSubmissionPendingPhase,
                     ErrorMessage = null,
+                    Deploy = DeployWorkflowReconciler.WithoutRollbackAttempts(operation.Deploy),
                     Audit = operation.Audit with
                     {
                         RequestedBy = requestedBy ?? operation.Audit.RequestedBy,
@@ -1136,37 +1137,22 @@ internal sealed partial class DeployWorkflowService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    await MarkRollbackSubmissionRetryableAsync(rollbackClaim, ex).ConfigureAwait(false);
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            $"Rollback provider submission was not confirmed ({ex.GetType().Name}).")
+                        .ConfigureAwait(false);
                     throw;
                 }
-                // An out-of-band rollback (manual, or coordinated-release-driven via
-                // CoordinatedContainerStepExecutor) bypasses the reconciler's own rollback signaling, so
-                // it must keep Deploy.Protection's phase consistent with reality itself — otherwise a
-                // record promoted into an observation window would show "observing" forever even after
-                // recovery settled or failed.
-                var rollbackDeploySpec = observation.Status == WorkflowOperationStatus.RolledBack
-                    ? DeployWorkflowReconciler.WithoutProtection(rollbackClaim.Deploy!)
-                    : DeployWorkflowReconciler.WithProtectionPhase(
-                        rollbackClaim.Deploy!,
-                        observation.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired
-                            ? DeployProtectionPhase.Unavailable
-                            : DeployProtectionPhase.Recovering,
-                        "rollback-requested-out-of-band");
-
-                updated = rollbackClaim with
+                if (!IsRollbackConfirmed(observation))
                 {
-                    Status = observation.Status,
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                    CompletedAt = observation.Status is WorkflowOperationStatus.RolledBack
-                        or WorkflowOperationStatus.Failed
-                        or WorkflowOperationStatus.ManualInterventionRequired
-                        ? DateTimeOffset.UtcNow
-                        : null,
-                    ProviderOperationId = observation.ProviderOperationId ?? operation.ProviderOperationId,
-                    CurrentPhase = observation.Message ?? "Rollback requested",
-                    ErrorMessage = observation.Status == WorkflowOperationStatus.Failed ? observation.Message : null,
-                    Deploy = rollbackDeploySpec
-                };
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            observation.Message ?? $"Rollback backend returned unexpected status '{observation.Status}'.")
+                        .ConfigureAwait(false);
+                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                }
+
+                updated = BuildConfirmedRollbackRecord(rollbackClaim, observation, operation.ProviderOperationId);
 
                 if (!await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
@@ -1185,9 +1171,55 @@ internal sealed partial class DeployWorkflowService
         return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
     }
 
+    private static bool IsRollbackConfirmed(DeployObservation observation)
+        => !observation.IsTransientFailure &&
+            observation.Status is WorkflowOperationStatus.RollbackRequested
+                or WorkflowOperationStatus.RolledBack
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired;
+
+    // The recorded attempt makes the reconciler re-drive the provider rollback on its bounded budget.
+    private static DeployOperationSpec PendingRollbackRetry(DeployOperationSpec deploy)
+        => DeployWorkflowReconciler.WithProtectionPhase(
+            DeployWorkflowReconciler.WithRollbackAttempts(deploy, 1),
+            DeployProtectionPhase.Recovering,
+            "rollback-retry-pending");
+
+    private static WorkflowOperationRecord BuildConfirmedRollbackRecord(
+        WorkflowOperationRecord rollbackClaim,
+        DeployObservation observation,
+        string? priorProviderOperationId)
+    {
+        // An out-of-band rollback bypasses the reconciler's own rollback signaling, so it keeps
+        // Deploy.Protection consistent with the settled or pending rollback outcome.
+        var rollbackDeploySpec = observation.Status == WorkflowOperationStatus.RolledBack
+            ? DeployWorkflowReconciler.WithoutProtection(rollbackClaim.Deploy!)
+            : DeployWorkflowReconciler.WithProtectionPhase(
+                rollbackClaim.Deploy!,
+                observation.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired
+                    ? DeployProtectionPhase.Unavailable
+                    : DeployProtectionPhase.Recovering,
+                "rollback-requested-out-of-band");
+
+        return rollbackClaim with
+        {
+            Status = observation.Status,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = observation.Status is WorkflowOperationStatus.RolledBack
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired
+                ? DateTimeOffset.UtcNow
+                : null,
+            ProviderOperationId = observation.ProviderOperationId ?? priorProviderOperationId,
+            CurrentPhase = observation.Message ?? "Rollback requested",
+            ErrorMessage = observation.Status == WorkflowOperationStatus.Failed ? observation.Message : null,
+            Deploy = rollbackDeploySpec
+        };
+    }
+
     private async Task MarkRollbackSubmissionRetryableAsync(
         WorkflowOperationRecord rollbackClaim,
-        Exception submissionException)
+        string reason)
     {
         var workflowStore = _workflowStore;
         if (workflowStore == null)
@@ -1203,7 +1235,8 @@ internal sealed partial class DeployWorkflowService
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentPhase = RollbackSubmissionRetryablePhase,
-                ErrorMessage = $"Rollback provider submission was not confirmed ({submissionException.GetType().Name})."
+                ErrorMessage = reason,
+                Deploy = PendingRollbackRetry(current.Deploy!)
             };
 
             if (await workflowStore.TrySetAsync(retryable, cancellationToken: CancellationToken.None).ConfigureAwait(false))
