@@ -15,25 +15,31 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
-internal readonly record struct CogExportTileSpec(
-    ICogTileResolver Resolver,
-    int LayerId,
-    RasterFormat Format,
-    ExportTileCoordinate[] Tiles);
+internal readonly record struct CogExportTileSpec
+{
+    public required ICogTileResolver Resolver { get; init; }
+    public required int LayerId { get; init; }
+    public required RasterFormat Format { get; init; }
+    public required ExportTileCoordinate[] Tiles { get; init; }
+}
 
-internal readonly record struct CogExportTilesLookup(
-    IMetadataV2GraphProvider GraphProvider,
-    int LayerId,
-    string? PublicationId,
-    RasterFormat Format,
-    ExportTileCoordinate[] Tiles);
+internal readonly record struct CogExportTilesLookup
+{
+    public required IMetadataV2GraphProvider GraphProvider { get; init; }
+    public required int LayerId { get; init; }
+    public string? PublicationId { get; init; }
+    public required RasterFormat Format { get; init; }
+    public required ExportTileCoordinate[] Tiles { get; init; }
+}
 
-internal readonly record struct CogExportValidationContext(
-    HttpContext HttpContext,
-    MetadataV2GraphSnapshot Snapshot,
-    MetadataV2Layer Publication,
-    RasterMergeStrategy MergeStrategy,
-    string? MosaicRule);
+internal readonly record struct CogExportValidationContext
+{
+    public required HttpContext HttpContext { get; init; }
+    public required MetadataV2GraphSnapshot Snapshot { get; init; }
+    public required MetadataV2Layer Publication { get; init; }
+    public required RasterMergeStrategy MergeStrategy { get; init; }
+    public string? MosaicRule { get; init; }
+}
 
 internal static class ImageServerExportTilesCogSupport
 {
@@ -83,7 +89,15 @@ internal static class ImageServerExportTilesCogSupport
         var registrations = await ImageServerCogRasters.ListCogOnlyAsync(
             context.RequestServices, new(snapshot, resolvedLayer.Publication, []), cancellationToken).ConfigureAwait(false);
         return registrations.Length > 0
-            ? ReadTilesAsync(new(resolver, lookup.LayerId, lookup.Format, lookup.Tiles), cancellationToken)
+            ? ReadTilesAsync(
+                new CogExportTileSpec
+                {
+                    Resolver = resolver,
+                    LayerId = lookup.LayerId,
+                    Format = lookup.Format,
+                    Tiles = lookup.Tiles,
+                },
+                cancellationToken)
             : null;
     }
 

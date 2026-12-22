@@ -49,10 +49,26 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var rasterFormat = ResolveRasterFormat(plan.TileImageFormat);
         var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
         var cogResolver = await ResolveCogOnlyResolverAsync(
-            new CogLayerLookup(scope.ServiceProvider, snapshot, resolved.Publication, mergeStrategy, descriptor.MosaicRule),
+            new CogLayerLookup
+            {
+                Services = scope.ServiceProvider,
+                Snapshot = snapshot,
+                Publication = resolved.Publication,
+                MergeStrategy = mergeStrategy,
+                MosaicRule = descriptor.MosaicRule,
+            },
             cancellationToken).ConfigureAwait(false);
-        var renderContext = new RenderTileContext(
-            rasterStore, cogResolver, plan, layerId, mergeStrategy, rasterFormat, timestamp, timeStart);
+        var renderContext = new RenderTileContext
+        {
+            RasterStore = rasterStore,
+            CogResolver = cogResolver,
+            Plan = plan,
+            LayerId = layerId,
+            MergeStrategy = mergeStrategy,
+            RasterFormat = rasterFormat,
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+        };
 
         await TileExportPackagePipeline.WriteAsync(
             plan,
@@ -61,22 +77,26 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
             cancellationToken).ConfigureAwait(false);
     }
 
-    private readonly record struct CogLayerLookup(
-        IServiceProvider Services,
-        MetadataV2GraphSnapshot Snapshot,
-        MetadataV2Layer Publication,
-        RasterMergeStrategy MergeStrategy,
-        string? MosaicRule);
+    private readonly record struct CogLayerLookup
+    {
+        public required IServiceProvider Services { get; init; }
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required MetadataV2Layer Publication { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public string? MosaicRule { get; init; }
+    }
 
-    private readonly record struct RenderTileContext(
-        IRasterStore RasterStore,
-        ICogTileResolver? CogResolver,
-        TileExportJobPlan Plan,
-        int LayerId,
-        RasterMergeStrategy MergeStrategy,
-        RasterFormat RasterFormat,
-        DateTimeOffset? Timestamp,
-        DateTimeOffset? TimeStart);
+    private readonly record struct RenderTileContext
+    {
+        public required IRasterStore RasterStore { get; init; }
+        public ICogTileResolver? CogResolver { get; init; }
+        public required TileExportJobPlan Plan { get; init; }
+        public required int LayerId { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required RasterFormat RasterFormat { get; init; }
+        public DateTimeOffset? Timestamp { get; init; }
+        public DateTimeOffset? TimeStart { get; init; }
+    }
 
     private static async Task<ICogTileResolver?> ResolveCogOnlyResolverAsync(
         CogLayerLookup lookup,

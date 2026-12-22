@@ -219,7 +219,7 @@ internal sealed class ImageServerExportTilesHandler
         var exportedTileCount = 0;
 
         var cogStream = await ImageServerExportTilesCogSupport.ResolveStreamAsync(
-            context, new(_graphProvider, layerId, publicationId, plan.RasterFormat, plan.Tiles), cancellationToken).ConfigureAwait(false);
+            context, new CogExportTilesLookup { GraphProvider = _graphProvider, LayerId = layerId, PublicationId = publicationId, Format = plan.RasterFormat, Tiles = plan.Tiles }, cancellationToken).ConfigureAwait(false);
         try
         {
             // Render each populated tile once; flatten into a {z}/{x}/{y}.ext ZIP
@@ -545,7 +545,7 @@ internal sealed class ImageServerExportTilesHandler
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
         var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
-                new(context, snapshot, resolvedLayer.Publication, mergeStrategy, mosaicRuleRaw),
+                new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)
         {
             return (null, cogError);
@@ -1078,7 +1078,7 @@ internal sealed class ImageServerExportTilesHandler
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
         var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
-                new(context, snapshot, resolvedLayer.Publication, mergeStrategy, mosaicRuleRaw),
+                new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)
         {
             return (null, cogError);
