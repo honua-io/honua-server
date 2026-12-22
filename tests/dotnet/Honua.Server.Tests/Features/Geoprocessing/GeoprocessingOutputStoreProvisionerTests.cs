@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Server.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -238,8 +239,7 @@ public sealed class GeoprocessingOutputStoreProvisionerTests : IDisposable
             ?? throw new InvalidOperationException("Unable to start the store provisioner.");
         var standardOutput = process.StandardOutput.ReadToEndAsync();
         var standardError = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await process.WaitForExitAsync(timeout.Token);
+        await TestProcessWait.WaitForExitOrKillAsync(process, TimeSpan.FromMinutes(2), "Store provisioner");
         return (process.ExitCode, await standardOutput, await standardError);
     }
 
