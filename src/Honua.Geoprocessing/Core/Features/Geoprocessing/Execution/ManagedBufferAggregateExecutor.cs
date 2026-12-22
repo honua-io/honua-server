@@ -31,6 +31,7 @@ internal sealed class ManagedBufferAggregateExecutor(
         CancellationToken cancellationToken)
     {
         var declaredSrid = ReadSourceSrid(inputs);
+        EnsureNoMixedInputSrids(source);
         var sourceSrid = declaredSrid ?? ResolveInputSrid(source, inputs.ReadDistance(), inputs.ReadUnitFactor());
         var sourceUnits = sourceSrid is { } srid
             ? await _measurementFrame.ResolveUnitsAsync(srid, cancellationToken).ConfigureAwait(false)
@@ -199,6 +200,23 @@ internal sealed class ManagedBufferAggregateExecutor(
         return true;
     }
 
+    private static void EnsureNoMixedInputSrids(FeatureCollection source)
+    {
+        var positiveSrids = source
+            .Select(feature => feature.Geometry)
+            .Where(geometry => geometry is { IsEmpty: false, SRID: > 0 })
+            .Select(geometry => geometry!.SRID)
+            .Distinct()
+            .ToList();
+
+        if (positiveSrids.Count > 1)
+        {
+            throw new TransformInputException(
+                "the input mixes coordinate systems (SRIDs " + string.Join(", ", positiveSrids.Order()) + "); "
+                + "reproject it to one CRS first");
+        }
+    }
+
     // Without 'sourceCrs' the input's own frame decides the units; an unlabelled input is only
     // buffered when the distance is already in metres, the one unit that needs no CRS to apply.
     private static int? ResolveInputSrid(FeatureCollection source, double distance, double unitFactor)
@@ -245,14 +263,13 @@ internal sealed class ManagedBufferAggregateExecutor(
                 $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
     }
 
-    // Accepts a bare EPSG code ("4326"), an "EPSG:<code>" identifier, or the OGC CRS84 URIs;
-    // mirrors the SRID resolution the metadata spatial-reference helper performs.
+    // Accepts a bare positive EPSG code ("4326"), standard EPSG identifiers/URIs, or CRS84 URIs.
     private static bool TryResolveSrid(string value, out int srid)
     {
         var trimmed = value.Trim();
         if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid))
         {
-            return true;
+            return srid > 0;
         }
 
         if (trimmed.Equals("CRS84", StringComparison.OrdinalIgnoreCase)
@@ -263,9 +280,24 @@ internal sealed class ManagedBufferAggregateExecutor(
             return true;
         }
 
-        var separator = trimmed.LastIndexOfAny([':', '/']);
-        var suffix = separator < 0 ? trimmed : trimmed[(separator + 1)..];
-        return int.TryParse(suffix, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid);
+        string[] knownPrefixes =
+        [
+            "EPSG:",
+            "urn:ogc:def:crs:EPSG::",
+            "http://www.opengis.net/def/crs/EPSG/0/",
+            "https://www.opengis.net/def/crs/EPSG/0/",
+        ];
+        foreach (var prefix in knownPrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return int.TryParse(trimmed[prefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out srid)
+                    && srid > 0;
+            }
+        }
+
+        srid = 0;
+        return false;
     }
 
     private static List<string> ReadGroupByFields(StepInputReader inputs)

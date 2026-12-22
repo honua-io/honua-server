@@ -32,6 +32,10 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
 
     protected override string ProcessId => HandledProcessId;
 
+    private protected override IEnumerable<(string Parameter, string Field)> ReadFieldReferences(StepInputReader inputs)
+        => base.ReadFieldReferences(inputs).Concat(
+            ReadGroupByFields(inputs).Select(field => ("groupByFields", field)));
+
     private protected override async Task<List<IFeature>> ApplyCoreAsync(
         LayerOpContext context,
         StepInputReader inputs,

@@ -86,12 +86,10 @@ internal static class ExpressionFunctions
             case "substr":
                 {
                     var s = ExpressionEngine.ToInvariantString(args[0].Evaluate(context));
-                    var start = (int)ExpressionValues.ToNumber(args[1].Evaluate(context));
-                    start = Math.Clamp(start, 0, s.Length);
+                    var start = ClampDoubleToInt(ExpressionValues.ToNumber(args[1].Evaluate(context)), 0, s.Length);
                     if (args.Count == 3)
                     {
-                        var len = (int)ExpressionValues.ToNumber(args[2].Evaluate(context));
-                        len = Math.Clamp(len, 0, s.Length - start);
+                        var len = ClampDoubleToInt(ExpressionValues.ToNumber(args[2].Evaluate(context)), 0, s.Length - start);
                         return s.Substring(start, len);
                     }
 
@@ -161,8 +159,9 @@ internal static class ExpressionFunctions
             case "round":
                 {
                     var value = ExpressionValues.ToNumber(args[0].Evaluate(context));
-                    var digits = args.Count == 2 ? (int)ExpressionValues.ToNumber(args[1].Evaluate(context)) : 0;
-                    digits = Math.Clamp(digits, 0, 15);
+                    var digits = args.Count == 2
+                        ? ClampDoubleToInt(ExpressionValues.ToNumber(args[1].Evaluate(context)), 0, 15)
+                        : 0;
                     return Math.Round(value, digits, MidpointRounding.AwayFromZero);
                 }
             case "floor":
@@ -265,10 +264,17 @@ internal static class ExpressionFunctions
         return count;
     }
 
+    private static int ClampDoubleToInt(double value, int min, int max)
+        => double.IsNaN(value) ? min : (int)Math.Clamp(value, min, max);
+
     private static DateTimeOffset ToDate(object? value) => value switch
     {
         DateTimeOffset dto => dto,
-        DateTime dt => new DateTimeOffset(dt, TimeSpan.Zero),
+        DateTime dt when dt.Kind == DateTimeKind.Local => new DateTimeOffset(dt).ToUniversalTime(),
+        DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+        long ms when ms is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+            => DateTimeOffset.FromUnixTimeMilliseconds(ms),
+        int ms => DateTimeOffset.FromUnixTimeMilliseconds(ms),
         double ms when double.IsFinite(ms)
             && ms is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
             => DateTimeOffset.FromUnixTimeMilliseconds((long)ms),

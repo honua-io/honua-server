@@ -19,8 +19,19 @@ internal sealed class StatisticsSummarizeExecutor(
         StepInputReader inputs,
         CancellationToken cancellationToken)
     {
-        var caseFields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("caseFields", string.Empty));
+        var caseFields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("caseFields", string.Empty))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (caseFields.Any(static field => string.Equals(field, "FREQUENCY", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new TransformInputException(
+                "'caseFields' cannot contain 'FREQUENCY' because it collides with the group count column.");
+        }
+
         var stats = StatisticsSupport.ParseStatistics(inputs.GetOrDefault("statistics", string.Empty));
+        var nonCountStats = stats.Where(static spec => spec.Kind != StatisticsSupport.StatKind.Count).ToList();
+        StatisticsSupport.EnsureNoDuplicateOutputNames(nonCountStats, "statistics", "field:statistic");
+        StatisticsSupport.EnsureNoOutputCollisions(nonCountStats, [.. caseFields, "FREQUENCY"]);
         var numericFields = NumericFields(stats);
 
         // Preserve first-seen group order for stable output.

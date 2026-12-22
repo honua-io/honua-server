@@ -34,6 +34,12 @@ internal sealed class AttributeRenameTransformExecutor(
                 continue;
             }
 
+            if (!string.Equals(from, to, StringComparison.Ordinal) && attributes.Exists(to))
+            {
+                throw new TransformInputException(
+                    $"cannot rename field '{from}' to '{to}' because field '{to}' already exists.");
+            }
+
             var rebuilt = new AttributesTable();
             foreach (var name in attributes.GetNames())
             {

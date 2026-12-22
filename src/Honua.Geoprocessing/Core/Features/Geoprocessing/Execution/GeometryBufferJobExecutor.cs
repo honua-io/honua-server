@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.ControlPlane;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -161,7 +162,7 @@ internal sealed partial class GeometryBufferJobExecutor(
             return BufferOutcome.Invalid(limitError);
         }
 
-        return units.IsGeographic
+        return units.IsGeographic && GeographicSridClassifier.IsGeodesicDistanceSafeSrid(inputs.Srid)
             ? BufferOutcome.Of(GeodesicGeometryOperations.BufferGeodesic(geometry, distanceMeters, cancellationToken))
             : await BufferThroughGeodeticFrameAsync(geometry, distanceMeters, cancellationToken).ConfigureAwait(false);
     }

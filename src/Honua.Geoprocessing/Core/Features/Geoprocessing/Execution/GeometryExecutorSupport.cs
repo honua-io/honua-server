@@ -122,7 +122,37 @@ internal static partial class GeometryExecutorSupport
         ArgumentNullException.ThrowIfNull(wkbBytes);
         BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkbBytes, "WKB geometry");
         var reader = new WKBReader { HandleSRID = true };
-        return reader.Read(wkbBytes);
+        var geometry = reader.Read(wkbBytes);
+        if (geometry is not null && !geometry.IsEmpty && HasNonFiniteOrdinate(geometry))
+        {
+            throw new ArgumentException("WKB geometry contains non-finite X or Y coordinates.", nameof(wkbBytes));
+        }
+
+        return geometry!;
+    }
+
+    private static bool HasNonFiniteOrdinate(Geometry geometry)
+    {
+        var filter = new NonFiniteOrdinateFilter();
+        geometry.Apply(filter);
+        return filter.FoundNonFinite;
+    }
+
+    private sealed class NonFiniteOrdinateFilter : ICoordinateSequenceFilter
+    {
+        public bool FoundNonFinite { get; private set; }
+
+        public bool Done => FoundNonFinite;
+
+        public bool GeometryChanged => false;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            if (!double.IsFinite(seq.GetX(i)) || !double.IsFinite(seq.GetY(i)))
+            {
+                FoundNonFinite = true;
+            }
+        }
     }
 
     public static Geometry ReadBoundedWkt(string wkt, string description)
@@ -205,6 +235,8 @@ internal static partial class GeometryExecutorSupport
 
         public double MetersPerUnit { get; init; }
 
+        public bool HasExplicitUnit { get; init; }
+
         public string? Error { get; init; }
     }
 
@@ -243,6 +275,7 @@ internal static partial class GeometryExecutorSupport
             Mode = settingsRead.Mode,
             Unit = settingsRead.Unit,
             MetersPerUnit = settingsRead.MetersPerUnit,
+            HasExplicitUnit = settingsRead.HasExplicitUnit,
         };
         return new MeasuredGeometryInputReadResult(inputs, null);
     }
@@ -269,6 +302,7 @@ internal static partial class GeometryExecutorSupport
             Mode = modeRead.Mode,
             Unit = unitRead.Unit,
             MetersPerUnit = unitRead.MetersPerUnit,
+            HasExplicitUnit = parameters.TryGetValue(prefix + "unit", out var rawUnit) && !string.IsNullOrWhiteSpace(rawUnit),
         };
     }
 
