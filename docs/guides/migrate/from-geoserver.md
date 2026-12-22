@@ -67,7 +67,7 @@ honua-migrate plan verify geoserver-plan.json
 
 Review the classifications (`applied`, `already-applied`, `manual-review`, and `unsupported`), mappings, style diagnostics, overwrite policy, target SRID, auto-publish choice, batch size, and default workspace. Existing output files are rejected unless you intentionally pass `--force`.
 
-Before apply, use your approved data-transfer process to load any required tables from external PostGIS databases into Honua’s PostGIS database. During apply, Honua can copy eligible tables already present in its database into the `honua_data` schema before publishing. Missing source tables remain manual-review items.
+Before apply, use your approved data-transfer process to load any required tables from external PostGIS databases into Honua’s PostGIS database. During apply, Honua can copy eligible tables already present in its database into the `honua_data` schema before publishing. Each GeoServer layer gets its own copy, so two layers over one table become two Layers. When a table is published without a copy, only its first layer is created and the others are manual-review items. Missing source tables remain manual-review items.
 
 ## 3. Apply the reviewed plan
 

@@ -35,17 +35,62 @@ internal static class LayerSinkTableCreation
             columns.Append(CultureInfo.InvariantCulture, $",\n    {SqlIdentifier.QuoteIdentifier(name)} {type}");
         }
 
+        var geometryColumnSql = BuildGeometryColumnSql(rows, geometryColumn, srid);
         var schema = SqlIdentifier.QuoteIdentifier(request.Schema);
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS {schema};
             CREATE TABLE {schema}.{SqlIdentifier.QuoteIdentifier(request.Table)} (
                 {SqlIdentifier.QuoteIdentifier(keyColumn)} BIGSERIAL PRIMARY KEY,
-                {SqlIdentifier.QuoteIdentifier(geometryColumn)} geometry(Geometry, {srid.ToString(CultureInfo.InvariantCulture)}){columns}
+                {geometryColumnSql}{columns}
             );
             """;
         await using var command = new NpgsqlCommand(
             sql + ImportTableOwnership.MarkSql(request.Schema, request.Table), transaction.Connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string BuildGeometryColumnSql(IReadOnlyList<HonuaLayerSinkRow> rows, string geometryColumn, int srid)
+    {
+        var quoted = SqlIdentifier.QuoteIdentifier(geometryColumn);
+        var sridText = srid.ToString(CultureInfo.InvariantCulture);
+        (bool HasZ, bool HasM)? uniform = null;
+        foreach (var row in rows)
+        {
+            if (ReadDimensionMask(row.WellKnownBinary) is not { } mask)
+            {
+                continue;
+            }
+
+            if (uniform is { } existing && existing != mask)
+            {
+                return $"{quoted} geometry,\n    CHECK (ST_SRID({quoted}) = {sridText})";
+            }
+
+            uniform = mask;
+        }
+
+        return uniform switch
+        {
+            (true, true) => $"{quoted} geometry(GeometryZM, {sridText})",
+            (true, false) => $"{quoted} geometry(GeometryZ, {sridText})",
+            (false, true) => $"{quoted} geometry(GeometryM, {sridText})",
+            _ => $"{quoted} geometry(Geometry, {sridText})",
+        };
+    }
+
+    private static (bool HasZ, bool HasM)? ReadDimensionMask(byte[]? wkb)
+    {
+        if (wkb is not { Length: >= 5 })
+        {
+            return null;
+        }
+
+        var typeCode = wkb[0] == 1
+            ? BitConverter.ToUInt32(wkb, 1)
+            : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(wkb.AsSpan(1, 4));
+        var isoDim = (typeCode & 0x0FFFFFFFu) / 1000u;
+        return (isoDim is 1 or 3 || (typeCode & 0x80000000u) != 0,
+            isoDim is 2 or 3 || (typeCode & 0x40000000u) != 0);
     }
 
     private static List<(string Name, string Type)> InferFieldTypes(IReadOnlyList<HonuaLayerSinkRow> rows, string geometryColumn)

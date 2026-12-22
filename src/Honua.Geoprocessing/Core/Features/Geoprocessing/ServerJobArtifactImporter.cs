@@ -352,7 +352,7 @@ internal static partial class ServerJobArtifactImporter
                     SourceKind = DatasetImportSourceKinds.ServerJobArtifact,
                     SourceSrid = sourceSrid,
                     TargetSrid = command.TargetSrid,
-                    LoadMode = command.StagePreview is null ? ImportLoadMode.CreateOnly : ImportLoadMode.CreateValidated,
+                    LoadMode = ImportLoadMode.CreateValidated,
                     CommitParticipant = attempt.Participant,
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -360,6 +360,12 @@ internal static partial class ServerJobArtifactImporter
             {
                 throw new GeoprocessingPreconditionFailedException(
                     result.ErrorMessage ?? "The job artifact could not be imported.");
+            }
+
+            if (result.FailedFeatureCount > 0)
+            {
+                throw new GeoprocessingPreconditionFailedException(
+                    $"The job artifact import rejected {result.FailedFeatureCount} row(s); complete import is required.");
             }
 
             return new ServerJobArtifactImportReceipt(

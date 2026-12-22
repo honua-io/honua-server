@@ -296,15 +296,31 @@ public sealed class FeatureAttributeValidatorTests
     [UnitTest]
     public void CodedValueDomain_ExactDecimalText_MatchesNumericallyWithFullPrecision()
     {
-        var resource = CreateExactDecimalCodedResource("1.5", "12345678901234567890.12345678");
+        var resource = CreateExactDecimalCodedResource("1.5", "12345678901234567890.12345678", "1.5e-2");
 
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "1.50" })
+            .IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "0.0150" })
             .IsValid.Should().BeTrue();
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "12345678901234567890.12345678" })
             .IsValid.Should().BeTrue();
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "12345678901234567890.12345679" })
             .IsValid.Should().BeFalse();
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "2.5" })
+            .IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void CodedValueDomain_LossyDecimalCodes_AreRejectedWithoutRoundingOrUnderflow()
+    {
+        var resource = CreateExactDecimalCodedResource(
+            "0.00000000000000000000000000001",
+            "1.000000000000000000000000000001",
+            "1e-29");
+
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "0" })
+            .IsValid.Should().BeFalse();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "1" })
             .IsValid.Should().BeFalse();
     }
 

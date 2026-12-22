@@ -812,7 +812,7 @@ jobs:
       - name: Format Check
         # The analyzer builds enforce these rules with the per-finding baseline;
         # dotnet format does not load DiagnosticSuppressor (dotnet/sdk#51364).
-        run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851
+        run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851 S2699 S2077
 
   # Foundation test FAMILIES (#3567). This lane used to be a single serial job
   # whose per-family steps ran back to back. The families are
@@ -3062,7 +3062,7 @@ jobs:
           # HONUA_GIT_SHA, declared at Dockerfile:188 of 208 in the runtime stage,
           # after every expensive layer.
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
           # provenance/sbom must be false for `load: true` — the local docker exporter
           # can't load a manifest list. SBOM is generated separately via Anchore below.
           provenance: false

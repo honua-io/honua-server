@@ -7,6 +7,7 @@ using System.Security.Claims;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
@@ -512,7 +513,9 @@ internal static partial class FeatureStreamEndpoints
                 if (!policies.TryGetValue(layer.Resource.Metadata.Id, out var policy))
                 {
                     var resolution = await ResolveSingleLayerPolicyAsync(
-                        layer.Resource, (rowSource, fieldSource, filterService), cancellationToken).ConfigureAwait(false);
+                        LayerReadSecurityTarget.ForAnyLayer(snapshot, layer.Resource),
+                        (rowSource, fieldSource, filterService),
+                        cancellationToken).ConfigureAwait(false);
                     if (resolution.Policy is null)
                     {
                         deniedNames.Add(nameKey);
@@ -564,12 +567,13 @@ internal static partial class FeatureStreamEndpoints
                target.Context, target.Layer.Publication!, target.Layer.Resource, target.Service);
 
     private static async Task<(StreamLayerReadPolicy? Policy, bool Unstreamable)> ResolveSingleLayerPolicyAsync(
-        MetadataV2Object resource,
+        LayerReadSecurityTarget target,
         (IRowLevelSecurityFilterSource RowSource, IFieldMaskSource FieldSource, IFilterExpressionService FilterService) sources,
         CancellationToken cancellationToken)
     {
+        var resource = target.Resource;
         var predicates = (await sources.RowSource.ResolveExpressionsAsync(resource, cancellationToken).ConfigureAwait(false)).ToList();
-        if (!PermanentFilterAccepted(resource, sources.FilterService, predicates) ||
+        if (!PermanentFilterAccepted(target, sources.FilterService, predicates) ||
             predicates.Any(static predicate => !InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _)))
         {
             return (null, true);

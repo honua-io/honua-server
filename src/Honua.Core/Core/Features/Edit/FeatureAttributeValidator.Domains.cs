@@ -50,6 +50,7 @@ public static partial class FeatureAttributeValidator
         {
             if (domain.CodedValues.Count == 0
                 || codedValues?.Matches(value) == true
+                || MatchesTemporalCode(field, domain, value)
                 || (field.Type == MetadataV2FieldType.Decimal
                     && value is string exactText
                     && ParseExactDecimal(exactText) is { } exactDecimal
@@ -63,6 +64,13 @@ public static partial class FeatureAttributeValidator
         return string.Equals(domain.Type, "range", StringComparison.OrdinalIgnoreCase)
             ? ValidateRange(field, value, domain) : null;
     }
+
+    // One instant has several spellings, and a value may be judged after it was put in canonical form.
+    private static bool MatchesTemporalCode(MetadataV2Field field, MetadataV2FieldDomain domain, object value)
+        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+           TryCanonicalizeTemporalValue(field.Type, value, AttributeValidationProfile.GeoServices) is { } canonical &&
+           domain.CodedValues.Any(coded => TryCanonicalizeTemporalValue(
+               field.Type, JsonElementConverter.ConvertToScalar(coded.Code), AttributeValidationProfile.GeoServices) == canonical);
 
     private static CompiledCodedValueDomain CompileCodedValues(MetadataV2FieldDomain domain)
         => CompiledCodedValueDomain.Build(domain.CodedValues);
@@ -121,7 +129,7 @@ public static partial class FeatureAttributeValidator
         return null;
     }
 
-    private static decimal? ParseExactDecimal(string text)
+    internal static decimal? ParseExactDecimal(string text)
     {
         try
         {

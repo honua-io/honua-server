@@ -5,6 +5,7 @@ using System.Data;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Shared.Models;
 using Honua.ServiceDefaults;
@@ -115,6 +116,7 @@ internal sealed partial class HonuaFeatureService
         for (var index = 0; index < execution.Edits.Length; index++)
         {
             var edit = execution.Edits[index];
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(edit.Call.Layer.Publication);
             var outbox = await ResolveEditOutboxAsync(edit).ConfigureAwait(false);
             using var scope = FeatureMutationOutboxScope.BeginIfNotNull(outbox);
             results[index] = await transaction.ApplyEditsAsync(edit.Call.Layer.StorageLayerId,
@@ -128,6 +130,7 @@ internal sealed partial class HonuaFeatureService
         for (var index = 0; index < results.Length; index++)
         {
             var edit = execution.Edits[index];
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(edit.Call.Layer.Publication);
             await PublishFeatureChangeEventsAsync(execution.Call.Request.ServiceId, edit.Call.Layer.StorageLayerId,
                 edit.Call.Layer, edit.RequestBatch, results[index], execution.Call.Context).ConfigureAwait(false);
         }

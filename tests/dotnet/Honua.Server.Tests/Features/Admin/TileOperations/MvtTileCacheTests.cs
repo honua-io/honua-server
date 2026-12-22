@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -41,12 +42,10 @@ public sealed class MvtTileCacheTests
             null,
             new TileOperationExecutionCore.SeededMvtTileKeyParts
             {
-                ServiceKey = "parcels",
                 MatrixSetId = "WebMercatorQuad",
                 MetadataEtag = "etag-1",
                 Generation = 7,
                 ScopeKey = scope,
-                LayerId = 0,
                 StorageLayerId = 41,
                 Z = 2,
                 X = 1,
@@ -57,12 +56,12 @@ public sealed class MvtTileCacheTests
             null,
             new MvtTileCacheKeyParts
             {
-                ServiceKey = "parcels",
+                ServiceKey = MvtTileCacheAddress.ServiceKey,
                 MatrixSetId = "WebMercatorQuad",
                 MetadataEtag = "etag-1",
                 Generation = 7,
                 ScopeKey = scope,
-                LayerKey = "0",
+                LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 StorageLayerId = 41,
                 Z = 2,
                 X = 1,
@@ -115,8 +114,8 @@ public sealed class MvtTileCacheTests
                 Y = 3,
                 Z = 2,
                 Query = null,
-                ServiceId = "parcels",
-                LayerId = "0",
+                ServiceId = MvtTileCacheAddress.ServiceKey,
+                LayerId = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
                 TileMatrixSetId = "WebMercatorQuad"
             },
             CancellationToken.None);
@@ -131,12 +130,12 @@ public sealed class MvtTileCacheTests
     {
         var baseParts = new MvtTileCacheKeyParts
         {
-            ServiceKey = "parcels",
+            ServiceKey = MvtTileCacheAddress.ServiceKey,
             MatrixSetId = "WebMercatorQuad",
             MetadataEtag = "etag-1",
             Generation = 7,
             ScopeKey = CloudTileCache.FormatScopeKey(null, null),
-            LayerKey = "0",
+            LayerKey = MvtTileCacheAddress.LayerKey(41, resourceId: null, storageBindingId: null),
             StorageLayerId = 41,
             Z = 2,
             X = 1,
@@ -156,12 +155,10 @@ public sealed class MvtTileCacheTests
     private static TileOperationExecutionCore.SeededMvtTileKeyParts CreateSeededParts(
         MvtTileCacheKeyParts parts, TileOptions? tileOptions) => new()
         {
-            ServiceKey = parts.ServiceKey,
             MatrixSetId = parts.MatrixSetId,
             MetadataEtag = parts.MetadataEtag,
             Generation = parts.Generation,
             ScopeKey = parts.ScopeKey,
-            LayerId = 0,
             StorageLayerId = parts.StorageLayerId,
             Z = parts.Z,
             X = parts.X,
@@ -204,6 +201,27 @@ public sealed class MvtTileCacheTests
             41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
             Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
         objects.Should().HaveCount(2);
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_SourceBackedLayer_RendersEveryRequestAndStoresNothing()
+    {
+        var provider = Substitute.For<ITileProvider>();
+        provider.GetMvtTileAsync(
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
+                Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
+                Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>())
+            .Returns(SampleMvt);
+        var (storage, objects) = CreateFakeStorage();
+        using var services = CreateServices(storage, bindingOptions: SourceBackedBinding);
+
+        await ExecuteTileAsync(services, provider, style: null);
+        await ExecuteTileAsync(services, provider, style: null);
+
+        objects.Should().BeEmpty();
+        await provider.Received(2).GetMvtTileAsync(
+            41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
+            Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -250,7 +268,7 @@ public sealed class MvtTileCacheTests
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(CancellationToken.None);
         var resource = snapshot.Index.ResourcesByStorageLayerId[41];
-        var query = await VectorTileQuery.ForLayerAsync(context, resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(resource, null), new FeatureQuery());
 
         var result = await VectorTileExecution.ExecuteAsync(
             context,
@@ -269,11 +287,17 @@ public sealed class MvtTileCacheTests
         result.Should().NotBeNull();
     }
 
-    private static ServiceProvider CreateServices(ICloudFileStorage storage, IRowLevelSecurityFilterSource? rlsSource = null)
+    private static readonly Dictionary<string, JsonElement> SourceBackedBinding =
+        new() { [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true) };
+
+    private static ServiceProvider CreateServices(
+        ICloudFileStorage storage,
+        IRowLevelSecurityFilterSource? rlsSource = null,
+        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null)
     {
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "parcels", MetadataV2ObjectType.FeatureDataset)
-            .AddStorageBinding("bind-1", "res-1", "parcels", storageLayerId: 41)
+            .AddStorageBinding("bind-1", "res-1", "parcels", storageLayerId: 41, options: bindingOptions)
             .AddService("svc-1", "parcels", protocols: [ServiceProtocols.OgcApiTiles])
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 0)
             .BuildProvider();

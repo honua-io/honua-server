@@ -300,7 +300,10 @@ public static partial class OgcStylesEndpoints
             ? StyleEndpointUrlResolver.Resolve(visibleContent, StyleUrlContext.From(context))
             : visibleContent;
 
-        return new VersionedTextResult(content, stylesheet.MediaType, StoredStyleEntityTag(stylesheet));
+        var entityTag = stylesheet.CanonicalMapLibreJson is { Length: > 0 } canonical
+            ? ServedStyleEntityTag.Of(stylesheet.StoredVersion, canonical)
+            : null;
+        return new VersionedTextResult(content, stylesheet.MediaType, entityTag);
     }
 
     private static async Task<IResult> GetStyleMetadata(

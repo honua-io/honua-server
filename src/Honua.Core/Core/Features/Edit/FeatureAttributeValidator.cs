@@ -344,7 +344,8 @@ internal sealed class CompiledCodedValueDomain
 
         private void AddNumericCode(JsonElement code)
         {
-            if (code.TryGetDecimal(out var codedDecimal))
+            if (ExactAttributeValues.FormatDecimalNumber(code) is { } exactText
+                && FeatureAttributeValidator.ParseExactDecimal(exactText) is { } codedDecimal)
             {
                 _decimalCodes ??= [];
                 _decimalCodes.Add(codedDecimal);

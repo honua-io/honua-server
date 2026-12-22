@@ -15,6 +15,9 @@ public sealed record FeatureEditCheck(MetadataV2Object Resource, FeatureEditHook
 
     public IUnsupportedExpressionSink? UnsupportedExpressions { get; init; }
 
+    // The caller cannot read every field of the rows it updates.
+    public bool HidesStoredValues { get; init; }
+
     public IReadOnlyList<FeatureEditHookRejection> Rejections { get; init; } = [];
 }
 
@@ -26,6 +29,22 @@ public static partial class FeatureEditGate
 
     public static Feature ValidationSnapshot(Feature feature)
         => feature with { Attributes = feature.EditValidationAttributes ?? feature.Attributes };
+
+    // The usual message can name the subtype or a stored value, which a caller who cannot read that field must not learn.
+    public const string UnreadableDomainMessage = "A field value is outside the domain that applies to this feature.";
+
+    private static string DomainMessage(FeatureEditCheck check, FeatureEditRow row, string message)
+        => check.HidesStoredValues && row.Kind == FeatureEditOperationKind.Update ? UnreadableDomainMessage : message;
+
+    private static IEnumerable<FeatureEditHookRejection> SubtypeDomainRejections(FeatureEditCheck check)
+    {
+        var rows = FeatureEditRows.Enumerate(check.Batch).ToLookup(static row => (row.Kind, row.Index));
+        return ValidateSubtypeDomains(check.Resource, check.Batch, check.EffectiveAttributes)
+            .Select(rejection => rejection with
+            {
+                Message = DomainMessage(check, rows[(rejection.Kind, rejection.Index)].First(), rejection.Message),
+            });
+    }
 
     // A partial update is checked as the stored row with the update's values applied.
     public static IReadOnlyDictionary<string, object?> EffectiveAttributes(
@@ -61,7 +80,7 @@ public static partial class FeatureEditGate
             .. ValidateGeometryDimensions(check.Resource, batch)
                 .Concat(ValidateVertexDimensions(batch))
                 .Concat(ValidateContingentValues(check.Resource, batch, check.EffectiveAttributes))
-                .Concat(ValidateSubtypeDomains(check.Resource, batch, check.EffectiveAttributes))
+                .Concat(SubtypeDomainRejections(check))
                 .Where(rejection => !check.Rejections.Any(prior => prior.Kind == rejection.Kind && prior.Index == rejection.Index))
                 .DistinctBy(rejection => (rejection.Kind, rejection.Index)),
         ];

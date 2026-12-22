@@ -79,6 +79,34 @@ public sealed class ImageServerCogSoapTests
     }
 
     [UnitTest]
+    [Operation(Operations.GetMetadata)]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetKeyProperties")]
+    public async Task GetKeyProperties_CogOnlyLayer_DescribesTheCogBandsAndOverviewStatistics()
+    {
+        var result = await PostSoapAsync("GetKeyProperties");
+
+        var rasterInfo = result.Descendants().Single(element => element.Name.LocalName == "Value"
+            && element.Attributes().Any(attribute => attribute.Value == "tns:RasterInfo"));
+        rasterInfo.Element("BandCount")!.Value.Should().Be("3");
+        double.Parse(rasterInfo.Element("PixelSizeX")!.Value, CultureInfo.InvariantCulture).Should().BeApproximately(38.2185, 1e-3);
+        rasterInfo.Element("RasterStatistics_0")!.Element("Min")!.Value.Should().Be("10");
+        rasterInfo.Element("RasterStatistics_0")!.Element("Max")!.Value.Should().Be("30");
+        rasterInfo.Elements().Count(element => element.Name.LocalName.StartsWith("RasterHistogram_", StringComparison.Ordinal)).Should().Be(3);
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetMetadata)]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetKeyProperties")]
+    public async Task GetKeyProperties_CogOnlyLayerWithoutEntitlement_FaultsPaymentRequired()
+    {
+        var context = CreateSoapContext($"""<GetKeyProperties xmlns="{GeoServicesNamespace}" />""", WithoutEntitlement());
+
+        await (await InvokeAsync(context)).ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status402PaymentRequired);
+    }
+
+    [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     public async Task GetView_CogOnlyLayer_DescribesTheCogExtent()
     {
@@ -205,6 +233,7 @@ public sealed class ImageServerCogSoapTests
         {
             services.AddSingleton(masks);
             services.AddSingleton(_cogStore);
+            services.AddSingleton(_rasterStore);
             services.AddSingleton(_tileResolver);
             services.AddSingleton(_graphProvider);
             services.AddSingleton(_layerResolver);

@@ -15,6 +15,7 @@ using Honua.Infrastructure.Tiles;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -216,7 +217,8 @@ public sealed class TileExportAdmissionSharedLeaseTests
             store,
             queue,
             admissionEvaluator: admission.Evaluator,
-            admissionCoordinator: admission.Coordinator);
+            admissionCoordinator: admission.Coordinator,
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
         var tiles = new TileExportJobService(
             TimeProvider.System,
             Options.Create(new CloudStorageOptions()),

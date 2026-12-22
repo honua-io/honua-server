@@ -46,7 +46,9 @@ public static partial class Extensions
         LoggingAttachmentOrphanLedger.MeterName,
         // Raster admission counters gate ImageServer, WMS/WMTS/WCS, and COG traffic;
         // export them so operators observe admissions, rejections, and promotions.
-        InMemoryRasterAdmissionPolicy.MeterName
+        InMemoryRasterAdmissionPolicy.MeterName,
+        // GDAL worker raster execution metrics (placement, phase duration, rejections).
+        "Honua.Worker.Gdal.RasterExecution"
     ];
     private static readonly string[] _activitySourceNames =
     [
@@ -75,7 +77,9 @@ public static partial class Extensions
         // Replica conflict resolution and the Zarr slice readers declare their own sources;
         // unless they are subscribed here their spans are dropped.
         "Honua.Server.ReplicaConflicts",
-        "Honua.Core.Raster.Zarr"
+        "Honua.Core.Raster.Zarr",
+        // GDAL worker raster execution spans (placement, worker version, outcome, reason code).
+        "Honua.Worker.Gdal.RasterExecution"
     ];
 
     public static IHostApplicationBuilder AddTelemetryDefaults(this IHostApplicationBuilder builder)
@@ -117,6 +121,7 @@ public static partial class Extensions
         {
             logging.IncludeFormattedMessage = true;
             logging.IncludeScopes = true;
+            logging.AddProcessor(new LogRecordExceptionRedactingProcessor());
 
             if (useOtlp)
             {
@@ -427,6 +432,17 @@ public static partial class Extensions
         Level = LogLevel.Warning,
         Message = "Prometheus endpoint '{Path}' was not mapped because no MeterProvider is registered.")]
     private static partial void LogPrometheusEndpointSkipped(ILogger logger, string path);
+
+    internal sealed class LogRecordExceptionRedactingProcessor : BaseProcessor<LogRecord>
+    {
+        public override void OnEnd(LogRecord data)
+        {
+            if (data.Exception is not null)
+            {
+                data.Exception = DiagnosticTextRedactor.RedactException(data.Exception);
+            }
+        }
+    }
 
     internal sealed class SpanSanitizingProcessor : BaseProcessor<Activity>
     {
