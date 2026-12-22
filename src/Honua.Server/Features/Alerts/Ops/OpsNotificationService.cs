@@ -34,45 +34,48 @@ internal sealed partial class OpsNotificationService
         _time = time ?? TimeProvider.System;
     }
 
-    // Preserve evidence even if ordinary event delivery has no available channel.
+    // A one-time notice is raised once, so a channel with an open circuit still gets its dispatch: the
+    // dispatcher holds it, retry budget untouched, until the channel recovers.
     public async Task NotifyAsync(OpsNotification notification, CancellationToken cancellationToken)
     {
-        var channels = await ResolveEligibleChannelsAsync(notification, cancellationToken).ConfigureAwait(false);
-        if (channels.HasValue)
+        if (IsEligible(notification))
         {
-            await PersistNotificationAsync(notification, channels.Value, cancellationToken).ConfigureAwait(false);
+            await PersistNotificationAsync(notification, ConfiguredChannels(), cancellationToken).ConfigureAwait(false);
         }
     }
 
     public async Task<bool> TryNotifyAsync(OpsNotification notification, CancellationToken cancellationToken)
     {
-        var channels = await ResolveEligibleChannelsAsync(notification, cancellationToken).ConfigureAwait(false);
-        if (!channels.HasValue || channels.Value.IsDefaultOrEmpty)
+        if (!IsEligible(notification))
         {
             return false;
         }
-        await PersistNotificationAsync(notification, channels.Value, cancellationToken).ConfigureAwait(false);
+
+        var channels = await SkipOpenCircuitsAsync(ConfiguredChannels(), notification.Source, cancellationToken).ConfigureAwait(false);
+        if (channels.IsEmpty)
+        {
+            return false;
+        }
+        await PersistNotificationAsync(notification, channels, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
-    private async Task<ImmutableArray<AlertChannelType>?> ResolveEligibleChannelsAsync(
-        OpsNotification notification,
-        CancellationToken cancellationToken)
+    private bool IsEligible(OpsNotification notification)
     {
         ArgumentNullException.ThrowIfNull(notification);
         var ops = _options.Ops;
         if (!ops.Enabled)
         {
             _metrics.RecordOpsNotification(notification.Source, notification.Severity, "disabled");
-            return null;
+            return false;
         }
         if ((int)notification.Severity < (int)ops.MinSeverity)
         {
             _metrics.RecordOpsNotification(notification.Source, notification.Severity, "below_min_severity");
             LogBelowMinSeverity(_logger, notification.Source, notification.Severity, ops.MinSeverity);
-            return null;
+            return false;
         }
-        return await ResolveChannelsAsync(ops.Channels, notification.Source, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private async Task PersistNotificationAsync(OpsNotification notification, ImmutableArray<AlertChannelType> channels,
@@ -96,24 +99,29 @@ internal sealed partial class OpsNotificationService
 
     // Ops notices are the deployment's messages to its own operator, not the alerting product, so
     // alert-product channel entitlements do not apply: Community and Pro installs must reach the operator.
-    private async Task<ImmutableArray<AlertChannelType>> ResolveChannelsAsync(
-        IReadOnlyList<string> configured,
+    private ImmutableArray<AlertChannelType> ConfiguredChannels()
+    {
+        var channels = new List<AlertChannelType>();
+        foreach (var name in _options.Ops.Channels)
+        {
+            if (AlertChannelNames.TryParse(name, out var channelType) && !channels.Contains(channelType))
+            {
+                channels.Add(channelType);
+            }
+        }
+
+        return [.. channels];
+    }
+
+    // A recurring notice comes round again, so it waits for the channel instead of queuing behind an open circuit.
+    private async Task<ImmutableArray<AlertChannelType>> SkipOpenCircuitsAsync(
+        ImmutableArray<AlertChannelType> channels,
         string source,
         CancellationToken cancellationToken)
     {
         var builder = ImmutableArray.CreateBuilder<AlertChannelType>();
-        var seen = new HashSet<AlertChannelType>();
-
-        foreach (var name in configured)
+        foreach (var channelType in channels)
         {
-            if (!AlertChannelNames.TryParse(name, out var channelType) || !seen.Add(channelType))
-            {
-                continue;
-            }
-
-            // Skip a channel whose delivery circuit breaker is tripped open: enqueuing a dispatch
-            // that is certain to dead-letter is exactly the storm this bounds. Recurring ops
-            // notifications resume on the channel once a half-open probe confirms recovery.
             if (await _circuitBreaker.IsOpenAsync(channelType, cancellationToken).ConfigureAwait(false))
             {
                 LogChannelCircuitOpen(_logger, source, channelType);

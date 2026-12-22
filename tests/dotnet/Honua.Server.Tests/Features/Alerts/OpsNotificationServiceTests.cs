@@ -183,7 +183,7 @@ public sealed partial class OpsNotificationServiceTests
     }
 
     [UnitTest]
-    public async Task NotifyAsync_WhenChannelCircuitOpen_PersistsEvidenceWithoutDispatch()
+    public async Task NotifyAsync_WhenChannelCircuitOpen_QueuesTheOneTimeNoticeForRecovery()
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
 
@@ -194,13 +194,12 @@ public sealed partial class OpsNotificationServiceTests
 
         await sut.NotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None);
 
-        // The tripped channel gets no dispatch row (bounded dead-letter volume), but the ops event
-        // remains durable so operators can still reconstruct what the autonomous system did.
+        // The dispatcher holds the queued row while the circuit is open, so the notice arrives after recovery.
         await outbox.Received(1).CommitEvaluationAsync(
             Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
                 entries[0].AlertEvent.Source == AlertEventSources.Ops &&
-                entries[0].Channels.IsEmpty),
+                entries[0].Channels.SequenceEqual(new[] { AlertChannelType.Webhook })),
             Arg.Any<CancellationToken>());
     }
 
