@@ -27,8 +27,6 @@ internal static class RefusedLayerAnalyzerTestHarness
         public sealed class FakeResult : IResult { }
         public sealed class ODataBatchResponseItem { }
         public sealed class RpcException : Exception { public RpcException(string msg) : base(msg) { } }
-        public class ResourceAccessDeniedException : Exception { }
-        public sealed class DerivedRefusalException : ResourceAccessDeniedException { }
         public sealed class HttpResponse { public int StatusCode { get; set; } }
         public sealed class HttpContext { public HttpResponse Response { get; } = new(); }
 
@@ -77,6 +75,17 @@ internal static class RefusedLayerAnalyzerTestHarness
         public static class GeoServicesWithheldFields
         {
             public static Task HideMaskedFieldsAsync() => Task.CompletedTask;
+        }
+
+        namespace Honua.Core.Exceptions
+        {
+            public class ResourceAccessDeniedException : System.Exception { }
+            public sealed class DerivedRefusalException : ResourceAccessDeniedException { }
+        }
+
+        namespace OtherExceptions
+        {
+            public class ResourceAccessDeniedException : System.Exception { }
         }
         """;
 

@@ -2,8 +2,19 @@ name: OGC API Maps Conformance Tests
 
 on:
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Optional 40-character lowercase commit SHA to test
+        required: false
+        type: string
+        default: ''
 
   workflow_call:
+    inputs:
+      source_sha:
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -21,8 +32,28 @@ jobs:
       TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ""
 
     steps:
+      - name: Validate requested source SHA
+        env:
+          REQUESTED_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_SOURCE_SHA" && ! "$REQUESTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_sha must be a 40-character lowercase hex commit SHA" >&2
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+
+      - name: Verify checkout identity
+        if: inputs.source_sha != ''
+        env:
+          REQUESTED_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REQUESTED_SOURCE_SHA"
 
       - name: Setup .NET
         uses: ./.github/actions/setup-dotnet-ci
@@ -105,29 +136,54 @@ jobs:
 
       - name: Fail on conformance issues
         if: always()
+        env:
+          RUN_EXIT_CODE: ${{ steps.run-tests.outputs.exit_code }}
+          RESULTS_AVAILABLE: ${{ steps.parse-results.outputs.results_available }}
+          TOTAL_TESTS: ${{ steps.parse-results.outputs.total_tests }}
+          PASSED_TESTS: ${{ steps.parse-results.outputs.passed_tests }}
+          FAILED_TESTS: ${{ steps.parse-results.outputs.failed_tests }}
+          SKIPPED_TESTS: ${{ steps.parse-results.outputs.skipped_tests }}
         run: |
-          if [[ "${{ steps.run-tests.outputs.exit_code }}" == "124" ]]; then
-            echo "OGC API - Maps conformance tests timed out after 30 minutes"
+          set -euo pipefail
+          if [[ "$RUN_EXIT_CODE" == "124" ]]; then
+            echo "OGC API - Maps conformance tests timed out after 30 minutes" >&2
             exit 1
-          elif [[ "${{ steps.run-tests.outputs.exit_code }}" != "0" ]]; then
-            echo "OGC API - Maps conformance tests failed with exit code: ${{ steps.run-tests.outputs.exit_code }}"
-            exit 1
-          fi
-
-          if [[ "${{ steps.parse-results.outputs.results_available }}" != "true" ]]; then
-            echo "OGC API - Maps conformance results were not produced"
+          elif [[ ! "$RUN_EXIT_CODE" =~ ^[0-9]+$ || "$RUN_EXIT_CODE" != "0" ]]; then
+            echo "OGC API - Maps conformance tests failed with exit code: ${RUN_EXIT_CODE:-missing}" >&2
             exit 1
           fi
 
-          if [[ "${{ steps.parse-results.outputs.total_tests }}" == "0" ]]; then
-            echo "No OGC API - Maps conformance tests were executed"
+          if [[ "$RESULTS_AVAILABLE" != "true" ]]; then
+            echo "OGC API - Maps conformance results were not produced" >&2
             exit 1
           fi
 
-          if [[ "${{ steps.parse-results.outputs.failed_tests }}" != "0" ]]; then
-            echo "OGC API - Maps conformance tests failed"
-            echo "Failed tests: ${{ steps.parse-results.outputs.failed_tests }}"
+          for field_name in TOTAL_TESTS PASSED_TESTS FAILED_TESTS SKIPPED_TESTS; do
+            val="${!field_name:-}"
+            if [[ ! "$val" =~ ^[0-9]+$ ]]; then
+              echo "Invalid numeric value for ${field_name}: ${val:-missing}" >&2
+              exit 1
+            fi
+          done
+
+          if [[ "$TOTAL_TESTS" -eq 0 ]]; then
+            echo "No OGC API - Maps conformance tests were executed" >&2
             exit 1
           fi
 
-          echo "OGC API - Maps conformance tests passed: ${{ steps.parse-results.outputs.passed_tests }}/${{ steps.parse-results.outputs.total_tests }}"
+          if [[ "$FAILED_TESTS" -ne 0 ]]; then
+            echo "OGC API - Maps conformance tests failed: $FAILED_TESTS" >&2
+            exit 1
+          fi
+
+          if [[ "$SKIPPED_TESTS" -ne 0 ]]; then
+            echo "OGC API - Maps conformance tests had skipped tests: $SKIPPED_TESTS" >&2
+            exit 1
+          fi
+
+          if [[ "$PASSED_TESTS" -ne "$TOTAL_TESTS" ]]; then
+            echo "OGC API - Maps conformance passed count ($PASSED_TESTS) != total ($TOTAL_TESTS)" >&2
+            exit 1
+          fi
+
+          echo "OGC API - Maps conformance tests passed: ${PASSED_TESTS}/${TOTAL_TESTS}"

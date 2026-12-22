@@ -44,11 +44,14 @@ internal sealed partial class PostgresVersionManager
             return (null, null);
         }
 
-        // Duplicate inserts and delete-vs-update pairs are always genuine conflicts; both deleting converges.
+        // Duplicate inserts and delete-vs-update/insert pairs are always genuine conflicts; both deleting converges.
         return (row.BranchOp, row.DefaultOp) switch
         {
             (1, 1) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
+            (1, 2) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
+            (2, 1) => (row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (2, 3) => (row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
+            (3, 1) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 2) => (row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty), null),
             (3, 3) => (null, null),
             _ => ClassifyUpdateOverlap(row, detection),

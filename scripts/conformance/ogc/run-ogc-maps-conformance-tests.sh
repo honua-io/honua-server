@@ -172,4 +172,9 @@ if [[ "$FAILED_TESTS" -ne 0 ]]; then
     exit 1
 fi
 
+if [[ "$SKIPPED_TESTS" -ne 0 ]]; then
+    echo -e "${RED}OGC API - Maps conformance tests reported skipped tests${NC}"
+    exit 1
+fi
+
 echo -e "${GREEN}OGC API - Maps conformance tests passed${NC}"
