@@ -160,12 +160,12 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
     }
 
     [UnitTheory]
-    [InlineData(true, 3)]
-    [InlineData(false, 1)]
-    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(bool lookAgain, int attempts)
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(int attempts)
     {
         using var harness = new AppendIdempotencyHarness();
-        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { LookAgain = lookAgain };
+        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { LookAgain = attempts > 1 };
         Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
             """[{"attributes":{"code":"A","valid":true}}]""",
             upsert: true,
