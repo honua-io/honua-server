@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Rendering;
+using Honua.TestKit.Extensions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -66,7 +67,7 @@ public sealed class MapServerRenderCapacityTests : IClassFixture<MapServerRender
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/tile/0/0/0");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(503);
     }
 
     [IntegrationTest]
@@ -78,7 +79,7 @@ public sealed class MapServerRenderCapacityTests : IClassFixture<MapServerRender
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox=-180,-90,180,90&size=256,256&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(503);
     }
 
     [IntegrationTest]
