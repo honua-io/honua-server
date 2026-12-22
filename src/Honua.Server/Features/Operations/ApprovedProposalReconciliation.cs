@@ -114,11 +114,10 @@ internal sealed partial class ApprovedProposalReconciliation(
             return instance;
         }
 
-        // A deploy records its id before it starts, so only the backend can say whether that job exists.
-        if (string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
-            || (proposal.Kind == OperationClass.Deploy
-                && !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, cancellationToken)
-                    .ConfigureAwait(false)))
+        var jobId = proposal.Kind == OperationClass.Deploy
+            ? await FindDeployJobAsync(proposal, instance, cancellationToken).ConfigureAwait(false)
+            : proposal.ExecutionOperationId;
+        if (string.IsNullOrWhiteSpace(jobId))
         {
             return null;
         }
@@ -127,11 +126,31 @@ internal sealed partial class ApprovedProposalReconciliation(
         var queued = instance with
         {
             Status = OperationHandleStatus.Queued,
-            JobId = proposal.ExecutionOperationId,
+            JobId = jobId,
             UpdatedAt = clock.GetUtcNow(),
         };
         await WriteInstanceAsync(queued, cancellationToken).ConfigureAwait(false);
         return queued;
+    }
+
+    // The approval claim records the id a restore would use; any other deploy derives its id from its key. Either
+    // is known before the deploy starts, so only the backend can say whether one of them exists.
+    private async Task<string?> FindDeployJobAsync(
+        OperationProposal proposal,
+        OperationHandle instance,
+        CancellationToken cancellationToken)
+    {
+        string?[] candidates =
+            [proposal.ExecutionOperationId, DeployWorkflowService.CreateOperationId(ApprovedExecutionKey.For(proposal))];
+        foreach (var jobId in candidates.Where(candidate => !string.IsNullOrWhiteSpace(candidate)))
+        {
+            if (await BackendKnowsJobAsync(instance with { JobId = jobId }, cancellationToken).ConfigureAwait(false))
+            {
+                return jobId;
+            }
+        }
+
+        return null;
     }
 
     private async Task<bool> BackendKnowsJobAsync(OperationHandle instance, CancellationToken cancellationToken)

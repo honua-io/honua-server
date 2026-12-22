@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -147,6 +148,34 @@ public sealed class ApprovedProposalReconciliationTests
         instance!.Status.Should().Be(OperationHandleStatus.Queued);
         instance.JobId.Should().Be(JobId);
         (_written?.Status ?? status).Should().Be(OperationProposalStatus.Submitted);
+    }
+
+    [UnitTheory]
+    [InlineData("finding-1", "finding-1", "proposal-1")]
+    [InlineData(null, "caller-key", "caller-key")]
+    [InlineData(null, null, "proposal-1")]
+    public async Task Sweep_DeployThatStartedBeforeItsIdWasRecorded_IsTrackedAgain(string? findingId, string? callerKey, string executionKey)
+    {
+        var startedJobId = DeployWorkflowService.CreateOperationId(executionKey);
+        var backend = Substitute.For<LegacyExecutor>();
+        backend.OperationClass.Returns(OperationClass.Deploy);
+        backend.GetBackendStatusAsync(startedJobId, Arg.Any<CancellationToken>())
+            .Returns(new OperationBackendStatus { State = OperationBackendState.Running });
+        var claimed = Proposal(OperationProposalStatus.Executing, LongAgo);
+
+        await SweepAsync(
+            claimed with
+            {
+                ExecutionOperationId = "restore-never-queued",
+                Audit = claimed.Audit with { IdempotencyKey = callerKey },
+                AutonomyMetadata = findingId is null ? null : new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" },
+            },
+            Instance(OperationHandleStatus.Accepted),
+            new LegacyGatewayOperationAdapter(backend));
+
+        _written!.Status.Should().Be(OperationProposalStatus.Submitted);
+        _written.ExecutionOperationId.Should().Be(startedJobId);
+        (await _instances.GetAsync(InstanceId))!.JobId.Should().Be(startedJobId);
     }
 
     [UnitTest]
