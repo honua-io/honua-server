@@ -116,6 +116,126 @@ public sealed class UncheckedFromUnixTimeAnalyzerTests
                     return () => DateTimeOffset.UnixEpoch;
                 }
             }
+
+            public static DateTimeOffset FromReassignedInsideIfBlock(long epochMs)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                if (epochMs >= minMs && epochMs <= maxMs)
+                {
+                    epochMs = long.MaxValue;
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            public static DateTimeOffset FromReassignedInsideNestedBlockAfterEarlyReturn(long epochMs)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                if (epochMs < minMs || epochMs > maxMs)
+                {
+                    return DateTimeOffset.UnixEpoch;
+                }
+
+                {
+                    epochMs = long.MaxValue;
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+            }
+
+            public static DateTimeOffset FromMutatedInForLoopAfterOuterGuard(long epochMs)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                var last = DateTimeOffset.UnixEpoch;
+                if (epochMs >= minMs && epochMs <= maxMs)
+                {
+                    for (var i = 0; i < 2; i++)
+                    {
+                        last = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                        epochMs = long.MaxValue;
+                    }
+                }
+
+                return last;
+            }
+
+            public static DateTimeOffset FromTupleDeconstructedAfterGuard(long epochMs)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                if (epochMs < minMs || epochMs > maxMs)
+                {
+                    return DateTimeOffset.UnixEpoch;
+                }
+
+                (epochMs, _) = (long.MaxValue, 0);
+                return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+            }
+
+            public static DateTimeOffset FromLogicalChainWriteAfterBound(long epochMs)
+            {
+                static bool Reset(out long value)
+                {
+                    value = long.MaxValue;
+                    return true;
+                }
+
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                return epochMs >= minMs && epochMs <= maxMs && Reset(out epochMs)
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(epochMs)
+                    : DateTimeOffset.UnixEpoch;
+            }
+
+            public static DateTimeOffset FromMutatedThresholdLocal(long epochMs)
+            {
+                long maxMs = 1_000;
+                maxMs = long.MaxValue;
+                if (epochMs >= 0 && epochMs <= maxMs)
+                {
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            public static DateTimeOffset FromRefMutatedThresholdLocal(long epochMs)
+            {
+                static void Widen(ref long value) => value = long.MaxValue;
+                long maxMs = 1_000;
+                Widen(ref maxMs);
+                return DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(epochMs, 0, maxMs));
+            }
+
+            public static DateTimeOffset FromNarrowingCastGuard(long epochMs)
+            {
+                if ((int)epochMs >= 0 && (int)epochMs <= 1_000)
+                {
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            public static DateTimeOffset FromForEachShadowingOuterGuard(long epochMs, long[] values)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                var last = DateTimeOffset.UnixEpoch;
+                if (epochMs >= minMs && epochMs <= maxMs)
+                {
+                    foreach (var item in values)
+                    {
+                        last = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                        epochMs = item;
+                    }
+                }
+
+                return last;
+            }
         }
         """;
 
@@ -298,6 +418,47 @@ public sealed class UncheckedFromUnixTimeAnalyzerTests
                 _ = DateTimeOffset.FromUnixTimeSeconds(253_402_300_799L);
                 return DateTimeOffset.FromUnixTimeMilliseconds(-62_135_596_800_000L);
             }
+
+            public static DateTimeOffset FromReGuardedAfterReassignment(long epochMs)
+            {
+                if (epochMs >= MinMs && epochMs <= MaxMs)
+                {
+                    epochMs = 42;
+                    if (epochMs >= MinMs && epochMs <= MaxMs)
+                    {
+                        return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                    }
+                }
+
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            public static DateTimeOffset FromLoopWithInnerGuard(long epochMs, long[] values)
+            {
+                var last = DateTimeOffset.UnixEpoch;
+                foreach (var next in values)
+                {
+                    if (epochMs >= MinMs && epochMs <= MaxMs)
+                    {
+                        last = DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                    }
+
+                    epochMs = next;
+                }
+
+                return last;
+            }
+
+            public static DateTimeOffset FromStableLocalThreshold(long epochMs)
+            {
+                var maxMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+                if (epochMs >= 0 && epochMs <= maxMs)
+                {
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+
+                return DateTimeOffset.UnixEpoch;
+            }
         }
         """;
 
@@ -319,7 +480,7 @@ public sealed class UncheckedFromUnixTimeAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(FlaggedSampleSource);
         var hn0007 = diagnostics.Where(d => d.Id == UncheckedFromUnixTimeAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(15, hn0007.Length);
+        Assert.Equal(24, hn0007.Length);
         Assert.All(hn0007, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0007.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("FromUnixTimeMilliseconds", StringComparison.Ordinal));

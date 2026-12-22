@@ -117,7 +117,105 @@ internal static class FromUnixTimeThresholdResolver
             return null;
         }
 
+        if (FindDeclaringScope(declarator) is { } scope && HasAnyWriteToLocal(scope, local, context))
+        {
+            return null;
+        }
+
         var initExpr = UncheckedFromUnixTimeAnalyzer.UnwrapParentheses(declarator.Initializer.Value);
         return TryResolveConstant(initExpr, context) ?? TryResolveDateTimeOffsetExtreme(initExpr, unit, context);
+    }
+
+    private static SyntaxNode? FindDeclaringScope(VariableDeclaratorSyntax declarator)
+    {
+        for (var current = declarator.Parent; current is not null; current = current.Parent)
+        {
+            if (current is BlockSyntax
+                or SwitchSectionSyntax
+                or ForStatementSyntax
+                or BaseMethodDeclarationSyntax
+                or LocalFunctionStatementSyntax
+                or LambdaExpressionSyntax
+                or AnonymousMethodExpressionSyntax
+                or CompilationUnitSyntax)
+            {
+                return current;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasAnyWriteToLocal(SyntaxNode scope, ILocalSymbol local, SyntaxNodeAnalysisContext context)
+    {
+        foreach (var node in scope.DescendantNodes())
+        {
+            if (node is AssignmentExpressionSyntax assignment
+                && AssignmentTargetWritesToLocal(assignment.Left, local, context))
+            {
+                return true;
+            }
+
+            if (node is PrefixUnaryExpressionSyntax prefix
+                && (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
+                && IsSameLocal(prefix.Operand, local, context))
+            {
+                return true;
+            }
+
+            if (node is PostfixUnaryExpressionSyntax postfix
+                && (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
+                && IsSameLocal(postfix.Operand, local, context))
+            {
+                return true;
+            }
+
+            if (node is ArgumentSyntax argument
+                && (argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
+                && IsSameLocal(argument.Expression, local, context))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool AssignmentTargetWritesToLocal(
+        ExpressionSyntax target,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+    {
+        var unwrapped = UncheckedFromUnixTimeAnalyzer.UnwrapParentheses(target);
+        if (IsSameLocal(unwrapped, local, context))
+        {
+            return true;
+        }
+
+        if (unwrapped is TupleExpressionSyntax tuple)
+        {
+            foreach (var argument in tuple.Arguments)
+            {
+                if (AssignmentTargetWritesToLocal(argument.Expression, local, context))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSameLocal(ExpressionSyntax expression, ILocalSymbol local, SyntaxNodeAnalysisContext context)
+    {
+        var unwrapped = UncheckedFromUnixTimeAnalyzer.UnwrapParentheses(expression);
+        if (unwrapped is not IdentifierNameSyntax identifier
+            || !string.Equals(identifier.Identifier.ValueText, local.Name, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var symbol = context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken).Symbol;
+        return SymbolEqualityComparer.Default.Equals(symbol, local);
     }
 }

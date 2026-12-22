@@ -49,9 +49,9 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description:
-            "Generic System.Text.Json.JsonSerializer.(Serialize|Deserialize)*<T> overloads that do not " +
-            "accept JsonTypeInfo<T> or JsonSerializerContext rely on runtime reflection and fail under " +
-            "Native AOT trimming. Pass a source-generated JsonTypeInfo<T> instead.");
+            "Generic and System.Type System.Text.Json.JsonSerializer.(Serialize|Deserialize)* overloads that do not " +
+            "accept JsonTypeInfo<T>, JsonTypeInfo, or JsonSerializerContext rely on runtime reflection and fail under " +
+            "Native AOT trimming. Pass a source-generated JsonTypeInfo instead.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Rule);
@@ -134,12 +134,25 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
         };
 
     private static bool IsReflectionJsonSerializerMethod(IMethodSymbol method)
-        => method.IsGenericMethod
+        => (method.IsGenericMethod || HasTypeParameter(method))
             && string.Equals(
                 method.ContainingType?.ToDisplayString(),
                 "System.Text.Json.JsonSerializer",
                 StringComparison.Ordinal)
             && !HasAotMetadataParameter(method);
+
+    private static bool HasTypeParameter(IMethodSymbol method)
+    {
+        foreach (var parameter in method.Parameters)
+        {
+            if (string.Equals(parameter.Type.ToDisplayString(), "System.Type", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HasAotMetadataParameter(IMethodSymbol method)
     {

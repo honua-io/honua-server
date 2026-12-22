@@ -68,7 +68,31 @@ internal static class FromUnixTimeBoundsGuard
                 return bounds == BoundFlags.Both;
             }
 
-            bounds |= ExtractParentBounds(child, parent, query);
+            if (LoopInvalidatesOuterGuard(parent, query.VariableName))
+            {
+                return bounds == BoundFlags.Both;
+            }
+
+            if (parent is BlockSyntax block && child is StatementSyntax statement)
+            {
+                var (blockBounds, invalidated) = ExtractPrecedingGuardBounds(block, statement, query);
+                if (blockBounds == BoundFlags.Both)
+                {
+                    return true;
+                }
+
+                if (invalidated)
+                {
+                    return false;
+                }
+
+                bounds |= blockBounds;
+            }
+            else
+            {
+                bounds |= ExtractParentBounds(child, parent, query);
+            }
+
             if (bounds == BoundFlags.Both)
             {
                 return true;
@@ -84,6 +108,36 @@ internal static class FromUnixTimeBoundsGuard
             or LocalFunctionStatementSyntax
             or MethodDeclarationSyntax;
 
+    private static bool LoopInvalidatesOuterGuard(SyntaxNode node, string variableName)
+        => node switch
+        {
+            ForStatementSyntax forStmt => WritesToVariable(forStmt.Statement, variableName)
+                || (forStmt.Condition is not null && WritesToVariable(forStmt.Condition, variableName))
+                || AnyExpressionWritesToVariable(forStmt.Incrementors, variableName),
+            WhileStatementSyntax whileStmt => WritesToVariable(whileStmt.Statement, variableName)
+                || WritesToVariable(whileStmt.Condition, variableName),
+            DoStatementSyntax doStmt => WritesToVariable(doStmt.Statement, variableName)
+                || WritesToVariable(doStmt.Condition, variableName),
+            ForEachStatementSyntax forEachStmt => string.Equals(forEachStmt.Identifier.ValueText, variableName, StringComparison.Ordinal)
+                || WritesToVariable(forEachStmt.Statement, variableName),
+            ForEachVariableStatementSyntax forEachVarStmt => AssignmentTargetWritesToVariable(forEachVarStmt.Variable, variableName)
+                || WritesToVariable(forEachVarStmt.Statement, variableName),
+            _ => false,
+        };
+
+    private static bool AnyExpressionWritesToVariable(SeparatedSyntaxList<ExpressionSyntax> expressions, string variableName)
+    {
+        foreach (var expression in expressions)
+        {
+            if (WritesToVariable(expression, variableName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static BoundFlags ExtractParentBounds(SyntaxNode child, SyntaxNode parent, BoundsQuery query)
         => parent switch
         {
@@ -91,7 +145,6 @@ internal static class FromUnixTimeBoundsGuard
             ConditionalExpressionSyntax conditional => ExtractConditionalBounds(child, conditional, query),
             BinaryExpressionSyntax binary => ExtractLogicalChainBounds(child, binary, query),
             SwitchExpressionArmSyntax arm when child == arm.Expression => ExtractSwitchArmBounds(arm, query),
-            BlockSyntax block when child is StatementSyntax statement => ExtractPrecedingGuardBounds(block, statement, query),
             _ => BoundFlags.None,
         };
 
@@ -147,12 +200,13 @@ internal static class FromUnixTimeBoundsGuard
         return bounds;
     }
 
-    private static BoundFlags ExtractPrecedingGuardBounds(
+    private static (BoundFlags Bounds, bool Invalidated) ExtractPrecedingGuardBounds(
         BlockSyntax block,
         StatementSyntax currentStatement,
         BoundsQuery query)
     {
         var bounds = BoundFlags.None;
+        var invalidated = false;
         foreach (var statement in block.Statements)
         {
             if (statement == currentStatement)
@@ -162,21 +216,23 @@ internal static class FromUnixTimeBoundsGuard
 
             if (statement is IfStatementSyntax ifStatement)
             {
-                bounds = UpdateBoundsForIfStatement(bounds, ifStatement, query);
+                (bounds, invalidated) = UpdateBoundsForIfStatement(bounds, invalidated, ifStatement, query);
                 continue;
             }
 
             if (WritesToVariable(statement, query.VariableName))
             {
                 bounds = BoundFlags.None;
+                invalidated = true;
             }
         }
 
-        return bounds;
+        return (bounds, invalidated);
     }
 
-    private static BoundFlags UpdateBoundsForIfStatement(
+    private static (BoundFlags Bounds, bool Invalidated) UpdateBoundsForIfStatement(
         BoundFlags current,
+        bool invalidated,
         IfStatementSyntax ifStatement,
         BoundsQuery query)
     {
@@ -185,47 +241,35 @@ internal static class FromUnixTimeBoundsGuard
             current |= ExtractBounds(ifStatement.Condition, query, ConditionPolarity.ExpectFalse);
             if (ifStatement.Else is not null && WritesToVariable(ifStatement.Else.Statement, query.VariableName))
             {
-                return BoundFlags.None;
+                return (BoundFlags.None, true);
             }
 
-            return current;
+            return (current, invalidated);
         }
 
         if (ifStatement.Else is not null && AlwaysExits(ifStatement.Else.Statement))
         {
             current |= ExtractBounds(ifStatement.Condition, query, ConditionPolarity.ExpectTrue);
-            return WritesToVariable(ifStatement.Statement, query.VariableName) ? BoundFlags.None : current;
+            return WritesToVariable(ifStatement.Statement, query.VariableName)
+                ? (BoundFlags.None, true)
+                : (current, invalidated);
         }
 
-        return WritesToVariable(ifStatement, query.VariableName) ? BoundFlags.None : current;
+        return WritesToVariable(ifStatement, query.VariableName)
+            ? (BoundFlags.None, true)
+            : (current, invalidated);
     }
 
-    private static bool WritesToVariable(SyntaxNode statement, string variableName)
+    private static bool WritesToVariable(SyntaxNode root, string variableName)
     {
-        foreach (var node in statement.DescendantNodes())
+        if (NodeDirectlyWritesToVariable(root, variableName))
         {
-            if (node is AssignmentExpressionSyntax assignment && IsVariable(assignment.Left, variableName))
-            {
-                return true;
-            }
+            return true;
+        }
 
-            if (node is PrefixUnaryExpressionSyntax prefix
-                && (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
-                && IsVariable(prefix.Operand, variableName))
-            {
-                return true;
-            }
-
-            if (node is PostfixUnaryExpressionSyntax postfix
-                && (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
-                && IsVariable(postfix.Operand, variableName))
-            {
-                return true;
-            }
-
-            if (node is ArgumentSyntax argument
-                && (argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
-                && IsVariable(argument.Expression, variableName))
+        foreach (var node in root.DescendantNodes())
+        {
+            if (NodeDirectlyWritesToVariable(node, variableName))
             {
                 return true;
             }
@@ -234,8 +278,84 @@ internal static class FromUnixTimeBoundsGuard
         return false;
     }
 
+    private static bool NodeDirectlyWritesToVariable(SyntaxNode node, string variableName)
+    {
+        if (node is AssignmentExpressionSyntax assignment && AssignmentTargetWritesToVariable(assignment.Left, variableName))
+        {
+            return true;
+        }
+
+        if (node is PrefixUnaryExpressionSyntax prefix
+            && (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
+            && IsVariable(prefix.Operand, variableName))
+        {
+            return true;
+        }
+
+        if (node is PostfixUnaryExpressionSyntax postfix
+            && (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
+            && IsVariable(postfix.Operand, variableName))
+        {
+            return true;
+        }
+
+        return node is ArgumentSyntax argument
+            && (argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
+            && IsVariable(argument.Expression, variableName);
+    }
+
+    internal static bool AssignmentTargetWritesToVariable(ExpressionSyntax target, string variableName)
+    {
+        var unwrapped = UncheckedFromUnixTimeAnalyzer.UnwrapParentheses(target);
+        if (IsVariable(unwrapped, variableName))
+        {
+            return true;
+        }
+
+        if (unwrapped is TupleExpressionSyntax tuple)
+        {
+            foreach (var argument in tuple.Arguments)
+            {
+                if (AssignmentTargetWritesToVariable(argument.Expression, variableName))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return unwrapped is DeclarationExpressionSyntax declaration
+            && DesignationWritesToVariable(declaration.Designation, variableName);
+    }
+
+    private static bool DesignationWritesToVariable(VariableDesignationSyntax designation, string variableName)
+    {
+        switch (designation)
+        {
+            case SingleVariableDesignationSyntax single:
+                return string.Equals(single.Identifier.ValueText, variableName, StringComparison.Ordinal);
+
+            case ParenthesizedVariableDesignationSyntax parenthesized:
+                foreach (var child in parenthesized.Variables)
+                {
+                    if (DesignationWritesToVariable(child, variableName))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
     private static bool IsVariable(ExpressionSyntax expression, string variableName)
-        => string.Equals(UncheckedFromUnixTimeAnalyzer.ExtractIdentifierName(expression), variableName, StringComparison.Ordinal);
+    {
+        var unwrapped = UncheckedFromUnixTimeAnalyzer.UnwrapParentheses(expression);
+        return unwrapped is IdentifierNameSyntax id
+            && string.Equals(id.Identifier.ValueText, variableName, StringComparison.Ordinal);
+    }
 
     private static bool AlwaysExits(StatementSyntax statement)
         => statement switch
@@ -254,12 +374,16 @@ internal static class FromUnixTimeBoundsGuard
                 return ExtractBounds(unary.Operand, query, Flip(polarity));
 
             case BinaryExpressionSyntax binary when polarity == ConditionPolarity.ExpectTrue && binary.IsKind(SyntaxKind.LogicalAndExpression):
-                return ExtractBounds(binary.Left, query, ConditionPolarity.ExpectTrue)
-                    | ExtractBounds(binary.Right, query, ConditionPolarity.ExpectTrue);
+                var andRightBounds = ExtractBounds(binary.Right, query, ConditionPolarity.ExpectTrue);
+                return WritesToVariable(binary.Right, query.VariableName)
+                    ? andRightBounds
+                    : ExtractBounds(binary.Left, query, ConditionPolarity.ExpectTrue) | andRightBounds;
 
             case BinaryExpressionSyntax binary when polarity == ConditionPolarity.ExpectFalse && binary.IsKind(SyntaxKind.LogicalOrExpression):
-                return ExtractBounds(binary.Left, query, ConditionPolarity.ExpectFalse)
-                    | ExtractBounds(binary.Right, query, ConditionPolarity.ExpectFalse);
+                var orRightBounds = ExtractBounds(binary.Right, query, ConditionPolarity.ExpectFalse);
+                return WritesToVariable(binary.Right, query.VariableName)
+                    ? orRightBounds
+                    : ExtractBounds(binary.Left, query, ConditionPolarity.ExpectFalse) | orRightBounds;
 
             case IsPatternExpressionSyntax isPattern when IsVariable(isPattern.Expression, query.VariableName):
                 return ExtractPatternBounds(isPattern.Pattern, query, polarity);
