@@ -265,9 +265,15 @@ internal static partial class FeatureServerEndpoints
         for (var position = 0; position < features.Count; position++)
         {
             var feature = features[position];
-            if (TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
-                && NormalizeAppendMatchKey(raw, matchingField.Type) is { } key
-                && existingObjectIdByKey.TryGetValue(key, out var objectId))
+            var key = TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
+                ? NormalizeAppendMatchKey(raw, matchingField.Type)
+                : null;
+            if (key is not null)
+            {
+                KeepExactIntegerKey(feature.Attributes, matchingField, key);
+            }
+
+            if (key is not null && existingObjectIdByKey.TryGetValue(key, out var objectId))
             {
                 updatePositions.Add(position);
                 updates.Add(StampAppendObjectId(feature, matchingField.ObjectIdFieldName, objectId));
@@ -412,6 +418,16 @@ internal static partial class FeatureServerEndpoints
         if (fieldType == MetadataV2FieldType.Decimal)
         {
             return NormalizeDecimalMatchKey(value);
+        }
+
+        if (fieldType is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            return NormalizeIntegerMatchKey(value);
+        }
+
+        if (fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double)
+        {
+            return NormalizeFloatingMatchKey(value);
         }
 
         if (fieldType == MetadataV2FieldType.Boolean)
