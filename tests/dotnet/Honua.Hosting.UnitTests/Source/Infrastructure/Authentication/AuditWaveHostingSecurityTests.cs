@@ -520,6 +520,9 @@ public sealed class AuditWaveHostingSecurityTests
             CancellationToken.None);
 
         denied.Should().NotBeNull();
+        await denied!.ExecuteAsync(httpContext);
+        httpContext.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized,
+            "the private publication returned RequiresAuth and must not be downgraded or bypassed");
     }
 
     // FEAT-03 (Hosting side)

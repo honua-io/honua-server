@@ -296,18 +296,34 @@ public sealed class FileUploadSecurityTests
 
     [IntegrationTest]
     [Operation(Operations.Security)]
-    public async Task ValidateFileContentAsync_WithScanLimit_DetectsContentBeyondPrefix()
+    public async Task ValidateFileContentAsync_PlainTextWithScriptBeyondPrefix_AcceptsFile()
     {
-        // Arrange
+        // Script scanning intentionally targets executable browser types, not plain text data.
         var content = new string('a', 2000) + "<script>alert('x')</script>";
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content));
         var file = CreateFormFile(stream, "data.txt", "text/plain");
 
-        // Act
         var result = await FileUploadSecurity.ValidateFileContentAsync(file, maxScanSizeBytes: 1024);
 
-        // Assert
         result.IsValid.Should().BeTrue();
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.Security)]
+    [InlineData("page.html", "text/html")]
+    [InlineData("image.svg", "image/svg+xml")]
+    public async Task ValidateFileContentAsync_ExecutableTypeWithScriptBeyondPrefix_RejectsFile(
+        string fileName,
+        string contentType)
+    {
+        var content = new string('a', 2000) + "<script>alert('x')</script>";
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content));
+        var file = CreateFormFile(stream, fileName, contentType);
+
+        var result = await FileUploadSecurity.ValidateFileContentAsync(file, maxScanSizeBytes: 1024);
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("dangerous script content");
     }
 
     [IntegrationTest]
@@ -326,17 +342,15 @@ public sealed class FileUploadSecurityTests
 
     [IntegrationTest]
     [Operation(Operations.Security)]
-    public async Task ValidateFileContentAsync_WithLargerScanLimit_DetectsContent()
+    public async Task ValidateFileContentAsync_PlainTextWithScriptWithinScanLimit_AcceptsFile()
     {
-        // Arrange
+        // Script scanning intentionally targets executable browser types, not plain text data.
         var content = new string('a', 2000) + "<script>alert('x')</script>";
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content));
         var file = CreateFormFile(stream, "data.txt", "text/plain");
 
-        // Act
         var result = await FileUploadSecurity.ValidateFileContentAsync(file, maxScanSizeBytes: 4096);
 
-        // Assert
         result.IsValid.Should().BeTrue();
     }
 
