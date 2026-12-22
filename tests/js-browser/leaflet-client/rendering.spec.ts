@@ -58,17 +58,28 @@ test.describe('Visual Rendering Assertions', () => {
 
   test('[CERT-RNDR-01][EL-EXT-02] DynamicMapLayer export image renders', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId } = config;
-    const exportBodies: Promise<string>[] = [];
+    const exportResponses: Promise<{ status: number; contentType: string; body: Buffer }>[] = [];
     page.on('response', (response) => {
-      if (response.url().includes('/MapServer/export')) exportBodies.push(response.text());
+      if (response.url().includes('/MapServer/export')) {
+        exportResponses.push(response.body().then((body) => ({
+          status: response.status(),
+          contentType: response.headers()['content-type'] ?? '',
+          body,
+        })));
+      }
     });
     await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
     await waitForMapIdle(page);
 
-    const bodies = await Promise.all(exportBodies);
-    expect(bodies.length, 'DynamicMapLayer issued export requests').toBeGreaterThan(0);
-    for (const body of bodies) {
-      expect(body, 'MapServer export answered with an image').not.toContain('"error"');
+    const exports = await Promise.all(exportResponses);
+    expect(exports.length, 'DynamicMapLayer issued export requests').toBeGreaterThan(0);
+    for (const exported of exports) {
+      expect(exported.status, 'MapServer export HTTP status').toBe(200);
+      expect(exported.contentType, 'MapServer export content-type').toMatch(/^image\//i);
+      expect(exported.body.length, 'MapServer export non-empty image body').toBeGreaterThan(0);
+      if (exported.contentType.includes('image/png')) {
+        expect([...exported.body.subarray(0, 8)], 'MapServer export PNG magic').toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+      }
     }
 
     const notBlank = await assertMapNotBlank(page);
