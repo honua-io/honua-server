@@ -121,6 +121,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture warehouse-live-evidence "${PYTHON_BIN}" scripts/ci/warehouse-live-evidence.test.py
   run_fixture warehouse-live-validate "${PYTHON_BIN}" scripts/ci/warehouse_live_validate.test.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py
+  run_fixture previous-image-compat "${PYTHON_BIN}" scripts/ci/previous-image-compat.test.py
   run_fixture serving-smoke-verdict "${PYTHON_BIN}" scripts/ci/serving-smoke-verdict.test.py
   run_fixture scripts/ci/fixtures/validate-optional-pr-inputs.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-optional-pr-inputs.py
   run_fixture scripts/ci/fixtures/validate-pr-workflow-load.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-workflow-load.py
