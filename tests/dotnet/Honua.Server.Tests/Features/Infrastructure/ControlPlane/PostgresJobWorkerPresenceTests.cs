@@ -42,7 +42,7 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
-    public async Task HasRecentWorkerAsync_WorkerThatNeverAnnounces_IsKnownByItsRecentWorkUntilAnyWorkerAnnounces()
+    public async Task HasRecentWorkerAsync_WorkerThatNeverAnnounces_IsKnownByItsRecentWork()
     {
         await using var harness = await CreateHarnessAsync();
         var presence = new PostgresJobWorkerPresence(harness.Database);
@@ -60,6 +60,10 @@ public sealed class PostgresJobWorkerPresenceTests(DatabaseFixtureAdapter databa
         await presence.AnnounceAsync([RuntimeProfiles.Native], default);
         await AgePresenceAsync(harness, PastTheWindow);
         (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeFalse();
+
+        await SetHeartbeatAgeAsync(harness, worked.OperationId, TimeSpan.FromMinutes(5));
+        (await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, default)).Should().BeTrue();
+        (await presence.ListUnservedQueuedJobIdsAsync(default)).Should().NotContain(waiting);
     }
 
     [IntegrationTest]

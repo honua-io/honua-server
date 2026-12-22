@@ -116,18 +116,27 @@ internal sealed partial class PostgresHonuaLayerSink(
         return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
     }
 
-    // Replace and upsert decide what to write from the rows already there, so two of them on one table run in
-    // turn. An append conflicts only with a repeat of its own batch, which must see the first one's receipt.
+    // A repeat of a batch must see the first one's receipt, whatever its load mode. Replace and upsert also
+    // decide what to write from the rows already there, so two of them on one table run in turn.
     private static async Task WaitForConflictingLoadsAsync(
         NpgsqlTransaction transaction, HonuaLayerSinkRequest request, CancellationToken cancellationToken)
     {
-        var scope = request.LoadMode == HonuaLayerLoadMode.Append ? $"append:{request.BatchId}" : "reconcile";
+        var table = $"honua-layer-sink:{request.Schema}.{request.Table}";
+        await LockAsync(transaction, $"{table}:batch:{request.BatchId}", cancellationToken).ConfigureAwait(false);
+        if (request.LoadMode != HonuaLayerLoadMode.Append)
+        {
+            await LockAsync(transaction, $"{table}:reconcile", cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task LockAsync(NpgsqlTransaction transaction, string scope, CancellationToken cancellationToken)
+    {
         await using var command = new NpgsqlCommand(
             "SELECT pg_advisory_xact_lock(hashtextextended(@scope, 0))", transaction.Connection, transaction)
         {
             CommandTimeout = 0,
         };
-        command.Parameters.AddWithValue("scope", $"honua-layer-sink:{request.Schema}.{request.Table}:{scope}");
+        command.Parameters.AddWithValue("scope", scope);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

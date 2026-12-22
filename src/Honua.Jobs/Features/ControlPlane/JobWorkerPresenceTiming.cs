@@ -12,6 +12,9 @@ internal static class JobWorkerPresenceTiming
     // Long enough for a worker to be restarted, moved or upgraded without its operations being refused.
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
+    // A job heartbeat this long after the last announcement came from a worker that does not announce itself.
+    public static readonly TimeSpan LongestAnnounceGap = TimeSpan.FromMinutes(3);
+
     // A worker from a release that does not announce itself is known only by the jobs it ran. This long
     // after the last one it no longer counts, so such a worker has a day to be updated with the server.
     public static readonly TimeSpan UnannouncedWorkerWindow = TimeSpan.FromHours(24);

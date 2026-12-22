@@ -79,16 +79,20 @@ internal sealed class PostgresJobWorkerPresence(JobStoreDatabase database) : IJo
         EXISTS (
             SELECT 1 FROM {database.Table(TableName)} AS presence
             WHERE presence.runtime_profile = {runtimeProfile} AND presence.last_seen_at > now() - @window)
-        OR (NOT EXISTS (SELECT 1 FROM {database.Table(TableName)} AS presence WHERE presence.runtime_profile = {runtimeProfile})
-            AND EXISTS (
-                SELECT 1 FROM {database.Table(ExecutionJobRow.TableName)} AS worked
-                WHERE worked.runtime_profile = {runtimeProfile} AND worked.backend = '{ExecutionJobRow.LocalBackend}'
-                  AND worked.last_heartbeat_at > now() - @unannounced_window))
+        OR EXISTS (
+            SELECT 1 FROM {database.Table(ExecutionJobRow.TableName)} AS worked
+            WHERE worked.runtime_profile = {runtimeProfile} AND worked.backend = '{ExecutionJobRow.LocalBackend}'
+              AND worked.last_heartbeat_at > now() - @unannounced_window
+              AND NOT EXISTS (
+                  SELECT 1 FROM {database.Table(TableName)} AS presence
+                  WHERE presence.runtime_profile = {runtimeProfile}
+                    AND presence.last_seen_at > worked.last_heartbeat_at - @announce_gap))
         """;
 
     private static void AddWindows(NpgsqlCommand command)
     {
         command.Parameters.AddWithValue("window", JobWorkerPresenceTiming.Window);
         command.Parameters.AddWithValue("unannounced_window", JobWorkerPresenceTiming.UnannouncedWorkerWindow);
+        command.Parameters.AddWithValue("announce_gap", JobWorkerPresenceTiming.LongestAnnounceGap);
     }
 }

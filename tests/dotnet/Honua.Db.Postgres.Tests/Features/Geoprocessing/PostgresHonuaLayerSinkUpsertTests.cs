@@ -194,6 +194,31 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
     }
 
     [Fact]
+    public async Task LoadAsync_OneBatchSentAsAppendAndUpsertAtOnce_WritesItOnce()
+    {
+        await CreateParcelsAsync();
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(attempt => LoadAsync(
+            attempt % 2 == 0 ? HonuaLayerLoadMode.Append : HonuaLayerLoadMode.Upsert,
+            "shared-batch", "parcel_id", Feature("""{"parcel_id":"P9"}"""))));
+
+        Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target WHERE parcel_id = 'P9'"));
+    }
+
+    [Fact]
+    public async Task LoadAsync_UpsertWithAnEmptyArrayKey_DoesNotMatchANullKey()
+    {
+        await ExecuteAsync("""
+            CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, codes integer[], owner text, geom geometry(Geometry, 4326));
+            INSERT INTO "{0}".target (codes, owner) VALUES (NULL, 'Ana'), (ARRAY[1, 2], 'Ben');
+            """);
+
+        await UpsertAsync("codes", Feature("""{"codes":[],"owner":"Cy"}"""), Feature("""{"codes":[1,2],"owner":"Dee"}"""));
+
+        Assert.Equal("1:Ana,2:Dee,3:Cy", await ScalarAsync("SELECT string_agg(id || ':' || owner, ',' ORDER BY id) FROM \"{0}\".target"));
+    }
+
+    [Fact]
     public async Task LoadAsync_UpsertWaitingOnAnEditorWhoDeletesTheRow_InsertsTheFeature()
     {
         await CreateParcelsAsync();

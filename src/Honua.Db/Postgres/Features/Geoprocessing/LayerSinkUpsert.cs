@@ -86,9 +86,10 @@ internal sealed class LayerSinkUpsert(LayerSinkWrite write)
     }
 
     // Key values compare in their column type rather than as text. Wrapping both sides in an array makes
-    // a null key equal a null key while keeping the comparison an equality the planner can hash.
-    private string KeyMatch => string.Join(
-        " AND ", _keyFields.Select(key => $"ARRAY[{ExistingKey(key)}] = ARRAY[{IncomingKey(key)}]"));
+    // a null key equal a null key while keeping the comparison an equality the planner can hash. An array
+    // built from a null array equals one built from an empty array, so nullness is compared as well.
+    private string KeyMatch => string.Join(" AND ", _keyFields.Select(key =>
+        $"ARRAY[{ExistingKey(key)}] = ARRAY[{IncomingKey(key)}] AND ({ExistingKey(key)} IS NULL) = ({IncomingKey(key)} IS NULL)"));
 
     private string ExistingKey(string field) => KeyValue(field, new KeySource("existing", "existing"));
 
