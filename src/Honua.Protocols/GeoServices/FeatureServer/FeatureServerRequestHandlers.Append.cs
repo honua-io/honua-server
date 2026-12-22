@@ -290,9 +290,8 @@ internal static partial class FeatureServerEndpoints
             return rows;
         }
 
-        // A layer filter decides which rows can be updated, but a key is unique among the rows any layer can serve.
-        // The resource's own filter and row security still apply, so the answer never tells a caller about a row
-        // that no layer would serve them.
+        // A published layer's filter decides which rows can be updated through it, but a key is unique across the
+        // resource. The resource's own filter and row security still apply, so a row they hide is never disclosed.
         internal async Task<bool> IsStoredOutsideTheLayerAsync(
             string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
         {
