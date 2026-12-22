@@ -232,9 +232,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         actBudget.Should().Throw<TransformInputException>()
             .WithMessage($"*{OverlayUnionExecutor.HandledProcessId}*candidate budget*");
 
+        var cancelSide = side with { Budget = new SpatialCandidateBudget(OverlayUnionExecutor.HandledProcessId) };
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var actCancel = () => OverlayUnionExecutor.AddInputPieces([], inputFeature, side, cts.Token);
+        var actCancel = () => OverlayUnionExecutor.AddInputPieces([], inputFeature, cancelSide, cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
     }
 
