@@ -503,6 +503,5 @@ generic HTTP probe as an application client.
 
 - [Client compatibility matrix](../reference/compatibility/client-matrix.md)
 - [ImageServer Identify Reference](IMAGESERVER_IDENTIFY_REFERENCE.md)
-- [Portal Facade Seed Contract](PORTAL_FACADE_SEED_CONTRACT.md)
 - [Temporal Animation API](temporal-animation-api.md)
 - [VectorTileServer Reference](vector-tile-server.md)
