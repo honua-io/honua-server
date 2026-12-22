@@ -194,10 +194,10 @@ internal sealed partial class GeoServerImportService
     {
         public required FilteredResources FilteredResources { get; init; }
         public required GeoServerImportRequest Request { get; init; }
-        public required IReadOnlyDictionary<string, GeoServerLayerInfo> LayersById { get; init; }
-        public required IReadOnlyDictionary<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
+        public required Dictionary<string, GeoServerLayerInfo> LayersById { get; init; }
+        public required Dictionary<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
         public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
-        public required IReadOnlyDictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
+        public required Dictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
     }
 
     private async Task<MigrationApplyExecutionStepResult> ExecuteApplyStepAsync(
