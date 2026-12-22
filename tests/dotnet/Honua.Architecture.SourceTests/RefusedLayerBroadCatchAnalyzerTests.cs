@@ -331,5 +331,11 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
         Assert.Equal(18, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var importDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Import" });
+        Assert.Equal(18, importDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var sceneDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Scene" });
+        Assert.Equal(18, sceneDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }

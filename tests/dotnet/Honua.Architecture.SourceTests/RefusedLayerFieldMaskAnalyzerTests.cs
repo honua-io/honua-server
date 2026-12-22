@@ -141,9 +141,113 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
         Assert.Empty(coreDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
 
         var importDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Import" });
-        Assert.Empty(importDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+        Assert.Equal(4, importDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+
+        var sceneDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Scene" });
+        Assert.Equal(4, sceneDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
 
         var testPathDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Server", FilePath = "/repo/tests/Sample.cs" });
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+    }
+
+    [Fact]
+    public async Task HN0006b_LambdaAndAccessorScopes_EvaluateTheirOwnBodies()
+    {
+        const string source = """
+            using System;
+            using System.Threading.Tasks;
+
+            public sealed class EndpointMapper
+            {
+                public async Task SiblingMaskDoesNotProtectLambda()
+                {
+                    await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                    Func<Task> route = async () =>
+                    {
+                        await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+                    };
+                    await route();
+                }
+
+                public Task LambdaWithOwnMaskIsSafe()
+                {
+                    Func<Task> route = async () =>
+                    {
+                        await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+                        await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                    };
+                    return route();
+                }
+
+                public Task NestedLambdaWithoutMaskIsFlagged()
+                {
+                    Func<Task> outer = async () =>
+                    {
+                        await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                        Func<Task> inner = async () =>
+                        {
+                            await AccessPolicyHelpers.IsResourceAccessibleAsync();
+                        };
+                        await inner();
+                    };
+                    return outer();
+                }
+
+                public Task UncheckedAccessor
+                {
+                    get => AccessPolicyHelpers.EvaluateResourceAccessAsync();
+                }
+
+                public Task CheckedAccessor
+                {
+                    get
+                    {
+                        _ = AccessPolicyHelpers.IsResourceAccessibleAsync();
+                        return CallerVisibleSchema.HideMaskedFieldsAsync();
+                    }
+                }
+            }
+            """;
+
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = source, AssemblyName = "Honua.Server" });
+        var hn0006b = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId).ToArray();
+
+        Assert.Equal(3, hn0006b.Length);
+        Assert.All(hn0006b, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+        var messages = hn0006b.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.Contains(messages, m => m.Contains("'SiblingMaskDoesNotProtectLambda'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'NestedLambdaWithoutMaskIsFlagged'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'get_UncheckedAccessor'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task HN0006b_TopLevelStatements_EvaluatesTopLevelAndLambdaScopesSeparately()
+    {
+        const string uncheckedTopLevel = """
+            await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+            """;
+
+        var uncheckedDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = uncheckedTopLevel, AssemblyName = "Honua.Server" });
+        Assert.Single(uncheckedDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+
+        const string checkedTopLevel = """
+            await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+            await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+            """;
+
+        var checkedDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = checkedTopLevel, AssemblyName = "Honua.Server" });
+        Assert.Empty(checkedDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
+
+        const string lambdaInCheckedTopLevel = """
+            using System;
+            using System.Threading.Tasks;
+
+            await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+            Func<Task> route = async () => await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+            await route();
+            """;
+
+        var lambdaDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = lambdaInCheckedTopLevel, AssemblyName = "Honua.Server" });
+        Assert.Single(lambdaDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
     }
 }

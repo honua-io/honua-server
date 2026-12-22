@@ -108,6 +108,7 @@ internal static class ElevationAccessGuard
         ResolvedElevationLayer layer,
         CancellationToken cancellationToken)
     {
+        // honua-allow: HN0006b Raster elevation layer guard; no tabular attributes are exposed.
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             http,
             layer.Resource,

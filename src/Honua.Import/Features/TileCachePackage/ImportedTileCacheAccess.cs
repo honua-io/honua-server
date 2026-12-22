@@ -50,6 +50,7 @@ internal static class ImportedTileCacheAccess
         // the identifier binds to must allow the caller.
         foreach (var source in sources)
         {
+            // honua-allow: HN0006b ImmutableArchiveReadPolicy.AllowsCallerAsync enforces LayerReadSecurityResolver field masks and RLS scope.
             if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
                     context,
                     source.Resource,

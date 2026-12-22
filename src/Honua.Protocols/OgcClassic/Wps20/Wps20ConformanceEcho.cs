@@ -59,6 +59,40 @@ internal sealed class Wps20ConformanceEcho : IDisposable
         Enabled && (string.Equals(processId, ProcessId, StringComparison.Ordinal)
             || string.Equals(processId, Ets11ProcessAlias, StringComparison.Ordinal));
 
+    internal static string ResolveSafeResponseMediaType(string? mimeType)
+    {
+        if (string.IsNullOrWhiteSpace(mimeType))
+        {
+            return "text/plain";
+        }
+
+        if (!System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(mimeType, out var parsed)
+            || string.IsNullOrWhiteSpace(parsed.MediaType))
+        {
+            return "application/octet-stream";
+        }
+
+        return parsed.MediaType.ToLowerInvariant() switch
+        {
+            "text/plain" => "text/plain",
+            "application/xml" => "application/xml",
+            "text/xml" => "text/xml",
+            "application/json" => "application/json",
+            "application/geo+json" => "application/geo+json",
+            _ => "application/octet-stream"
+        };
+    }
+
+    internal static IResult CreateSafeContentResult(HttpContext context, EchoValue value)
+    {
+        var safeMediaType = ResolveSafeResponseMediaType(value.MimeType);
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        context.Response.Headers.ContentDisposition = "attachment";
+        return string.Equals(safeMediaType, "application/octet-stream", StringComparison.Ordinal)
+            ? Results.Bytes(Encoding.UTF8.GetBytes(value.Value), safeMediaType)
+            : Results.Content(value.Value, safeMediaType, Encoding.UTF8);
+    }
+
     internal async Task<EchoValue> ResolveInputAsync(EchoInput input, CancellationToken cancellationToken)
     {
         if (input.Kind != EchoValueKind.Reference)

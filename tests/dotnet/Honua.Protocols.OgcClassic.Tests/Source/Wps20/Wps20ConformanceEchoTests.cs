@@ -64,6 +64,55 @@ public sealed class Wps20ConformanceEchoTests
         await action.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    [UnitTheory]
+    [InlineData(null, "text/plain")]
+    [InlineData("", "text/plain")]
+    [InlineData("text/plain", "text/plain")]
+    [InlineData("TEXT/PLAIN; charset=utf-8", "text/plain")]
+    [InlineData("application/xml", "application/xml")]
+    [InlineData("text/xml", "text/xml")]
+    [InlineData("application/json", "application/json")]
+    [InlineData("application/geo+json", "application/geo+json")]
+    [InlineData("text/html", "application/octet-stream")]
+    [InlineData("text/html; charset=utf-8", "application/octet-stream")]
+    [InlineData("image/svg+xml", "application/octet-stream")]
+    [InlineData("application/xhtml+xml", "application/octet-stream")]
+    [InlineData("text/javascript", "application/octet-stream")]
+    [InlineData("not a valid media type", "application/octet-stream")]
+    public void ResolveSafeResponseMediaType_AllowsOnlyNonActiveMediaTypes(string? input, string expected)
+    {
+        Wps20ConformanceEcho.ResolveSafeResponseMediaType(input).Should().Be(expected);
+    }
+
+    [UnitTest]
+    public async Task ResolveInputAsync_RemoteDisallowedMediaType_IsNormalizedToOctetStream()
+    {
+        var options = Substitute.For<IOptionsMonitor<Wps20Options>>();
+        options.CurrentValue.Returns(new Wps20Options
+        {
+            EnableConformanceEcho = true,
+            ConformanceReferenceAllowedHosts = ["example.test"]
+        });
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns("Test");
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("payload", System.Text.Encoding.UTF8, "text/html")
+        };
+        using var echo = new Wps20ConformanceEcho(
+            options,
+            environment,
+            static (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") }),
+            _ => new StaticResponseHandler(response),
+            TimeSpan.FromSeconds(5));
+
+        var resolved = await echo.ResolveInputAsync(
+            new EchoInput("literalInput", EchoValueKind.Reference, "https://example.test/value", "text/plain"),
+            CancellationToken.None);
+
+        Wps20ConformanceEcho.ResolveSafeResponseMediaType(resolved.MimeType).Should().Be("application/octet-stream");
+    }
+
     private sealed class StaticResponseHandler(HttpResponseMessage response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

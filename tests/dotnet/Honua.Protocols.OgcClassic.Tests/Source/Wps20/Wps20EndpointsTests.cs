@@ -932,6 +932,57 @@ public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixt
         capabilities.Should().NotContain("hostile.example.test").And.NotContain("http://localhost/wps");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.SecurityTesting)]
+    [Endpoint("POST /wps")]
+    [Endpoint("GET /wps/conformance/results/{token}")]
+    public async Task ConformanceEcho_ActiveMediaType_IsServedAsOctetStreamAttachment()
+    {
+        const string rawBody = "<wps:Execute service='WPS' version='2.0.0' mode='sync' response='raw' xmlns:wps='http://www.opengis.net/wps/2.0' xmlns:ows='http://www.opengis.net/ows/2.0'><ows:Identifier>honua.cite.echo</ows:Identifier><wps:Input id='complexInput'><wps:Data mimeType='text/html'>&lt;div&gt;sample&lt;/div&gt;</wps:Data></wps:Input><wps:Output id='complexOutput' transmission='value'/></wps:Execute>";
+        using var rawContent = new StringContent(rawBody, Encoding.UTF8, "application/xml");
+        using var rawResponse = await _conformanceFixture.Client.PostAsync("/wps", rawContent);
+
+        rawResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        rawResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/octet-stream");
+        rawResponse.Content.Headers.ContentDisposition?.DispositionType.Should().Be("attachment");
+        rawResponse.Headers.TryGetValues("X-Content-Type-Options", out var rawNoSniff).Should().BeTrue();
+        rawNoSniff.Should().Contain("nosniff");
+
+        const string refBody = "<wps:Execute service='WPS' version='2.0.0' mode='sync' response='document' xmlns:wps='http://www.opengis.net/wps/2.0' xmlns:ows='http://www.opengis.net/ows/2.0'><ows:Identifier>honua.cite.echo</ows:Identifier><wps:Input id='complexInput'><wps:Data mimeType='text/html'>&lt;div&gt;sample&lt;/div&gt;</wps:Data></wps:Input><wps:Output id='complexOutput' transmission='reference'/></wps:Execute>";
+        using var refContent = new StringContent(refBody, Encoding.UTF8, "application/xml");
+        using var refExecResponse = await _conformanceFixture.Client.PostAsync("/wps", refContent);
+        var resultXml = await refExecResponse.Content.ReadAsStringAsync();
+        refExecResponse.StatusCode.Should().Be(HttpStatusCode.OK, resultXml);
+        XNamespace wps = "http://www.opengis.net/wps/2.0";
+        XNamespace xlink = "http://www.w3.org/1999/xlink";
+        var referenceElement = XDocument.Parse(resultXml).Descendants(wps + "Reference").Single();
+        referenceElement.Attribute("mimeType")?.Value.Should().Be("application/octet-stream");
+        var href = referenceElement.Attribute(xlink + "href")!.Value;
+
+        using var derefResponse = await _conformanceFixture.Client.GetAsync(href);
+        derefResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        derefResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/octet-stream");
+        derefResponse.Content.Headers.ContentDisposition?.DispositionType.Should().Be("attachment");
+        derefResponse.Headers.TryGetValues("X-Content-Type-Options", out var refNoSniff).Should().BeTrue();
+        refNoSniff.Should().Contain("nosniff");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SecurityTesting)]
+    [Endpoint("POST /wps")]
+    public async Task ConformanceEcho_AllowedMediaType_IsPreservedWithAttachmentHeaders()
+    {
+        const string body = "<wps:Execute service='WPS' version='2.0.0' mode='sync' response='raw' xmlns:wps='http://www.opengis.net/wps/2.0' xmlns:ows='http://www.opengis.net/ows/2.0'><ows:Identifier>honua.cite.echo</ows:Identifier><wps:Input id='complexInput'><wps:Data mimeType='application/xml'><sample>ok</sample></wps:Data></wps:Input><wps:Output id='complexOutput' transmission='value'/></wps:Execute>";
+        using var content = new StringContent(body, Encoding.UTF8, "application/xml");
+        using var response = await _conformanceFixture.Client.PostAsync("/wps", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
+        response.Content.Headers.ContentDisposition?.DispositionType.Should().Be("attachment");
+        response.Headers.TryGetValues("X-Content-Type-Options", out var noSniff).Should().BeTrue();
+        noSniff.Should().Contain("nosniff");
+    }
+
     private static WebAppFixture CreateConformanceFixture(
         string? environment = null,
         string? publicBaseUrl = null,

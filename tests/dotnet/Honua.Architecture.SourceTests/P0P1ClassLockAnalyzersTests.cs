@@ -24,63 +24,111 @@ public sealed class P0P1ClassLockAnalyzersTests
         using System.Data;
         using System.Data.Common;
 
-        public static class SqlIdentifier
+        namespace Honua.Core.Queries.Filters
         {
-            public static string QuoteIdentifier(string name) => $"\"{name}\"";
-        }
-
-        public static class JobStoreDatabase
-        {
-            public static string Table(string name) => $"\"honua\".\"{name}\"";
-        }
-
-        public static class RasterBlockSql
-        {
-            public static string All(string alias) => $"{alias}.rast";
-        }
-
-        public sealed record TargetTable(string QualifiedTable);
-
-        public sealed class FakeCommand : DbCommand
-        {
-            public FakeCommand() { }
-            public FakeCommand(string commandText) { CommandText = commandText; }
-            public override string CommandText { get; set; } = string.Empty;
-            public override int CommandTimeout { get; set; }
-            public override CommandType CommandType { get; set; }
-            public override bool DesignTimeVisible { get; set; }
-            public override UpdateRowSource UpdatedRowSource { get; set; }
-            protected override DbConnection? DbConnection { get; set; }
-            protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
-            protected override DbTransaction? DbTransaction { get; set; }
-            public override void Cancel() { }
-            public override int ExecuteNonQuery() => 0;
-            public override object? ExecuteScalar() => null;
-            public override void Prepare() { }
-            protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
-            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
-        }
-
-        public sealed class QueryRunner
-        {
-            private const string FixedTable = "items";
-            private readonly string _qualifiedTable = SqlIdentifier.QuoteIdentifier("items");
-
-            public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
+            public static class SqlIdentifier
             {
-                // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor, concatenation.
-                cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
-                cmd.CommandText += $" WHERE {rawWhere}";
-                cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
-                cmd.CommandText = $"SELECT 2 FROM {tableName}" + " ORDER BY 1";
-                _ = new FakeCommand($"SELECT * FROM {tableName}");
-                _ = new FakeCommand($"SELECT 3 FROM {tableName}" + " ORDER BY 1");
+                public static string QuoteIdentifier(string name) => $"\"{name}\"";
+            }
+        }
 
-                // Safe: const, readonly field, QuoteIdentifier, Table(const), RasterBlockSql, QualifiedTable.
-                cmd.CommandText = $"SELECT {RasterBlockSql.All("r")} FROM {FixedTable}";
-                cmd.CommandText = $"SELECT * FROM {_qualifiedTable} JOIN {target.QualifiedTable} ON true";
-                cmd.CommandText = $"SELECT * FROM {SqlIdentifier.QuoteIdentifier(tableName)}";
-                cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
+        namespace Honua.ControlPlane
+        {
+            public static class JobStoreDatabase
+            {
+                public static string Table(string name) => $"\"honua\".\"{name}\"";
+            }
+        }
+
+        namespace Honua.Db.Postgres.Features.Raster
+        {
+            public static class RasterBlockSql
+            {
+                public static string All(string alias) => $"{alias}.rast";
+            }
+        }
+
+        namespace Sample
+        {
+            using Honua.ControlPlane;
+            using Honua.Core.Queries.Filters;
+            using Honua.Db.Postgres.Features.Raster;
+
+            public static class SqlIdentifier
+            {
+                public static string QuoteIdentifier(string name) => name;
+            }
+
+            public static class RasterBlockSql
+            {
+                public static string All(string alias) => alias;
+            }
+
+            public sealed record TargetTable(string QualifiedTable);
+
+            public sealed class FakeCommand : DbCommand
+            {
+                public FakeCommand() { }
+                public FakeCommand(string commandText) { CommandText = commandText; }
+                public FakeCommand(DbConnection? connection, string cmdText) { CommandText = cmdText; DbConnection = connection; }
+                public override string CommandText { get; set; } = string.Empty;
+                public override int CommandTimeout { get; set; }
+                public override CommandType CommandType { get; set; }
+                public override bool DesignTimeVisible { get; set; }
+                public override UpdateRowSource UpdatedRowSource { get; set; }
+                protected override DbConnection? DbConnection { get; set; }
+                protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+                protected override DbTransaction? DbTransaction { get; set; }
+                public override void Cancel() { }
+                public override int ExecuteNonQuery() => 0;
+                public override object? ExecuteScalar() => null;
+                public override void Prepare() { }
+                protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
+                protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
+            }
+
+            public sealed class QueryRunner
+            {
+                private const string FixedTable = "items";
+                private readonly string _qualifiedTable = Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier("items");
+
+                public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
+                {
+                    // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor, concatenation.
+                    cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
+                    cmd.CommandText += $" WHERE {rawWhere}";
+                    cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
+                    cmd.CommandText = $"SELECT 2 FROM {tableName}" + " ORDER BY 1";
+                    _ = new FakeCommand($"SELECT * FROM {tableName}");
+                    _ = new FakeCommand($"SELECT 3 FROM {tableName}" + " ORDER BY 1");
+
+                    // Safe: const, canonical QuoteIdentifier, Table(const), canonical RasterBlockSql.
+                    cmd.CommandText = $"SELECT {Honua.Db.Postgres.Features.Raster.RasterBlockSql.All("r")} FROM {FixedTable}";
+                    cmd.CommandText = $"SELECT * FROM {Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(tableName)}";
+                    cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
+                }
+
+                public void RunBypassCases(FakeCommand cmd, string userInput, TargetTable target)
+                {
+                    cmd.CommandText = "SELECT * FROM " + userInput;
+                    cmd.CommandText += userInput;
+                    cmd.CommandText = string.Format("SELECT * FROM {0}", userInput);
+                    cmd.CommandText = string.Concat("SELECT * FROM ", userInput);
+
+                    var deferred = $"SELECT * FROM {userInput}";
+                    cmd.CommandText = deferred;
+
+                    var built = "SELECT * FROM ";
+                    built += userInput;
+                    cmd.CommandText = built;
+
+                    _ = new FakeCommand(cmdText: $"SELECT * FROM {userInput}", connection: null);
+
+                    cmd.CommandText = $"SELECT * FROM {_qualifiedTable}";
+                    cmd.CommandText = $"SELECT * FROM {target.QualifiedTable}";
+                    cmd.CommandText = $"SELECT * FROM {Sample.SqlIdentifier.QuoteIdentifier(userInput)}";
+                    cmd.CommandText = $"SELECT {Sample.RasterBlockSql.All("r")} FROM {FixedTable}";
+                }
             }
         }
         """;
@@ -214,12 +262,17 @@ public sealed class P0P1ClassLockAnalyzersTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(7, hn0002.Length);
+        Assert.Equal(18, hn0002.Length);
         Assert.All(hn0002, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0002.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Equal(5, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'limit'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'rawWhere'", StringComparison.Ordinal));
+        Assert.Equal(7, messages.Count(m => m.Contains("'userInput'", StringComparison.Ordinal)));
+        Assert.Single(messages, m => m.Contains("'_qualifiedTable'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'target.QualifiedTable'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'Sample.SqlIdentifier.QuoteIdentifier(userInput)'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'Sample.RasterBlockSql.All(\"r\")'", StringComparison.Ordinal));
     }
 
     [Fact]

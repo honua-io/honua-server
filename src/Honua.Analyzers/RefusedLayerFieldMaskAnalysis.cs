@@ -94,8 +94,8 @@ internal static class RefusedLayerFieldMaskAnalysis
             return true;
         }
 
-        var methodBody = FindEnclosingMethodBody(invocation);
-        return methodBody is not null && MethodChecksFieldMask(methodBody, context);
+        var scope = FindEnclosingMethodBody(invocation);
+        return scope is not null && MethodChecksFieldMask(scope, context);
     }
 
     private static SyntaxNode? FindEnclosingMethodBody(SyntaxNode node)
@@ -103,14 +103,20 @@ internal static class RefusedLayerFieldMaskAnalysis
         var current = node.Parent;
         while (current is not null)
         {
-            if (current is BaseMethodDeclarationSyntax method)
+            switch (current)
             {
-                return (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression;
-            }
-
-            if (current is LocalFunctionStatementSyntax localFn)
-            {
-                return (SyntaxNode?)localFn.Body ?? localFn.ExpressionBody?.Expression;
+                case AnonymousFunctionExpressionSyntax anonymous:
+                    return anonymous.Body;
+                case BaseMethodDeclarationSyntax method:
+                    return (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression;
+                case LocalFunctionStatementSyntax localFn:
+                    return (SyntaxNode?)localFn.Body ?? localFn.ExpressionBody?.Expression;
+                case AccessorDeclarationSyntax accessor:
+                    return (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression;
+                case GlobalStatementSyntax globalStatement:
+                    return globalStatement.Parent as CompilationUnitSyntax;
+                case CompilationUnitSyntax:
+                    return null;
             }
 
             current = current.Parent;
@@ -120,6 +126,24 @@ internal static class RefusedLayerFieldMaskAnalysis
     }
 
     private static bool MethodChecksFieldMask(SyntaxNode body, SyntaxNodeAnalysisContext context)
+    {
+        if (body is CompilationUnitSyntax compilationUnit)
+        {
+            foreach (var globalStatement in compilationUnit.Members.OfType<GlobalStatementSyntax>())
+            {
+                if (BodyChecksFieldMask(globalStatement.Statement, context))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return BodyChecksFieldMask(body, context);
+    }
+
+    private static bool BodyChecksFieldMask(SyntaxNode body, SyntaxNodeAnalysisContext context)
     {
         foreach (var invocation in body.DescendantNodesAndSelf(RefusedLayerSyntaxHelpers.IsSameFunctionBody).OfType<InvocationExpressionSyntax>())
         {

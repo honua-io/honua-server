@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -15,33 +17,55 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "HN0002";
 
-    // Canonical identifier/literal quoting and qualification helper method names.
-    private static readonly ImmutableHashSet<string> SafeHoleHelperNames =
+    private static readonly SymbolDisplayFormat FullTypeNameFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
+
+    // Canonical identifier/literal quoting and qualification helpers qualified by full type name.
+    private static readonly ImmutableDictionary<string, ImmutableHashSet<string>> SafeHoleHelpers =
+        ImmutableDictionary.CreateRange(
+            StringComparer.Ordinal,
+            new[]
+            {
+                HelperEntry("Honua.Core.Queries.Filters.SqlIdentifier", "QuoteIdentifier"),
+                HelperEntry("Honua.ControlPlane.JobStoreDatabase", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Postgres.Features.Infrastructure.SchemaSearchPath", "ValidateAndQuote", "QualifyTable"),
+                HelperEntry("Honua.Db.Postgres.Queries.Filters.PostgresSqlDialect", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Postgres.Queries.Filters.PostgresSqlFilterTranslator", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Postgres.Features.Infrastructure.PostgresSessionSettingsVerificationService", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.SqlServer.Queries.Filters.SqlServerSqlDialect", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Oracle.Queries.Filters.OracleSqlDialect", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.MySql.Queries.Filters.MySqlSqlDialect", "QuoteIdentifier", "QuoteLiteral"),
+                HelperEntry("Honua.Db.Redshift.Queries.Filters.RedshiftSqlDialect", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Snowflake.Queries.Filters.SnowflakeSqlDialect", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Databricks.Queries.Filters.DatabricksSqlDialect", "QuoteIdentifier", "QuoteLiteral"),
+                HelperEntry("Honua.Db.DuckDB.Queries.Filters.DuckDbSqlDialect", "QuoteIdentifier", "QuoteLiteral"),
+                HelperEntry("Honua.Db.DuckDB.Features.Infrastructure.DuckDBExternalSourceSql", "QuoteIdentifier", "QuoteLiteral"),
+                HelperEntry("Honua.Geocoding.Features.Geocoding.Providers.LocalPostgisGeocodeProvider", "QuoteIdentifier"),
+                HelperEntry("Honua.Db.Postgres.Features.Admin.PostgreSqlLayerPublishingService", "QuoteLiteral"),
+            });
+
+    private static readonly ImmutableHashSet<string> SafeTableReceiverTypes =
         ImmutableHashSet.Create(
             StringComparer.Ordinal,
-            "QuoteIdentifier",
-            "QuoteQualifiedIdentifier",
-            "QuoteTableName",
-            "QuoteQualifiedName",
-            "QuoteLiteral",
-            "FormatIdentifier",
-            "EscapeIdentifier",
-            "QualifyTable",
-            "ValidateAndQuote");
+            "Honua.ControlPlane.JobStoreDatabase");
 
     // Allowlisted internal SQL-fragment builder types verified during the GA SQL interpolation audit.
-    private static readonly ImmutableHashSet<string> SafeSqlBuilderTypeNames =
+    private static readonly ImmutableHashSet<string> SafeSqlBuilderTypes =
         ImmutableHashSet.Create(
             StringComparer.Ordinal,
-            "RasterBlockSql",
-            "DatumTransformSql",
-            "GeometryRepairSql",
-            "DatumSamplePointSql",
-            "RasterGridFrameSql",
-            "RasterCorrectedNearestSql",
-            "RasterMosaicSql",
-            "RasterTileProvenanceSql",
-            "RasterWebMercatorSql");
+            "Honua.Db.Postgres.Features.Raster.RasterBlockSql",
+            "Honua.Db.Postgres.Features.FeatureStore.Services.DatumTransformSql",
+            "Honua.Db.Postgres.Features.Geometry.GeometryRepairSql",
+            "Honua.Db.Postgres.Features.Raster.DatumSamplePointSql",
+            "Honua.Db.Postgres.Features.Raster.RasterGridFrameSql",
+            "Honua.Db.Postgres.Features.Raster.RasterCorrectedNearestSql",
+            "Honua.Db.Postgres.Features.Raster.RasterMosaicSql",
+            "Honua.Db.Postgres.Features.Raster.RasterTileProvenanceSql",
+            "Honua.Db.Postgres.Features.Raster.RasterWebMercatorSql");
+
+    private static KeyValuePair<string, ImmutableHashSet<string>> HelperEntry(string fullTypeName, params string[] methodNames)
+        => new(fullTypeName, methodNames.ToImmutableHashSet(StringComparer.Ordinal));
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
@@ -86,19 +110,17 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        InspectSqlExpression(assignment.Right, context);
+        InspectSqlExpression(
+            assignment.Right,
+            context,
+            flagNonConstantOperand: assignment.IsKind(SyntaxKind.AddAssignmentExpression),
+            visitedLocals: new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
     }
 
     private static void AnalyzeObjectCreation(SyntaxNodeAnalysisContext context)
     {
         var creation = (BaseObjectCreationExpressionSyntax)context.Node;
         if (creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0)
-        {
-            return;
-        }
-
-        var firstArg = creation.ArgumentList.Arguments[0].Expression;
-        if (!ContainsInterpolatedString(firstArg))
         {
             return;
         }
@@ -113,16 +135,56 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (ctor.Parameters.Length == 0
-            || ctor.Parameters[0].Type.SpecialType != SpecialType.System_String)
+        var commandTextArgument = FindCommandTextArgument(creation.ArgumentList, ctor);
+        if (commandTextArgument is null)
         {
             return;
         }
 
-        InspectSqlExpression(firstArg, context);
+        InspectSqlExpression(
+            commandTextArgument,
+            context,
+            flagNonConstantOperand: false,
+            visitedLocals: new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
     }
 
-    private static void InspectSqlExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+    private static ExpressionSyntax? FindCommandTextArgument(ArgumentListSyntax argumentList, IMethodSymbol ctor)
+    {
+        for (var i = 0; i < argumentList.Arguments.Count; i++)
+        {
+            var argument = argumentList.Arguments[i];
+            IParameterSymbol? parameter = null;
+            if (argument.NameColon is not null)
+            {
+                var name = argument.NameColon.Name.Identifier.Text;
+                parameter = ctor.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+            }
+            else if (i < ctor.Parameters.Length)
+            {
+                parameter = ctor.Parameters[i];
+            }
+
+            if (parameter is not null && IsCommandTextParameter(parameter))
+            {
+                return argument.Expression;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsCommandTextParameter(IParameterSymbol parameter)
+        => parameter.Type.SpecialType == SpecialType.System_String
+            && (parameter.Ordinal == 0
+                || string.Equals(parameter.Name, "cmdText", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parameter.Name, "commandText", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parameter.Name, "sql", StringComparison.OrdinalIgnoreCase));
+
+    private static void InspectSqlExpression(
+        ExpressionSyntax expression,
+        SyntaxNodeAnalysisContext context,
+        bool flagNonConstantOperand,
+        HashSet<ILocalSymbol> visitedLocals)
     {
         expression = UnwrapParentheses(expression);
         switch (expression)
@@ -131,20 +193,219 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 InspectInterpolatedSql(interpolated, context);
                 break;
             case ConditionalExpressionSyntax conditional:
-                InspectSqlExpression(conditional.WhenTrue, context);
-                InspectSqlExpression(conditional.WhenFalse, context);
+                InspectSqlExpression(conditional.WhenTrue, context, flagNonConstantOperand, visitedLocals);
+                InspectSqlExpression(conditional.WhenFalse, context, flagNonConstantOperand, visitedLocals);
                 break;
             case SwitchExpressionSyntax switchExpression:
                 foreach (var arm in switchExpression.Arms)
                 {
-                    InspectSqlExpression(arm.Expression, context);
+                    InspectSqlExpression(arm.Expression, context, flagNonConstantOperand, visitedLocals);
                 }
                 break;
             case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression):
-                InspectSqlExpression(binary.Left, context);
-                InspectSqlExpression(binary.Right, context);
+                InspectSqlExpression(binary.Left, context, flagNonConstantOperand: true, visitedLocals);
+                InspectSqlExpression(binary.Right, context, flagNonConstantOperand: true, visitedLocals);
+                break;
+            case InvocationExpressionSyntax invocation:
+                InspectInvocationSql(invocation, context, flagNonConstantOperand, visitedLocals);
+                break;
+            case IdentifierNameSyntax identifier:
+                InspectIdentifierSql(identifier, context, flagNonConstantOperand, visitedLocals);
+                break;
+            default:
+                if (flagNonConstantOperand
+                    && !IsSafeHole(expression, context.SemanticModel, context.CancellationToken))
+                {
+                    ReportUnsafe(expression, context);
+                }
                 break;
         }
+    }
+
+    private static void InspectInvocationSql(
+        InvocationExpressionSyntax invocation,
+        SyntaxNodeAnalysisContext context,
+        bool flagNonConstantOperand,
+        HashSet<ILocalSymbol> visitedLocals)
+    {
+        if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is IMethodSymbol method
+            && method.ContainingType?.SpecialType == SpecialType.System_String
+            && (string.Equals(method.Name, "Format", StringComparison.Ordinal)
+                || string.Equals(method.Name, "Concat", StringComparison.Ordinal)))
+        {
+            var isFormat = string.Equals(method.Name, "Format", StringComparison.Ordinal);
+            for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
+            {
+                var arg = invocation.ArgumentList.Arguments[i];
+                if (isFormat && i == 0 && IsFormatProvider(arg.Expression, context))
+                {
+                    continue;
+                }
+
+                InspectSqlExpression(arg.Expression, context, flagNonConstantOperand: true, visitedLocals);
+            }
+
+            return;
+        }
+
+        if (flagNonConstantOperand
+            && !IsSafeHole(invocation, context.SemanticModel, context.CancellationToken))
+        {
+            ReportUnsafe(invocation, context);
+        }
+    }
+
+    private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+    {
+        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
+        if (type is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(GetFullTypeName(type), "System.IFormatProvider", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return type.AllInterfaces.Any(
+            iface => string.Equals(GetFullTypeName(iface), "System.IFormatProvider", StringComparison.Ordinal));
+    }
+
+    private static void InspectIdentifierSql(
+        IdentifierNameSyntax identifier,
+        SyntaxNodeAnalysisContext context,
+        bool flagNonConstantOperand,
+        HashSet<ILocalSymbol> visitedLocals)
+    {
+        if (context.SemanticModel.GetConstantValue(identifier, context.CancellationToken).HasValue)
+        {
+            return;
+        }
+
+        var symbol = context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken).Symbol;
+        if (IsSafeSymbolHole(symbol))
+        {
+            return;
+        }
+
+        if (symbol is ILocalSymbol local)
+        {
+            if (!visitedLocals.Add(local))
+            {
+                return;
+            }
+
+            if (InspectLocalFlow(local, identifier, context, flagNonConstantOperand, visitedLocals))
+            {
+                return;
+            }
+        }
+
+        if (flagNonConstantOperand)
+        {
+            ReportUnsafe(identifier, context);
+        }
+    }
+
+    private static bool InspectLocalFlow(
+        ILocalSymbol local,
+        IdentifierNameSyntax usage,
+        SyntaxNodeAnalysisContext context,
+        bool flagNonConstantOperand,
+        HashSet<ILocalSymbol> visitedLocals)
+    {
+        var traced = false;
+
+        foreach (var syntaxRef in local.DeclaringSyntaxReferences)
+        {
+            if (syntaxRef.SyntaxTree != usage.SyntaxTree)
+            {
+                continue;
+            }
+
+            if (syntaxRef.GetSyntax(context.CancellationToken) is VariableDeclaratorSyntax
+                {
+                    Initializer.Value: { } initializer
+                })
+            {
+                if (IsTraceableSqlExpression(initializer))
+                {
+                    InspectSqlExpression(initializer, context, flagNonConstantOperand, visitedLocals);
+                    traced = true;
+                }
+                else if (IsSafeHole(initializer, context.SemanticModel, context.CancellationToken))
+                {
+                    traced = true;
+                }
+            }
+        }
+
+        var scope = FindEnclosingFunctionBody(usage);
+        if (scope is not null)
+        {
+            foreach (var assignment in scope
+                         .DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody)
+                         .OfType<AssignmentExpressionSyntax>())
+            {
+                if (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                    && !assignment.IsKind(SyntaxKind.AddAssignmentExpression))
+                {
+                    continue;
+                }
+
+                var target = context.SemanticModel.GetSymbolInfo(assignment.Left, context.CancellationToken).Symbol;
+                if (!SymbolEqualityComparer.Default.Equals(target, local))
+                {
+                    continue;
+                }
+
+                traced = true;
+                InspectSqlExpression(
+                    assignment.Right,
+                    context,
+                    flagNonConstantOperand: assignment.IsKind(SyntaxKind.AddAssignmentExpression) || flagNonConstantOperand,
+                    visitedLocals);
+            }
+        }
+
+        return traced;
+    }
+
+    private static bool IsTraceableSqlExpression(ExpressionSyntax expression)
+    {
+        expression = UnwrapParentheses(expression);
+        return expression is InterpolatedStringExpressionSyntax
+            or ConditionalExpressionSyntax
+            or SwitchExpressionSyntax
+            or BinaryExpressionSyntax
+            or InvocationExpressionSyntax
+            or IdentifierNameSyntax;
+    }
+
+    private static SyntaxNode? FindEnclosingFunctionBody(SyntaxNode node)
+    {
+        var current = node.Parent;
+        while (current is not null)
+        {
+            switch (current)
+            {
+                case AnonymousFunctionExpressionSyntax anonymous:
+                    return anonymous.Body;
+                case BaseMethodDeclarationSyntax method:
+                    return (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression;
+                case LocalFunctionStatementSyntax localFn:
+                    return (SyntaxNode?)localFn.Body ?? localFn.ExpressionBody?.Expression;
+                case AccessorDeclarationSyntax accessor:
+                    return (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression;
+                case CompilationUnitSyntax:
+                    return null;
+            }
+
+            current = current.Parent;
+        }
+
+        return null;
     }
 
     private static void InspectInterpolatedSql(
@@ -159,25 +420,13 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            context.ReportDiagnostic(
-                Diagnostic.Create(Rule, interpolation.Expression.GetLocation(), interpolation.Expression.ToString()));
+            ReportUnsafe(interpolation.Expression, context);
         }
     }
 
-    private static bool ContainsInterpolatedString(ExpressionSyntax expression)
-    {
-        expression = UnwrapParentheses(expression);
-        return expression switch
-        {
-            InterpolatedStringExpressionSyntax => true,
-            ConditionalExpressionSyntax conditional =>
-                ContainsInterpolatedString(conditional.WhenTrue) || ContainsInterpolatedString(conditional.WhenFalse),
-            BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression) =>
-                ContainsInterpolatedString(binary.Left) || ContainsInterpolatedString(binary.Right),
-            SwitchExpressionSyntax => true,
-            _ => false,
-        };
-    }
+    private static void ReportUnsafe(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+        => context.ReportDiagnostic(
+            Diagnostic.Create(Rule, expression.GetLocation(), expression.ToString()));
 
     private static bool IsCommandTextTarget(ExpressionSyntax left)
         => left switch
@@ -266,7 +515,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     {
         if (symbol is IFieldSymbol field)
         {
-            return field.IsConst || field.IsReadOnly;
+            return field.IsConst;
         }
 
         if (symbol is ILocalSymbol local)
@@ -276,13 +525,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 
         if (symbol is IPropertySymbol property)
         {
-            if (SafeSqlBuilderTypeNames.Contains(property.ContainingType?.Name ?? string.Empty))
-            {
-                return true;
-            }
-
-            return (property.IsReadOnly || property.SetMethod?.IsInitOnly == true)
-                && string.Equals(property.Name, "QualifiedTable", StringComparison.Ordinal);
+            return SafeSqlBuilderTypes.Contains(GetFullTypeName(property.ContainingType));
         }
 
         return false;
@@ -298,16 +541,25 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        if (SafeHoleHelperNames.Contains(method.Name)
-            || SafeSqlBuilderTypeNames.Contains(method.ContainingType?.Name ?? string.Empty))
+        var fullTypeName = GetFullTypeName(method.ContainingType);
+        if (SafeSqlBuilderTypes.Contains(fullTypeName))
         {
             return true;
         }
 
-        // Allow JobStoreDatabase.Table("constant_name") / Database.Table("constant_name") when args are constant.
+        if (SafeHoleHelpers.TryGetValue(fullTypeName, out var allowedMethods)
+            && allowedMethods.Contains(method.Name))
+        {
+            return true;
+        }
+
         return string.Equals(method.Name, "Table", StringComparison.Ordinal)
+            && SafeTableReceiverTypes.Contains(fullTypeName)
             && AllArgumentsAreConstant(invocation, semanticModel, cancellationToken);
     }
+
+    private static string GetFullTypeName(ITypeSymbol? type)
+        => type is null ? string.Empty : type.ToDisplayString(FullTypeNameFormat);
 
     private static bool AllArgumentsAreConstant(
         InvocationExpressionSyntax invocation,
