@@ -91,7 +91,7 @@ jobs:
           jq -e \
             --arg repo "${GITHUB_REPOSITORY}" \
             --arg sha "${CANDIDATE_SHA}" \
-            '.repository.full_name == $repo and .head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/alerting-enabled-candidate.yml"' \
+            '.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and .conclusion == "success" and (.event | startswith("pull_request") | not)' \
             <<<"${run_json}" >/dev/null
           echo "run_id=${EVIDENCE_RUN_ID}" >> "$GITHUB_OUTPUT"
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression checks for workflow OIDC guards, cache writes, and artifact provenance."""
 
+import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -212,18 +214,48 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         self.assertIn("steps.trusted-base.outcome == 'success'", select_if)
         self.assertIn("head.repo.full_name == github.repository", select_if)
 
-    def test_alerting_candidate_verifies_evidence_run_identity(self) -> None:
-        wf = load_workflow("alerting-enabled-candidate.yml")
-        job = wf["jobs"]["postgres-webhook-e2e"]
-        verify = step_by_name(job, "Verify evidence run identity")
-        self.assertEqual(verify.get("id"), "evidence_run")
-        self.assertEqual((verify.get("env") or {}).get("EVIDENCE_RUN_ID"), "${{ inputs.evidence_run_id }}")
-        self.assertIn("^[1-9][0-9]*$", verify["run"])
-        self.assertIn(".repository.full_name == $repo", verify["run"])
-        self.assertIn(".head_sha == $sha", verify["run"])
-        self.assertIn('.conclusion == "success"', verify["run"])
-        self.assertIn('.path == ".github/workflows/alerting-enabled-candidate.yml"', verify["run"])
+    def test_alerting_candidate_accepts_only_successful_same_repository_runs(self) -> None:
+        job = load_workflow("alerting-enabled-candidate.yml")["jobs"]["postgres-webhook-e2e"]
+        script = step_by_name(job, "Verify evidence run identity")["run"]
+        repository = "example/server"
+        candidate = "a" * 40
+        accepted = {
+            "repository": {"full_name": repository},
+            "head_repository": {"full_name": repository},
+            "head_sha": candidate,
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+        }
+        cases = [
+            ("dispatched run", "42", accepted, True),
+            ("run id is not a number", "42/jobs", accepted, False),
+            ("fork", "42", {**accepted, "head_repository": {"full_name": "fork/server"}}, False),
+            ("other commit", "42", {**accepted, "head_sha": "b" * 40}, False),
+            ("failed run", "42", {**accepted, "conclusion": "failure"}, False),
+            ("pull request", "42", {**accepted, "event": "pull_request"}, False),
+            ("pull request target", "42", {**accepted, "event": "pull_request_target"}, False),
+        ]
+        for name, run_id, run, expected in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                result = subprocess.run(
+                    ["bash", "-c", 'gh() { printf "%s" "$RUN_JSON"; }\n' + script],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_REPOSITORY": repository,
+                        "EVIDENCE_RUN_ID": run_id,
+                        "CANDIDATE_SHA": candidate,
+                        "RUN_JSON": json.dumps(run),
+                    },
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+                self.assertEqual(output.exists(), expected)
 
+    def test_alerting_candidate_downloads_from_the_verified_run(self) -> None:
+        job = load_workflow("alerting-enabled-candidate.yml")["jobs"]["postgres-webhook-e2e"]
         download = step_by_name(job, "Download exact-candidate hosted evidence")
         self.assertEqual((download.get("with") or {}).get("run-id"), "${{ steps.evidence_run.outputs.run_id }}")
 
