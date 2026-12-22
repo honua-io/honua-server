@@ -242,15 +242,22 @@ public sealed class ServerSecurityHardeningTests
         tenant.Source.Returns(TenantContextSource.Claim);
 
         services.AddApiVersioning();
+        services.AddHttpContextAccessor();
         services.AddSingleton(tenant);
         services.AddSingleton(CreateEnterpriseLicense());
+        services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, AdminPermissionAuthorizationHandler>();
         services.Configure<TenantContextOptions>(options => options.Enabled = true);
         services.AddAuthentication(AuthenticationExtensions.ApiKeyScheme)
             .AddScheme<TestAdminAuthOptions, TestAdminAuthHandler>(
                 AuthenticationExtensions.ApiKeyScheme,
                 options => options.TenantId = tenantId);
         services.AddAuthorization(options =>
-            options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy => policy.RequireAuthenticatedUser()));
+            options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.RequireRole("admin", AdminApiKeyPermission.ApprovedOperationRole, AdminApiKeyPermission.ScopedAdminRole);
+                policy.AddRequirements(new AdminPermissionRequirement());
+            }));
     }
 
     private static ILicenseEntitlementService CreateEnterpriseLicense()

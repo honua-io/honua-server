@@ -12,6 +12,7 @@ process.env.OL_TEST_PAGE_NONCE = randomUUID();
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
+  forbidOnly: !!process.env.CI,
   timeout: 60_000,
   retries: 0,
   workers: 1,

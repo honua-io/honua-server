@@ -47,7 +47,6 @@ public sealed class GatedBootExitTests
     public async Task RefusedContractMigration_ExitsWithRefusalCodeAndWritesNoCrashDump()
     {
         var serverAssembly = LocateServerAssembly(AppContext.BaseDirectory);
-        var serverDirectory = Path.GetDirectoryName(serverAssembly)!;
 
         await using var container = new PostgreSqlBuilder()
             .WithImage(PostgisImage)
@@ -69,21 +68,38 @@ public sealed class GatedBootExitTests
         await SeedExistingDatabaseAsync(connectionString);
 
         await using var kms = await TestAwsKmsContainer.StartForHostAsync();
-
-        var dumpDirectory = Path.Join(Path.GetTempPath(), "honua-gated-boot-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dumpDirectory);
-        var dumpPath = Path.Join(dumpDirectory, "gated-boot.dmp");
-        var dumpsBefore = SnapshotCrashDumps(serverDirectory, dumpDirectory);
-
-        var start = CreateProcessStart(serverAssembly, connectionString, dumpPath);
-        RefusedBootRun.ConfigureManagedKeys(start, kms);
-        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
-        var dumpsCreated = SnapshotCrashDumps(serverDirectory, dumpDirectory)
-            .Where(path => !dumpsBefore.Contains(path))
-            .ToArray();
-
+        var (run, dumpsCreated) = await RunWithTempDumpDirectoryAsync(serverAssembly, connectionString, kms);
         AssertRefused(run, dumpsCreated);
         await AssertMigrationJournalUnchangedAsync(connectionString);
+    }
+
+    private static async Task<(RefusedBootRun Run, string[] DumpsCreated)> RunWithTempDumpDirectoryAsync(
+        string serverAssembly,
+        string connectionString,
+        TestAwsKmsContainer kms)
+    {
+        var serverDirectory = Path.GetDirectoryName(serverAssembly)!;
+        var dumpDirectory = Path.Join(Path.GetTempPath(), "honua-gated-boot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dumpDirectory);
+        try
+        {
+            var dumpPath = Path.Join(dumpDirectory, "gated-boot.dmp");
+            var dumpsBefore = SnapshotCrashDumps(serverDirectory, dumpDirectory);
+            var start = CreateProcessStart(serverAssembly, connectionString, dumpPath);
+            RefusedBootRun.ConfigureManagedKeys(start, kms);
+            var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+            var dumpsCreated = SnapshotCrashDumps(serverDirectory, dumpDirectory)
+                .Where(path => !dumpsBefore.Contains(path))
+                .ToArray();
+            return (run, dumpsCreated);
+        }
+        finally
+        {
+            if (Directory.Exists(dumpDirectory))
+            {
+                Directory.Delete(dumpDirectory, recursive: true);
+            }
+        }
     }
 
     private static ProcessStartInfo CreateProcessStart(string serverAssembly, string connectionString, string dumpPath)

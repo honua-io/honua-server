@@ -228,10 +228,10 @@ public sealed class PdalPointCloudConvertExecutorTests
     public async Task Translate_OversizedSource_RejectedAgainstMaxArtifactBytes()
     {
         var runner = FakeGdalCommandRunner.Failing(1, "n/a");
-        var executor = NewExecutor(runner, out var scratch);
+        var executor = NewExecutor(runner, out var scratch, maxArtifactBytes: 1024);
         try
         {
-            var oversized = new byte[60L * 1024L * 1024L];
+            var oversized = new byte[2048];
             var job = GdalJobFactory.Job(
                 PdalPointCloudConvertJobExecutor.HandledProcessId,
                 ("source", Convert.ToBase64String(oversized)));
@@ -369,11 +369,14 @@ public sealed class PdalPointCloudConvertExecutorTests
         return header;
     }
 
-    private static PdalPointCloudConvertJobExecutor NewExecutor(IGdalCommandRunner runner, out string scratch)
+    private static PdalPointCloudConvertJobExecutor NewExecutor(
+        IGdalCommandRunner runner,
+        out string scratch,
+        long maxArtifactBytes = 50L * 1024L * 1024L)
     {
         scratch = GdalCli.NewScratch(ScratchSuite);
         return new PdalPointCloudConvertJobExecutor(
-            runner, GdalJobFactory.Options(scratch), NullLogger<PdalPointCloudConvertJobExecutor>.Instance);
+            runner, GdalJobFactory.Options(scratch, maxArtifactBytes: maxArtifactBytes), NullLogger<PdalPointCloudConvertJobExecutor>.Instance);
     }
 
     private static void CleanupScratch(string scratch) => GdalCli.CleanupScratch(scratch);

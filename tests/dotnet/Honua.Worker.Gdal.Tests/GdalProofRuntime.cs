@@ -43,8 +43,20 @@ internal static class GdalProofRuntime
             IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
         {
             var args = arguments.ToArray();
-            var mountIndex = Array.IndexOf(args, "-v") + 1;
-            var workIndex = Array.IndexOf(args, "-w") + 1;
+            var mountFlagIndex = Array.IndexOf(args, "-v");
+            var workFlagIndex = Array.IndexOf(args, "-w");
+            if (mountFlagIndex < 0 || mountFlagIndex + 1 >= args.Length)
+            {
+                throw new InvalidOperationException("Docker command is missing the required '-v <mount>' argument.");
+            }
+
+            if (workFlagIndex < 0 || workFlagIndex + 1 >= args.Length)
+            {
+                throw new InvalidOperationException("Docker command is missing the required '-w <workdir>' argument.");
+            }
+
+            var mountIndex = mountFlagIndex + 1;
+            var workIndex = workFlagIndex + 1;
             var workspace = args[workIndex];
             for (var i = workIndex; i < args.Length; i++)
             {

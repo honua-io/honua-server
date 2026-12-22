@@ -174,5 +174,3 @@ boundary-verified and smoke-tested, versioned `<base>-dev.g<sha7>`, with no
 release attestations. Dev images are never candidates: the immutable-tag guard
 and the release manifest builder refuse `dev-*` tags. Dev images older than
 seven days are pruned daily, and the newest one is always kept.
-
-See also [AOT serving image size measurements](../../internal/ci/aot-image-size.md).

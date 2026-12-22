@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Infrastructure;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -91,6 +92,49 @@ public sealed class ArchiveExtractionSafetyTests
             () => service.PreviewFileAsync(stream, "mixed.zip"));
 
         exception.Message.Should().Contain("required .shp and .dbf");
+    }
+
+    [Theory]
+    [InlineData("../escape.shp")]
+    [InlineData("sub/../../escape.shp")]
+    [InlineData("/etc/passwd")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void CombineScratchComponentPath_TraversalOrRootedEntry_ThrowsInvalidDataException(string entryName)
+    {
+        var scratchDir = Path.Join(Path.GetTempPath(), $"honua-zipslip-{Guid.NewGuid():N}");
+
+        var act = () => StreamingFileImportService.CombineScratchComponentPath(scratchDir, entryName);
+
+        act.Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
+    public void CombineScratchComponentPath_BackslashTraversalEntry_NeverEscapesScratchDir()
+    {
+        var scratchDir = Path.GetFullPath(Path.Join(Path.GetTempPath(), $"honua-zipslip-{Guid.NewGuid():N}"));
+        var rootPrefix = scratchDir.EndsWith(Path.DirectorySeparatorChar)
+            ? scratchDir
+            : scratchDir + Path.DirectorySeparatorChar;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var act = () => StreamingFileImportService.CombineScratchComponentPath(scratchDir, @"sub\..\..\escape.shp");
+            act.Should().Throw<InvalidDataException>();
+            return;
+        }
+
+        // On Unix, backslash is a literal filename character, not a separator; the resolved path stays inside scratchDir.
+        var resolved = StreamingFileImportService.CombineScratchComponentPath(scratchDir, @"sub\..\..\escape.shp");
+        resolved.Should().StartWith(rootPrefix);
+    }
+
+    [Fact]
+    public void CombineScratchComponentPath_ValidNestedEntry_StaysInsideScratchDir()
+    {
+        var scratchDir = Path.GetFullPath(Path.Join(Path.GetTempPath(), $"honua-zipslip-{Guid.NewGuid():N}"));
+        var resolved = StreamingFileImportService.CombineScratchComponentPath(scratchDir, "nested/layer.shp");
+        resolved.Should().Be(Path.Join(scratchDir, "nested", "layer.shp"));
     }
 
     private static IFileImportService CreateService(ImportLimits limits) =>

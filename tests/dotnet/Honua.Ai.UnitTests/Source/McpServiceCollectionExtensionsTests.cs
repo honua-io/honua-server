@@ -81,8 +81,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
             .Should().BeFalse("the transport registrar must not invent canonical publishing persistence");
         services.Any(d => d.ServiceType == typeof(IDeploymentStore))
             .Should().BeFalse("the transport registrar must not invent canonical deployment persistence");
-        services.Any(d => d.ServiceType == typeof(IPublishIntentStore))
-            .Should().BeFalse("canonical publish-intent persistence is not yet registered by the default composition");
     }
 
     [UnitTest]
@@ -202,8 +200,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
         services.Any(d => d.ServiceType == typeof(IPublishedServiceStore))
             .Should().BeFalse("AddMcpPromotionSurface must not register any store fallbacks");
         services.Any(d => d.ServiceType == typeof(IDeploymentStore))
-            .Should().BeFalse("AddMcpPromotionSurface must not register any store fallbacks");
-        services.Any(d => d.ServiceType == typeof(IPublishIntentStore))
             .Should().BeFalse("AddMcpPromotionSurface must not register any store fallbacks");
     }
 

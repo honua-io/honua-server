@@ -58,9 +58,12 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
     }
 
     // CI points local storage at the runner's temporary directory, which Production refuses before the
-    // refusal under test can surface; the test payload directory is a lasting path.
+    // refusal under test can surface; isolate each run under a lasting subdirectory.
     public static void UseLastingLocalStorage(ProcessStartInfo start)
-        => start.Environment["FileStorage__LocalStorage__BasePath"] = Path.Join(AppContext.BaseDirectory, "honua-storage");
+        => start.Environment["FileStorage__LocalStorage__BasePath"] = Path.Join(
+            AppContext.BaseDirectory,
+            "honua-storage",
+            Guid.NewGuid().ToString("N"));
 
     public static void ConfigureManagedKeys(ProcessStartInfo start)
     {
@@ -84,24 +87,52 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
 
     public static async Task<RefusedBootRun> RunAsync(ProcessStartInfo start, TimeSpan deadline)
     {
-        using var process = new Process { StartInfo = start };
-        process.Start().Should().BeTrue();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(deadline);
-        var exited = true;
+        start.Environment.TryGetValue("FileStorage__LocalStorage__BasePath", out var storagePath);
         try
         {
-            await process.WaitForExitAsync(timeout.Token);
+            using var process = new Process { StartInfo = start };
+            process.Start().Should().BeTrue();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(deadline);
+            var exited = true;
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                exited = false;
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+
+            var output = await stdoutTask.ConfigureAwait(false) + await stderrTask.ConfigureAwait(false);
+            return new RefusedBootRun(exited, process.ExitCode, output);
         }
-        catch (OperationCanceledException)
+        finally
         {
-            exited = false;
-            process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync();
+            DeleteIsolatedStorage(storagePath);
+        }
+    }
+
+    private static void DeleteIsolatedStorage(string? storagePath)
+    {
+        var storageRoot = Path.Join(AppContext.BaseDirectory, "honua-storage") + Path.DirectorySeparatorChar;
+        if (string.IsNullOrEmpty(storagePath) ||
+            !storagePath.StartsWith(storageRoot, StringComparison.Ordinal) ||
+            !Directory.Exists(storagePath))
+        {
+            return;
         }
 
-        var output = await stdoutTask.ConfigureAwait(false) + await stderrTask.ConfigureAwait(false);
-        return new RefusedBootRun(exited, process.ExitCode, output);
+        try
+        {
+            Directory.Delete(storagePath, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup of the isolated per-run storage directory.
+        }
     }
 }
