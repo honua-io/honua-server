@@ -1,0 +1,258 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Migration.Domain;
+
+namespace Honua.Core.Features.Migration.Services;
+
+public sealed partial class LayerReconciliationService
+{
+    private enum TopologyVerdict
+    {
+        Unknown,
+        Valid,
+        Invalid
+    }
+
+    private sealed class TopologyBatchCall
+    {
+        public required IBatchGeometryTopologyValidator Validator { get; init; }
+        public required List<int> Indexes { get; init; }
+        public required List<byte[]> Wkbs { get; init; }
+        public required TopologyVerdict[] Verdicts { get; init; }
+    }
+
+    private readonly record struct FeatureClassificationInput(
+        PopulationComparisonSummary Summary,
+        Feature Feature,
+        TopologyVerdict Verdict);
+
+    private async Task AccumulatePopulationPageAsync(
+        PopulationComparisonSummary summary,
+        List<Feature> features,
+        CancellationToken cancellationToken)
+    {
+        CollectAttributeKeys(features, summary.TargetFields);
+        if (summary.TopologyCheckFailed)
+        {
+            summary.Sampled += features.Count;
+            return;
+        }
+
+        var (batchValidity, failed) = await EvaluateBatchTopologyAsync(
+            summary.Census, features, cancellationToken).ConfigureAwait(false);
+        if (failed)
+        {
+            summary.TopologyCheckFailed = true;
+            summary.Sampled += features.Count;
+            return;
+        }
+
+        for (var featureIndex = 0; featureIndex < features.Count; featureIndex++)
+        {
+            await ClassifyFeatureAgainstCensusAsync(
+                new FeatureClassificationInput(summary, features[featureIndex], batchValidity[featureIndex]),
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(TopologyVerdict[] Verdicts, bool Failed)> EvaluateBatchTopologyAsync(
+        SourceGeometryCensus census,
+        List<Feature> features,
+        CancellationToken cancellationToken)
+    {
+        var verdicts = new TopologyVerdict[features.Count];
+        if (_topologyValidator is not IBatchGeometryTopologyValidator batchValidator)
+        {
+            return (verdicts, false);
+        }
+
+        var (indexes, wkbs) = CollectTopologyBatchInputs(census, features);
+        if (wkbs.Count == 0)
+        {
+            return (verdicts, false);
+        }
+
+        return await ExecuteTopologyBatchAsync(
+            new TopologyBatchCall
+            {
+                Validator = batchValidator,
+                Indexes = indexes,
+                Wkbs = wkbs,
+                Verdicts = verdicts
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static (List<int> Indexes, List<byte[]> Wkbs) CollectTopologyBatchInputs(
+        SourceGeometryCensus census,
+        List<Feature> features)
+    {
+        var indexes = new List<int>();
+        var wkbs = new List<byte[]>();
+        for (var index = 0; index < features.Count; index++)
+        {
+            var feature = features[index];
+            if (RequiresTopologyValidation(census, feature.Id) && feature.Geometry is { Length: > 0 } wkb)
+            {
+                indexes.Add(index);
+                wkbs.Add(wkb);
+            }
+        }
+
+        return (indexes, wkbs);
+    }
+
+    private static bool RequiresTopologyValidation(SourceGeometryCensus census, long featureId)
+        => census.InvalidTargetFeatureIds.Contains(featureId)
+            && !census.AbsentTargetFeatureIds.Contains(featureId)
+            && !census.UnconvertedTargetFeatureIds.Contains(featureId);
+
+    private static async Task<(TopologyVerdict[] Verdicts, bool Failed)> ExecuteTopologyBatchAsync(
+        TopologyBatchCall call,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var topology = await call.Validator.ValidateTopologiesAsync(call.Wkbs, cancellationToken)
+                .ConfigureAwait(false);
+            if (topology.Count != call.Indexes.Count)
+            {
+                return (call.Verdicts, true);
+            }
+
+            for (var index = 0; index < call.Indexes.Count; index++)
+            {
+                call.Verdicts[call.Indexes[index]] = topology[index].IsValid
+                    ? TopologyVerdict.Valid
+                    : TopologyVerdict.Invalid;
+            }
+
+            return (call.Verdicts, false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return (call.Verdicts, true);
+        }
+    }
+
+    private async Task ClassifyFeatureAgainstCensusAsync(
+        FeatureClassificationInput input,
+        CancellationToken cancellationToken)
+    {
+        var (summary, feature, verdict) = input;
+        var census = summary.Census;
+        summary.Sampled++;
+        var wellFormed = RecordWellFormedGeometry(summary, feature);
+        if (census.AbsentTargetFeatureIds.Contains(feature.Id))
+        {
+            if (wellFormed) { summary.Rewrites++; } else { summary.InheritedNull++; }
+            return;
+        }
+
+        if (RequiresTopologyValidation(census, feature.Id))
+        {
+            var validTopology = verdict switch
+            {
+                TopologyVerdict.Valid => true,
+                TopologyVerdict.Invalid => false,
+                _ => await IsTopologicallyValidAsync(feature.Geometry, cancellationToken).ConfigureAwait(false)
+            };
+            if (validTopology) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
+            return;
+        }
+
+        summary.SampledPresent++;
+        if (wellFormed)
+        {
+            summary.SampledPresentValid++;
+            return;
+        }
+
+        if (!census.UnconvertedTargetFeatureIds.Contains(feature.Id))
+        {
+            summary.SampledLosses++;
+        }
+    }
+
+    private static bool RecordWellFormedGeometry(PopulationComparisonSummary summary, Feature feature)
+    {
+        var wellFormed = IsGeometryWellFormed(feature.Geometry);
+        if (!wellFormed)
+        {
+            return false;
+        }
+
+        summary.Valid++;
+        if (summary.Census.UnconvertedTargetFeatureIds.Contains(feature.Id))
+        {
+            summary.WellFormedUnconvertedIds.Add(feature.Id);
+        }
+
+        return true;
+    }
+
+    private static MigrationReconciliationGeometryProbe BuildStreamedGeometryProbe(
+        SourceGeometryCensus census,
+        PopulationComparisonSummary? summary,
+        string? readerFailure)
+    {
+        if (summary is null)
+        {
+            return FailedGeometryProbe(0, readerFailure ?? "Target sample query returned no result; cannot inspect geometry validity.");
+        }
+
+        if (summary.TopologyCheckFailed)
+        {
+            return FailedGeometryProbe(summary.Sampled, "Target topology could not be verified against the source census.");
+        }
+
+        var unconvertedLosses = census.UnconvertedTargetFeatureIds.Count(
+            targetId => !summary.WellFormedUnconvertedIds.Contains(targetId));
+        var migrationLosses = unconvertedLosses + summary.SampledLosses;
+        var ratio = summary.SampledPresent == 0 ? 1d : (double)summary.SampledPresentValid / summary.SampledPresent;
+        var classification = migrationLosses > 0
+            ? MigrationReconciliationClassifications.Fail
+            : summary.Rewrites > 0 ? MigrationReconciliationClassifications.Warn : MigrationReconciliationClassifications.Pass;
+
+        return new MigrationReconciliationGeometryProbe
+        {
+            Sampled = summary.Sampled,
+            Valid = summary.Valid,
+            Ratio = ratio,
+            InheritedSourceDefects = summary.InheritedNull + summary.InheritedInvalid,
+            MigrationLosses = migrationLosses,
+            SourceDefectRewrites = summary.Rewrites,
+            Classification = classification,
+            Reason = DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites)
+        };
+    }
+
+    private static MigrationReconciliationGeometryProbe FailedGeometryProbe(int sampled, string reason)
+        => new()
+        {
+            Sampled = sampled,
+            Valid = 0,
+            Ratio = 0d,
+            Classification = MigrationReconciliationClassifications.Fail,
+            Reason = reason
+        };
+
+    private static void CollectAttributeKeys(List<Feature> features, HashSet<string> targetFields)
+    {
+        foreach (var feature in features)
+        {
+            if (feature.Attributes is null)
+            {
+                continue;
+            }
+
+            foreach (var key in feature.Attributes.Keys.Where(static k => !string.IsNullOrWhiteSpace(k)))
+            {
+                targetFields.Add(key.Trim());
+            }
+        }
+    }
+}
