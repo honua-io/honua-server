@@ -40,7 +40,9 @@ internal sealed record CogStandaloneTileOutcome
 
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
 
-    public bool IsNotFound => Tile is null && SupportFailure is null && AdmissionDenial is null;
+    public string? BudgetExceededMessage { get; init; }
+
+    public bool IsNotFound => Tile is null && SupportFailure is null && AdmissionDenial is null && BudgetExceededMessage is null;
 }
 
 internal sealed record CogTileResolverDependencies

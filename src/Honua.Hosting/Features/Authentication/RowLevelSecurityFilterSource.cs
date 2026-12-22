@@ -46,6 +46,9 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
 
     public bool IsCallerRead => _httpContextAccessor.HttpContext is not null;
 
+    public MetadataV2GraphSnapshot? FindValidatedSnapshot(MetadataV2Object resource)
+        => ValidatedMetadataSnapshot.Find(_httpContextAccessor.HttpContext, resource);
+
     public async Task<SqlFragment?> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
     {
         var predicates = await ResolvePredicatesAsync(resource, cancellationToken).ConfigureAwait(false);

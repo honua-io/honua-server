@@ -79,6 +79,7 @@ description: "Index of Honua Server Architecture Decision Records."
 | [ADR-0089](0089-one-operation-definition.md) | One operation definition for governed transports and recovery | Proposed (amended 2026-12-21) |
 | [ADR-0091](0091-one-write-concurrency-model-across-protocols.md) | One write-concurrency model across protocols | Proposed |
 | [ADR-0092](0092-image-layer-empty-schema-fields.md) | Keep `schemaFields` empty on `res-image-layer-*` raster resources | Accepted |
+| [ADR-0093](0093-two-step-schema-migrations.md) | Two-step schema migrations | Accepted |
 | [ADR-0094](0094-one-first-party-field-sync-contract.md) | One first-party field sync contract | Proposed (renumbered from duplicate ADR-0088) |
 | [ADR-0095](0095-unified-test-standard.md) | Unified Test Standard and Enforceable Verification Policy | Accepted |
 | [ADR-0096](0096-postgres-job-substrate.md) | PostgreSQL is the durable job substrate | Proposed (implemented; renumbered from ADR-0081) |

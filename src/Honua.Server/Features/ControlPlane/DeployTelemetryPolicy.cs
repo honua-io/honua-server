@@ -486,11 +486,7 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateHonuaHttpPreset(IReadOnlyDictionary<string, string> parameters)
     {
-        var selector = BuildPrometheusSelector(
-            parameters,
-            selectorKey: "telemetry.prometheus.selector",
-            jobKey: "telemetry.prometheus.job",
-            defaultJob: DefaultPrometheusJob);
+        var selector = BuildPrometheusSelector(parameters, AggregateSource).Value;
 
         return string.IsNullOrWhiteSpace(selector)
             ? InvalidPreset("Deploy telemetry policy 'kubernetes-honua-http' requires a Prometheus selector or job.")
@@ -499,11 +495,7 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateGpBatchPreset(IReadOnlyDictionary<string, string> parameters)
     {
-        var selector = BuildPrometheusSelector(
-            parameters,
-            selectorKey: "telemetry.prometheus.selector",
-            jobKey: "telemetry.prometheus.job",
-            defaultJob: DefaultPrometheusJob);
+        var selector = BuildPrometheusSelector(parameters, AggregateSource).Value;
 
         // Longer bake (5m) and a low sample floor (10) suit GP's sparse/bursty per-job metrics;
         // operators typically override the synthesized PromQL with GP-specific queries.
@@ -520,17 +512,15 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateCanaryPreset(IReadOnlyDictionary<string, string> parameters, string presetName)
     {
-        var selector = BuildPrometheusSelector(
-            parameters,
-            selectorKey: "telemetry.prometheus.canary_selector",
-            jobKey: "telemetry.prometheus.canary_job",
-            defaultJob: DefaultCanaryPrometheusJob,
-            fallbackSelectorKey: "telemetry.prometheus.selector",
-            fallbackJobKey: "telemetry.prometheus.job");
+        var canary = BuildPrometheusSelector(parameters, CanarySource);
+        var selector = canary.Value;
 
         return string.IsNullOrWhiteSpace(selector)
             ? InvalidPreset($"Deploy telemetry policy '{presetName}' requires a canary Prometheus selector or canary job.")
-            : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(3), minimumSampleCount: 10) with { IsCandidateScoped = true };
+            : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(3), minimumSampleCount: 10) with
+            {
+                IsCandidateScoped = !canary.UsedFallback
+            };
     }
 
     private static DeployTelemetryPolicy CreateHonuaHttpPolicy(
@@ -568,38 +558,63 @@ internal sealed record DeployTelemetryPolicy
             ValidationError = message
         };
 
-    private static string BuildPrometheusSelector(
-        IReadOnlyDictionary<string, string> parameters,
-        string selectorKey,
-        string jobKey,
-        string? defaultJob,
-        string? fallbackSelectorKey = null,
-        string? fallbackJobKey = null)
+    private sealed record PrometheusSelectorSource(string SelectorKey, string JobKey, string DefaultJob)
     {
-        var rawSelector = Get(parameters, selectorKey)
-            ?? (fallbackSelectorKey != null ? Get(parameters, fallbackSelectorKey) : null);
-        var extraSelector = Get(parameters, "telemetry.prometheus.extra_selector");
-        var job = Get(parameters, jobKey)
-            ?? (fallbackJobKey != null ? Get(parameters, fallbackJobKey) : null)
-            ?? defaultJob;
-
-        var matchers = new List<string>();
-        if (!string.IsNullOrWhiteSpace(rawSelector))
-        {
-            matchers.Add(rawSelector);
-        }
-        else if (!string.IsNullOrWhiteSpace(job))
-        {
-            matchers.Add($"job={QuotePrometheusValue(job)}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(extraSelector))
-        {
-            matchers.Add(extraSelector);
-        }
-
-        return string.Join(",", matchers.Where(static matcher => !string.IsNullOrWhiteSpace(matcher)));
+        public PrometheusSelectorSource? Fallback { get; init; }
     }
+
+    private sealed record PrometheusSelector(string Value)
+    {
+        public bool UsedFallback { get; init; }
+    }
+
+    private static readonly PrometheusSelectorSource AggregateSource =
+        new("telemetry.prometheus.selector", "telemetry.prometheus.job", DefaultPrometheusJob);
+
+    private static readonly PrometheusSelectorSource CanarySource =
+        new("telemetry.prometheus.canary_selector", "telemetry.prometheus.canary_job", DefaultCanaryPrometheusJob)
+        {
+            Fallback = AggregateSource
+        };
+
+    private static PrometheusSelector BuildPrometheusSelector(
+        IReadOnlyDictionary<string, string> parameters,
+        PrometheusSelectorSource source)
+    {
+        var selected = SelectPrometheusMatcher(parameters, source);
+        var matchers = new[] { selected.Value, Get(parameters, "telemetry.prometheus.extra_selector") };
+        return selected with { Value = string.Join(",", matchers.Where(static value => !string.IsNullOrWhiteSpace(value))) };
+    }
+
+    // A selector is more specific than a job, so a fallback selector wins over the source's own job.
+    private static PrometheusSelector SelectPrometheusMatcher(
+        IReadOnlyDictionary<string, string> parameters,
+        PrometheusSelectorSource source)
+    {
+        if (ReadConfigured(parameters, source.SelectorKey) is { } selector)
+        {
+            return new(selector);
+        }
+
+        if (ReadConfigured(parameters, source.Fallback?.SelectorKey) is { } fallbackSelector)
+        {
+            return new(fallbackSelector) { UsedFallback = true };
+        }
+
+        if (ReadConfigured(parameters, source.JobKey) is { } job)
+        {
+            return new(JobMatcher(job));
+        }
+
+        return ReadConfigured(parameters, source.Fallback?.JobKey) is { } fallbackJob
+            ? new(JobMatcher(fallbackJob)) { UsedFallback = true }
+            : new(JobMatcher(source.DefaultJob));
+    }
+
+    private static string? ReadConfigured(IReadOnlyDictionary<string, string> parameters, string? key)
+        => key is not null && Get(parameters, key) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+    private static string JobMatcher(string job) => $"job={QuotePrometheusValue(job)}";
 
     private static string QuotePrometheusValue(string value)
         => $"\"{value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";

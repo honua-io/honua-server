@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
@@ -53,7 +54,8 @@ internal static class ImmutableArchiveReadPolicy
             return ArchiveBuildScope.None;
         }
 
-        var buildPolicy = new LayerReadSecurityResolver(null, services.GetService<IFilterExpressionService>(), null, null);
+        var buildPolicy = new LayerReadSecurityResolver(
+            services.GetService<IMetadataV2GraphProvider>(), services.GetService<IFilterExpressionService>(), null, null);
         var query = await buildPolicy.ApplyAsync(resource, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
         // A filter that reads the clock selects different rows later than at the build, so it has no lasting scope.
         if (query.EnforcedSqlFilter is { } filter &&
@@ -99,7 +101,7 @@ internal static class ImmutableArchiveReadPolicy
 
         var services = context.RequestServices;
         var callerPolicy = new LayerReadSecurityResolver(
-            null,
+            services.GetService<IMetadataV2GraphProvider>(),
             services.GetRequiredService<IFilterExpressionService>(),
             services.GetRequiredService<IRowLevelSecurityFilterSource>(),
             services.GetRequiredService<IFieldMaskSource>());

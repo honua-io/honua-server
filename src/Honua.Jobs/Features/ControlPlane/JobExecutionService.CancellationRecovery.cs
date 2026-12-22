@@ -9,7 +9,7 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class JobExecutionService
 {
-    private const string OutcomeRecoveryPhase = "Recovering committed import outcome";
+    internal const string OutcomeRecoveryPhase = "Recovering committed import outcome";
 
     private async Task<bool> TryRecoverPendingOutcomeAsync(
         ExecutionJobRecord job, string workerId, CancellationToken cancellationToken)
@@ -107,7 +107,7 @@ internal sealed partial class JobExecutionService
         {
             // The final write landed before cancellation was observed; its outcome is known.
             await TerminateUncommittedJobAsync(new(current.OperationId, attempt.WorkerId,
-                ExecutionJobStatus.Failed, "license expired"), cleanup.Token).ConfigureAwait(false);
+                ExecutionJobStatus.Failed, ExecutionJobCancellationHelper.LicenseExpiredError), cleanup.Token).ConfigureAwait(false);
             return;
         }
 

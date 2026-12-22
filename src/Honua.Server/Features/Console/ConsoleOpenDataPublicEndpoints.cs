@@ -6,6 +6,7 @@ using System.Text;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
+using Honua.Core.Features.Metadata.Caching;
 using Honua.Server.Features.Console.Models;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Helpers;
@@ -40,6 +41,7 @@ internal static class ConsoleOpenDataPublicEndpoints
             .WithTags("Console")
             .AllowAnonymous()
             .CacheOutput(policy => policy.NoCache())
+            .WithMetadata(CurrentConfigurationRequiredMetadata.Instance)
             .AddEndpointFilter(RequirePublicCatalogAsync);
 
         group.MapGet("/datasets", HandleListDatasets)
