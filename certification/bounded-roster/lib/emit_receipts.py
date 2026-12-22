@@ -19,11 +19,12 @@ receipt and canonical ``evidence_digest`` binding governed ``maturity``,
 
 Fail-closed rules applied here (in addition to the cell's own verdict):
 
-* a cell that reports ``pass`` but has no candidate-bound exchange in its
-  execution window on the wire is rewritten to ``fail`` -- a client that never
-  reached the candidate cannot certify it;
-* ``request_url`` is taken from the wire, never from the cell's claim, and must
-  carry no credential; a cell with no publishable request URL fails;
+* a cell that reports ``pass`` but has no candidate-bound exchange sent by its own
+  client in its execution window on the wire is rewritten to ``fail`` -- a client
+  that never reached the candidate cannot certify it;
+* ``request_url`` is taken from the wire, never from the cell's claim, must be a
+  successful request below the claimed collection or service, and must carry no
+  credential; a cell with no publishable request URL fails;
 * ``fixture_revision``/``server_config_revision``/``auth_policy_revision`` echo the
   governed row exactly (the join key); the digests of what was actually applied
   travel beside them under ``honua_evidence``.
@@ -201,45 +202,58 @@ def load_wire(path: Path) -> list[dict]:
     return lines
 
 
-def _url_matches_claimed(url: str, claimed_path: str) -> bool:
-    if not claimed_path:
-        return True
-    candidate_path = urlparse(url).path
-    if candidate_path == claimed_path:
-        return True
-    prefix = claimed_path.rsplit("/", 1)[0]
-    if not prefix or prefix == "/":
-        return False
-    return candidate_path == prefix or candidate_path.startswith(prefix + "/")
+# User-Agent products each governed client sends. QGIS fetches some resources through its
+# bundled GDAL; OWSLib and PySTAC-Client issue requests through python-requests.
+CLIENT_USER_AGENTS = {
+    "QGIS": ("QGIS/", "GDAL/", "GDAL WMS driver"),
+    "GDAL": ("GDAL/", "GDAL WMS driver"),
+    "GDAL/OGR": ("GDAL/", "GDAL WMS driver"),
+    "MapLibre GL JS": ("HeadlessChrome/",),
+    "OWSLib": ("OWSLib", "python-requests"),
+    "PySTAC-Client": ("python-requests",),
+}
+
+
+def _sent_by_client(line: dict, canonical_client: str) -> bool:
+    user_agent = line.get("user_agent") or ""
+    return any(product in user_agent for product in CLIENT_USER_AGENTS[canonical_client])
+
+
+def _governed_scope(path: str) -> list[str]:
+    """Path segments naming the claimed collection or service.
+
+    Clients choose the tile addresses and operations they request below that resource.
+    """
+    segments = path.strip("/").split("/")
+    if segments[:2] == ["rest", "services"]:
+        return segments[:4]
+    if "collections" in segments:
+        return segments[:segments.index("collections") + 2]
+    return segments[:-1] if segments[-1] == "tile.json" else segments
 
 
 def join_wire(observation: dict, wire: list[dict]) -> list[dict]:
     started = parse_time(observation["started_at"])
     finished = parse_time(observation["finished_at"])
-    claimed_path = urlparse(observation.get("primary_request_url") or "").path
     return [line for line in wire
             if started <= line["_at"] < finished
             and parse_time(line.get("completed_at", line["at"])) <= finished
             and not line.get("roster_asset")
-            and bool((line.get("user_agent") or "").strip())
-            and _url_matches_claimed(line.get("url") or "", claimed_path)]
+            and _sent_by_client(line, observation["canonical_client"])]
 
 
 def choose_request_url(observation: dict, exchanges: list[dict]) -> str | None:
-    claimed = observation.get("primary_request_url") or ""
-    claimed_path = urlparse(claimed).path
-    successful = [
-        line for line in exchanges
-        if isinstance(line.get("status"), int) and 200 <= line["status"] < 400
+    """The publishable URL of a successful request for the claimed resource, exact path first."""
+    claimed_path = urlparse(observation.get("primary_request_url") or "").path
+    if not claimed_path:
+        return None
+    scope = _governed_scope(claimed_path)
+    candidates = [
+        line["url"] for line in exchanges
+        if 200 <= line["status"] < 400 and publishable(line["url"])
+        and urlparse(line["url"]).path.strip("/").split("/")[:len(scope)] == scope
     ]
-    candidates = [line["url"] for line in successful if publishable(line["url"])]
-    for candidate in candidates:
-        if claimed_path and urlparse(candidate).path == claimed_path:
-            return candidate
-    for candidate in candidates:
-        if claimed_path and urlparse(candidate).path.startswith(claimed_path.rsplit("/", 1)[0]):
-            return candidate
-    return candidates[0] if candidates else None
+    return next((url for url in candidates if urlparse(url).path == claimed_path), next(iter(candidates), None))
 
 
 def _recompute_status(observation: dict, row: dict) -> tuple[str, list[str], str]:
@@ -295,9 +309,9 @@ def _process_observation(path: Path, run_ctx: dict) -> tuple[tuple, dict, dict, 
     status, exercised_capabilities, notes = _recompute_status(observation, row)
     request_url = choose_request_url(observation, exchanges)
     if status == "pass" and not exchanges:
-        status, notes = "fail", "no candidate-bound exchange on the wire in this cell's window; " + notes
+        status, notes = "fail", "no candidate-bound exchange from this client on the wire in the cell's window; " + notes
     if status == "pass" and request_url is None:
-        status, notes = "fail", "no publishable request URL on the wire (2xx/3xx); " + notes
+        status, notes = "fail", "no publishable request URL for the claimed resource on the wire (2xx/3xx); " + notes
     if request_url is None:
         request_url = observation.get("primary_request_url")
     wire_join = _build_wire_join(observation, exchanges)

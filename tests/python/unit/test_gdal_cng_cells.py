@@ -1,6 +1,6 @@
 """Regression tests for GDAL CNG raster cells.
 
-Run: python3 -m unittest discover -s certification/bounded-roster/tests
+Run: python3 -m unittest discover -s tests/python/unit -p test_gdal_cng_cells.py
 """
 from __future__ import annotations
 
@@ -206,12 +206,15 @@ class CogServingFacetTests(unittest.TestCase):
         def open_fn(path, *_a, headers=None, **_kw):
             effective = headers if headers is not None else _ACTIVE_HEADERS
             if "roster_cog_protected" in path and effective not in valid_headers:
-                raise RuntimeError("HTTP error code : 401")
+                raise RuntimeError("`/vsicurl?use_head=no&url=...' not recognized as being in a supported file format.")
             if "/14/1/1" in path:
                 raise RuntimeError("HTTP error code : 404")
             return FakeDataset(FakeDatasetSpec(band=FakeBandSpec([40, 48, 56])))
 
         def probe_fn(target, headers=None):
+            if "roster_cog_protected" in target:
+                code = 498 if headers else 499
+                return 200, {"content-type": "application/json"}, json.dumps({"error": {"code": code}}).encode()
             if headers and "Range" in headers:
                 return 206, {"content-type": "image/tiff", "content-range": "bytes 0-15/4096"}, b"II*\x00" + b"0" * 12
             if "format=png" in target:

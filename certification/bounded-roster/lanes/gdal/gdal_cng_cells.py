@@ -219,11 +219,22 @@ def _read_float32_grid(dataset) -> list[float]:
                               dataset.GetRasterBand(1).ReadRaster(0, 0, dataset.RasterXSize, dataset.RasterYSize)))
 
 
+# GeoServices endpoints report an invalid (498) or missing (499) token in the error body of an HTTP 200.
+CREDENTIAL_REFUSALS = (401, 403, 498, 499)
+
+
+def _served_error_code(target: str, headers: dict[str, str] | None) -> int:
+    status, _, body = _http_probe(target, headers)
+    if status == 200 and body.lstrip().startswith(b"{"):
+        return json.loads(body).get("error", {}).get("code", status)
+    return status
+
+
 def _assert_protected_auth(check, opener) -> None:
     cred_sets = (("anonymous", None), ("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER),
                  ("api-key", api_key_headers()), ("oidc-bearer", bearer_headers()))
     outcomes = {label: opener(headers) for label, headers in cred_sets}
-    expect(all(outcomes[k] in (401, 403) for k in ("anonymous", "wrong-api-key", "expired-bearer"))
+    expect(all(outcomes[k] in CREDENTIAL_REFUSALS for k in ("anonymous", "wrong-api-key", "expired-bearer"))
            and all(outcomes[k] == "served" for k in ("api-key", "oidc-bearer")), outcomes)
     check.detail = f"{outcomes}"
 
@@ -269,8 +280,8 @@ def _check_cog_dataset_facet(facet: str, check) -> None:
 
 
 def _cog_auth_probe(headers) -> object:
-    dataset, error, _ = _open_cog_tile(headers, "roster_cog_protected", "png")
-    return "served" if dataset is not None else (gdalkit.http_status_in(error) or error[:80])
+    dataset, _, _ = _open_cog_tile(headers, "roster_cog_protected", "png")
+    return "served" if dataset is not None else _served_error_code(_tile_url("roster_cog_protected", "png"), headers)
 
 
 def cog_serving() -> None:
