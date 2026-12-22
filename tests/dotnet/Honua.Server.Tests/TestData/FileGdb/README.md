@@ -3,8 +3,10 @@ These File Geodatabase fixtures are used for Honua import integration tests.
 Sources:
 - `testopenfilegdb.gdb.zip`
 - `sparse.gdb.zip`
+- `multilinestringzm_with_dummy_m_array.gdb.zip`
+- `with_holes_8.gdb.zip` (zipped here from the `objectid64/with_holes_8.gdb` directory, contents unchanged)
 
-Both files were copied from the GDAL test corpus:
+These files were copied from the GDAL test corpus:
 - Repository: `https://github.com/OSGeo/gdal`
 - Source directory: `autotest/ogr/data/filegdb/`
 
@@ -15,6 +17,8 @@ License:
 Intended use:
 - `testopenfilegdb.gdb.zip`: common happy-path FileGDB import/preview coverage for `honua-server#433`
 - `sparse.gdb.zip`: secondary parser coverage and regression testing
+- `multilinestringzm_with_dummy_m_array.gdb.zip`: a measured shape whose measures are all unset
+- `with_holes_8.gdb.zip`: version 4 tables whose row index omits blocks
 - `domain-coded.gdb.zip`, `domain-range.gdb.zip`, `relationship-class.gdb.zip`: generated with GDAL's
   OpenFileGDB write driver (`ogr.CreateCodedFieldDomain` / `ogr.CreateRangeFieldDomain` /
   `gdal.Relationship`) specifically to exercise `FileGdbAdvancedConstructs.DetectWarnings`

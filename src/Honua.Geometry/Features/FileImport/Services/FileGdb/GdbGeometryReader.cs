@@ -14,7 +14,7 @@ using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Features.FileImport.Services.FileGdb;
 
-internal sealed class GdbGeometryReader
+internal sealed partial class GdbGeometryReader
 {
     // FileGDB geometry type codes stored in geometry blobs.
     private const int ShptNull = 0;
@@ -180,46 +180,22 @@ internal sealed class GdbGeometryReader
             return null;
         }
 
-        // Point ordinates are unsigned varints stored one above the scaled value.
-        var x = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.XOrigin;
-        var y = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.YOrigin;
-        if (!double.IsFinite(x) || !double.IsFinite(y))
+        var x = ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.XOrigin, _geomDef.XYScale, "X"));
+        var y = ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.YOrigin, _geomDef.XYScale, "Y"));
+        if (x is null || y is null)
         {
-            throw new InvalidDataException("FileGDB point geometry contains non-finite coordinates.");
+            return _factory.CreatePoint();
         }
 
-        double? z = null;
-        if (hasZ && offset < blob.Length)
-        {
-            ValidateOriginAndScale(_geomDef.ZOrigin, _geomDef.ZScale, "Z");
-            var zValue = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.ZScale + _geomDef.ZOrigin;
-            if (!double.IsFinite(zValue))
-            {
-                throw new InvalidDataException("FileGDB point geometry contains a non-finite Z ordinate.");
-            }
+        var z = hasZ && offset < blob.Length
+            ? ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.ZOrigin, _geomDef.ZScale, "Z"))
+            : null;
+        var m = hasM && offset < blob.Length
+            ? ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.MOrigin, _geomDef.MScale, "M"))
+            : null;
 
-            z = zValue;
-        }
-
-        // Carry the M (measure) ordinate so XYM/XYZM points round-trip instead of
-        // being silently flattened.
-        double? m = null;
-        if (hasM && offset < blob.Length)
-        {
-            ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
-            var mValue = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.MScale + _geomDef.MOrigin;
-            if (!double.IsFinite(mValue))
-            {
-                throw new InvalidDataException("FileGDB point geometry contains a non-finite M ordinate.");
-            }
-
-            m = mValue;
-        }
-
-        return _factory.CreatePoint(BuildCoordinate(x, y, z, m));
+        return _factory.CreatePoint(BuildCoordinate(x.Value, y.Value, z, m));
     }
-
-    private static double StoredPointOrdinate(ulong stored) => (double)stored - 1;
 
     private NtsGeometry? ReadMultiVertexGeometry(
         ReadOnlySpan<byte> blob,
@@ -399,41 +375,6 @@ internal sealed class GdbGeometryReader
         }
 
         return zValues;
-    }
-
-    private double[]? ReadMCoordinates(ReadOnlySpan<byte> blob, ref int offset, int numPoints)
-    {
-        if (numPoints <= 0 || offset >= blob.Length)
-        {
-            return null;
-        }
-
-        ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
-        // M values use the same zigzag-encoded signed varints as coordinates:
-        // first absolute, subsequent delta-encoded, then descaled with the M
-        // origin/scale from the geometry definition.
-        var mValues = new double[numPoints];
-        long mAcc = 0;
-
-        for (var i = 0; i < numPoints; i++)
-        {
-            if (offset >= blob.Length)
-            {
-                throw new InvalidDataException("the geometry ends before all of its M values");
-            }
-
-            var dm = GdbVarInt.ReadVarInt(blob, ref offset);
-            mAcc += dm;
-            var m = (double)mAcc / _geomDef.MScale + _geomDef.MOrigin;
-            if (!double.IsFinite(m))
-            {
-                throw new InvalidDataException("FileGDB geometry contains a non-finite M ordinate.");
-            }
-
-            mValues[i] = m;
-        }
-
-        return mValues;
     }
 
     private static void ApplyZm(Coordinate[] coordinates, double[]? zValues, double[]? mValues)
