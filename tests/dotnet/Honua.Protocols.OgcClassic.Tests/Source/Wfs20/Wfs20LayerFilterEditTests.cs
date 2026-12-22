@@ -82,10 +82,10 @@ public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
                 },
             ],
         });
-        _fixture.HideRowsThroughASiblingLayer();
+        var (layer, sibling) = PublishASeparatelyNamedSibling();
 
         var body = await PostTransactionAsync(
-            FirstRowAction("Delete", SiblingLayer, string.Empty) + StoredRowAction("Delete", string.Empty));
+            FirstRowAction("Delete", sibling, string.Empty) + StoredRowAction("Delete", string.Empty, layer));
 
         body.Should().Contain("<wfs:totalDeleted>2</wfs:totalDeleted>");
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(0, body);
@@ -97,15 +97,34 @@ public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
     public async Task Transaction_OnTwoLayersOfOneResource_AppliesActionsInDocumentOrder()
     {
-        _fixture.HideRowsThroughASiblingLayer();
+        var (layer, sibling) = PublishASeparatelyNamedSibling();
 
         var body = await PostTransactionAsync(
-            StoredRowAction("Update", Rename) +
-            FirstRowAction("Update", SiblingLayer, Rename) +
-            FirstRowAction("Delete", WebAppFixture.TestOgcLayerLocalName, string.Empty));
+            StoredRowAction("Update", Rename, layer) +
+            FirstRowAction("Update", sibling, Rename) +
+            FirstRowAction("Delete", layer, string.Empty));
 
         body.Should().Contain("<wfs:totalUpdated>2</wfs:totalUpdated>").And.Contain("<wfs:totalDeleted>1</wfs:totalDeleted>");
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(0, body);
+    }
+
+    // WFS names each layer of one resource after its identifier.
+    private (string Layer, string Sibling) PublishASeparatelyNamedSibling()
+    {
+        const string siblingIdentifier = "41";
+        var identifier = string.Empty;
+        _fixture.HideRowsThroughASiblingLayer();
+        _fixture.MutateV2Graph(graph =>
+        {
+            identifier = graph.Publications.First(static layer => layer.LayerIndex == WebAppFixture.TestLayerId).Identifier.Value;
+            return graph with
+            {
+                Publications = [.. graph.Publications.Select(static layer => layer.Metadata.Id == SiblingLayer
+                    ? layer with { Identifier = layer.Identifier with { Value = siblingIdentifier } }
+                    : layer)],
+            };
+        });
+        return ($"{WebAppFixture.TestOgcLayerLocalName}_{identifier}", $"{WebAppFixture.TestOgcLayerLocalName}_{siblingIdentifier}");
     }
 
     private Task<string> TransactAsync(string action, string properties) => PostTransactionAsync(StoredRowAction(action, properties));
@@ -119,8 +138,8 @@ public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
         </wfs:{{action}}>
         """;
 
-    private static string StoredRowAction(string action, string properties) => $$"""
-        <wfs:{{action}} typeName="{{WebAppFixture.TestOgcLayerLocalName}}">
+    private static string StoredRowAction(string action, string properties, string typeName = WebAppFixture.TestOgcLayerLocalName) => $$"""
+        <wfs:{{action}} typeName="{{typeName}}">
           {{properties}}
           <fes:Filter><fes:PropertyIsEqualTo>
             <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{StoredName}}</fes:Literal>
