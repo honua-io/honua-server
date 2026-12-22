@@ -137,8 +137,9 @@ internal static partial class FeatureServerEndpoints
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        var lookup = new AppendKeyLookup(featureReader, filterService, resource, field)
+        var lookup = new AppendKeyLookup(featureReader, filterService, field)
         {
+            Resource = resource,
             StorageLayerId = storageLayerId,
             VersionContext = versionContext is { IsDefault: false } ? versionContext : null,
         };
@@ -217,11 +218,12 @@ internal static partial class FeatureServerEndpoints
             : (matches, null);
     }
 
-    private sealed record AppendKeyLookup(
-        IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Object Resource, MetadataV2Field Field)
+    private sealed record AppendKeyLookup(IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Field Field)
     {
         internal const int BatchSize = 500;
         private static readonly SqlFragment EveryRow = new("1 = 1", []);
+
+        internal required MetadataV2Object Resource { get; init; }
 
         internal required int StorageLayerId { get; init; }
 

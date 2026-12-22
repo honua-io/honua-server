@@ -90,7 +90,7 @@ public sealed class FeatureServerAppendTests
             CancellationToken.None);
 
         error.Should().BeNull();
-        await reader.Received(1).QueryAsync(
+        await reader.Received(2).QueryAsync(
             4,
             Arg.Is<FeatureQuery>(query => query.VersionContext == version),
             Arg.Any<CancellationToken>());
@@ -175,6 +175,28 @@ public sealed class FeatureServerAppendTests
         error.Should().BeNull();
         matches.Should().NotBeNull();
         matches!["a"].Should().Be(7L);
+    }
+
+    [UnitTest]
+    public async Task LoadAppendUpsertMatches_KeyStoredOutsideTheCallersView_IsRefused()
+    {
+        var outsideTheView = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(4, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<FeatureQuery>().EnforcedSqlFilter is null
+                ? QueryResult<Feature>.Create(0, [])
+                : QueryResult<Feature>.Create(1, [outsideTheView]));
+        var filters = Substitute.For<IFilterExpressionService>();
+        filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
+            .Returns(FilterTranslationResult.Success(null, new SqlFragment("code = @p", new object?[] { "a" })));
+
+        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
+            reader, filters, MatchResource(), 4,
+            [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
+            "code", CancellationToken.None);
+
+        matches.Should().BeNull();
+        error.Should().Contain("already uses");
     }
 
     [UnitTest]
