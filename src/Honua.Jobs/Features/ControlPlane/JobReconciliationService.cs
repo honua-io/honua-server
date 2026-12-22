@@ -425,6 +425,16 @@ internal sealed partial class JobReconciliationService(
 
         Log.TimeoutExpired(logger, current!.OperationId);
 
+        if (IsProviderOwned(current))
+        {
+            using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            if (!await TryCancelRemoteProviderAsync(current, cancelTimeout.Token).ConfigureAwait(false))
+            {
+                await RequestPendingTimeoutCancelAsync(current, freshNow, cancellationToken).ConfigureAwait(false);
+                return false;
+            }
+        }
+
         var failed = current with
         {
             Status = ExecutionJobStatus.Failed,
@@ -443,11 +453,6 @@ internal sealed partial class JobReconciliationService(
         // Signal and remove the stale CTS immediately after the authoritative
         // store transition, before the queue write.
         cancellationTokens.Revoke(current.OperationId, snapshot.ClaimedBy!);
-
-        if (IsProviderOwned(current))
-        {
-            await TryCancelRemoteProviderAsync(current, CancellationToken.None).ConfigureAwait(false);
-        }
 
         // Both catches below are deliberately broad — see HandleHeartbeatExpiryAsync
         // above for the same best-effort cleanup rationale.
@@ -476,20 +481,37 @@ internal sealed partial class JobReconciliationService(
         return true;
     }
 
-    private async Task TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    private async Task RequestPendingTimeoutCancelAsync(
+        ExecutionJobRecord current,
+        DateTimeOffset freshNow,
+        CancellationToken cancellationToken)
+    {
+        var pending = current with
+        {
+            CancellationRequestedAt = current.CancellationRequestedAt ?? freshNow,
+            UpdatedAt = freshNow,
+            ErrorMessage = $"Job exceeded maximum execution duration of {(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
+            CurrentPhase = "Cancelling (timeout; remote provider cancel pending retry)"
+        };
+        await jobStore.TrySetAsync(pending, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
     {
         if (!_backends.TryGetValue(job.Spec.Backend, out var backend))
         {
-            return;
+            return true;
         }
 
         try
         {
             await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.QueueRemovalFailed(logger, job.OperationId, ex);
+            return false;
         }
     }
 

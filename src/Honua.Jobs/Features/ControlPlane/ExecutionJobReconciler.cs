@@ -25,7 +25,7 @@ internal sealed partial class ExecutionJobReconciler(
     private readonly IJobStoreClock _storeClock = storeClock ?? NodeJobStoreClock.Instance;
 
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan LeaseRenewInterval = TimeSpan.FromSeconds(10);
+    internal TimeSpan LeaseRenewInterval { get; init; } = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan LeaseCleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ProgressRetention = TimeSpan.FromDays(7);
 
@@ -186,6 +186,14 @@ internal sealed partial class ExecutionJobReconciler(
             Log.ExecutionJobLeaseLost(logger, operationId);
             return;
         }
+        catch (Exception) when (reconciliationCancellation.IsCancellationRequested || cancellationToken.IsCancellationRequested)
+        {
+            // A lease-lost or stopping reconciler may see a non-OCE wrapper around cancellation;
+            // never re-read and overwrite the record as terminal Failed.
+            reconcileOutcome = cancellationToken.IsCancellationRequested ? "host_stopping" : "lease_lost";
+            Log.ExecutionJobLeaseLost(logger, operationId);
+            throw;
+        }
         catch (Exception ex) when (IsTransientInfrastructureFailure(ex))
         {
             // A database timeout while observing says nothing about the job. A running
@@ -270,49 +278,101 @@ internal sealed partial class ExecutionJobReconciler(
             return;
         }
 
+        var cancelConfirmed = await TryCancelExpiredProviderJobAsync(job).ConfigureAwait(false);
+        if (!cancelConfirmed)
+        {
+            await RecordLicenseExpiryPendingCancelAsync(operationId, replaceLateSuccess).ConfigureAwait(false);
+            return;
+        }
+
+        await RecordLicenseExpiredFailedAsync(operationId, replaceLateSuccess).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryCancelExpiredProviderJobAsync(ExecutionJobRecord job)
+    {
+        var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
+        if (backend is null || (job.Status == ExecutionJobStatus.Queued
+            && !ExecutionJobCancellationHelper.HasSubmittedProviderMarker(job)
+            && !string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
         try
         {
-            var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
-            if (backend is not null && (job.Status != ExecutionJobStatus.Queued ||
-                ExecutionJobCancellationHelper.HasSubmittedProviderMarker(job) ||
-                string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)))
+            // Cancellation of the provider workload must use a token independent of the expired license.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.ExecutionJobReconcileFailed(logger, job.OperationId, ex);
+            return false;
+        }
+    }
+
+    private async Task RecordLicenseExpiryPendingCancelAsync(string operationId, bool replaceLateSuccess)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
+            if (current is null || (current.Status.IsTerminal() &&
+                !(replaceLateSuccess && current.Status == ExecutionJobStatus.Succeeded)))
             {
-                // Cancellation of the provider workload must use a token independent of
-                // the expired license. All shipped batch backends support cancellation.
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
+                break;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var pending = current with
+            {
+                Status = current.Status.IsTerminal() ? ExecutionJobStatus.Running : current.Status,
+                ErrorMessage = "license expired",
+                CurrentPhase = "Cancelling: license expired (provider cancel pending retry)",
+                UpdatedAt = now,
+                CompletedAt = null,
+                CancellationRequestedAt = current.CancellationRequestedAt ?? now,
+                ArtifactReferences = [],
+                PercentComplete = null,
+                NextRetryAt = null
+            };
+            if (await jobStore.TrySetAsync(pending, cancellationToken: CancellationToken.None).ConfigureAwait(false))
+            {
+                break;
             }
         }
-        finally
+    }
+
+    private async Task RecordLicenseExpiredFailedAsync(string operationId, bool replaceLateSuccess)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
         {
-            for (var attempt = 0; attempt < 5; attempt++)
+            var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
+            if (current is null || (current.Status.IsTerminal() &&
+                !(replaceLateSuccess && current.Status == ExecutionJobStatus.Succeeded)))
             {
-                var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
-                if (current is null || (current.Status.IsTerminal() &&
-                    !(replaceLateSuccess && current.Status == ExecutionJobStatus.Succeeded)))
-                {
-                    break;
-                }
-                var now = DateTimeOffset.UtcNow;
-                var failed = current with
-                {
-                    Status = ExecutionJobStatus.Failed,
-                    ErrorMessage = "license expired",
-                    CurrentPhase = "Failed: license expired",
-                    UpdatedAt = now,
-                    CompletedAt = now,
-                    CancellationRequestedAt = current.CancellationRequestedAt ?? now,
-                    ArtifactReferences = [],
-                    PercentComplete = null,
-                    NextRetryAt = null
-                };
-                if (await jobStore.TrySetAsync(failed, cancellationToken: CancellationToken.None).ConfigureAwait(false))
-                {
-                    ControlPlaneTelemetry.RecordExecutionTransition(current, failed);
-                    await BridgeProgressAsync(current, failed, CancellationToken.None).ConfigureAwait(false);
-                    await NotifyTerminalAsync(failed).ConfigureAwait(false);
-                    break;
-                }
+                break;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var failed = current with
+            {
+                Status = ExecutionJobStatus.Failed,
+                ErrorMessage = "license expired",
+                CurrentPhase = "Failed: license expired",
+                UpdatedAt = now,
+                CompletedAt = now,
+                CancellationRequestedAt = current.CancellationRequestedAt ?? now,
+                ArtifactReferences = [],
+                PercentComplete = null,
+                NextRetryAt = null
+            };
+            if (await jobStore.TrySetAsync(failed, cancellationToken: CancellationToken.None).ConfigureAwait(false))
+            {
+                ControlPlaneTelemetry.RecordExecutionTransition(current, failed);
+                await BridgeProgressAsync(current, failed, CancellationToken.None).ConfigureAwait(false);
+                await NotifyTerminalAsync(failed).ConfigureAwait(false);
+                break;
             }
         }
     }
@@ -760,11 +820,18 @@ internal sealed partial class ExecutionJobReconciler(
     }
 
     internal static bool IsTransientInfrastructureFailure(Exception exception)
-        => exception is TimeoutException
-            or System.Net.Sockets.SocketException
-            or System.Data.Common.DbException
-            or Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException
-            || exception.InnerException is { } inner && IsTransientInfrastructureFailure(inner);
+        => exception switch
+        {
+            TimeoutException => true,
+            System.Net.Sockets.SocketException => true,
+            HttpRequestException => true,
+            IOException => true,
+            OperationCanceledException => true,
+            System.Data.Common.DbException => true,
+            Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException => true,
+            AggregateException aggregate => aggregate.InnerExceptions.Any(IsTransientInfrastructureFailure),
+            _ => exception.InnerException is { } inner && IsTransientInfrastructureFailure(inner)
+        };
 
     internal static partial class Log
     {

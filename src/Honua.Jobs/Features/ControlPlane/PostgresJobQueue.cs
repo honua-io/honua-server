@@ -247,15 +247,9 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
         => _database.ExecuteAsync(
             async (connection, token) =>
             {
-                await using var command = new NpgsqlCommand(
-                    $"""
-                    UPDATE {_jobs} SET queue_visible_at = now(), queue_priority = priority
-                    WHERE status = '{nameof(ExecutionJobStatus.Queued)}' AND queue_visible_at IS NULL
-                      AND backend = '{ExecutionJobRow.LocalBackend}' AND NOT cancellation_requested
-                      AND updated_at <= now() - @stale_threshold
-                    """,
-                    connection);
+                await using var command = new NpgsqlCommand(BuildReconcileStaleClaimsSql(_jobs), connection);
                 command.Parameters.Add(new NpgsqlParameter("stale_threshold", NpgsqlDbType.Interval) { Value = staleThreshold });
+                command.Parameters.Add(new NpgsqlParameter("outcome_recovery_phase", NpgsqlDbType.Text) { Value = OutcomeRecoveryPhase });
                 var enqueued = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 if (enqueued > 0)
                 {
@@ -264,6 +258,17 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             },
             StatementRepeat.SafeToRepeat,
             cancellationToken);
+
+    private const string OutcomeRecoveryPhase = "Recovering committed import outcome";
+
+    internal static string BuildReconcileStaleClaimsSql(string jobsTable)
+        => $"""
+            UPDATE {jobsTable} SET queue_visible_at = now(), queue_priority = priority
+            WHERE status = '{nameof(ExecutionJobStatus.Queued)}' AND queue_visible_at IS NULL
+              AND backend = '{ExecutionJobRow.LocalBackend}'
+              AND (NOT cancellation_requested OR current_phase = @outcome_recovery_phase)
+              AND updated_at <= now() - @stale_threshold
+            """;
 
     private async Task<ClaimedRow?> FindClaimWithLostReplyAsync(string workerId, CancellationToken cancellationToken)
         => await _database.ExecuteAsync(

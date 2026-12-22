@@ -1,0 +1,202 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Concurrent;
+using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+
+public sealed class U12JobReconciliationRegressionTests
+{
+    // U12-10: HttpRequestException, IOException, uncancelled inner TaskCanceledException, and AggregateException
+    // with a transient error outside InnerExceptions[0] must be classified as transient.
+    [UnitTheory]
+    [MemberData(nameof(TransientFailureCases))]
+    public void IsTransientInfrastructureFailure_RecognizesTransientNetworkAndAggregateErrors(Exception exception)
+    {
+        ExecutionJobReconciler.IsTransientInfrastructureFailure(exception).Should().BeTrue();
+    }
+
+    public static TheoryData<Exception> TransientFailureCases() => new()
+    {
+        new HttpRequestException("connection dropped"),
+        new IOException("broken pipe"),
+        new TaskCanceledException("http client timeout"),
+        new AggregateException(new InvalidOperationException("non-transient first"), new TimeoutException("transient second"))
+    };
+
+    // U12-10: A non-OCE error raised after lease loss must not stamp the job terminal Failed.
+    [UnitTest]
+    public async Task ReconcileExecutionJob_LeaseLostBeforeNonOceError_DoesNotFailJob()
+    {
+        var job = CreateJob("job-lease-lost-nonoce", "aws-batch", BatchComputeTargetKind.AwsBatch);
+        var leaseLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (store, getPersisted) = CreateJobStore(job, () =>
+        {
+            leaseLost.TrySetResult();
+            return false;
+        });
+
+        async Task<BatchComputeObservation> ObserveAfterLeaseLossAsync()
+        {
+            await leaseLost.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await Task.Delay(50);
+            throw new InvalidOperationException("wrapped cancellation after lease loss");
+        }
+
+        var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
+        backend.ObserveAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ObserveAfterLeaseLossAsync());
+
+        var reconciler = new ExecutionJobReconciler(
+            store, [backend], Substitute.For<IUniversalProgressStore>(), NullLogger<ExecutionJobReconciler>.Instance)
+        {
+            LeaseRenewInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var act = () => reconciler.ReconcileExecutionJobAsync(job.OperationId);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Running);
+    }
+
+    // U12-13: If backend.CancelAsync throws transiently on license expiry, the job must stay non-terminal
+    // with cancellation requested so the next sweep retries cancellation.
+    [UnitTest]
+    public async Task ReconcileExecutionJob_LicenseExpiredAndCancelThrows_KeepsJobNonTerminalForRetry()
+    {
+        using var expiry = new CancellationTokenSource();
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+
+        var job = CreateJob("job-lic-cancel-fail", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            ProviderOperationId = "remote-job-1"
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+        var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<BatchComputeObservation>>(_ => throw new HttpRequestException("transient provider error during cancel"));
+
+        var reconciler = new ExecutionJobReconciler(
+            store, [backend], Substitute.For<IUniversalProgressStore>(), NullLogger<ExecutionJobReconciler>.Instance, policy);
+
+        expiry.Cancel();
+        await reconciler.ReconcileExecutionJobAsync(job.OperationId);
+
+        var persisted = getPersisted()!;
+        persisted.Status.IsTerminal().Should().BeFalse();
+        persisted.CancellationRequestedAt.Should().NotBeNull();
+        persisted.ErrorMessage.Should().Be("license expired");
+        await backend.Received(1).CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    // U12-13: If remote provider CancelAsync fails on timeout expiry, the job must not become terminal Failed.
+    [UnitTest]
+    public async Task JobReconciliationService_TimeoutExpiryAndRemoteCancelFails_KeepsJobNonTerminalWithCancelRequested()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var job = CreateJob("job-timeout-cancel-fail", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            ProviderOperationId = "remote-job-timeout-1",
+            ClaimedBy = "worker-1",
+            ClaimedAt = now.AddMinutes(-10),
+            LastHeartbeatAt = now.AddSeconds(-5),
+            TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromMinutes(1) }
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+        var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<BatchComputeObservation>>(_ => throw new HttpRequestException("transient remote cancel failure"));
+
+        using var service = new JobReconciliationService(
+            store,
+            Substitute.For<IJobQueue>(),
+            Substitute.For<IQueueClaimReconciler>(),
+            new ExecutionJobCancellationTokens(),
+            [],
+            null,
+            NullLogger<JobReconciliationService>.Instance,
+            new JobReconciliationContext { Backends = [backend] });
+
+        await service.SweepActiveJobsAsync(CancellationToken.None);
+
+        var persisted = getPersisted()!;
+        persisted.Status.IsTerminal().Should().BeFalse();
+        persisted.CancellationRequestedAt.Should().NotBeNull();
+        await backend.Received(1).CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    // U12-12: Stale-claim repair SQL must also re-enqueue cancellation-requested outcome-recovery jobs.
+    [UnitTest]
+    public void PostgresJobQueue_BuildReconcileStaleClaimsSql_IncludesOutcomeRecoveryPhaseWhenCancelled()
+    {
+        var sql = PostgresJobQueue.BuildReconcileStaleClaimsSql("honua.execution_jobs");
+        sql.Should().Contain("current_phase = @outcome_recovery_phase");
+        sql.Should().Contain("NOT cancellation_requested OR");
+    }
+
+    private static IBatchComputeBackend CreateBackend(string name, BatchComputeTargetKind targetKind)
+    {
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.BackendName.Returns(name);
+        backend.TargetKind.Returns(targetKind);
+        return backend;
+    }
+
+    private static ExecutionJobRecord CreateJob(string operationId, string backend, BatchComputeTargetKind targetKind)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new ExecutionJobRecord
+        {
+            OperationId = operationId,
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = now.AddMinutes(-10),
+            UpdatedAt = now.AddMinutes(-1),
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = targetKind,
+                Backend = backend,
+                WorkloadName = "test"
+            }
+        };
+    }
+
+    private static (IExecutionJobStore Store, Func<ExecutionJobRecord?> GetPersisted) CreateJobStore(
+        ExecutionJobRecord initial,
+        Func<bool>? onRenewLease = null)
+    {
+        var jobs = new ConcurrentDictionary<string, ExecutionJobRecord>(StringComparer.Ordinal)
+        {
+            [initial.OperationId] = initial with { Version = 1 }
+        };
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => jobs.TryGetValue(call.Arg<string>(), out var job) ? job : null);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var job = call.Arg<ExecutionJobRecord>();
+                while (true)
+                {
+                    if (!jobs.TryGetValue(job.OperationId, out var current) || current.Version != job.Version) return false;
+                    if (jobs.TryUpdate(job.OperationId, job with { Version = current.Version + 1 }, current)) return true;
+                }
+            });
+        store.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => jobs.Values.ToList());
+        store.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        store.RenewLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(_ => onRenewLease?.Invoke() ?? true);
+        return (store, () => jobs.TryGetValue(initial.OperationId, out var current) ? current : null);
+    }
+}
