@@ -51,10 +51,10 @@ internal static partial class WmsRequestHandlers
 
     private static async Task<(WmsLayer[] AccessibleLayers, WmsLayer[] ChallengeLayers, IResult? AccessError)> ResolveAuthorizedWmsLayersAsync(
         HttpContext context,
-        (MetadataV2Service Service, WmsLayer[] AllLayers) input,
+        (MetadataV2Service Service, WmsLayer[] AllLayers, string? ValidatedMapLayer) input,
         CancellationToken cancellationToken)
     {
-        var (service, wmsLayers) = input;
+        var (service, wmsLayers, validatedMapLayer) = input;
         if (wmsLayers.Length == 0)
         {
             var serviceError = await AccessPolicyHelpers.RequireServiceAccessAsync(
@@ -73,9 +73,13 @@ internal static partial class WmsRequestHandlers
         var accessibleLayerList = new List<WmsLayer>(wmsLayers.Length);
         foreach (var layer in wmsLayers)
         {
-            if (access.IsAccessible(layer.Resource)
-                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            if (!access.IsAccessible(layer.Resource))
+            {
+                continue;
+            }
+
+            if (await ResolveCallerResourceAsync(
+                context, (layer, validatedMapLayer), cancellationToken).ConfigureAwait(false) is { } callerResource)
             {
                 accessibleLayerList.Add(layer with { Resource = callerResource });
             }
@@ -86,6 +90,28 @@ internal static partial class WmsRequestHandlers
         var challengeError = await ChallengeRequestedProtectedLayersAsync(
             context, new WmsProtectedLayerChallenge(service, challengeLayers), cancellationToken).ConfigureAwait(false);
         return (accessibleLayers, challengeLayers, challengeError);
+    }
+
+    private static async ValueTask<MetadataV2Object?> ResolveCallerResourceAsync(
+        HttpContext context,
+        (WmsLayer Layer, string? ValidatedMapLayer) input,
+        CancellationToken cancellationToken)
+    {
+        var (layer, validatedMapLayer) = input;
+        var useSnapshot = string.Equals(layer.Identifier, validatedMapLayer, StringComparison.Ordinal);
+        if (useSnapshot)
+        {
+            ValidatedMetadataSnapshot.Remember(context, layer.Resource, layer.Snapshot);
+        }
+
+        var visible = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+            context, layer.Resource, cancellationToken).ConfigureAwait(false);
+        if (useSnapshot && visible is not null && !ReferenceEquals(visible, layer.Resource))
+        {
+            ValidatedMetadataSnapshot.RememberProjection(context, layer.Resource, visible);
+        }
+
+        return visible;
     }
 
     private static async Task<IResult?> ChallengeRequestedProtectedLayersAsync(

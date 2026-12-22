@@ -140,9 +140,13 @@ internal static partial class WmsRequestHandlers
                 .GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
             var wmsLayers = ResolveWmsLayers(snapshot, svcDef, context);
+            var validatedMapLayer = serviceResult.Snapshot is not null && HttpMethods.IsGet(context.Request.Method)
+                && string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase)
+                && GetQueryValue(query, "LAYERS") is { } requestedLayer && !requestedLayer.Contains(',')
+                ? requestedLayer.Trim() : null;
 
             var (accessibleLayers, challengeLayers, accessError) = await ResolveAuthorizedWmsLayersAsync(
-                context, (svcDef, wmsLayers), cancellationToken).ConfigureAwait(false);
+                context, (svcDef, wmsLayers, validatedMapLayer), cancellationToken).ConfigureAwait(false);
             if (accessError != null)
             {
                 return accessError;
