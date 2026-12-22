@@ -913,7 +913,8 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         // under the orchestrator identity below.
         var basePlan = state.AuthorizedPlan ?? stepDefinition.Plan;
         var planForAttempt = WorkflowBindingResolver.ApplyBindings(basePlan, bindingResolution);
-        var idempotencyKey = $"{run.RunId}:{state.StepId}:{attemptNumber}";
+        // An expired run's id can be used again, and the earlier run's jobs may outlive it.
+        var idempotencyKey = $"{run.RunId}:{run.CreatedAt.ToUnixTimeMilliseconds()}:{state.StepId}:{attemptNumber}";
         var principal = OrchestrationSystemPrincipal.ForRun(run.Audit);
         var protocolMetadata = BuildOrchestrationMetadata(run, state.StepId, attemptNumber, stepDefinition.TimeoutSeconds);
 

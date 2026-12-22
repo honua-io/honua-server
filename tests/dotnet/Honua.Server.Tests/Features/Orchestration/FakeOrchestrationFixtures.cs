@@ -32,6 +32,8 @@ internal sealed class FakeWorkflowRunStore : IWorkflowRunStore
         return Task.CompletedTask;
     }
 
+    public void Expire(string runId) => _runs.TryRemove(runId, out _);
+
     public Exception? NextTryCreateFailure { get; set; }
 
     public Task<bool> TryCreateAsync(WorkflowRun run, TimeSpan? ttl = null, CancellationToken cancellationToken = default)

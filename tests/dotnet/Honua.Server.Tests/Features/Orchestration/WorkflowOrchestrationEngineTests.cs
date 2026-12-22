@@ -90,6 +90,30 @@ public sealed class WorkflowOrchestrationEngineTests
     }
 
     [UnitTest]
+    public async Task ReconcileWorkflowRun_RunIdUsedAgainAfterExpiry_RunsItsStepsAgain()
+    {
+        var harness = new OrchestrationTestHarness();
+        var definition = BuildSingleStepDefinition(
+            harness.Clock.GetUtcNow(), retryPolicy: null, WorkflowStepFailurePolicy.Fail);
+        await harness.Definitions.TryCreateAsync(definition);
+        var request = new WorkflowRunRequest("wf-repeatable", WorkflowTriggerKind.Manual, Operator, Metadata: null);
+        await harness.Engine.CreateRunOnceAsync(definition, request, CancellationToken.None);
+        await harness.Engine.ReconcileWorkflowRunAsync(request.RunId);
+        var firstJob = (await harness.RunStore.GetAsync(request.RunId))!.StepStates[0].JobId;
+        harness.JobService.Complete(firstJob!);
+        await harness.Engine.ReconcileWorkflowRunAsync(request.RunId);
+        harness.RunStore.Expire(request.RunId);
+        harness.Clock.Advance(TimeSpan.FromDays(8));
+
+        await harness.Engine.CreateRunOnceAsync(definition, request, CancellationToken.None);
+        await harness.Engine.ReconcileWorkflowRunAsync(request.RunId);
+
+        var secondJob = (await harness.RunStore.GetAsync(request.RunId))!.StepStates[0].JobId;
+        Assert.NotNull(secondJob);
+        Assert.NotEqual(firstJob, secondJob);
+    }
+
+    [UnitTest]
     public async Task ReconcileWorkflowRun_RunWithoutRequesterSnapshot_IsEndedWithoutTouchingItsJobs()
     {
         var harness = new OrchestrationTestHarness();
