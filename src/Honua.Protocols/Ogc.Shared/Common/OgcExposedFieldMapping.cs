@@ -185,7 +185,8 @@ internal sealed class OgcExposedFieldMapping
         var exposedProperties = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, value) in feature.Properties)
         {
-            var targetName = FindField(key) is { } field ? ExposedNameOf(field) : key;
+            // Keys are physical names. An alias that equals another field's physical name must not redirect them.
+            var targetName = _index.PhysicalToExposed.GetValueOrDefault(key, key);
             if (projectedProperties is null || projectedProperties.Contains(key) || projectedProperties.Contains(targetName))
             {
                 exposedProperties[targetName] = value;
