@@ -68,10 +68,15 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
   run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
   run_fixture ci-fixture-agent-notes "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py
+  run_fixture ci-fixture-agent-notes-tests "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py --test
   run_fixture ci-fixture-capability-crosswalk "${PYTHON_BIN}" scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py
+  run_fixture ci-fixture-capability-crosswalk-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py --test
   run_fixture ci-fixture-mcp-answer-provenance "${PYTHON_BIN}" scripts/ci/fixtures/validate_mcp_answer_provenance.py
+  run_fixture ci-fixture-mcp-answer-provenance-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_mcp_answer_provenance.py --test
   run_fixture ci-fixture-open311-spec "${PYTHON_BIN}" scripts/ci/fixtures/validate_open311_spec.py
+  run_fixture ci-fixture-open311-spec-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_open311_spec.py --test
   run_fixture ci-fixture-zarr-plan-explain "${PYTHON_BIN}" scripts/ci/fixtures/validate_zarr_plan_explain.py
+  run_fixture ci-fixture-zarr-plan-explain-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_zarr_plan_explain.py --test
   run_fixture ci-generate-capability-concepts "${PYTHON_BIN}" scripts/ci/generate-capability-concepts.test.py
   run_fixture ci-gp-kind-lifecycle-matrix "${PYTHON_BIN}" scripts/ci/gp-kind-lifecycle-matrix.test.py
   run_fixture ci-review-paths "${PYTHON_BIN}" scripts/ci/review_paths.test.py
