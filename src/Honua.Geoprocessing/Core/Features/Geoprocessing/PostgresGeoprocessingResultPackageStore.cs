@@ -10,7 +10,7 @@ using NpgsqlTypes;
 
 namespace Honua.ControlPlane;
 
-// Geoprocessing result packages in PostgreSQL (ADR-0081). A package past its retention is not
+// Geoprocessing result packages in PostgreSQL (ADR-0093). A package past its retention is not
 // returned, whether or not the retention sweep has deleted it yet.
 internal sealed partial class PostgresGeoprocessingResultPackageStore(
     JobStoreDatabase database,
