@@ -486,6 +486,14 @@ public sealed partial class OgcTileCacheExportService
         using var response = await _httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
+        return await ReadValidatedTilePayloadAsync(response, request.ExpectedFormat, timeout.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadValidatedTilePayloadAsync(
+        HttpResponseMessage response,
+        string expectedFormat,
+        CancellationToken cancellationToken)
+    {
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (!IsAllowedTileContentType(mediaType))
         {
@@ -493,12 +501,12 @@ public sealed partial class OgcTileCacheExportService
                 $"WMTS tile response returned unexpected content type '{mediaType}'.");
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var totalRead = 0;
         var pool = new byte[8192];
         int read;
-        while ((read = await stream.ReadAsync(pool.AsMemory(0, pool.Length), timeout.Token).ConfigureAwait(false)) > 0)
+        while ((read = await stream.ReadAsync(pool.AsMemory(0, pool.Length), cancellationToken).ConfigureAwait(false)) > 0)
         {
             totalRead += read;
             if (totalRead > MaxTileBytes)
@@ -507,7 +515,7 @@ public sealed partial class OgcTileCacheExportService
                     $"Tile response exceeded the slice-4 maximum tile size of {MaxTileBytes} bytes.");
             }
 
-            await buffer.WriteAsync(pool.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
+            await buffer.WriteAsync(pool.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
         }
 
         var payload = buffer.ToArray();
@@ -516,10 +524,10 @@ public sealed partial class OgcTileCacheExportService
             throw new InvalidOperationException("WMTS tile response returned an empty body.");
         }
 
-        if (IsRasterImageFormat(request.ExpectedFormat) && !HasImageSignature(payload))
+        if (IsRasterImageFormat(expectedFormat) && !HasImageSignature(payload))
         {
             throw new InvalidOperationException(
-                $"WMTS tile response body did not match a supported image signature for '{request.ExpectedFormat}'.");
+                $"WMTS tile response body did not match a supported image signature for '{expectedFormat}'.");
         }
 
         return payload;

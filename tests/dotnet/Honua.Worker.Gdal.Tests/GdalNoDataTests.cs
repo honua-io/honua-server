@@ -162,22 +162,7 @@ public sealed class GdalNoDataTests
     [UnitTest]
     public async Task SpectralIndex_SourceWithNaNOrSecondaryBandNoData_UsesFiniteNoDataValue()
     {
-        var runner = new FakeGdalCommandRunner((tool, args, _) =>
-        {
-            if (tool == "gdalinfo")
-            {
-                var path = args[^1];
-                var noData = path.EndsWith("nir.tif", StringComparison.Ordinal) ? "null" : "-9999";
-                return new GdalCommandResult
-                {
-                    ExitCode = 0,
-                    StandardOutput = $$"""{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":{{noData}}}]}""",
-                };
-            }
-
-            File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("ndvi-tif"));
-            return new GdalCommandResult { ExitCode = 0 };
-        });
+        var runner = BuildSecondaryBandNoDataRunner();
         var scratch = GdalCli.NewScratch(ScratchSuite);
         try
         {
@@ -202,6 +187,22 @@ public sealed class GdalNoDataTests
             GdalCli.CleanupScratch(scratch);
         }
     }
+
+    private static FakeGdalCommandRunner BuildSecondaryBandNoDataRunner() => new((tool, args, _) =>
+    {
+        if (tool == "gdalinfo")
+        {
+            var noData = args[^1].EndsWith("nir.tif", StringComparison.Ordinal) ? "null" : "-9999";
+            return new GdalCommandResult
+            {
+                ExitCode = 0,
+                StandardOutput = $$"""{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":{{noData}}}]}""",
+            };
+        }
+
+        File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("ndvi-tif"));
+        return new GdalCommandResult { ExitCode = 0 };
+    });
 
     private static FakeGdalCommandRunner BuildNaNCalcRunner() => new((tool, args, _) =>
     {

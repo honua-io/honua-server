@@ -14,6 +14,7 @@ using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Server.Features.Protocols.Coverages.Multidimensional;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional;
 
@@ -296,41 +297,9 @@ public sealed class MultidimCoverageScanJobTests
     [UnitTest]
     public async Task RegisterDerivedZarrAsync_ExistingRegistration_RefreshesMetadataWithoutDuplicateRegister()
     {
-        var registration = Registration(id: 7) with
-        {
-            Metadata = new MultidimensionalCoverageMetadata
-            {
-                Format = MultidimensionalCoverageFormat.NetCdf4,
-                Srid = 4326,
-                Extent = new RasterExtent { XMin = -156.5, YMin = 20.4, XMax = -156.0, YMax = 20.9, Srid = 4326 },
-                Resolution = (0.1, 0.1),
-                YAxisAscending = true,
-                HasYAxisOrientation = true,
-                Variables = [],
-            },
-        };
-        var existing = new ZarrRegistration
-        {
-            Id = 99,
-            LayerId = registration.LayerId,
-            Name = "sst (Zarr)",
-            Provider = registration.Provider,
-            Bucket = registration.Bucket,
-            RootPath = "maui/sst.zarr",
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
-        var store = new StubZarrStore([existing]);
-        var objects = new Dictionary<string, byte[]>(StringComparer.Ordinal)
-        {
-            ["maui/sst.zarr/.zmetadata"] = Encoding.UTF8.GetBytes("""
-                {"zarr_consolidated_format":1,"metadata":{
-                  ".zgroup":{"zarr_format":2},
-                  "sst/.zarray":{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null},
-                  "sst/.zattrs":{"_ARRAY_DIMENSIONS":["latitude","longitude"]}
-                }}
-                """),
-        };
-        var reader = new StubCloudRangeReader(registration.Provider, objects);
+        var registration = RegistrationWithMetadata();
+        var store = new StubZarrStore([ExistingDerivedZarr(registration)]);
+        var reader = BuildConsolidatedZarrReader(registration.Provider);
 
         await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
             store,
@@ -346,6 +315,51 @@ public sealed class MultidimCoverageScanJobTests
         store.Updated[0].Id.Should().Be(99);
         store.Updated[0].Metadata.Srid.Should().Be(4326);
         store.Updated[0].Metadata.YAxisAscending.Should().BeTrue();
+    }
+
+    private static MultidimensionalCoverageRegistration RegistrationWithMetadata()
+        => Registration(id: 7) with
+        {
+            Metadata = new MultidimensionalCoverageMetadata
+            {
+                Format = MultidimensionalCoverageFormat.NetCdf4,
+                Srid = 4326,
+                Extent = new RasterExtent { XMin = -156.5, YMin = 20.4, XMax = -156.0, YMax = 20.9, Srid = 4326 },
+                Resolution = (0.1, 0.1),
+                YAxisAscending = true,
+                HasYAxisOrientation = true,
+                Variables = [],
+            },
+        };
+
+    private static ZarrRegistration ExistingDerivedZarr(MultidimensionalCoverageRegistration registration)
+        => new()
+        {
+            Id = 99,
+            LayerId = registration.LayerId,
+            Name = "sst (Zarr)",
+            Provider = registration.Provider,
+            Bucket = registration.Bucket,
+            RootPath = "maui/sst.zarr",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+    private static ICloudRangeReader BuildConsolidatedZarrReader(CloudStorageProvider provider)
+    {
+        var bytes = Encoding.UTF8.GetBytes("""
+            {"zarr_consolidated_format":1,"metadata":{
+              ".zgroup":{"zarr_format":2},
+              "sst/.zarray":{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null},
+              "sst/.zattrs":{"_ARRAY_DIMENSIONS":["latitude","longitude"]}
+            }}
+            """);
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(provider);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<CancellationToken>())
+            .Returns((long)bytes.Length);
+        reader.ReadRangeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => bytes.AsSpan((int)call.ArgAt<long>(2), Math.Min(call.ArgAt<int>(3), bytes.Length - (int)call.ArgAt<long>(2))).ToArray());
+        return reader;
     }
 
     private sealed class StubZarrStore(ZarrRegistration[] initial) : IZarrStore
@@ -376,30 +390,6 @@ public sealed class MultidimCoverageScanJobTests
 
         public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(long id, string? rootVersion, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
-    }
-
-    private sealed class StubCloudRangeReader(CloudStorageProvider provider, Dictionary<string, byte[]> objects) : ICloudRangeReader
-    {
-        public CloudStorageProvider Provider => provider;
-
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-        {
-            if (!objects.TryGetValue(key, out var data))
-            {
-                throw new FileNotFoundException(key);
-            }
-
-            var slice = data.AsSpan((int)offset, Math.Min(length, data.Length - (int)offset)).ToArray();
-            return Task.FromResult(slice);
-        }
-
-        public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => Task.FromResult<Stream>(new MemoryStream(objects[key]));
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => objects.TryGetValue(key, out var data)
-                ? Task.FromResult((long)data.Length)
-                : throw new FileNotFoundException(key);
     }
 
     private static ExecutionJobRecord JobWith(ExecutionJobSpec spec)

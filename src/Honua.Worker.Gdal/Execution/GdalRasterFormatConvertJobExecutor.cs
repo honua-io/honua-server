@@ -94,7 +94,7 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
                 return inputProbe.Failure!;
             }
 
-            if (!TryValidateBandTypesForTargetDriver(format.Driver, inputProbe.RawJson, out var bandTypeError))
+            if (ValidateBandTypesForTargetDriver(format.Driver, inputProbe.RawJson) is { } bandTypeError)
             {
                 Log.InvalidInputs(logger, job.OperationId, bandTypeError);
                 return JobExecutionResult.InvalidInput($"Invalid raster-format inputs: {bandTypeError}");
@@ -103,23 +103,7 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_translate", cancellationToken).ConfigureAwait(false);
 
-            var args = new List<string>
-            {
-                "-of", format.Driver,
-            };
-            if (IsByteLimitedDriver(format.Driver))
-            {
-                args.Add("-strict");
-            }
-
-            if (format.SupportsCompression
-                && GdalJobInputReader.TryGetInput(parameters, "compression", out var compression)
-                && !string.IsNullOrWhiteSpace(compression))
-            {
-                args.Add("-co");
-                args.Add($"COMPRESS={compression.Trim()}");
-            }
-
+            var args = BuildTranslateArguments(format, parameters);
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(outputPath);
@@ -181,21 +165,40 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
         }
     }
 
+    private static List<string> BuildTranslateArguments(
+        GdalRasterOutputDriverAdmission.AdmittedFormat format,
+        IReadOnlyDictionary<string, string> parameters)
+    {
+        var args = new List<string> { "-of", format.Driver };
+        if (IsByteLimitedDriver(format.Driver))
+        {
+            args.Add("-strict");
+        }
+
+        if (format.SupportsCompression
+            && GdalJobInputReader.TryGetInput(parameters, "compression", out var compression)
+            && !string.IsNullOrWhiteSpace(compression))
+        {
+            args.Add("-co");
+            args.Add($"COMPRESS={compression.Trim()}");
+        }
+
+        return args;
+    }
+
     private static bool IsByteLimitedDriver(string driver)
         => string.Equals(driver, "PNG", StringComparison.OrdinalIgnoreCase)
             || string.Equals(driver, "JPEG", StringComparison.OrdinalIgnoreCase);
 
-    private static bool TryValidateBandTypesForTargetDriver(string driver, string? gdalInfoJson, out string error)
+    private static string? ValidateBandTypesForTargetDriver(string driver, string? gdalInfoJson)
     {
-        error = string.Empty;
         if (!IsByteLimitedDriver(driver))
         {
-            return true;
+            return null;
         }
 
         var isPng = string.Equals(driver, "PNG", StringComparison.OrdinalIgnoreCase);
-        var bandTypes = GdalNoData.ReadAllBandTypes(gdalInfoJson);
-        foreach (var bandType in bandTypes)
+        foreach (var bandType in GdalNoData.ReadAllBandTypes(gdalInfoJson))
         {
             var supported = isPng
                 ? string.Equals(bandType, "Byte", StringComparison.OrdinalIgnoreCase)
@@ -204,12 +207,11 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             if (!supported)
             {
                 var allowed = isPng ? "Byte or UInt16" : "Byte";
-                error = $"target format '{driver}' supports {allowed} bands without clamping, but source band type is '{bandType}'; choose a numeric format such as GTiff";
-                return false;
+                return $"target format '{driver}' supports {allowed} bands without clamping, but source band type is '{bandType}'; choose a numeric format such as GTiff";
             }
         }
 
-        return true;
+        return null;
     }
 
     private static partial class Log
