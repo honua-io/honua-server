@@ -101,29 +101,31 @@ public sealed partial class DeployWorkflowServiceTests
         (await store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
-    [UnitTest]
-    public async Task PromoteAsync_RefusedWhileACanaryStepIsUnsent_StillSendsTheStep()
+    [UnitTheory]
+    [InlineData(ICheckpointedDeployBackend.RampPhase)]
+    [InlineData(DeployWorkflowService.SubmissionPreparedPhase)]
+    public async Task PromoteAsync_Refused_KeepsThePhaseOfUnfinishedWork(string unfinishedPhase)
     {
         var store = new TestWorkflowOperationStore();
         var backend = CreateCheckpointedBackend();
         backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeployObservation>>(_ => throw new DeployAdmissionBlockedException("Targets are not healthy."));
-        backend.StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
-            .Returns(new DeploySubmissionResult { Status = WorkflowOperationStatus.Submitted });
-        await store.TryCreateAsync(CreateRampingOperation());
+        var unfinished = CreateRampingOperation() with { CurrentPhase = unfinishedPhase };
+        await store.TryCreateAsync(unfinished);
         using var host = new OperationHumanApprovalTestHost();
         var human = await host.CreateHumanAsync();
-        var operation = (await store.GetAsync(CreateRampingOperation().OperationId))!;
+        var operation = (await store.GetAsync(unfinished.OperationId))!;
         host.DeployReviewRequest(human, operation, "promote");
         var review = await host.Authority.OpenDeployReviewAsync(operation, "promote", host.Context);
         host.DeployApproveRequest(human, operation, "promote", review);
 
         var refused = await CreateService(store, backend, humanApprovalAuthority: host.Authority).PromoteAsync(
             operation.OperationId, OperationHumanApprovalTestHost.Approval(human).ApprovedBy, "promote");
-        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
 
         refused.Outcome.Should().Be(DeployWorkflowService.DeployPromotionOutcome.PreconditionFailed);
-        await backend.Received(1).StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+        var retained = (await store.GetAsync(operation.OperationId))!;
+        retained.CurrentPhase.Should().Be(unfinishedPhase);
+        retained.ErrorMessage.Should().Be("Targets are not healthy.");
     }
 
     private static WorkflowOperationRecord CreateBakedCanary()

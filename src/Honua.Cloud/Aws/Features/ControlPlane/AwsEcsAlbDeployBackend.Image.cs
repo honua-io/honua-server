@@ -220,8 +220,9 @@ internal sealed partial class AwsEcsAlbDeployBackend
             var weights = SummarizeAlbWeights(rule, target);
             var previousWeight = ramp.StepWeights[ramp.CurrentStepIndex - 1];
             var readiness = EvaluateCandidateReadiness(service, CandidateTaskDefinition(operation)!, health);
+            var isPromoted = weights.MatchesExpectedShare(100);
             if (readiness == CandidateReadiness.Unhealthy ||
-                (!weights.MatchesExpectedShare(previousWeight) && !weights.MatchesExpectedShare(weight.Value)))
+                (!isPromoted && !weights.MatchesExpectedShare(previousWeight) && !weights.MatchesExpectedShare(weight.Value)))
             {
                 return ImageFailure("ECS canary ramp cannot advance because the candidate or routing state changed.");
             }
@@ -231,7 +232,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 throw new DeployAdmissionBlockedException("The next canary ramp step is held while ECS replaces a candidate task.");
             }
 
-            if (!weights.MatchesExpectedShare(weight.Value))
+            if (!isPromoted && !weights.MatchesExpectedShare(weight.Value))
             {
                 await AlbClient.UpdateListenerRuleWeightsAsync(target.ListenerRuleArn!,
                     BuildWeights(target.CanaryTargetGroupArn!, weight.Value, target.StableTargetGroupArn!, 100 - weight.Value),
@@ -243,7 +244,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 Status = WorkflowOperationStatus.Submitted,
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = spec.CurrentRevision,
-                Message = $"ECS canary traffic advanced to {weight.Value}%."
+                Message = $"ECS canary traffic advanced to {(isPromoted ? 100 : weight.Value)}%."
             };
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex) && !IsTransientAwsException(ex))

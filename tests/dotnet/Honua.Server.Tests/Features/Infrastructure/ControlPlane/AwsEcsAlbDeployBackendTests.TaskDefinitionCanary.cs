@@ -41,6 +41,18 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     }
 
     [UnitTest]
+    public async Task StartAsync_RampStepAfterAnUnconfirmedPromotion_KeepsAllTrafficOnTheCandidate()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 100);
+
+        var step = await CreateBackend(albClient, new StubAwsEcsClient()).StartAsync(TaskDefinitionRampStep());
+
+        step.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        CanaryShare(albClient).Should().Be(100);
+    }
+
+    [UnitTest]
     public async Task ObserveAsync_TaskDefinitionDeployWithUnhealthyTargets_RecommendsRollbackInsteadOfPromotion()
     {
         var albClient = new StubAwsAlbClient { TargetHealth = OneUnhealthyTarget() };
