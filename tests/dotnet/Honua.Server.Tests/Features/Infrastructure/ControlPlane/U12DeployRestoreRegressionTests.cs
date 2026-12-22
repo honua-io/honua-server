@@ -1,0 +1,169 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.ControlPlane.Executors;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.U12ControlPlaneTestFixtures;
+
+namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+
+public sealed class U12DeployRestoreRegressionTests
+{
+    [UnitTest]
+    public async Task DurableRestoreReconcileAsync_ReleaseCellThrowsAfterSucceeded_KeepsSucceeded()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed("restore-1", "prop-1", "a", "b"));
+        await harness.Store.TryCreateAsync(restore);
+        await harness.Store.TryCreateAsync(CreateSucceededChildDeploy(restore.PreMigrationRestore!.DeployOperationId!, payload.DesiredRevision));
+
+        var cellLeaseAttempts = 0;
+        harness.OnTryAcquireLease = key => key == RestoreDeployAdmission.CellOwnerId && Interlocked.Increment(ref cellLeaseAttempts) == 1
+            ? throw new HttpRequestException("transient store outage during cell release")
+            : true;
+
+        using var worker = CreateRestoreWorker(harness.Store, proposal, payload.DesiredRevision);
+        await worker.ReconcileAsync(restore.OperationId, CancellationToken.None);
+
+        (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Succeeded);
+    }
+
+    [UnitTest]
+    public async Task DurableRestoreReconcileAsync_TransientErrorInAwaitingDeploy_KeepsReconciling()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed("restore-2", "prop-2", "c", "d"));
+        await harness.Store.TryCreateAsync(restore);
+        var deployId = restore.PreMigrationRestore!.DeployOperationId!;
+        harness.OnGet = id => { if (id == deployId) throw new HttpRequestException("transient read error"); };
+
+        using var worker = CreateRestoreWorker(harness.Store, proposal, payload.DesiredRevision);
+        await worker.ReconcileAsync(restore.OperationId, CancellationToken.None);
+
+        (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+    }
+
+    [UnitTest]
+    public async Task RequestRollbackAsync_TransientRollbackObservation_MarksRetryableAndKeepsRollbackIntent()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("aws-lambda-gitops");
+        backend.TargetKind.Returns(DeployTargetKind.AwsLambda);
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(call => new DeployObservation
+            {
+                Status = call.Arg<WorkflowOperationRecord>().Status,
+                Message = "Lambda alias rollback failed due to a transient AWS error.",
+                IsTransientFailure = true
+            });
+
+        var service = CreateDeployService(harness.Store, backend, CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops"));
+        var opRecord = CreateDeployOperation(new DeploySeed("dep-1", "lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops", WorkflowOperationStatus.Reconciling));
+        await harness.Store.TryCreateAsync(opRecord);
+
+        var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "bad deploy");
+
+        updated.Should().NotBeNull();
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        updated.CurrentPhase.Should().Contain("retry");
+        updated.ErrorMessage.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTest]
+    public async Task RequestRollbackAsync_NonRollbackStatusReturned_PreservesRollbackRequested()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("honua-gitops-kubernetes");
+        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.Succeeded, Message = "Stale forward success" });
+
+        var service = CreateDeployService(harness.Store, backend, CreateTargetRegistry("k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes"));
+        var opRecord = CreateDeployOperation(new DeploySeed("dep-2", "k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes", WorkflowOperationStatus.Reconciling));
+        await harness.Store.TryCreateAsync(opRecord);
+
+        var updated = await service.RequestRollbackAsync(opRecord.OperationId, "alice", "rollback now");
+
+        updated.Should().NotBeNull();
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        updated.CompletedAt.Should().BeNull();
+        updated.CurrentPhase.Should().Contain("retry");
+    }
+
+    [UnitTest]
+    public async Task DeployReconciler_WhenRollbackRequested_IgnoresForwardObserveStatus()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("honua-gitops-kubernetes");
+        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
+        backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.Succeeded, ObservedRevision = "sha256:new", Message = "Stale forward observation" });
+
+        var reconciler = new DeployWorkflowReconciler(
+            harness.Store,
+            CreateTargetRegistry("k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes"),
+            [backend],
+            Substitute.For<IDeployTelemetrySignalEvaluator>(),
+            NullLogger<DeployWorkflowReconciler>.Instance);
+        var opRecord = CreateDeployOperation(new DeploySeed("dep-rb", "k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes", WorkflowOperationStatus.RollbackRequested));
+        await harness.Store.TryCreateAsync(opRecord);
+
+        await reconciler.ReconcileWorkflowOperationAsync(opRecord.OperationId);
+
+        var stored = (await harness.Store.GetAsync(opRecord.OperationId))!;
+        stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        stored.CompletedAt.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void DeployTelemetryPolicy_SplitRolloutWithAggregateSelectorFallback_IsRejected()
+    {
+        var spec = new DeployOperationSpec
+        {
+            TargetId = "ecs-prod",
+            TargetKind = DeployTargetKind.AwsEcs,
+            Backend = "aws-ecs-alb",
+            Environment = "prod",
+            TargetName = "api",
+            DesiredRevision = "sha256:new",
+            Parameters = new Dictionary<string, string>
+            {
+                ["telemetry.connection"] = "prod-prom",
+                ["telemetry.prometheus.selector"] = "app=\"honua\"",
+                ["aws.ecs.canary_weight_percentage"] = "10"
+            }
+        };
+
+        var policy = DeployTelemetryPolicy.Parse(spec);
+
+        policy.Should().NotBeNull();
+        policy!.IsCandidateScoped.Should().BeFalse();
+        policy.IsValid.Should().BeFalse();
+    }
+
+    private static DurableRestoreWorker CreateRestoreWorker(IWorkflowOperationStore store, OperationProposal proposal, string desiredRevision)
+    {
+        var proposals = Substitute.For<IOperationProposalStore>();
+        proposals.GetAsync(proposal.ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        var deployService = new DeployWorkflowService(
+            Substitute.For<IDeployTargetRegistry>(), [store], [], Substitute.For<IOperatorApprovalEvaluator>(), NullLogger<DeployWorkflowService>.Instance);
+        var audit = Substitute.For<IPreMigrationRestoreAudit>();
+        audit.AppendAsync(Arg.Any<PreMigrationRestoreAuditLine>(), Arg.Any<CancellationToken>()).Returns(true);
+        return new DurableRestoreWorker(store, proposals, null!, new DeployOperationExecutor(deployService),
+            CreatePassingVerifier(desiredRevision, 42), audit, NullLogger<DurableRestoreWorker>.Instance);
+    }
+
+    private static DeployWorkflowService CreateDeployService(IWorkflowOperationStore store, IDeployBackend backend, IDeployTargetRegistry registry)
+        => new(registry, [store], [backend], Substitute.For<IOperatorApprovalEvaluator>(), NullLogger<DeployWorkflowService>.Instance);
+}

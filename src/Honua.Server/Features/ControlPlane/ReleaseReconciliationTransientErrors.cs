@@ -9,7 +9,13 @@ namespace Honua.ControlPlane;
 
 internal static class ReleaseReconciliationTransientErrors
 {
-    public static bool IsTransient(Exception exception, bool outerCancellationRequested)
+    public static bool IsTransient(Exception exception)
+        => Matches(exception, includeUncancelledOperationCanceled: true);
+
+    public static bool IsTransientInfrastructure(Exception exception)
+        => Matches(exception, includeUncancelledOperationCanceled: false);
+
+    private static bool Matches(Exception exception, bool includeUncancelledOperationCanceled)
         => exception switch
         {
             TimeoutException => true,
@@ -18,8 +24,8 @@ internal static class ReleaseReconciliationTransientErrors
             IOException => true,
             DbException => true,
             DeployProviderTransientException => true,
-            OperationCanceledException => !outerCancellationRequested,
-            AggregateException aggregate => aggregate.InnerExceptions.Any(inner => IsTransient(inner, outerCancellationRequested)),
-            _ => exception.InnerException is { } inner && IsTransient(inner, outerCancellationRequested)
+            OperationCanceledException => includeUncancelledOperationCanceled,
+            AggregateException aggregate => aggregate.InnerExceptions.Any(inner => Matches(inner, includeUncancelledOperationCanceled)),
+            _ => exception.InnerException is { } inner && Matches(inner, includeUncancelledOperationCanceled)
         };
 }

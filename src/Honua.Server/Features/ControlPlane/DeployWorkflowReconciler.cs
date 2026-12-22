@@ -326,11 +326,18 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         };
 
+        return PreserveActiveStatus(operation, updated);
+    }
+
+    private static WorkflowOperationRecord PreserveActiveStatus(
+        WorkflowOperationRecord operation,
+        WorkflowOperationRecord updated)
+    {
         if (operation.Status == WorkflowOperationStatus.Reconciling &&
-            operation.Deploy.Protection is { Phase: DeployProtectionPhase.Observing } &&
+            operation.Deploy!.Protection is { Phase: DeployProtectionPhase.Observing } &&
             updated.Status != WorkflowOperationStatus.Failed)
         {
-            updated = updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
+            return updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
         }
 
         if (operation.Status == WorkflowOperationStatus.RollbackRequested &&
@@ -339,7 +346,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 or WorkflowOperationStatus.Failed
                 or WorkflowOperationStatus.ManualInterventionRequired))
         {
-            updated = updated with
+            return updated with
             {
                 Status = WorkflowOperationStatus.RollbackRequested,
                 CompletedAt = null,

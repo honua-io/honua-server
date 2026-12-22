@@ -267,32 +267,37 @@ internal sealed partial class DurableRestoreWorker(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.ReconcileFailed(logger, ex.GetType().Name);
-            var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
-            if (record is null
-                || record.Status is WorkflowOperationStatus.Succeeded
-                    or WorkflowOperationStatus.Failed
-                    or WorkflowOperationStatus.ManualInterventionRequired)
-            {
-                return;
-            }
-
-            if (record.PreMigrationRestore?.Phase is "queued"
-                    or "awaiting-local-deploy"
-                    or "awaiting-rds"
-                    or "awaiting-compatible-deploy"
-                    or "awaiting-deploy"
-                && ReleaseReconciliationTransientErrors.IsTransient(ex, outerCancellationRequested: false))
-            {
-                return;
-            }
-
-            await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
+            await HandleReconcileExceptionAsync(id, ex).ConfigureAwait(false);
         }
         finally
         {
             await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
         }
+    }
+
+    private async Task HandleReconcileExceptionAsync(string id, Exception ex)
+    {
+        Log.ReconcileFailed(logger, ex.GetType().Name);
+        var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
+        if (record is null
+            || record.Status is WorkflowOperationStatus.Succeeded
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired)
+        {
+            return;
+        }
+
+        if (record.PreMigrationRestore?.Phase is "queued"
+                or "awaiting-local-deploy"
+                or "awaiting-rds"
+                or "awaiting-compatible-deploy"
+                or "awaiting-deploy"
+            && ReleaseReconciliationTransientErrors.IsTransient(ex))
+        {
+            return;
+        }
+
+        await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task ReleaseLeaseAsync(string id, CancellationTokenSource lostLease, Task renewal)

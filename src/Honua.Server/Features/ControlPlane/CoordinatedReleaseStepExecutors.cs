@@ -272,27 +272,31 @@ internal sealed class CoordinatedMetadataStepExecutor(
             return;
         }
 
-        // Flip the metadata operation into RollbackRequested using optimistic concurrency and drive
-        // its reconciler so it reactivates the prior revision and executes the inverse script.
+        if (!await TryClaimRollbackAsync(childOperationId, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await metadataReconciler.ReconcileMetadataReleaseAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryClaimRollbackAsync(string childOperationId, CancellationToken cancellationToken)
+    {
+        // Flip the metadata operation into RollbackRequested using optimistic concurrency so it
+        // reactivates the prior revision and executes the inverse script without clobbering updates.
         const int maxClaimAttempts = 5;
-        var claimed = false;
         for (var attempt = 0; attempt < maxClaimAttempts; attempt++)
         {
-            var metadata = await _workflowStore.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
-            if (metadata is null || metadata.MetadataRelease is null)
+            var metadata = await _workflowStore!.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+            if (metadata is null || metadata.MetadataRelease is null
+                || metadata.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired)
             {
-                return;
-            }
-
-            if (metadata.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired)
-            {
-                return;
+                return false;
             }
 
             if (metadata.Status is WorkflowOperationStatus.RolledBack or WorkflowOperationStatus.RollbackRequested)
             {
-                claimed = true;
-                break;
+                return true;
             }
 
             var rollbackRequested = metadata with
@@ -304,17 +308,11 @@ internal sealed class CoordinatedMetadataStepExecutor(
             };
             if (await _workflowStore.TrySetAsync(rollbackRequested, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                claimed = true;
-                break;
+                return true;
             }
         }
 
-        if (!claimed)
-        {
-            throw new TimeoutException($"Timed out requesting rollback on metadata release '{childOperationId}' after {maxClaimAttempts} version conflicts.");
-        }
-
-        await metadataReconciler.ReconcileMetadataReleaseAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+        throw new TimeoutException($"Timed out requesting rollback on metadata release '{childOperationId}' after {maxClaimAttempts} version conflicts.");
     }
 
     private static CoordinatedStepOutcome MapOutcome(WorkflowOperationStatus status) => status switch
