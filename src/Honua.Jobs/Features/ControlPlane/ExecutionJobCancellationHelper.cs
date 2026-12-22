@@ -86,6 +86,11 @@ internal static class ExecutionJobCancellationHelper
         => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
             || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
 
+    internal static BatchComputeObservation SettlePolicyCancellation(ExecutionJobRecord job, BatchComputeObservation observation)
+        => observation.Status.IsTerminal() && WasCancelledByPolicy(job)
+            ? observation with { Status = ExecutionJobStatus.Failed, Message = job.ErrorMessage }
+            : observation;
+
     public static bool HasSubmittedProviderMarker(ExecutionJobRecord job)
         => !string.IsNullOrEmpty(job.ProviderOperationId)
             || (job.AttemptCount > 0 && !job.NextRetryAt.HasValue);
@@ -292,6 +297,7 @@ internal static class ExecutionJobCancellationHelper
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(observation);
 
+        observation = SettlePolicyCancellation(job, observation);
         var status = observation.Status;
         var providerId = observation.ProviderOperationId ?? job.ProviderOperationId;
         var percent = observation.PercentComplete ?? job.PercentComplete;

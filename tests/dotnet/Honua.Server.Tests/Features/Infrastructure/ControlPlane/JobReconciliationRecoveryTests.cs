@@ -213,6 +213,23 @@ public sealed class JobReconciliationRecoveryTests
         getPersisted()!.ErrorMessage.Should().StartWith(ExecutionJobCancellationHelper.TimeoutErrorPrefix);
     }
 
+    [UnitTest]
+    public void MergeBackendCancelObservation_OperatorCancelsATimedOutJob_KeepsTheTimeoutFailure()
+    {
+        var error = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}00:01:00.";
+        var job = CreateJob("job-timeout-operator", "aws-batch", BatchComputeTargetKind.AwsBatch) with
+        {
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = error
+        };
+
+        var merged = ExecutionJobCancellationHelper.MergeBackendCancelObservation(
+            job, new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled }, DateTimeOffset.UtcNow);
+
+        merged.Status.Should().Be(ExecutionJobStatus.Failed);
+        merged.ErrorMessage.Should().Be(error);
+    }
+
     private static IBatchComputeBackend CreateCancellingBackend(ExecutionJobStatus observedAfterCancel)
     {
         var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
