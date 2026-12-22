@@ -43,63 +43,16 @@ public sealed class ProposeMetadataReleaseToolTests
     [UnitTest]
     public async Task InvokeAsync_WithValidArguments_ForwardsPrincipalAndFieldsAndReturnsProposal()
     {
-        var reader = Substitute.For<IMcpPlatformOpsReader>();
-        var expected = new McpProposeOperationOutput
-        {
-            Outcome = "ProposalCreated",
-            RequiresApproval = true,
-            ProposalId = "proposal-meta-1",
-            ResourceUri = "honua://proposals/proposal-meta-1",
-        };
-        ClaimsPrincipal? capturedPrincipal = null;
-        McpMetadataReleaseMutationArgument? capturedArgument = null;
-        reader.ProposeMetadataReleaseAsync(
-                Arg.Any<ClaimsPrincipal>(),
-                Arg.Any<McpMetadataReleaseMutationArgument>(),
-                Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                capturedPrincipal = call.Arg<ClaimsPrincipal>();
-                capturedArgument = call.Arg<McpMetadataReleaseMutationArgument>();
-                return Task.FromResult(expected);
-            });
-
-        var context = BuildContext(reader, authenticated: true);
+        var (reader, captured) = CreateCapturingReader();
+        var context = BuildAuthenticatedContext(reader);
         var tool = CreateTool();
-        var arguments = Json(
-            """
-            {
-              "packageId": "pkg-123",
-              "targetEnvironment": "staging",
-              "resourceSemanticId": "parcels",
-              "newFieldName": "risk_band",
-              "newFieldType": "string",
-              "dataPopulateWorkloadId": "wl-1",
-              "scriptId": "scr-1",
-              "reason": "Add risk band column",
-              "idempotencyKey": "meta-123"
-            }
-            """);
 
-        var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
+        var result = await tool.InvokeAsync(context, FullArguments(), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        capturedPrincipal.Should().BeSameAs(context.User);
-        capturedArgument.Should().NotBeNull();
-        capturedArgument!.PackageId.Should().Be("pkg-123");
-        capturedArgument.TargetEnvironment.Should().Be("staging");
-        capturedArgument.ResourceSemanticId.Should().Be("parcels");
-        capturedArgument.NewFieldName.Should().Be("risk_band");
-        capturedArgument.NewFieldType.Should().Be("string");
-        capturedArgument.DataPopulateWorkloadId.Should().Be("wl-1");
-        capturedArgument.ScriptId.Should().Be("scr-1");
-        capturedArgument.Reason.Should().Be("Add risk band column");
-        capturedArgument.IdempotencyKey.Should().Be("meta-123");
-        var content = result.StructuredContent!.Value;
-        content.GetProperty("outcome").GetString().Should().Be("ProposalCreated");
-        content.GetProperty("requiresApproval").GetBoolean().Should().BeTrue();
-        content.GetProperty("proposalId").GetString().Should().Be("proposal-meta-1");
-        content.GetProperty("resourceUri").GetString().Should().Be("honua://proposals/proposal-meta-1");
+        captured.Principal.Should().BeSameAs(context.User);
+        AssertFullArgumentForwarded(captured.Argument);
+        AssertProposalOutput(result);
     }
 
     [UnitTest]
@@ -107,7 +60,7 @@ public sealed class ProposeMetadataReleaseToolTests
     public async Task InvokeAsync_WithUnauthenticatedPrincipal_ThrowsAuthorizationException()
     {
         var reader = Substitute.For<IMcpPlatformOpsReader>();
-        var context = BuildContext(reader, authenticated: false);
+        var context = BuildAnonymousContext(reader);
         var tool = CreateTool();
 
         var act = () => tool.InvokeAsync(context, ValidArguments(), CancellationToken.None);
@@ -122,7 +75,7 @@ public sealed class ProposeMetadataReleaseToolTests
     public async Task InvokeAsync_WithNullArguments_ThrowsValidationException()
     {
         var reader = Substitute.For<IMcpPlatformOpsReader>();
-        var context = BuildContext(reader, authenticated: true);
+        var context = BuildAuthenticatedContext(reader);
         var tool = CreateTool();
 
         var act = () => tool.InvokeAsync(context, null, CancellationToken.None);
@@ -136,7 +89,7 @@ public sealed class ProposeMetadataReleaseToolTests
     public async Task InvokeAsync_WithInvalidFieldType_ThrowsValidationException()
     {
         var reader = Substitute.For<IMcpPlatformOpsReader>();
-        var context = BuildContext(reader, authenticated: true);
+        var context = BuildAuthenticatedContext(reader);
         var tool = CreateTool();
         var arguments = Json(
             """
@@ -168,7 +121,7 @@ public sealed class ProposeMetadataReleaseToolTests
                 message: "Platform admin authority required.",
                 resourceType: OperatorResourceType.Deployment,
                 operation: OperatorOperation.Publish));
-        var context = BuildContext(reader, authenticated: true);
+        var context = BuildAuthenticatedContext(reader);
         var tool = CreateTool();
 
         var act = () => tool.InvokeAsync(context, ValidArguments(), CancellationToken.None);
@@ -176,6 +129,53 @@ public sealed class ProposeMetadataReleaseToolTests
         var ex = await act.Should().ThrowAsync<GeoprocessingAuthorizationException>();
         ex.Which.RequiresAuthentication.Should().BeFalse();
         ex.Which.Message.Should().Contain("Platform admin authority required.");
+    }
+
+    private static (IMcpPlatformOpsReader Reader, CapturedCall Captured) CreateCapturingReader()
+    {
+        var reader = Substitute.For<IMcpPlatformOpsReader>();
+        var captured = new CapturedCall();
+        var expected = new McpProposeOperationOutput
+        {
+            Outcome = "ProposalCreated",
+            RequiresApproval = true,
+            ProposalId = "proposal-meta-1",
+            ResourceUri = "honua://proposals/proposal-meta-1",
+        };
+        reader.ProposeMetadataReleaseAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<McpMetadataReleaseMutationArgument>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured.Principal = call.Arg<ClaimsPrincipal>();
+                captured.Argument = call.Arg<McpMetadataReleaseMutationArgument>();
+                return Task.FromResult(expected);
+            });
+        return (reader, captured);
+    }
+
+    private static void AssertFullArgumentForwarded(McpMetadataReleaseMutationArgument? argument)
+    {
+        argument.Should().NotBeNull();
+        argument!.PackageId.Should().Be("pkg-123");
+        argument.TargetEnvironment.Should().Be("staging");
+        argument.ResourceSemanticId.Should().Be("parcels");
+        argument.NewFieldName.Should().Be("risk_band");
+        argument.NewFieldType.Should().Be("string");
+        argument.DataPopulateWorkloadId.Should().Be("wl-1");
+        argument.ScriptId.Should().Be("scr-1");
+        argument.Reason.Should().Be("Add risk band column");
+        argument.IdempotencyKey.Should().Be("meta-123");
+    }
+
+    private static void AssertProposalOutput(McpToolsCallResult result)
+    {
+        var content = result.StructuredContent!.Value;
+        content.GetProperty("outcome").GetString().Should().Be("ProposalCreated");
+        content.GetProperty("requiresApproval").GetBoolean().Should().BeTrue();
+        content.GetProperty("proposalId").GetString().Should().Be("proposal-meta-1");
+        content.GetProperty("resourceUri").GetString().Should().Be("honua://proposals/proposal-meta-1");
     }
 
     private static ProposeMetadataReleaseTool CreateTool()
@@ -191,15 +191,31 @@ public sealed class ProposeMetadataReleaseToolTests
         }
         """);
 
-    private static DefaultHttpContext BuildContext(IMcpPlatformOpsReader reader, bool authenticated)
+    private static JsonElement FullArguments() => Json(
+        """
+        {
+          "packageId": "pkg-123",
+          "targetEnvironment": "staging",
+          "resourceSemanticId": "parcels",
+          "newFieldName": "risk_band",
+          "newFieldType": "string",
+          "dataPopulateWorkloadId": "wl-1",
+          "scriptId": "scr-1",
+          "reason": "Add risk band column",
+          "idempotencyKey": "meta-123"
+        }
+        """);
+
+    private static DefaultHttpContext BuildAuthenticatedContext(IMcpPlatformOpsReader reader)
+        => BuildContextWithIdentity(reader, new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "admin-1")], "Test"));
+
+    private static DefaultHttpContext BuildAnonymousContext(IMcpPlatformOpsReader reader)
+        => BuildContextWithIdentity(reader, new ClaimsIdentity());
+
+    private static DefaultHttpContext BuildContextWithIdentity(IMcpPlatformOpsReader reader, ClaimsIdentity identity)
     {
         var services = new ServiceCollection();
         services.AddSingleton(reader);
-
-        var identity = authenticated
-            ? new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "admin-1")], "Test")
-            : new ClaimsIdentity();
-
         return new DefaultHttpContext
         {
             RequestServices = services.BuildServiceProvider(),
@@ -211,5 +227,12 @@ public sealed class ProposeMetadataReleaseToolTests
     {
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
+    }
+
+    private sealed class CapturedCall
+    {
+        public ClaimsPrincipal? Principal { get; set; }
+
+        public McpMetadataReleaseMutationArgument? Argument { get; set; }
     }
 }
