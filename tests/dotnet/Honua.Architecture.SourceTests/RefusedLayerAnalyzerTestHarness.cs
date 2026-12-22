@@ -23,31 +23,40 @@ internal static class RefusedLayerAnalyzerTestHarness
         [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
         public sealed class ChecksFieldMaskAtCallerAttribute : Attribute { }
 
-        public interface IResult { Task ExecuteAsync(HttpContext ctx); }
-        public sealed class FakeResult : IResult { public Task ExecuteAsync(HttpContext ctx) => Task.CompletedTask; }
+        public sealed class FakeResult : Microsoft.AspNetCore.Http.IResult { public Task ExecuteAsync(HttpContext ctx) => Task.CompletedTask; }
         public sealed class ODataBatchResponseItem { }
-        public sealed class RpcException : Exception { public RpcException(string msg) : base(msg) { } }
         public sealed class HttpResponse { public int StatusCode { get; set; } }
         public sealed class HttpContext { public HttpResponse Response { get; } = new(); }
 
+        namespace Microsoft.AspNetCore.Http
+        {
+            public interface IResult { Task ExecuteAsync(HttpContext ctx); }
+        }
+
+        namespace Grpc.Core
+        {
+            public sealed class RpcException : System.Exception { public RpcException(string msg) : base(msg) { } }
+        }
+
         public static class Results
         {
-            public static IResult StatusCode(int code) => new FakeResult();
-            public static IResult Json(object body, int statusCode) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult StatusCode(int code) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult Json(object body, int statusCode) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult Ok(object body) => new FakeResult();
         }
 
         public static class FakeResultExtensions
         {
-            public static Task ExecuteAsync(this IResult result, HttpContext ctx, int unused) => Task.CompletedTask;
+            public static Task ExecuteAsync(this Microsoft.AspNetCore.Http.IResult result, HttpContext ctx, int unused) => Task.CompletedTask;
         }
 
         namespace Honua.Infrastructure.Models
         {
             public static class StandardErrorHelpers
             {
-                public static IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
-                public static IResult CreateQueryFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
-                public static IResult CreateReadFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateQueryFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateReadFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
             }
 
             public static class ExceptionMapper
@@ -61,7 +70,7 @@ internal static class RefusedLayerAnalyzerTestHarness
         {
             public static class ODataUtilityService
             {
-                public static IResult CreateODataFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateODataFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
             }
         }
 
@@ -69,7 +78,7 @@ internal static class RefusedLayerAnalyzerTestHarness
         {
             public static class StandardErrorHelpers
             {
-                public static IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
             }
         }
 

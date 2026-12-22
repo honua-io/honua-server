@@ -177,7 +177,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
         while (type is not null)
         {
-            if (string.Equals(type.Name, "RpcException", StringComparison.Ordinal))
+            if (string.Equals(type.ToDisplayString(FullTypeNameFormat), "Grpc.Core.RpcException", StringComparison.Ordinal))
             {
                 return true;
             }
@@ -375,7 +375,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         }
 
         if (current is ReturnStatementSyntax { Expression: { } returnExpr } returnStmt
-            && !HasHardcodedStatusCodeOverride(returnExpr, memberAccess))
+            && IsStatusCodePropagatedToResponse(returnExpr, memberAccess, context))
         {
             consumer = returnStmt;
             return true;
@@ -422,19 +422,45 @@ internal static class RefusedLayerBroadCatchAnalysis
     {
         if (context.SemanticModel.GetSymbolInfo(call, context.CancellationToken).Symbol is not IMethodSymbol method
             || method.MethodKind == MethodKind.ReducedExtension
-            || !string.Equals(method.Name, "ExecuteAsync", StringComparison.Ordinal))
+            || !string.Equals(method.Name, "ExecuteAsync", StringComparison.Ordinal)
+            || method.Parameters.Length != 1)
         {
             return false;
         }
 
         var containing = method.ContainingType;
-        return containing is not null
-            && (IsIResultType(containing) || containing.AllInterfaces.Any(IsIResultType));
+        if (containing is null)
+        {
+            return false;
+        }
+
+        if (IsIResultType(containing))
+        {
+            return true;
+        }
+
+        foreach (var iface in containing.AllInterfaces)
+        {
+            if (!IsIResultType(iface))
+            {
+                continue;
+            }
+
+            foreach (var member in iface.GetMembers("ExecuteAsync"))
+            {
+                if (member is IMethodSymbol ifaceMethod
+                    && SymbolEqualityComparer.Default.Equals(containing.FindImplementationForInterfaceMember(ifaceMethod), method))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool IsIResultType(ITypeSymbol type)
-        => string.Equals(type.ToDisplayString(FullTypeNameFormat), "Microsoft.AspNetCore.Http.IResult", StringComparison.Ordinal)
-            || string.Equals(type.Name, "IResult", StringComparison.Ordinal);
+        => string.Equals(type.ToDisplayString(FullTypeNameFormat), "Microsoft.AspNetCore.Http.IResult", StringComparison.Ordinal);
 
     private static StatementSyntax? FindUnconditionalStatusCodeConsumer(
         BlockSyntax block,
@@ -451,7 +477,7 @@ internal static class RefusedLayerBroadCatchAnalysis
 
             if (node is ThrowStatementSyntax { Expression: { } thrownExpr } throwStmt
                 && IsRpcExceptionExpression(thrownExpr, context)
-                && ExpressionReadsStatusCode(thrownExpr, local, context))
+                && FindUnconditionalStatusCodeAccess(thrownExpr, local, throwStmt, context) is not null)
             {
                 return throwStmt;
             }
@@ -465,25 +491,39 @@ internal static class RefusedLayerBroadCatchAnalysis
         ILocalSymbol local,
         SyntaxNodeAnalysisContext context)
     {
-        var statusAccess = FindStatusCodeAccess(expression, local, context);
-        return statusAccess is not null && !HasHardcodedStatusCodeOverride(expression, statusAccess);
+        var statement = expression.FirstAncestorOrSelf<StatementSyntax>();
+        var statusAccess = FindUnconditionalStatusCodeAccess(expression, local, statement, context);
+        return statusAccess is not null && IsStatusCodePropagatedToResponse(expression, statusAccess, context);
     }
 
-    private static bool ExpressionReadsStatusCode(
+    private static MemberAccessExpressionSyntax? FindUnconditionalStatusCodeAccess(
         ExpressionSyntax expression,
         ILocalSymbol local,
-        SyntaxNodeAnalysisContext context)
-        => FindStatusCodeAccess(expression, local, context) is not null;
-
-    private static MemberAccessExpressionSyntax? FindStatusCodeAccess(
-        ExpressionSyntax expression,
-        ILocalSymbol local,
+        StatementSyntax? consumerStatement,
         SyntaxNodeAnalysisContext context)
     {
-        foreach (var memberAccess in expression.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>())
+        foreach (var memberAccess in expression.DescendantNodesAndSelf(IsStrictUnconditionalNode).OfType<MemberAccessExpressionSyntax>())
         {
-            if (string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal)
-                && IsIdentifierForSymbol(UnwrapTransparentWrappers(memberAccess.Expression), local, context))
+            if (!string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal)
+                || !IsIdentifierForSymbol(UnwrapTransparentWrappers(memberAccess.Expression), local, context))
+            {
+                continue;
+            }
+
+            var current = memberAccess.Parent;
+            var unconditional = true;
+            while (current is not null && current != consumerStatement)
+            {
+                if (!IsStrictUnconditionalNode(current))
+                {
+                    unconditional = false;
+                    break;
+                }
+
+                current = current.Parent;
+            }
+
+            if (unconditional)
             {
                 return memberAccess;
             }
@@ -492,32 +532,49 @@ internal static class RefusedLayerBroadCatchAnalysis
         return null;
     }
 
-    private static bool HasHardcodedStatusCodeOverride(
+    private static bool IsStatusCodePropagatedToResponse(
         ExpressionSyntax rootExpression,
-        MemberAccessExpressionSyntax statusAccess)
+        MemberAccessExpressionSyntax statusAccess,
+        SyntaxNodeAnalysisContext context)
     {
-        foreach (var invocation in rootExpression.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+        var invocation = UnwrapTransparentWrappers(rootExpression) as InvocationExpressionSyntax;
+        if (invocation is null)
         {
-            var methodName = RefusedLayerSyntaxHelpers.GetInvokedMethodName(invocation);
-            if (string.Equals(methodName, "StatusCode", StringComparison.Ordinal)
-                && invocation.ArgumentList.Arguments.Count > 0
-                && !invocation.ArgumentList.Arguments[0].Expression.DescendantNodesAndSelf().Contains(statusAccess))
+            return false;
+        }
+
+        if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method)
+        {
+            return false;
+        }
+
+        var hasStatusCodeArg = false;
+        for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
+        {
+            var arg = invocation.ArgumentList.Arguments[i];
+            IParameterSymbol? param = arg.NameColon is not null
+                ? method.Parameters.FirstOrDefault(p => string.Equals(p.Name, arg.NameColon.Name.Identifier.Text, StringComparison.Ordinal))
+                : (i < method.Parameters.Length ? method.Parameters[i] : null);
+            if (param is null)
             {
-                return true;
+                continue;
             }
 
-            foreach (var arg in invocation.ArgumentList.Arguments)
+            var isStatusParam = string.Equals(param.Name, "statusCode", StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(method.Name, "StatusCode", StringComparison.Ordinal) && param.Ordinal == 0);
+            if (!isStatusParam)
             {
-                if (arg.NameColon is not null
-                    && string.Equals(arg.NameColon.Name.Identifier.Text, "statusCode", StringComparison.Ordinal)
-                    && !arg.Expression.DescendantNodesAndSelf().Contains(statusAccess))
-                {
-                    return true;
-                }
+                continue;
+            }
+
+            hasStatusCodeArg = true;
+            if (!arg.Expression.DescendantNodesAndSelf(IsStrictUnconditionalNode).Contains(statusAccess))
+            {
+                return false;
             }
         }
 
-        return false;
+        return hasStatusCodeArg;
     }
 
     private static bool IsLocalMutatedOrAliased(
@@ -599,21 +656,35 @@ internal static class RefusedLayerBroadCatchAnalysis
                 continue;
             }
 
-            if (node is ReturnStatementSyntax { Expression: { } expr }
-                && IsErrorReturnExpression(expr, context))
+            if (node is ReturnStatementSyntax returnStmt)
             {
-                if (IsAllowedMapperReturnExpression(expr, local, isExceptionMapperMap, exceptionSymbol, context))
+                if (returnStmt.Expression is null)
                 {
-                    continue;
+                    return true;
                 }
 
+                if (IsErrorReturnExpression(returnStmt.Expression, context))
+                {
+                    if (IsAllowedMapperReturnExpression(returnStmt.Expression, local, isExceptionMapperMap, exceptionSymbol, context))
+                    {
+                        continue;
+                    }
+
+                    return true;
+                }
+            }
+
+            if (node is GotoStatementSyntax)
+            {
                 return true;
             }
 
-            if (node is ThrowStatementSyntax { Expression: { } thrown }
+            if (node is ThrowStatementSyntax { Expression: { } thrown } throwStmt
                 && IsRpcExceptionExpression(thrown, context))
             {
-                if (isExceptionMapperMap && local is not null && ExpressionReadsStatusCode(thrown, local, context))
+                if (isExceptionMapperMap
+                    && local is not null
+                    && FindUnconditionalStatusCodeAccess(thrown, local, throwStmt, context) is not null)
                 {
                     continue;
                 }

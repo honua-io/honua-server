@@ -15,8 +15,10 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         using System;
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
+        using Grpc.Core;
         using Honua.Core.Exceptions;
         using Honua.Infrastructure.Models;
+        using Microsoft.AspNetCore.Http;
 
         public sealed class BadHandlers
         {
@@ -349,10 +351,35 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 }
             }
 
-            public async Task<IResult> DirectThrowNonRpcExceptionWithStatusCode(HttpContext ctx)
+            public async Task<IResult> LocalCoalesceExceptionMapperDoesNotPropagate(HttpContext ctx, int? existing)
             {
                 try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
-                catch (Exception ex) { throw new InvalidOperationException(ExceptionMapper.Map(ex).StatusCode.ToString()); }
+                catch (Exception ex)
+                {
+                    var mapped = ExceptionMapper.Map(ex);
+                    return Results.StatusCode(existing ?? mapped.StatusCode);
+                }
+            }
+
+            public async Task BareReturnBeforeExecuteAsync(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q");
+                    if (flag)
+                    {
+                        return;
+                    }
+
+                    await result.ExecuteAsync(ctx);
+                }
+            }
+
+            public async Task<IResult> OkWithMappedStatusCodeInBody(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return Results.Ok(ExceptionMapper.Map(ex).StatusCode); }
             }
 
             public async Task<IResult> StatusCodeReadIntoBodyWithHardcoded500(HttpContext ctx)
@@ -384,9 +411,11 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         using System;
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
+        using Grpc.Core;
         using Honua.Core.Exceptions;
         using Honua.Infrastructure.Models;
         using Honua.Protocols.OData.Services;
+        using Microsoft.AspNetCore.Http;
 
         public sealed class GoodHandlers
         {
@@ -566,7 +595,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
-        Assert.Equal(42, hn0006a.Length);
+        Assert.Equal(44, hn0006a.Length);
         Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
@@ -599,7 +628,9 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Contains(messages, m => m.Contains("'LambdaReassignmentOfMapperResult'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'DeconstructionReassignmentOfMapperResult'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'RefAliasOfMapperResult'", StringComparison.Ordinal));
-        Assert.Contains(messages, m => m.Contains("'DirectThrowNonRpcExceptionWithStatusCode'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'LocalCoalesceExceptionMapperDoesNotPropagate'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'BareReturnBeforeExecuteAsync'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'OkWithMappedStatusCodeInBody'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'StatusCodeReadIntoBodyWithHardcoded500'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'FakeExecuteAsyncExtensionDoesNotPropagate'", StringComparison.Ordinal));
     }
@@ -619,6 +650,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         const string mainPart = """
             using System;
             using System.Threading.Tasks;
+            using Microsoft.AspNetCore.Http;
 
             public sealed partial class SplitHandler
             {
@@ -668,6 +700,6 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
-        Assert.Equal(42, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Equal(44, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }
