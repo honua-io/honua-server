@@ -9,7 +9,7 @@ using Npgsql;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 // Lets every request read the table but holds back its inserts, so two requests can both finish looking a row up
-// before either of them adds it.
+// before either of them adds it. The second one either reaches its insert too, or queues behind the first.
 internal sealed class HeldInserts : IAsyncDisposable
 {
     private readonly NpgsqlConnection _connection;
@@ -32,14 +32,41 @@ internal sealed class HeldInserts : IAsyncDisposable
 
     public async Task ReleaseOnceBothWaitAsync()
     {
-        var deadline = DateTime.UtcNow.AddSeconds(20);
-        while (await CountWaitersAsync() < 2)
+        await WaitForAsync(waiters: 1, TimeSpan.FromSeconds(20));
+        await WaitForAsync(waiters: 2, TimeSpan.FromSeconds(2));
+        await _transaction.CommitAsync();
+    }
+
+    // The advisory lock held by the one request that has reached its insert.
+    public async Task<long> ReadAdvisoryLockOfTheWaiterAsync()
+    {
+        (await WaitForAsync(waiters: 1, TimeSpan.FromSeconds(20))).Should().BeTrue("the request should reach its insert");
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT (held.classid::bigint << 32) | held.objid::bigint
+            FROM pg_locks held
+            WHERE held.locktype = 'advisory' AND held.granted AND held.objsubid = 1
+              AND pg_backend_pid() = ANY(pg_blocking_pids(held.pid))
+            """,
+            _connection,
+            _transaction);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<bool> WaitForAsync(long waiters, TimeSpan limit)
+    {
+        var deadline = DateTime.UtcNow + limit;
+        while (await CountWaitersAsync() < waiters)
         {
-            DateTime.UtcNow.Should().BeBefore(deadline, "both requests should reach their write");
+            if (DateTime.UtcNow > deadline)
+            {
+                return false;
+            }
+
             await Task.Delay(50);
         }
 
-        await _transaction.CommitAsync();
+        return true;
     }
 
     // The lock holder blocks one request, which can itself block the other.

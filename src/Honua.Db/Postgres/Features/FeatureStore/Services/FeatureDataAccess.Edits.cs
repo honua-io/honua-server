@@ -312,8 +312,9 @@ internal sealed partial class FeatureDataAccess
         }
 
         // A keyed receipt has to share the edit's transaction even when the caller allows
-        // partial success. Autocommit would make the receipt a second, losable write.
-        IsolationLevel? isolationLevel = editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null
+        // partial success. Autocommit would make the receipt a second, losable write. The lock behind an
+        // expected absence lasts only as long as a transaction.
+        IsolationLevel? isolationLevel = editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null || editBatch.ExpectsAbsence
             ? SelectEditIsolationLevel(editBatch)
             : null;
         await using var session = await OpenEditSessionAsync((layerId, editBatch), isolationLevel, cancellationToken).ConfigureAwait(false);
@@ -332,6 +333,7 @@ internal sealed partial class FeatureDataAccess
 
         try
         {
+            await ReserveExpectedAbsencesAsync(session, (layerId, editBatch), cancellationToken).ConfigureAwait(false);
             if (!editBatch.Operations.IsDefaultOrEmpty)
             {
                 return await ApplyOrderedEditsAsync(
@@ -431,7 +433,7 @@ internal sealed partial class FeatureDataAccess
         // unexpected failure must still roll back the transaction (if any) and return a
         // FeatureEditResult describing which operations succeeded before the failure,
         // rather than letting the exception propagate past the batch boundary.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not ExpectedAbsenceException)
         {
             if (ex is AdaptiveCreatePartialFailureException partialCreateFailure)
             {
@@ -907,7 +909,7 @@ internal sealed partial class FeatureDataAccess
         }
 
         // The caller's transaction may already read from an older snapshot than the search needs.
-        if (!editBatch.ExpectedAbsences.IsDefaultOrEmpty)
+        if (editBatch.ExpectsAbsence)
         {
             throw new NotSupportedException("A caller's transaction cannot check for rows expected to be absent.");
         }
@@ -2483,14 +2485,15 @@ internal sealed partial class FeatureDataAccess
 
     // Expected absence uses a key-level advisory reservation shared with INSERTs. Read
     // Committed is intentional for that case: if the reservation waits for an inserting
-    // transaction, the following SELECT must observe the inserter's commit. Ordinary feature
+    // transaction, the following SELECT must observe the inserter's commit. A search that found no row
+    // is repeated after the same kind of wait. Ordinary feature
     // batches retain RepeatableRead to prevent phantom reads during batch operations.
     // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
     // lets its locked precondition read observe the latest committed row and report
     // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
     // a partial request without overwriting unrelated concurrent changes.
     internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
-        => IsSingleUpdate(editBatch) || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
 

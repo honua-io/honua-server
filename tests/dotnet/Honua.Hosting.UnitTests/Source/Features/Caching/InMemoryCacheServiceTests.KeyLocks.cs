@@ -4,6 +4,7 @@
 using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Caching;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.TestKit.Attributes;

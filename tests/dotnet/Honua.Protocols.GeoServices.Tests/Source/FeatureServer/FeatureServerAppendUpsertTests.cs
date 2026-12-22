@@ -13,6 +13,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -137,6 +138,41 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         }
 
         (await CountStoredAsync(key)).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertWhileAnotherServerAddsTheKey_WaitsForItAndUpdatesThatRow()
+    {
+        const string key = "upsert-other-server";
+        var upsertLock = await ReadUpsertLockAsync();
+        await using var otherServer = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var otherUpsert = await otherServer.BeginTransactionAsync();
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock($1)", otherServer, otherUpsert))
+        {
+            command.Parameters.AddWithValue(upsertLock);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var append = PostUpsertAsync(WithPoint(key));
+        await Task.WhenAny(append, Task.Delay(TimeSpan.FromSeconds(2)));
+        append.IsCompleted.Should().BeFalse("the other server has not finished");
+        await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, key);
+        await otherUpsert.CommitAsync();
+
+        AssertApplied(await append);
+        (await CountStoredAsync(key)).Should().Be(1);
+    }
+
+    private async Task<long> ReadUpsertLockAsync()
+    {
+        await using var heldInserts = await HeldInserts.OnAsync(_fixture, "features");
+        var append = PostUpsertAsync(WithPoint("upsert-lock-probe"));
+        var upsertLock = await heldInserts.ReadAdvisoryLockOfTheWaiterAsync();
+        await heldInserts.ReleaseOnceBothWaitAsync();
+        AssertApplied(await append);
+        return upsertLock;
     }
 
     [IntegrationTest]

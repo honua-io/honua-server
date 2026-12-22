@@ -59,6 +59,9 @@ public readonly record struct FeatureEditBatch
     [JsonIgnore]
     internal ImmutableArray<ExpectedAbsence> ExpectedAbsences { get; init; }
 
+    [JsonIgnore]
+    internal bool ExpectsAbsence => !ExpectedAbsences.IsDefaultOrEmpty;
+
     // Authenticated owner identity used to enforce durable edit sessions on versioned writes.
     [JsonIgnore]
     public string? CallerOwner { get; init; }

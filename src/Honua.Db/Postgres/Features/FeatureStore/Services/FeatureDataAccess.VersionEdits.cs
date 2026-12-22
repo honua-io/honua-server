@@ -71,8 +71,7 @@ internal sealed partial class FeatureDataAccess
                 VersionId = versionId,
                 EditBatch = editBatch,
                 Preconditions = BuildPreconditionMap(editBatch),
-                Connection = connection,
-                Transaction = transaction
+                Edit = editSession
             };
             return await ExecuteVersionedBatchBodyAsync(session, cancellationToken).ConfigureAwait(false);
         }
@@ -80,7 +79,7 @@ internal sealed partial class FeatureDataAccess
         {
             throw;
         }
-        catch (VersionLockedException)
+        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException)
         {
             await RollbackIfNeededAsync(transaction).ConfigureAwait(false);
             throw;

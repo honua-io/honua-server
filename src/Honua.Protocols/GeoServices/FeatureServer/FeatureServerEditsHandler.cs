@@ -1225,8 +1225,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 ? await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false)
                 : await writerTransaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (editBatch.RollbackOnFailure && cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (
+            (editBatch.RollbackOnFailure || editBatch.ExpectsAbsence) && cancellationToken.IsCancellationRequested)
         {
+            // A batch that expects an absence is one transaction whatever rollbackOnFailure says.
             // rollbackOnFailure is the canonical all-or-nothing provider contract. The caller
             // cancelled before a result was returned, and transactional providers either never
             // reached COMMIT or roll the open transaction back during unwind. Commit-time failures

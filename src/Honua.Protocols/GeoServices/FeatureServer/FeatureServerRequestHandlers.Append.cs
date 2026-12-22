@@ -200,7 +200,17 @@ internal static partial class FeatureServerEndpoints
         internal required MetadataV2Object UnmaskedResource { get; init; }
     }
 
+    // A row added between the two lookups looks like a row outside the layer. Looking again tells them apart.
     internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
+        HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
+    {
+        var (found, _) = await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false);
+        return found is null
+            ? await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false)
+            : (found, null);
+    }
+
+    private static async Task<(AppendUpsertMatches? Found, string? Error)> LookUpAppendKeysAsync(
         HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
     {
         var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
