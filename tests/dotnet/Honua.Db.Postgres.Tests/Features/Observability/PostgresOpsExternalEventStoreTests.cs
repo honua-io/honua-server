@@ -79,11 +79,13 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             var now = DateTimeOffset.UtcNow;
             foreach (var (id, age, body) in new[]
             {
-                ("d-oldest", 3, """{"source":"any-type","detail-type":"whatever"}"""),
+                ("a-oldest", 3, """{"source":"any-type","detail-type":"whatever"}"""),
                 ("a-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
                 ("b-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
-                ("c-other-type", 1, """{"source":"one-type","detail-type":"unwanted"}"""),
-                ("e-other-source", 1, """{"source":"unlisted","detail-type":"wanted"}"""),
+                ("c-same-time", 2, """{"source":"any-type","detail-type":"whatever"}"""),
+                ("d-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+                ("x-other-type", 1, """{"source":"one-type","detail-type":"unwanted"}"""),
+                ("y-other-source", 1, """{"source":"unlisted","detail-type":"wanted"}"""),
                 ("f-newest", 0, """{"source":"one-type","detail-type":"wanted"}"""),
             })
             {
@@ -99,10 +101,12 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             var first = await store.ReadRecentAsync(query);
             var second = await store.ReadRecentAsync(query with { After = first[^1] });
             var third = await store.ReadRecentAsync(query with { After = second[^1] });
+            var fourth = await store.ReadRecentAsync(query with { After = third[^1] });
 
             first.Select(e => e.Id).Should().Equal("f-newest", "a-same-time");
-            second.Select(e => e.Id).Should().Equal("b-same-time", "d-oldest");
-            third.Should().BeEmpty();
+            second.Select(e => e.Id).Should().Equal("b-same-time", "c-same-time");
+            third.Select(e => e.Id).Should().Equal("d-same-time", "a-oldest");
+            fourth.Should().BeEmpty();
         }
         finally
         {

@@ -9,12 +9,14 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Server.Tests.Features.Alerts;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Tests.Features.Infrastructure.Monitoring;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Server.Tests.Infrastructure.Telemetry;
 using Honua.TestKit.Attributes;
@@ -376,10 +378,18 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         (await store.ListDueAsync(clock.Now, 100)).Should().ContainSingle().Which.Should().BeEquivalentTo(pending);
     }
 
+    public enum IncompleteEvidence
+    {
+        WorkflowOperations,
+        SelfCheck,
+        FailedJobs,
+    }
+
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(bool failedSelfCheck)
+    [InlineData(IncompleteEvidence.WorkflowOperations)]
+    [InlineData(IncompleteEvidence.SelfCheck)]
+    [InlineData(IncompleteEvidence.FailedJobs)]
+    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(IncompleteEvidence evidence)
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
         var clock = new ReminderClock(DateTimeOffset.UtcNow);
@@ -388,10 +398,15 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var original = (await store.ListDueAsync(clock.Now, 100)).Single();
         var findings = CreateFindings();
         findings.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<OpsFinding>());
-        var posture = failedSelfCheck ? await FailedSelfCheckPostureAsync(clock) : EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
-            EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-            EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
-            EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+        var posture = evidence switch
+        {
+            IncompleteEvidence.SelfCheck => await FailedSelfCheckPostureAsync(clock),
+            IncompleteEvidence.FailedJobs => await UnreadFailedJobsPostureAsync(clock),
+            _ => EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
+                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]),
+        };
         findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
         {
             EvaluatedAt = clock.Now,
@@ -474,6 +489,21 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         using var checks = new OpsSelfChecks(clock, source);
         var sample = await checks.EvaluateWithEvidenceAsync();
         return EvidencePostureFactory.Build(clock.GetUtcNow(), [.. sample.Sources]);
+    }
+
+    // Only the failed-job source, so no other source can be what keeps the episode open.
+    private static async Task<EvidencePosture> UnreadFailedJobsPostureAsync(TimeProvider clock)
+    {
+        var jobs = Substitute.For<IExecutionJobStore>();
+        jobs.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>()).Returns([]);
+        jobs.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [], NextCursor = "next" });
+        var service = WorkflowSourceFixture.CreateService(Substitute.For<IWorkflowOperationStore>(), new ControlPlaneOptions(),
+            new OpsFindingsCollectionLedger(), clock, jobStore: jobs);
+        var evaluation = await service.EvaluateWithEvidenceAsync();
+        var requiredSourceIds = OpsFindingEvidenceMap.RequiredSourceIds(OpsFindingsService.RuleBackgroundJobFailed);
+        return EvidencePostureFactory.Build(clock.GetUtcNow(),
+            [evaluation.Posture.Sources.Single(source => requiredSourceIds.Contains(source.SourceId))]);
     }
 
     [IntegrationTest]

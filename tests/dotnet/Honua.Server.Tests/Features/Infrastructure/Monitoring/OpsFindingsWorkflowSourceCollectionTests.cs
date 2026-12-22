@@ -330,7 +330,8 @@ internal static class WorkflowSourceFixture
         ControlPlaneOptions controlPlane,
         OpsFindingsCollectionLedger ledger,
         TimeProvider clock,
-        IOperationGateway? gateway = null)
+        IOperationGateway? gateway = null,
+        IExecutionJobStore? jobStore = null)
     {
         var probe = Substitute.For<IDeployPreflightProbe>();
         var ready = new DeployPreflightSnapshot
@@ -350,6 +351,7 @@ internal static class WorkflowSourceFixture
             probe,
             gateway: gateway ?? CreateGateway(),
             workflowStore: store,
+            jobStore: jobStore,
             extendedSignals: new OpsFindingsExtendedSignals { CollectionLedger = ledger, TimeProvider = clock });
     }
 

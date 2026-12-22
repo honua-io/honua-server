@@ -63,7 +63,7 @@ internal sealed partial class OpsFindingsService
     {
         if (_jobStore is null)
         {
-            return BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, configured: false, now);
+            return BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, configured: false, now);
         }
 
         var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
@@ -73,8 +73,8 @@ internal sealed partial class OpsFindingsService
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
 
         return recentFailures.Truncated
-            ? BuildTruncatedStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, now)
-            : BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, configured: true, now);
+            ? BuildTruncatedStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, now)
+            : BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, configured: true, now);
     }
 
     private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures)

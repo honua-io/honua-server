@@ -131,7 +131,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        var jobSource = await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
+        var failedJobSource = await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
         await EvaluatePlatformReleaseRuntimeDivergenceAsync(now, findings, workflowCollection, managedTargets, cancellationToken).ConfigureAwait(false);
@@ -149,7 +149,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 WorkflowOperationStoreBackendId);
 
-        var storeSources = new List<EvidenceSourceEnvelope> { jobSource, workflowSource, catalogSource };
+        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource };
         if (cacheSource is not null) storeSources.Add(cacheSource);
         if (selfCheckEvaluation is not null)
         {
@@ -202,6 +202,11 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 "deploy-preflight-probe",
                 now,
                 SignalValidity),
+            BuildStoreSource(
+                EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
+                JobStoreBackendId,
+                _jobStore is not null,
+                now),
             .. storeSources,
             BuildAdmissionPressureSource(now),
             BuildServingLatencyRollupSource(now, options, rollupDegraded),

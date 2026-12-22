@@ -54,7 +54,8 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         await using var command = new NpgsqlCommand($"""
             SELECT event_id, occurred_at, body::text FROM {_table}
             WHERE occurred_at >= @since
-              AND (@after_id IS NULL OR occurred_at < @after_at OR (occurred_at = @after_at AND event_id > @after_id))
+              AND occurred_at <= COALESCE(@after_at, 'infinity')
+              AND (@after_id IS NULL OR occurred_at < @after_at OR event_id > @after_id)
               AND EXISTS (
                   SELECT 1 FROM unnest(@sources, @detail_types) AS kind(source, detail_type)
                   WHERE kind.source = body->>'source'
