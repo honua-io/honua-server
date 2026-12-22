@@ -572,7 +572,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (query.Stretch is { } stretch && CanResolveStretchBounds(stretch, query.BandArithmetic, query.Terrain))
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
-                stretch, layerId, referenceRasterId, query.Bands, cancellationToken).ConfigureAwait(false);
+                connection, stretch, layerId, referenceRasterId, query.Bands, cancellationToken).ConfigureAwait(false);
             if (ShouldCapDisplayBands(query))
             {
                 stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
@@ -834,7 +834,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (query.Stretch is { } stretch && CanResolveStretchBounds(stretch, query.BandArithmetic, query.Terrain))
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
-                stretch, layerId, rasterId, query.Bands, cancellationToken).ConfigureAwait(false);
+                connection, stretch, layerId, rasterId, query.Bands, cancellationToken).ConfigureAwait(false);
             if (ShouldCapDisplayBands(query))
             {
                 stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
@@ -1581,7 +1581,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
             rendering, "stats_source.pixels", "stats_source.pixels",
-            stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
+            stretch => ResolveStretchBoundsAsync(connection, stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
@@ -1621,7 +1621,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
             rendering, "stats_source.pixels", "stats_source.pixels",
-            stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
+            stretch => ResolveStretchBoundsAsync(connection, stretch, layerId, rasterId, null, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
@@ -1654,6 +1654,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildRenderedMosaicCteAsync(
+            connection,
             new RenderedMosaicCteRequest
             {
                 LayerId = layerId,
@@ -1692,6 +1693,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildRenderedMosaicCteAsync(
+            connection,
             new RenderedMosaicCteRequest
             {
                 LayerId = layerId,
@@ -1878,13 +1880,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     }
 
     private async Task<IReadOnlyList<StretchBounds>?> ResolveStretchBoundsAsync(
+        DbConnection connection,
         RasterStretch stretch,
         int layerId,
         long rasterId,
         int[]? bands,
         CancellationToken cancellationToken)
     {
-        var stats = await GetStatisticsAsync(layerId, rasterId, bands, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var stats = await GetStatisticsOnConnectionAsync(connection, layerId, rasterId, bands, cancellationToken).ConfigureAwait(false);
         if (stats.Length == 0)
         {
             return null;
@@ -1892,7 +1895,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         var histograms = await ResolveStretchHistogramsAsync(
             stretch,
-            () => GetHistogramsAsync(layerId, rasterId, bands, StretchHistogramBins, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            () => GetHistogramsOnConnectionAsync(connection, layerId, rasterId, bands, StretchHistogramBins, cancellationToken)).ConfigureAwait(false);
         return BuildStretchBounds(stretch, stats, histograms);
     }
 
@@ -2015,6 +2018,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (query.Stretch is { } stretch && CanResolveStretchBounds(stretch, query.BandArithmetic, query.Terrain))
         {
             var stretchBounds = await ResolveMosaicStretchBoundsAsync(
+                connection,
                 new MosaicStretchBoundsRequest
                 {
                     Stretch = stretch,
@@ -2198,7 +2202,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         {
             rasterExpr = await BuildIdentifyRenderingExpressionAsync(
                 rule, sourcePixels,
-                stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, rule.Bands, cancellationToken),
+                stretch => ResolveStretchBoundsAsync(connection, stretch, layerId, rasterId, rule.Bands, cancellationToken),
                 extraParams, cancellationToken).ConfigureAwait(false);
             if (rule.Bands is { Length: > 0 } bands)
             {
@@ -2314,6 +2318,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             renderedExpr = await BuildIdentifyRenderingExpressionAsync(
                 rule with { Bands = null }, "rast",
                 stretch => ResolveMosaicStretchBoundsAsync(
+                    connection,
                     new MosaicStretchBoundsRequest
                     {
                         Stretch = stretch,
@@ -2475,7 +2480,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
         }
 
-        var tileStats = await GetStatisticsAsync(layerId, rasterId, bands: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var tileStats = await GetStatisticsOnConnectionAsync(connection, layerId, rasterId, bands: null, cancellationToken).ConfigureAwait(false);
         var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
 
         await using var dynCommand = connection.CreateCommand();
@@ -2665,7 +2670,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
         }
 
-        var tileStats = await GetStatisticsAsync(layerId, rasterId, bands: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var tileStats = await GetStatisticsOnConnectionAsync(connection, layerId, rasterId, bands: null, cancellationToken).ConfigureAwait(false);
         var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
 
         // The tile reference raster is aligned to the gridset window bounds in the gridset SRID, so
@@ -2866,7 +2871,16 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetStatisticsOnConnectionAsync(connection, layerId, rasterId, bands, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<RasterStatistics[]> GetStatisticsOnConnectionAsync(
+        DbConnection connection,
+        int layerId,
+        long rasterId,
+        int[]? bands,
+        CancellationToken cancellationToken)
+    {
         // Serve persisted statistics (written at import time, or backfilled below). Computing
         // ST_SummaryStats per request scans every raster pixel and takes tens of seconds on
         // real-world datasets, so the request path must never recompute.
@@ -2906,7 +2920,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetMosaicStatisticsOnConnectionAsync(connection, layerId, rasterIds, mergeStrategy, bands, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<RasterStatistics[]> GetMosaicStatisticsOnConnectionAsync(
+        DbConnection connection,
+        int layerId,
+        long[] rasterIds,
+        RasterMergeStrategy mergeStrategy,
+        int[]? bands,
+        CancellationToken cancellationToken)
+    {
         await _schemaGuard.VerifyRequirementAsync(
             connection,
             DatabaseSchemaRequirement.RasterLayerStatistics,
@@ -3478,7 +3502,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetHistogramsOnConnectionAsync(connection, layerId, rasterId, bands, binCount, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<RasterHistogram[]> GetHistogramsOnConnectionAsync(
+        DbConnection connection,
+        int layerId,
+        long rasterId,
+        int[]? bands,
+        int binCount,
+        CancellationToken cancellationToken)
+    {
         // Resolve band list (defer to ST_NumBands when caller supplied none).
         int[] effectiveBands;
         if (bands is { Length: > 0 })
@@ -3659,7 +3693,18 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetMosaicHistogramsOnConnectionAsync(connection, layerId, rasterIds, mergeStrategy, bands, binCount, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<RasterHistogram[]> GetMosaicHistogramsOnConnectionAsync(
+        DbConnection connection,
+        int layerId,
+        long[] rasterIds,
+        RasterMergeStrategy mergeStrategy,
+        int[]? bands,
+        int binCount,
+        CancellationToken cancellationToken)
+    {
         int[] effectiveBands;
         if (bands is { Length: > 0 })
         {
@@ -3811,6 +3856,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
+            connection,
             new SingleRasterAoiCteRequest { LayerId = layerId, RasterId = rasterId, ClipSrid = clipSrid, Rendering = rendering },
             cancellationToken).ConfigureAwait(false);
         return await ComputeClippedStatisticsAsync(
@@ -3841,6 +3887,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     // The source raster clipped to the AOI, with any renderingRule (stretch/colormap) layered on top
     // so statistics describe the rendered pixels inside the AOI.
     private async Task<(string RastCte, List<(string Name, object Value)> RenderExtraParams)> BuildSingleRasterAoiCteAsync(
+        DbConnection connection,
         SingleRasterAoiCteRequest request,
         CancellationToken cancellationToken)
     {
@@ -3849,7 +3896,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var rasterExpr = request.Rendering is { HasRendering: true } rule
             ? await BuildRenderedStatsExpressionAsync(
                 rule, baseExpr, AoiSourcePixels,
-                stretch => ResolveStretchBoundsAsync(stretch, request.LayerId, request.RasterId, null, cancellationToken),
+                stretch => ResolveStretchBoundsAsync(connection, stretch, request.LayerId, request.RasterId, null, cancellationToken),
                 renderExtraParams, cancellationToken).ConfigureAwait(false)
             : baseExpr;
 
@@ -3882,6 +3929,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // The AOI clip is applied per-source raster before the merge (matching the export
         // pipeline); the renderingRule (stretch/colormap) is layered over the merged mosaic.
         var (rastCte, renderExtraParams) = await BuildRenderedMosaicCteAsync(
+            connection,
             new RenderedMosaicCteRequest
             {
                 LayerId = layerId,
@@ -3918,6 +3966,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var (rastCte, renderExtraParams) = await BuildSingleRasterAoiCteAsync(
+            connection,
             new SingleRasterAoiCteRequest { LayerId = layerId, RasterId = rasterId, ClipSrid = clipSrid, Rendering = rendering },
             cancellationToken).ConfigureAwait(false);
         return await ComputeClippedHistogramsAsync(
@@ -3954,6 +4003,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         var (rastCte, renderExtraParams) = await BuildRenderedMosaicCteAsync(
+            connection,
             new RenderedMosaicCteRequest
             {
                 LayerId = layerId,
@@ -4022,86 +4072,55 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             SELECT rast FROM merged WHERE merged.rast IS NOT NULL
             """;
 
-        // Guard the pixel budget from the clipped raster's bounding box (and resolve the band
-        // count) BEFORE materializing any pixels, so an oversized AOI is rejected up front rather
-        // than read into memory and silently truncated.
-        long boundingPixelCount;
-        int bandCount;
-        await using (var guard = connection.CreateCommand())
+        // Evaluate the clipped mosaic once via a MATERIALIZED CTE and compute the pixel-budget
+        // guard alongside the pixel read. ST_PixelAsPoints runs inside a LEFT JOIN LATERAL gated
+        // by m.px <= @maxPixels so oversized AOIs return the exact bounding pixel count without
+        // materializing pixel rows, and admitted AOIs execute ST_Clip/ST_Union only once.
+        var hasExplicitBands = bands is { Length: > 0 };
+        var requestedBands = hasExplicitBands ? bands! : Array.Empty<int>();
+        var bandColumn = new Dictionary<int, int>(requestedBands.Length);
+        for (var i = 0; i < requestedBands.Length; i++)
         {
-            guard.CommandText = $"""
-                WITH target AS (
-                    {rastCte}
-                )
-                SELECT COALESCE(ST_Width(t.rast), 0)::bigint * COALESCE(ST_Height(t.rast), 0)::bigint AS px,
-                       ST_NumBands(t.rast) AS num_bands
-                FROM target t
-                WHERE t.rast IS NOT NULL
-                """;
-            AddParameter(guard, "@layerId", layerId);
-            AddParameter(guard, "@rasterIds", rasterIds);
-            AddParameter(guard, "@clipGeom", clipGeometry);
-            if (clipSrid is > 0)
-            {
-                AddParameter(guard, "@clipSrid", clipSrid.Value);
-            }
-
-            await using var guardReader = await guard.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (!await guardReader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                // No raster intersected the AOI; an honest empty signature (count 0).
-                return RasterBandVectorSet.Empty(bands is { Length: > 0 } ? bands : Array.Empty<int>());
-            }
-
-            boundingPixelCount = guardReader.IsDBNull(0) ? 0 : guardReader.GetInt64(0);
-            bandCount = guardReader.IsDBNull(1) ? 0 : guardReader.GetInt32(1);
+            bandColumn[requestedBands[i]] = i;
         }
 
-        var effectiveBands = bands is { Length: > 0 }
-            ? bands
-            : Enumerable.Range(1, bandCount).ToArray();
-
-        if (boundingPixelCount > maxPixels)
-        {
-            return new RasterBandVectorSet
-            {
-                Bands = effectiveBands,
-                Pixels = Array.Empty<double[]>(),
-                ExceededPixelBudget = true,
-                BoundingPixelCount = boundingPixelCount,
-            };
-        }
-
-        if (effectiveBands.Length == 0)
-        {
-            return RasterBandVectorSet.Empty(effectiveBands);
-        }
-
-        // Read each requested band's valid (non-NoData) pixels tagged with their raster grid
-        // (x,y), then zip the bands per grid cell in C#. ST_Clip masks out-of-AOI pixels to
-        // NoData, so ST_PixelAsPoints (which excludes NoData) yields exactly the pixels inside the
-        // polygon. Only cells present in EVERY requested band become a vector, so a pixel masked
-        // in any band is dropped from the covariance sample rather than zero-filled.
-        var bandColumn = new Dictionary<int, int>(effectiveBands.Length);
-        for (var i = 0; i < effectiveBands.Length; i++)
-        {
-            bandColumn[effectiveBands[i]] = i;
-        }
-
+        long boundingPixelCount = 0;
+        int[]? effectiveBands = hasExplicitBands ? requestedBands : null;
+        var hasTarget = false;
         var pixelByCell = new Dictionary<(int X, int Y), CellAccumulator>();
+
         await using (var read = connection.CreateCommand())
         {
             read.CommandText = $"""
-                WITH target AS (
+                WITH target AS MATERIALIZED (
                     {rastCte}
                 ),
+                meta AS (
+                    SELECT COALESCE(ST_Width(t.rast), 0)::bigint * COALESCE(ST_Height(t.rast), 0)::bigint AS pixel_count,
+                           ST_NumBands(t.rast) AS num_bands
+                    FROM target t
+                    WHERE t.rast IS NOT NULL
+                ),
                 band_list AS (
-                    SELECT b AS band FROM unnest(@bands::int[]) AS b
+                    SELECT b AS band
+                    FROM meta m,
+                         LATERAL unnest(
+                             CASE
+                                 WHEN @hasBands THEN @bands::int[]
+                                 ELSE ARRAY(SELECT generate_series(1, GREATEST(m.num_bands, 0)))
+                             END
+                         ) AS b
                 )
-                SELECT (p).x AS px, (p).y AS py, bl.band AS band, (p).val AS val
-                FROM target t, band_list bl,
-                     LATERAL ST_PixelAsPoints(t.rast, bl.band) AS p
-                WHERE t.rast IS NOT NULL AND (p).val IS NOT NULL
+                SELECT m.pixel_count, m.num_bands, p.band, p.cell_x, p.cell_y, p.val
+                FROM meta m
+                CROSS JOIN target t
+                LEFT JOIN LATERAL (
+                    SELECT bl.band AS band, (pt).x AS cell_x, (pt).y AS cell_y, (pt).val AS val
+                    FROM band_list bl,
+                         LATERAL ST_PixelAsPoints(t.rast, bl.band) AS pt
+                    WHERE m.pixel_count <= @maxPixels AND (pt).val IS NOT NULL
+                ) AS p ON TRUE
+                WHERE t.rast IS NOT NULL
                 """;
             AddParameter(read, "@layerId", layerId);
             AddParameter(read, "@rasterIds", rasterIds);
@@ -4111,12 +4130,45 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 AddParameter(read, "@clipSrid", clipSrid.Value);
             }
 
-            AddParameter(read, "@bands", effectiveBands);
+            AddParameter(read, "@hasBands", hasExplicitBands);
+            AddParameter(read, "@bands", requestedBands);
+            AddParameter(read, "@maxPixels", maxPixels);
 
             await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (reader.IsDBNull(3))
+                if (!hasTarget)
+                {
+                    hasTarget = true;
+                    boundingPixelCount = reader.IsDBNull(0) ? 0 : reader.GetInt64(0);
+                    var bandCount = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                    if (effectiveBands is null)
+                    {
+                        effectiveBands = Enumerable.Range(1, bandCount).ToArray();
+                        for (var i = 0; i < effectiveBands.Length; i++)
+                        {
+                            bandColumn[effectiveBands[i]] = i;
+                        }
+                    }
+
+                    if (boundingPixelCount > maxPixels)
+                    {
+                        return new RasterBandVectorSet
+                        {
+                            Bands = effectiveBands,
+                            Pixels = Array.Empty<double[]>(),
+                            ExceededPixelBudget = true,
+                            BoundingPixelCount = boundingPixelCount,
+                        };
+                    }
+
+                    if (effectiveBands.Length == 0)
+                    {
+                        return RasterBandVectorSet.Empty(effectiveBands);
+                    }
+                }
+
+                if (reader.IsDBNull(2) || reader.IsDBNull(5))
                 {
                     continue;
                 }
@@ -4127,27 +4179,33 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     continue;
                 }
 
-                var key = (reader.GetInt32(0), reader.GetInt32(1));
+                var key = (reader.GetInt32(3), reader.GetInt32(4));
                 if (!pixelByCell.TryGetValue(key, out var accumulator))
                 {
-                    accumulator = new CellAccumulator(new double[effectiveBands.Length]);
+                    accumulator = new CellAccumulator(new double[effectiveBands!.Length]);
                     pixelByCell[key] = accumulator;
                 }
 
-                accumulator.Values[column] = reader.GetDouble(3);
+                accumulator.Values[column] = reader.GetDouble(5);
                 accumulator.Filled++;
             }
+        }
+
+        if (!hasTarget)
+        {
+            // No raster intersected the AOI; an honest empty signature (count 0).
+            return RasterBandVectorSet.Empty(hasExplicitBands ? requestedBands : Array.Empty<int>());
         }
 
         // Keep only cells valid in every requested band so the covariance sample is complete.
         var pixels = new List<double[]>(pixelByCell.Count);
         pixels.AddRange(pixelByCell.Values
-            .Where(accumulator => accumulator.Filled == effectiveBands.Length)
+            .Where(accumulator => accumulator.Filled == effectiveBands!.Length)
             .Select(accumulator => accumulator.Values));
 
         return new RasterBandVectorSet
         {
-            Bands = effectiveBands,
+            Bands = effectiveBands!,
             Pixels = pixels,
             ExceededPixelBudget = false,
             BoundingPixelCount = boundingPixelCount,
