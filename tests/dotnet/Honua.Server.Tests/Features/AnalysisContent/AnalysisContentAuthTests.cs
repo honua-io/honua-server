@@ -1,0 +1,147 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text;
+using FluentAssertions;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Honua.Server.Tests.Features.AnalysisContent;
+
+public sealed class AnalysisContentAuthFixture : IAsyncLifetime
+{
+    public WebAppFixture App { get; } = new WebAppFixture().ConfigureWebHost(builder =>
+    {
+        builder.UseSetting("HONUA_DEV_AUTH", "false");
+        builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+        builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+    });
+
+    public Task InitializeAsync() => App.InitializeAsync();
+
+    public Task DisposeAsync() => App.DisposeAsync();
+}
+
+[Collection("Database")]
+[Protocol(TestProtocols.Admin)]
+public sealed class AnalysisContentAuthTests(AnalysisContentAuthFixture fixture)
+    : IClassFixture<AnalysisContentAuthFixture>
+{
+    private static readonly (HttpMethod Method, string Path)[] AllGroupRoutes =
+    [
+        (HttpMethod.Get, "/api/v1/analysis/content/definitions"),
+        (HttpMethod.Post, "/api/v1/analysis/content/definitions"),
+        (HttpMethod.Get, "/api/v1/analysis/content/definitions/def-1"),
+        (HttpMethod.Post, "/api/v1/analysis/content/definitions/def-1/versions/1/runs"),
+        (HttpMethod.Get, "/api/v1/analysis/artifacts/art-1"),
+        (HttpMethod.Get, "/api/v1/analysis/jobs/job-1/logs"),
+        (HttpMethod.Get, "/api/v1/analysis/jobs/job-1/failure"),
+    ];
+
+    private static readonly string[] PostRoutes =
+    [
+        "/api/v1/analysis/content/definitions",
+        "/api/v1/analysis/content/definitions/def-1/versions",
+        "/api/v1/analysis/content/definitions/def-1/versions/1/estimate",
+        "/api/v1/analysis/content/definitions/def-1/versions/1/preview",
+        "/api/v1/analysis/content/definitions/def-1/versions/1/runs",
+        "/api/v1/analysis/content/definitions/def-1/versions/1/reruns",
+    ];
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("GET /api/v1/analysis/content/definitions/{definitionId}")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs")]
+    [Endpoint("GET /api/v1/analysis/artifacts/{artifactId}")]
+    [Endpoint("GET /api/v1/analysis/jobs/{jobId}/logs")]
+    [Endpoint("GET /api/v1/analysis/jobs/{jobId}/failure")]
+    public async Task AnalysisContentEndpoints_AnonymousCaller_Returns401()
+    {
+        using var client = fixture.App.CreateClient();
+        client.DefaultRequestHeaders.Clear();
+
+        foreach (var (method, path) in AllGroupRoutes)
+        {
+            using var response = await SendAsync(client, method, path);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{method} {path}");
+        }
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("GET /api/v1/analysis/content/definitions/{definitionId}")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs")]
+    [Endpoint("GET /api/v1/analysis/artifacts/{artifactId}")]
+    [Endpoint("GET /api/v1/analysis/jobs/{jobId}/logs")]
+    [Endpoint("GET /api/v1/analysis/jobs/{jobId}/failure")]
+    public async Task AnalysisContentEndpoints_OpsReadApiKey_Returns403()
+    {
+        using var client = await CreateApiKeyClientAsync("analysis-content-ops-read", [AdminApiKeyPermission.OpsRead]);
+
+        foreach (var (method, path) in AllGroupRoutes)
+        {
+            using var response = await SendAsync(client, method, path);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"{method} {path}");
+        }
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/estimate")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/reruns")]
+    public async Task AnalysisContentPostEndpoints_ReadOnlyApiKey_Returns403WhileSafeGetIsAllowed()
+    {
+        using var client = await CreateApiKeyClientAsync("analysis-content-readonly", ["admin:read"]);
+
+        using var getResponse = await client.GetAsync("/api/v1/analysis/content/definitions");
+        getResponse.StatusCode.Should().Be(HttpStatusCode.OK, "admin:read permits safe GET methods");
+
+        foreach (var path in PostRoutes)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, path);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"POST {path}");
+        }
+    }
+
+    private async Task<HttpClient> CreateApiKeyClientAsync(string name, IReadOnlyList<string> permissions)
+    {
+        var store = fixture.App.Services.GetRequiredService<IAdminApiKeyStore>();
+        var key = await store.CreateAsync(
+            name,
+            permissions,
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            "test",
+            CancellationToken.None);
+
+        var client = fixture.App.CreateClient();
+        client.DefaultRequestHeaders.Clear();
+        client.DefaultRequestHeaders.Add("X-API-Key", key.Key);
+        return client;
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (method == HttpMethod.Post)
+        {
+            request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        }
+
+        return await client.SendAsync(request);
+    }
+}
