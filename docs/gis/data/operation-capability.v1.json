@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 568,
+    "operationCount": 569,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 497,
+      "admin-api": 498,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -20,7 +20,7 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 325,
+      "admin.control-plane": 326,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -907,6 +907,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-deploy-operations-operationid-promote"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/deploy/operations/{operationId}/release-cell",
+      "operationId": "releaseRestoreCell",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-deploy-operations-operationid-release-cell"
     },
     {
       "spec": "admin-api",

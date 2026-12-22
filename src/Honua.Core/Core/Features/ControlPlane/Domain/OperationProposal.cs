@@ -150,6 +150,8 @@ public sealed record OperationProposal
 
     public string? SealedPlanHash { get; init; }
 
+    public string? IdempotencyRequestFingerprint { get; init; }
+
     public GuardrailDecision? GuardrailDecision { get; init; }
 
     public OperationAuditInfo Audit { get; init; } = new();

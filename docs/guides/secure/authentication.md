@@ -251,10 +251,11 @@ credentials omitted. The request must have an explicitly allowed Origin. The
 response contains an operator bearer and its expiry without setting cookies.
 Keep the bearer in memory and send it in the Authorization header; its lifetime
 is bounded by the configured operator bearer maximum and 30 minutes. Sign in again
-after expiry. Rotating the administrator password ends every bearer minted from the
-old password on its next request, the same way it ends portal tokens minted from it.
-While the administrator password's secret store cannot be read, those bearers are
-refused too. Credentialed CORS never expands wildcard origins. Cookies remain
+after expiry. Rotating the administrator password ends every browser session opened with
+the old password, and every bearer minted from that session or password, on its next
+request, the same way it ends portal tokens minted from it. While the administrator
+password's secret store cannot be read, those sessions and bearers are refused too; the
+sessions resume once it can be read. Credentialed CORS never expands wildcard origins. Cookies remain
 same-origin; CORS does not authorize cross-origin cookie writes.
 
 The operator bearer carries the administrator session's claims and reaches the
@@ -608,7 +609,7 @@ For non-interactive service-to-service clients, first-class OAuth2 clients regis
 
 The API-key exchange follows the same rule as the admin credential bridge above. A portal token holds roles only, so only a key that confers full administration can be represented; its token carries the `admin` role. Every other key is refused with `unauthorized_client`. That covers service/layer keys, narrow admin or operations grants, approved-operation replay credentials, and keys with any other permission label. A permission label never becomes a token role. Use constrained keys through `X-API-Key`, or register a first-class OAuth2 client (below) for scoped per-application tokens. The upgrade note above applies to tokens previously issued through this grant as well.
 
-For a true per-application client identity (rather than reusing a human API key), register a first-class OAuth2 client. Define your scopes once — `PUT /api/v1/admin/oauth-scopes` with `{ "scope": "features:read", "permissions": ["services:read"] }` — then register the client with `POST /api/v1/admin/oauth-clients` (`name`, `clientType` `confidential`|`public`, `allowedGrantTypes`, `allowedScopes`). The response's `data.clientSecret` is shown once; the stored secret is SHA-256-hashed (never plaintext). Authenticate with the returned `client_id`/`client_secret` at `/sharing/rest/oauth2/token`; the requested `scope` is narrowed to the client's allowed scopes, mapped to permissions via the catalogue, and echoed in the response. Manage clients with `GET /api/v1/admin/oauth-clients`, `GET`/`DELETE .../{id}`. The token endpoint matches a first-class client first and falls back to the API-key path, so both styles coexist.
+For a true per-application client identity (rather than reusing a human API key), register a first-class OAuth2 client. Define your scopes once — `PUT /api/v1/admin/oauth-scopes` with `{ "scope": "parcels:read", "permissions": ["read:parcels"] }` — then register the client with `POST /api/v1/admin/oauth-clients` (`name`, `clientType` `confidential`|`public`, `allowedGrantTypes`, `allowedScopes`). The response's `data.clientSecret` is shown once; the stored secret is SHA-256-hashed (never plaintext). Authenticate with the returned `client_id`/`client_secret` at `/sharing/rest/oauth2/token`; the requested `scope` is narrowed to the client's allowed scopes, mapped to permissions via the catalogue, and echoed in the response. A scope's permissions use the same [grant grammar](../../reference/admin-api/users-roles-licensing.md#grant-grammar) as API keys, except `execute:`, which only an API key can hold; an unknown grant, or one naming a service that does not exist, answers `400`. The token carries exactly those grants: a client with `write:parcels` can edit the `parcels` service and nothing else, and a token granted no scope reads and writes no service. Manage clients with `GET /api/v1/admin/oauth-clients`, `GET`/`DELETE .../{id}`. The token endpoint matches a first-class client first and falls back to the API-key path, so both styles coexist.
 
 ### 5. Choose per client
 

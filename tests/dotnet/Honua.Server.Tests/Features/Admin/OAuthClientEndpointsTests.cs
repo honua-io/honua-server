@@ -162,7 +162,7 @@ public sealed class OAuthClientEndpointsTests : IAsyncLifetime
             {
                 Scope = "features:read",
                 Description = "Read features",
-                Permissions = ["services:read"],
+                Permissions = ["read:*"],
             },
             _jsonOptions);
         Assert.Equal(HttpStatusCode.OK, define.StatusCode);
@@ -172,7 +172,7 @@ public sealed class OAuthClientEndpointsTests : IAsyncLifetime
         Assert.NotNull(list);
         Assert.NotNull(list.Data);
         var scope = Assert.Single(list.Data, s => s.Scope == "features:read");
-        Assert.Contains("services:read", scope.Permissions);
+        Assert.Contains("read:*", scope.Permissions);
 
         var delete = await _client.DeleteAsync("/api/v1/admin/oauth-scopes/features:read");
         Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
@@ -251,11 +251,30 @@ public sealed class OAuthClientEndpointsTests : IAsyncLifetime
             new DefineOAuthScopeRequest
             {
                 Scope = badScope,
-                Permissions = ["services:read"],
+                Permissions = ["read:*"],
             },
             _jsonOptions);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [IntegrationTheory]
+    [InlineData("services:read", "is not a known permission")]
+    [InlineData("write:*", "resource grants must be")]
+    [InlineData("read:service-that-does-not-exist", "does not exist")]
+    [InlineData("admin:operation:PUT:/api/v1/admin/layers/1", "minted internally")]
+    [InlineData("execute:parcels/buffer", "cannot confer an execute grant")]
+    [Endpoint("PUT /api/v1/admin/oauth-scopes")]
+    public async Task DefineScope_WithPermissionThatConfersNothing_ReturnsBadRequestNamingTheReason(
+        string permission, string reason)
+    {
+        var response = await _client.PutAsJsonAsync(
+            "/api/v1/admin/oauth-scopes",
+            new DefineOAuthScopeRequest { Scope = "features:refused", Permissions = [permission] },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(reason, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [IntegrationTest]

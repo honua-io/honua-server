@@ -60,6 +60,29 @@ public sealed class PostgresAlertDispatchStoreTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task GetBacklogAsync_AfterRuleDeleted_ExcludesItsUndeliverableRows()
+    {
+        await ClearAlertTablesAsync();
+
+        var eventId = await InsertRuleAndEventAsync();
+        await InsertDispatchAsync(eventId, status: 0, deliveredAt: null);
+        await InsertDispatchAsync(eventId, status: 3, deliveredAt: null);
+        await InsertDispatchAsync(eventId, status: 4, deliveredAt: null);
+        await fixture.ApplyGlobalSeedSqlAsync("DELETE FROM honua.alert_rules WHERE rule_id = 9001;");
+
+        var store = new PostgresAlertDispatchStore(
+            new TestConnectionProvider(fixture.DataSource),
+            NullLogger<PostgresAlertDispatchStore>.Instance);
+
+        var backlog = await store.GetBacklogAsync();
+
+        backlog.PendingCount.Should().Be(0, "notifications of a deleted rule are never claimed");
+        backlog.DeadLetteredCount.Should().Be(0, "dead letters of a deleted rule cannot be redriven");
+        backlog.OldestItemAt.Should().BeNull();
+        (await CountDispatchAsync()).Should().Be(3, "the rows are kept as evidence");
+    }
+
+    [IntegrationTest]
     public async Task PurgeDeliveredAsync_DeletesOnlyOldDeliveredRows()
     {
         await ClearAlertTablesAsync();

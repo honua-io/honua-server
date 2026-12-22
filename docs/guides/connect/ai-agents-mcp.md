@@ -498,6 +498,8 @@ The operator-grant model includes a `StudioDraft` resource type — a distinct g
 
 **Least-privilege example.** Issue an ops-monitoring agent a token scoped `honua.mcp.discover honua.mcp.read`: it can browse the catalog and read job results and ops-evidence, but a `tools/call` that submits a geoprocessing plan is denied with `insufficient_scope` — without ever touching the principal's grants.
 
+**Job tools need an agent API key.** `honua_cancel_job`, `honua_ingest_job_artifact` and `honua_publish_result` act on a job. After a person approves the agent's proposal, Honua checks again that the agent still reads that job, from the grants stored with its API key. A bearer token's grants are not stored, so these tools refuse a bearer-token agent with `failed_precondition` when it proposes, before anyone is asked to approve. Sign the agent in with an agent API key to use them.
+
 ## Operation policy in Production
 
 Every typed operation an agent runs, including `honua_apply_style_preset` and the published `honua_admin_*` operation tools, passes through the `Operations:Policy` decision point. Before any other rule, a built-in agent rule requires one human approval for an agent's `admin.services.access-policy.set`, `admin.layer.publish` and `service.publish` ([details](#agent-changes-need-one-human-approval)); it applies on every install, with the policy enabled or not. A Production install ships a fail-closed policy (`Enabled=true`, `DefaultDecision=Deny`) and appends two built-in rules after any rules you configure:

@@ -4,6 +4,7 @@
 using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
@@ -30,6 +31,7 @@ internal sealed partial class Wfs20Handler
                 ProjectedProperties: GetProjectedProperties(plan.Query),
                 IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(plan.Descriptor.Resource),
                 IdFactory: featureId => BuildFeatureId(plan.Descriptor, featureId)));
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
         var reader = ReaderFor(plan);
 
         if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
@@ -61,6 +63,7 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException("Paged feature queries are not supported by the configured feature store.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(input.Descriptor.Publication);
         var result = await pagedFeatureReader.QueryPageAsync(input.Descriptor.StorageLayerId, input.Query, cancellationToken);
         var attributeFields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
         var includeGeometry = HasGeometry(input.Descriptor.Resource);

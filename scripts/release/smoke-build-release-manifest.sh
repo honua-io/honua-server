@@ -61,11 +61,7 @@ cat >"$WORKDIR/evidence.json" <<'EOF'
     { "id": "mobile-dotnet-sdk-train", "owningRepo": "honua-io/honua-mobile",
       "conclusion": "success", "runUrl": "https://github.com/honua-io/honua-mobile/actions/runs/5" },
     { "id": "admin-docs", "owningRepo": "honua-io/honua-console",
-      "conclusion": "success", "runUrl": "https://github.com/honua-io/honua-console/actions/runs/6" },
-    { "id": "helm-rc-metadata", "owningRepo": "honua-io/honua-helm",
-      "conclusion": "success", "runUrl": "https://github.com/honua-io/honua-helm/actions/runs/7" },
-    { "id": "terraform-modules", "owningRepo": "honua-io/honua-iac",
-      "conclusion": "success", "runUrl": "https://github.com/honua-io/honua-iac/actions/runs/8" }
+      "conclusion": "success", "runUrl": "https://github.com/honua-io/honua-console/actions/runs/6" }
   ],
   "releaseLaneCriteria": [
     { "id": "release-candidate-image-compatibility",

@@ -296,7 +296,11 @@ internal sealed partial class AiExecutionAdmissionCoordinator(
                     }
                 }
             }
-            catch (OperationCanceledException) when (_pollStop.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (_pollStop.IsCancellationRequested)
+            {
+                // Expected when the permit is disposed while waiting for the next poll tick.
+                return;
+            }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 StoreFailed(_owner._logger, ex.GetType().Name);

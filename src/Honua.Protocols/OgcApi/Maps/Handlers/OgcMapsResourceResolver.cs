@@ -278,7 +278,7 @@ internal static class OgcMapsResourceResolver
         {
             if (snapshot.IsRoutable(publication) &&
                 snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidate) &&
-                IsProtocolEnabled(candidate, OgcApiMapsProtocol))
+                ServiceProtocols.IsProtocolEnabled(candidate, publication, OgcApiMapsProtocol))
             {
                 yield return new MetadataV2ServiceLayerTriple(candidate, publication, resource);
             }
@@ -286,5 +286,8 @@ internal static class OgcMapsResourceResolver
     }
 
     public static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
+        => ServiceProtocols.IsProtocolEnabled(service, protocol);
+
+    public static bool IsProtocolEnabled(MetadataV2Service? service, MetadataV2Layer? publication, string protocol)
+        => ServiceProtocols.IsProtocolEnabled(service, publication, protocol);
 }

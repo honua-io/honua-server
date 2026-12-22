@@ -213,13 +213,18 @@ public sealed class VerticalSliceIsolationTests
     {
         var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
         var violations = new List<string>();
+        var discoveredTypes = 0;
 
         foreach (var featureName in _featureNames.Where(f => f is not ("Infrastructure" or "Protocols")))
         {
             var featureTypes = GetTypesInFeature(serverAssembly, featureName);
+            discoveredTypes += featureTypes.Length;
             var illegalReferences = FindCrossFeatureReferences(featureTypes, featureName);
             violations.AddRange(illegalReferences);
         }
+
+        discoveredTypes.Should().BeGreaterThan(0,
+            "the vertical slice isolation rule must discover feature types in Honua.Server");
 
         violations.Should().BeEmpty(
             "Features must maintain vertical slice isolation and not directly reference other features. " +
@@ -321,15 +326,12 @@ public sealed class VerticalSliceIsolationTests
     [ArchitectureTest]
     public void Mcp_ShouldNotReference_OtherProtocolAdapters()
     {
-        var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
-        var mcpTypes = GetTypesInProtocol(serverAssembly, "Mcp");
+        var mcpTypes = GetMcpTypes(Assembly.Load("Honua.Ai"));
+        mcpTypes.Should().NotBeEmpty(
+            "the MCP protocol isolation rule must discover MCP types in Honua.Ai; "
+            + "an empty set would make the check vacuous");
 
-        var forbiddenNamespaces = new[]
-        {
-            "Honua.Server.Features.Protocols.Grpc",
-            "Honua.Protocols.GeoServices.GPServer"
-        };
-
+        string[] forbiddenNamespaces = ["Honua.Server.Features.Protocols.Grpc", "Honua.Protocols.GeoServices.GPServer"];
         var violations = new List<string>();
         foreach (var type in mcpTypes)
         {
@@ -341,21 +343,25 @@ public sealed class VerticalSliceIsolationTests
                     continue;
                 }
 
-                foreach (var forbidden in forbiddenNamespaces.Where(forbidden =>
-                    ns.Equals(forbidden, StringComparison.Ordinal) ||
-                    ns.StartsWith(forbidden + ".", StringComparison.Ordinal)))
+                foreach (var forbidden in forbiddenNamespaces.Where(f =>
+                    ns.Equals(f, StringComparison.Ordinal) || ns.StartsWith(f + ".", StringComparison.Ordinal)))
                 {
-                    violations.Add(
-                        $"Mcp type '{type.FullName}' references '{referenced.FullName}' from '{forbidden}'. " +
-                        $"The MCP operator surface must only consume canonical domain services, not other protocol adapters.");
+                    violations.Add($"Mcp type '{type.FullName}' references '{referenced.FullName}' from '{forbidden}'.");
                 }
             }
         }
 
         violations.Should().BeEmpty(
-            "The MCP feature must only adapt transport-neutral domain services (Geoprocessing), " +
-            "not other protocol adapters like Grpc or the GPServer REST endpoints.");
+            "The MCP feature must only adapt transport-neutral domain services (Geoprocessing), "
+            + "not other protocol adapters like Grpc or the GPServer REST endpoints.");
     }
+
+    private static Type[] GetMcpTypes(Assembly aiAssembly)
+        => aiAssembly.GetTypes()
+            .Where(type =>
+                string.Equals(type.Namespace, "Honua.Ai.Protocols.Mcp", StringComparison.Ordinal) ||
+                type.Namespace?.StartsWith("Honua.Ai.Protocols.Mcp.", StringComparison.Ordinal) == true)
+            .ToArray();
 
     [ArchitectureTest]
     public void ProtocolAdapters_ShouldLiveUnder_ProtocolsFolder()
@@ -413,13 +419,6 @@ public sealed class VerticalSliceIsolationTests
     {
         return assembly.GetTypes()
             .Where(type => type.Namespace?.Contains($"Features.{featureName}") == true)
-            .ToArray();
-    }
-
-    private static Type[] GetTypesInProtocol(Assembly assembly, string protocolName)
-    {
-        return assembly.GetTypes()
-            .Where(type => type.Namespace?.Contains($"Features.Protocols.{protocolName}") == true)
             .ToArray();
     }
 

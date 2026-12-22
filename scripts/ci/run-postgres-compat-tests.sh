@@ -4,7 +4,6 @@
 # Environment:
 #   PG_IMAGE              image label named in failure annotations
 #   TEST_TIMEOUT_MINUTES  inner test budget, below the job's timeout-minutes
-#   COLLECT_COVERAGE      "true" collects XPlat coverage with coverlet.runsettings
 set -euo pipefail
 
 : "${PG_IMAGE:?PG_IMAGE is required}"
@@ -18,9 +17,6 @@ test_args=(
   --logger "console;verbosity=detailed"
   --results-directory ./artifacts/test-results
 )
-if [ "${COLLECT_COVERAGE:-false}" = "true" ]; then
-  test_args+=(--collect:"XPlat Code Coverage" --settings coverlet.runsettings)
-fi
 rc=0
 start="${SECONDS}"
 timeout --kill-after=30s "${TEST_TIMEOUT_MINUTES}m" "${test_args[@]}" || rc=$?

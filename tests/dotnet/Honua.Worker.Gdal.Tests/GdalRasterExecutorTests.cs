@@ -77,12 +77,11 @@ public sealed class GdalRasterExecutorTests
         // primary source so a caller cannot bypass MaxArtifactBytes by stuffing
         // arbitrary bytes into the boundary WKB and consuming worker memory at
         // NTS parse time.
-        var executor = NewClipExecutor(FakeGdalCommandRunner.Failing(1, "n/a"), out var scratch);
+        var executor = NewClipExecutor(FakeGdalCommandRunner.Failing(1, "n/a"), out var scratch, maxArtifactBytes: 1024);
         try
         {
-            // Build a boundary payload larger than the test options' MaxArtifactBytes
-            // (50 MiB by default in GdalJobFactory.Options).
-            var oversized = new byte[60L * 1024L * 1024L];
+            // Exceed the configured MaxArtifactBytes ceiling without allocating a large LOH buffer.
+            var oversized = new byte[2048];
             var job = GdalJobFactory.Job(
                 GdalRasterClipJobExecutor.HandledProcessId,
                 ("source", GdalCli.RasterBase64("fake-input-raster")),
@@ -621,10 +620,10 @@ public sealed class GdalRasterExecutorTests
         // Inline zones GeoJSON is bounded by the same per-worker payload
         // ceiling as the primary source.
         var runner = FakeGdalCommandRunner.Failing(1, "n/a");
-        var executor = NewZonalExecutor(runner, out var scratch);
+        var executor = NewZonalExecutor(runner, out var scratch, maxArtifactBytes: 1024);
         try
         {
-            var oversized = new byte[60L * 1024L * 1024L];
+            var oversized = new byte[2048];
             var job = GdalJobFactory.Job(
                 GdalRasterZonalStatisticsJobExecutor.HandledProcessId,
                 ("source", GdalCli.RasterBase64("fake-input-raster")),
@@ -799,11 +798,14 @@ public sealed class GdalRasterExecutorTests
     // Helpers
     // -------------------------------------------------------------------------
 
-    private static GdalRasterClipJobExecutor NewClipExecutor(IGdalCommandRunner runner, out string scratch)
+    private static GdalRasterClipJobExecutor NewClipExecutor(
+        IGdalCommandRunner runner,
+        out string scratch,
+        long maxArtifactBytes = 50L * 1024L * 1024L)
     {
         scratch = NewScratch();
         return new GdalRasterClipJobExecutor(
-            runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterClipJobExecutor>.Instance);
+            runner, GdalJobFactory.Options(scratch, maxArtifactBytes: maxArtifactBytes), NullLogger<GdalRasterClipJobExecutor>.Instance);
     }
 
     private static GdalRasterReprojectCatalogJobExecutor NewReprojectExecutor(IGdalCommandRunner runner, out string scratch)
@@ -820,11 +822,14 @@ public sealed class GdalRasterExecutorTests
             runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterStatisticsJobExecutor>.Instance);
     }
 
-    private static GdalRasterZonalStatisticsJobExecutor NewZonalExecutor(IGdalCommandRunner runner, out string scratch)
+    private static GdalRasterZonalStatisticsJobExecutor NewZonalExecutor(
+        IGdalCommandRunner runner,
+        out string scratch,
+        long maxArtifactBytes = 50L * 1024L * 1024L)
     {
         scratch = NewScratch();
         return new GdalRasterZonalStatisticsJobExecutor(
-            runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterZonalStatisticsJobExecutor>.Instance);
+            runner, GdalJobFactory.Options(scratch, maxArtifactBytes: maxArtifactBytes), NullLogger<GdalRasterZonalStatisticsJobExecutor>.Instance);
     }
 
     private static GdalDispatchJobExecutor NewDispatcher()

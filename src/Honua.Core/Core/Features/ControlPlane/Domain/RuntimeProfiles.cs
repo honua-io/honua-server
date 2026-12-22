@@ -11,8 +11,13 @@ public static class RuntimeProfiles
 
     public const string GpuPack = "gpu-nvidia";
 
+    public const string CustomCode = "custom-code";
+
     public static IReadOnlySet<string> DefaultAccepted { get; } =
         new HashSet<string>(StringComparer.Ordinal) { Managed };
+
+    public static bool UsesBrokeredLane(string? runtimeProfile)
+        => runtimeProfile is CustomCode or GpuPack;
 
     public static string Normalize(string? runtimeProfile)
         => string.IsNullOrWhiteSpace(runtimeProfile) ? Managed : runtimeProfile;

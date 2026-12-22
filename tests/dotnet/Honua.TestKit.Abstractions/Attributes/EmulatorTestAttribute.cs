@@ -31,19 +31,10 @@ public sealed class EmulatorTestAttribute : FactAttribute, ITraitAttribute
             return;
         }
 
-        foreach (var fallback in requiredEnvironmentVariables
-                     .Where(name => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)))
-                     .Select(name => (
-                         Name: name,
-                         Found: _defaultEmulatorValues.TryGetValue(name, out var value),
-                         Value: value))
-                     .Where(fallback => fallback.Found))
-        {
-            Environment.SetEnvironmentVariable(fallback.Name, fallback.Value);
-        }
-
         var missing = requiredEnvironmentVariables
-            .Where(name => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)))
+            .Where(name =>
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)) &&
+                !_defaultEmulatorValues.ContainsKey(name))
             .ToArray();
 
         if (missing.Length > 0)

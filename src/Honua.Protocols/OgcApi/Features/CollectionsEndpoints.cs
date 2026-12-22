@@ -139,7 +139,7 @@ internal static class CollectionsEndpoints
                 {
                     continue;
                 }
-                if (!IsProtocolEnabled(service, OgcFeaturesProtocolName))
+                if (!ServiceProtocols.IsProtocolEnabled(service, publication, OgcFeaturesProtocolName))
                 {
                     continue;
                 }
@@ -162,7 +162,7 @@ internal static class CollectionsEndpoints
                 {
                     continue;
                 }
-                if (!IsProtocolEnabled(service, OgcFeaturesProtocolName))
+                if (!ServiceProtocols.IsProtocolEnabled(service, publication, OgcFeaturesProtocolName))
                 {
                     continue;
                 }
@@ -641,7 +641,7 @@ internal static class CollectionsEndpoints
             type: MediaTypes.GeoJson,
             title: "Data"));
 
-        if (IsProtocolEnabled(service, OgcApiMapsProtocolName))
+        if (ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiMapsProtocolName))
         {
             collectionLinks.Add(Link.Create(
                 href: $"{baseUrl}/ogc/maps/collections/{collectionSegment}/map",
@@ -706,7 +706,7 @@ internal static class CollectionsEndpoints
                 title: "Stylesheet"));
         }
 
-        if (IsProtocolEnabled(service, OgcApiTilesProtocolName))
+        if (ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiTilesProtocolName))
         {
             collectionLinks.Add(Link.Create(
                 href: $"{baseUrl}/ogc/tiles/collections/{collectionSegment}/tiles",
@@ -957,9 +957,6 @@ internal static class CollectionsEndpoints
         bool Found,
         string ResolvedCollectionId,
         IResult? ErrorResult);
-
-    private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
 
 }
 

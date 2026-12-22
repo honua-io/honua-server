@@ -300,8 +300,8 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                // A later (outer) Stretch in the chain supersedes an inner one.
-                stretch = mapping.Stretch ?? stretch;
+                // The walk visits the outer function first, and an outer Stretch supersedes an inner one.
+                stretch ??= mapping.Stretch;
             }
             else if (string.Equals(current.RasterFunction, "Colormap", StringComparison.OrdinalIgnoreCase))
             {
@@ -311,17 +311,17 @@ internal sealed class ImageServerRasterFunctionPlanner
                     return mapping;
                 }
 
-                colormap = mapping.Colormap ?? colormap;
+                colormap ??= mapping.Colormap;
             }
             else if (string.Equals(current.RasterFunction, "Clip", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapClipArguments(arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(clipRegion, mapping.ClipRegion))
                 {
-                    return mapping;
+                    return RefusalOf(mapping, "Clip");
                 }
 
-                clipRegion = mapping.ClipRegion ?? clipRegion;
+                clipRegion ??= mapping.ClipRegion;
             }
             else if (string.Equals(current.RasterFunction, "ExtractBand", StringComparison.OrdinalIgnoreCase))
             {
@@ -370,26 +370,24 @@ internal sealed class ImageServerRasterFunctionPlanner
             else if (string.Equals(current.RasterFunction, "BandArithmetic", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapBandArithmeticArguments(arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(bandArithmetic, mapping.BandArithmetic))
                 {
-                    return mapping;
+                    return RefusalOf(mapping, "BandArithmetic");
                 }
 
-                // A later (outer) BandArithmetic supersedes an inner one.
-                bandArithmetic = mapping.BandArithmetic ?? bandArithmetic;
+                bandArithmetic ??= mapping.BandArithmetic;
             }
             else if (string.Equals(current.RasterFunction, "Hillshade", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(current.RasterFunction, "Slope", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(current.RasterFunction, "Aspect", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapTerrainArguments(current.RasterFunction, arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(terrain, mapping.Terrain))
                 {
-                    return mapping;
+                    return RefusalOf(mapping, "terrain (Hillshade/Slope/Aspect)");
                 }
 
-                // A later (outer) terrain function supersedes an inner one.
-                terrain = mapping.Terrain ?? terrain;
+                terrain ??= mapping.Terrain;
                 if (bands is not null)
                 {
                     singleBandConsumer = current.RasterFunction;
@@ -419,6 +417,15 @@ internal sealed class ImageServerRasterFunctionPlanner
 
         return RenderingRuleMapping.Executable(stretch, colormap, clipRegion, bands, bandArithmetic, terrain);
     }
+
+    private static bool NestsAnother(object? outerFunction, object? innerFunction)
+        => outerFunction is not null && innerFunction is not null;
+
+    private static RenderingRuleMapping RefusalOf(RenderingRuleMapping mapping, string function)
+        => mapping.Supported
+            ? RenderingRuleMapping.NotImplemented(
+                $"A renderingRule that nests one {function} function inside another is not implemented.")
+            : mapping;
 
     // Translates a Hillshade/Slope/Aspect raster function into the canonical
     // RasterTerrainFunction. GSR encodes hillshade illumination as Azimuth/Altitude and a

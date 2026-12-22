@@ -81,7 +81,7 @@ public sealed class AdminPlatformScopeGuardTests
                 continue;
             }
 
-            var content = StripComments(File.ReadAllText(file));
+            var content = ArchitectureTestHelpers.StripComments(File.ReadAllText(file));
             if (!RouteMappingRegex.IsMatch(content) || !AdminRoutePolicyRegex.IsMatch(content) || !HostGlobalSurfaceRegex.IsMatch(content))
             {
                 continue;
@@ -103,10 +103,4 @@ public sealed class AdminPlatformScopeGuardTests
     private static bool IsBuildOutput(string relativePath)
         => relativePath.Contains("/bin/", StringComparison.Ordinal)
             || relativePath.Contains("/obj/", StringComparison.Ordinal);
-
-    private static string StripComments(string source)
-    {
-        var noBlockComments = Regex.Replace(source, "/\\*.*?\\*/", string.Empty, RegexOptions.Singleline);
-        return Regex.Replace(noBlockComments, "//[^\n]*", string.Empty);
-    }
 }

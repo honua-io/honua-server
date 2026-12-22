@@ -1,11 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Honua.Architecture.Tests;
@@ -21,7 +21,6 @@ public sealed class ErrorHandlingPolicyTests
 
     private static readonly string[] ErrorHandlingMarkers =
     {
-        "try",
         "StandardErrorHelpers",
         "Wfs20ErrorResults",
         "ScimErrorResult",
@@ -34,11 +33,12 @@ public sealed class ErrorHandlingPolicyTests
         "TypedResults.UnprocessableEntity",
         "Results.UnprocessableEntity",
         "ProblemDetails",
+        "ProblemDetailsHelpers",
         "AdminResponseWriter",
         "ErrorResponse",
     };
 
-    private static readonly HashSet<string> EndpointFilesWithoutInlineErrorHandling = new(System.StringComparer.Ordinal)
+    private static readonly HashSet<string> EndpointFilesWithoutInlineErrorHandling = new(StringComparer.Ordinal)
     {
         // Pure route-table partials and dispatcher files whose handlers live
         // in companion files that *do* carry error-handling scaffolding.
@@ -49,6 +49,8 @@ public sealed class ErrorHandlingPolicyTests
         // Pure route wiring. Request validation and stream failure handling live in
         // AdminLiveStream (400 for an unknown topic, catch of cancellation and IO).
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminLiveEndpoints.cs"),
+        // Read-only configuration snapshot; returns current raster admission limits directly.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminRasterLimitsEndpoints.cs"),
         // Pure route wiring. AssetProfileService shapes every error through AssetCommandHttp
         // (field-level validation problems, 403/404/409 admin problem details).
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Assets", "AssetProfileEndpoints.cs"),
@@ -65,10 +67,14 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "SceneDatasetEndpoints.Requests.cs"),
         // Admission partition resolution only: no handler; the session-limit refusal is shaped in FeatureStreamEndpoints.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.Admission.cs"),
+        // Projected bbox validation helper returning a tuple error to FeatureStreamEndpoints.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.BboxProjection.cs"),
         // Admission revalidation helpers only: a revoked stream ends through the authorization filter.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.LiveSecurity.cs"),
         // SAML single-logout relay page rendering only: no handler; SamlEndpoints validates the logout request and shapes its errors.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Identity", "Saml", "SamlEndpoints.RelayPage.cs"),
+        // Authentication filter partial delegating refusal responses to TooManyAttemptsResponse and Unauthorized().
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Identity", "Scim", "ScimEndpoints.Authentication.cs"),
         // Pure route wiring. FormXlsFormService shapes every import and export failure
         // (400 query and workbook diagnostics, 404 unpublished package, 422 export diagnostics) as admin problem details.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Forms", "FormXlsFormEndpoints.cs"),
@@ -82,7 +88,13 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "Exports", "ExportAdminEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "FeatureOverviewEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "GeocodingAdminEndpoints.cs"),
+        // Error shaping uses ApiResponse<T>.Failure via Results.Json with explicit 400 status code.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "GeoprocessingUsageEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "LicenseAdminEndpoints.cs"),
+        // Read-only diagnostics endpoints returning telemetry/recent-error snapshots via Results.Json.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "ObservabilityEndpoints.cs"),
+        // Error shaping uses a private JsonProblem helper returning Results.Json with status code and code/message.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "CloudDemo", "CloudDemoEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Collaboration", "CollaborationEndpoints.cs"),
         // Error shaping is a private Problem helper that returns Results.Json with a code and message.
         // The marker scan does not recognize that helper.
@@ -90,29 +102,24 @@ public sealed class ErrorHandlingPolicyTests
         // Pure route-table wiring; all request validation + error shaping (StandardErrorHelpers
         // BadRequest/NotFound/NotImplemented) lives in the companion DataEnrichmentRequestHandlers.cs.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "DataEnrichment", "DataEnrichmentEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "FileStorage", "FileStorageEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Forms", "FormPackageEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "FieldWorkflows", "Export", "FieldExportEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "FieldWorkflows", "Review", "FieldReviewEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Geocoding", "GeocodingEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Infrastructure", "Caching", "CachingEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "GeoServices", "FeatureServer", "FeatureServerEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "GeoServices", "MapServer", "MapServerEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "GeoServices", "NAServer", "NAServerEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "OData", "ODataEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Coverages", "OgcCoveragesEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Features", "FeaturesEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Features", "OgcFeaturesEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Processes", "CoreEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Processes", "OgcProcessesEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Tiles", "CoreEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Api", "Tiles", "OgcTilesEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Classic", "OgcClassicEndpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Classic", "Wcs20", "Wcs20Endpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Ogc", "Classic", "Wfs20", "Wfs20Endpoints.cs"),
-        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Stac", "StacEndpoints.cs"),
+        // Read-only operational status rollup returning OperateStatusResponse via Results.Json.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Operations", "Status", "OperateStatusEndpoints.cs"),
+        // Pure route wiring; request validation and error shaping live in SpatialAnalyticsRequestHandlers.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "SpatialAnalytics", "SpatialAnalyticsEndpoints.cs"),
+        // Delegates layer-not-found and access errors to LayerValidationHelpers.ValidationProtocol.ProblemJson.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Protocols", "Tiles", "TileJsonEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "StaticMap", "StaticMapEndpoints.cs"),
+        // Pure DTO mapping partial for TemporalHistorySlicesEndpoints.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Temporal", "TemporalHistorySlicesEndpoints.Mapping.cs"),
     };
+
+    private static readonly Regex IntentionalMarkerRegex = new(
+        @"(?<!not\s+)\bintentional\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     [ArchitectureTest]
     public void GlobalExceptionMiddleware_IsWiredInProgram()
@@ -141,36 +148,65 @@ public sealed class ErrorHandlingPolicyTests
     public void EveryEndpointFile_HasErrorHandlingScaffolding()
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var featuresRoot = ArchitectureTestHelpers.CombinePath(repoRoot, FeaturesRelativePath);
+        var endpointFiles = EnumerateEndpointFiles(ArchitectureTestHelpers.CombinePath(repoRoot, FeaturesRelativePath));
+        endpointFiles.Should().NotBeEmpty("the guard must scan endpoint files under " + FeaturesRelativePath);
 
+        var missingFiles = EndpointFilesWithoutInlineErrorHandling
+            .Where(relative => !File.Exists(ArchitectureTestHelpers.CombinePath(repoRoot, relative)))
+            .OrderBy(relative => relative, StringComparer.Ordinal)
+            .ToList();
+
+        var (offenders, staleAllowlist) = PartitionEndpointScaffolding(repoRoot, endpointFiles);
+
+        missingFiles.Should().BeEmpty(
+            "allowlisted files in " + nameof(EndpointFilesWithoutInlineErrorHandling)
+            + " must exist on disk; remove stale paths:\n  - " + string.Join("\n  - ", missingFiles));
+        staleAllowlist.Should().BeEmpty(
+            "allowlisted files that now contain inline error-handling scaffolding should be removed from "
+            + nameof(EndpointFilesWithoutInlineErrorHandling) + ":\n  - " + string.Join("\n  - ", staleAllowlist));
+        offenders.Should().BeEmpty(
+            "every endpoint file under " + FeaturesRelativePath + " should include a try/catch statement, "
+            + "use a project error-formatting helper, or be listed in "
+            + nameof(EndpointFilesWithoutInlineErrorHandling) + ":\n  - " + string.Join("\n  - ", offenders));
+    }
+
+    private static string[] EnumerateEndpointFiles(string featuresRoot)
+        => Directory.EnumerateFiles(featuresRoot, "*Endpoints.cs", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(featuresRoot, "*Endpoints.*.cs", SearchOption.AllDirectories))
+            .Where(path => !ArchitectureTestHelpers.IsBuildOutputPath(path))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+
+    private static (List<string> Offenders, List<string> StaleAllowlist) PartitionEndpointScaffolding(
+        string repoRoot,
+        string[] endpointFiles)
+    {
         var offenders = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(featuresRoot, "*Endpoints.cs", SearchOption.AllDirectories)
-                     .Concat(Directory.EnumerateFiles(featuresRoot, "*Endpoints.*.cs", SearchOption.AllDirectories)))
+        var staleAllowlist = new List<string>();
+
+        foreach (var file in endpointFiles)
         {
             var relative = Path.GetRelativePath(repoRoot, file);
+            var hasScaffolding = HasInlineErrorHandling(ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file)));
+
             if (EndpointFilesWithoutInlineErrorHandling.Contains(relative))
             {
+                if (hasScaffolding)
+                {
+                    staleAllowlist.Add(relative);
+                }
+
                 continue;
             }
 
-            var source = StripComments(File.ReadAllText(file));
-            if (ErrorHandlingMarkers.Any(marker => source.Contains(marker, System.StringComparison.Ordinal)))
+            if (!hasScaffolding)
             {
-                continue;
+                offenders.Add(relative);
             }
-
-            offenders.Add(relative);
         }
 
-        offenders.Sort(System.StringComparer.Ordinal);
-        offenders.Should().BeEmpty(
-            "every endpoint file under " + FeaturesRelativePath + " should either include a "
-            + "try/catch, use the project's error-formatting helpers (StandardErrorHelpers, "
-            + "Wfs20ErrorResults, ProblemDetails, etc.) or be added to "
-            + nameof(EndpointFilesWithoutInlineErrorHandling) + " with a justification. The "
-            + "GlobalExceptionMiddleware is the safety net but per-endpoint shaping is what "
-            + "produces the customer-facing error contract. Offending files:\n  - "
-            + string.Join("\n  - ", offenders));
+        return (offenders, staleAllowlist);
     }
 
     [ArchitectureTest]
@@ -178,11 +214,22 @@ public sealed class ErrorHandlingPolicyTests
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var serverRoot = ArchitectureTestHelpers.CombinePath(repoRoot, ServerRelativePath);
+        var (offenders, scannedFiles) = FindBareExceptionThrows(repoRoot, serverRoot);
 
-        // `throw new Exception("...");` is too generic for production code —
-        // it loses the failure mode and forces callers to catch everything.
-        var pattern = new Regex(@"throw\s+new\s+Exception\s*\(", RegexOptions.CultureInvariant);
+        scannedFiles.Should().BeGreaterThan(0, "the guard must scan C# files under " + ServerRelativePath);
+
+        offenders.Should().BeEmpty(
+            "throw new Exception(...) is too generic for production code; use a specific "
+            + "exception type (ArgumentException, InvalidOperationException, etc.) or one of the "
+            + "domain-specific exceptions. If the call site is intentional, suffix it with a "
+            + "trailing `// intentional` comment. Offenders:\n  - "
+            + string.Join("\n  - ", offenders));
+    }
+
+    private static (List<string> Offenders, int ScannedFiles) FindBareExceptionThrows(string repoRoot, string serverRoot)
+    {
         var offenders = new List<string>();
+        var scannedFiles = 0;
 
         foreach (var file in Directory.EnumerateFiles(serverRoot, "*.cs", SearchOption.AllDirectories))
         {
@@ -191,23 +238,20 @@ public sealed class ErrorHandlingPolicyTests
                 continue;
             }
 
-            var source = StripComments(File.ReadAllText(file));
-            foreach (Match match in pattern.Matches(source))
+            scannedFiles++;
+            var root = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
+            foreach (var creation in root.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
             {
-                if (IsIntentionallyMarked(source, match.Index))
+                if (IsBareExceptionType(creation.Type)
+                    && creation.Parent is (ThrowStatementSyntax or ThrowExpressionSyntax)
+                    && !IsIntentionallyMarked(creation.Parent))
                 {
-                    continue;
+                    offenders.Add($"{Path.GetRelativePath(repoRoot, file)}:{ArchitectureTestHelpers.GetLineNumber(creation)}");
                 }
-                offenders.Add($"{Path.GetRelativePath(repoRoot, file)}");
-                break;
             }
         }
 
-        offenders.Should().BeEmpty(
-            "throw new Exception(...) is too generic for production code; use a specific "
-            + "exception type (ArgumentException, InvalidOperationException, etc.) or one of the "
-            + "domain-specific exceptions. If the call site is intentional, suffix it with a "
-            + "trailing `// intentional` comment.");
+        return (offenders, scannedFiles);
     }
 
     [ArchitectureTest]
@@ -215,18 +259,8 @@ public sealed class ErrorHandlingPolicyTests
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var serverRoot = ArchitectureTestHelpers.CombinePath(repoRoot, ServerRelativePath);
-
-        // A pattern like `catch (Exception) { }` (optionally with `ex`) and a
-        // body that holds nothing but whitespace is a smell — it silently
-        // swallows every failure mode. A genuinely bare `catch { }` (no
-        // exception type in parens at all — valid C#, and functionally
-        // identical to `catch (Exception) { }`) is just as silent but does not
-        // match the typed-catch alternative, so it is matched as a second
-        // alternative below.
-        var pattern = new Regex(
-            @"catch\s*\(\s*Exception(?:\s+\w+)?\s*\)\s*(?:when\s*\([^)]*\)\s*)?\{\s*\}|catch\s*\{\s*\}",
-            RegexOptions.CultureInvariant);
         var offenders = new List<string>();
+        var scannedFiles = 0;
 
         foreach (var file in Directory.EnumerateFiles(serverRoot, "*.cs", SearchOption.AllDirectories))
         {
@@ -235,62 +269,129 @@ public sealed class ErrorHandlingPolicyTests
                 continue;
             }
 
-            var source = StripComments(File.ReadAllText(file));
-            foreach (Match match in pattern.Matches(source))
+            scannedFiles++;
+            var root = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
+            foreach (var catchClause in root.DescendantNodes().OfType<CatchClauseSyntax>())
             {
-                if (IsIntentionallyMarked(source, match.Index))
+                if (catchClause.Declaration is not null && !IsBareExceptionType(catchClause.Declaration.Type))
                 {
                     continue;
                 }
-                offenders.Add(Path.GetRelativePath(repoRoot, file));
-                break;
+
+                if (catchClause.Block.Statements.Count > 0)
+                {
+                    continue;
+                }
+
+                if (HasExplanatoryCommentInsideBlock(catchClause.Block) || IsIntentionallyMarked(catchClause))
+                {
+                    continue;
+                }
+
+                offenders.Add(
+                    $"{Path.GetRelativePath(repoRoot, file)}:{ArchitectureTestHelpers.GetLineNumber(catchClause)}");
             }
         }
 
+        scannedFiles.Should().BeGreaterThan(0, "the guard must scan C# files under " + ServerRelativePath);
+
         offenders.Should().BeEmpty(
             "empty `catch (Exception) { }` blocks hide failure modes. Log the exception, "
-            + "rethrow a more specific one, or add a trailing `// intentional` comment "
-            + "explaining why silently swallowing is acceptable.");
+            + "rethrow a more specific one, or add a comment inside the catch block explaining "
+            + "why silently swallowing is acceptable. Offenders:\n  - "
+            + string.Join("\n  - ", offenders));
     }
 
-    private static bool IsIntentionallyMarked(string source, int index)
+    private static bool HasInlineErrorHandling(CompilationUnitSyntax root)
     {
-        // Look in the ~80 characters that follow for an `// intentional`
-        // marker. Comments were stripped, so this scans the raw source after
-        // the stripped one — defensive against the strip step having removed
-        // the marker. We re-read the file's neighbourhood from the stripped
-        // copy that callers pass us; if the comment was stripped, the marker
-        // won't exist, so this conservatively returns false (the offender
-        // counts).
-        var window = source.Substring(index, System.Math.Min(120, source.Length - index));
-        return window.Contains("intentional", System.StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsGeneratedOrBinary(string filePath)
-    {
-        if (filePath.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", System.StringComparison.Ordinal)
-            || filePath.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", System.StringComparison.Ordinal))
+        if (root.DescendantNodes().OfType<TryStatementSyntax>().Any())
         {
             return true;
         }
 
-        // Generated files: source-generators emit *.g.cs and *.Designer.cs.
-        if (filePath.EndsWith(".g.cs", System.StringComparison.OrdinalIgnoreCase)
-            || filePath.EndsWith(".Designer.cs", System.StringComparison.OrdinalIgnoreCase)
-            || filePath.EndsWith(".AssemblyInfo.cs", System.StringComparison.OrdinalIgnoreCase))
+        foreach (var node in root.DescendantNodes())
         {
-            return true;
+            if (node is MemberAccessExpressionSyntax member)
+            {
+                var qualified = member.Expression.ToString() + "." + member.Name.Identifier.ValueText;
+                if (ErrorHandlingMarkers.Any(marker =>
+                        string.Equals(qualified, marker, StringComparison.Ordinal) ||
+                        qualified.EndsWith("." + marker, StringComparison.Ordinal)))
+                {
+                    return true;
+                }
+            }
+            else if (node is IdentifierNameSyntax identifier)
+            {
+                if (ErrorHandlingMarkers.Contains(identifier.Identifier.ValueText, StringComparer.Ordinal))
+                {
+                    return true;
+                }
+            }
         }
 
         return false;
     }
 
-    private static string StripComments(string source)
+    private static bool IsBareExceptionType(TypeSyntax typeSyntax)
     {
-        var noBlockComments = Regex.Replace(source, "/\\*.*?\\*/", string.Empty, RegexOptions.Singleline);
-        // Keep `// intentional` markers intact for the IsIntentionallyMarked
-        // probe by preserving comments after this point — we deliberately do
-        // NOT strip line comments here.
-        return noBlockComments;
+        var text = typeSyntax.ToString().Trim();
+        return string.Equals(text, "Exception", StringComparison.Ordinal)
+            || string.Equals(text, "System.Exception", StringComparison.Ordinal)
+            || string.Equals(text, "global::System.Exception", StringComparison.Ordinal);
+    }
+
+    private static bool HasExplanatoryCommentInsideBlock(BlockSyntax block)
+    {
+        var triviaList = block.OpenBraceToken.TrailingTrivia
+            .Concat(block.CloseBraceToken.LeadingTrivia);
+
+        foreach (var trivia in triviaList)
+        {
+            if (trivia.Kind() is not (SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia))
+            {
+                continue;
+            }
+
+            var content = trivia.ToString()
+                .TrimStart('/', '*', ' ', '\t', '\r', '\n')
+                .TrimEnd('/', '*', ' ', '\t', '\r', '\n');
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsIntentionallyMarked(SyntaxNode node)
+    {
+        foreach (var trivia in node.GetLeadingTrivia().Concat(node.GetTrailingTrivia()))
+        {
+            if (trivia.Kind() is not (SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia))
+            {
+                continue;
+            }
+
+            if (IntentionalMarkerRegex.IsMatch(trivia.ToString()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsGeneratedOrBinary(string filePath)
+    {
+        if (ArchitectureTestHelpers.IsBuildOutputPath(filePath))
+        {
+            return true;
+        }
+
+        return filePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
+            || filePath.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)
+            || filePath.EndsWith(".AssemblyInfo.cs", StringComparison.OrdinalIgnoreCase);
     }
 }

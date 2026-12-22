@@ -179,11 +179,10 @@
         },
         {
           "proofClass": "contract-governance",
-          "proofMechanism": "OpenAPI drift gate plus generated SDK governance",
-          "executionLane": "ci:openapi-contract-governance+control-plane-sdk-governance",
+          "proofMechanism": "OpenAPI drift gate",
+          "executionLane": "ci:openapi-contract-governance",
           "evidenceLocations": [
             ".github/workflows/openapi-contract-governance.yml",
-            ".github/workflows/control-plane-sdk-governance.yml",
             "docs/developer/api-specs/admin-api.json"
           ],
           "ownerRepo": "honua-server",

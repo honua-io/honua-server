@@ -46,8 +46,15 @@ internal static class AdminEndpointTestHost
         services.AddRouting();
         services.AddLogging();
         services.AddApiVersioning();
+        services.AddHttpContextAccessor();
+        services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, AdminPermissionAuthorizationHandler>();
         services.AddAuthorization(options =>
-            options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy => policy.RequireAuthenticatedUser()));
+            options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.RequireRole(PlatformAdminRole, AdminApiKeyPermission.ApprovedOperationRole, AdminApiKeyPermission.ScopedAdminRole);
+                policy.AddRequirements(new AdminPermissionRequirement());
+            }));
         services.AddSingleton<IOptions<TenantContextOptions>>(
             Options.Create(new TenantContextOptions { Enabled = true }));
         configureServices(services);

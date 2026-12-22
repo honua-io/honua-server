@@ -1,122 +1,140 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Edit.Receipts;
 using FluentAssertions;
+using Honua.Core.Features.Edit.Receipts;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services;
 
-// The atomic reservation and the pending reservation that never reads back as a response.
-[global::Xunit.Trait("Tier", "Fast")]
-public sealed class ApplyEditsIdempotencyStoreTests
+[Protocol(TestProtocols.FeatureServer)]
+public sealed partial class ApplyEditsIdempotencyStoreTests
 {
-
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
     public async Task TryReserveAsync_ConcurrentSameScope_ExactlyOneWins()
     {
-        var store = new DistributedApplyEditsIdempotencyStore(
-            new InMemoryIdempotencyReservationStore(),
-            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+        var store = CreateStore();
+        var scope = Scope(key: "key-race");
 
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-race", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => store.TryReserveAsync(scope)));
 
-        // Act: fire 10 concurrent reserve calls.
-        var tasks = Enumerable.Range(0, 10)
-            .Select(_ => store.TryReserveAsync(scope))
-            .ToArray();
-
-        var results = await Task.WhenAll(tasks);
-
-        // Assert: exactly one winner.
         results.Count(token => token is not null).Should().Be(1,
             "exactly one concurrent caller must win the reservation");
         results.Count(token => token is null).Should().Be(9,
             "all other concurrent callers must fail the reservation and return 409");
     }
 
-    [Fact]
-    public async Task TryGetAsync_AfterReservation_ReturnsPendingNull()
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_BeforeSet_ReturnsNull()
     {
-        // After a successful TryReserveAsync the reservation is stored; TryGetAsync
-        // must return null (not try to deserialize the sentinel as a response).
-        var store = new DistributedApplyEditsIdempotencyStore(
-            new InMemoryIdempotencyReservationStore(),
-            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+        var store = CreateStore();
 
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-sentinel", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
-
-        var reserved = await store.TryReserveAsync(scope);
-        reserved.Should().NotBeNull("first reserve must succeed");
-
-        var response = await store.TryGetAsync(scope);
-        response.Should().BeNull(
-            "TryGetAsync must return null for a pending reservation (the key is reserved but " +
-            "the owning request has not yet written the final response)");
+        (await store.TryGetAsync(Scope())).Should().BeNull();
     }
 
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_AfterReservation_ReturnsPendingNull()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "key-sentinel");
+
+        (await store.TryReserveAsync(scope)).Should().NotBeNull("first reserve must succeed");
+
+        (await store.TryGetAsync(scope)).Should().BeNull(
+            "TryGetAsync must return null for a pending reservation until SetAsync stores the receipt");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
     public async Task TryGetAsync_AfterSetAsync_ReturnsStoredResponse()
     {
-        // Full lifecycle: reserve → edit executes → SetAsync stores response →
-        // TryGetAsync returns the stored response for deduplication.
-        var store = new DistributedApplyEditsIdempotencyStore(
-            new InMemoryIdempotencyReservationStore(),
-            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-full", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
-        var expected = BuildTestResponse();
+        var store = CreateStore();
+        var scope = Scope(key: "key-full");
 
         var reserved = await store.TryReserveAsync(scope);
         reserved.Should().NotBeNull();
 
-        (await store.SetAsync(scope, reserved!, expected)).Should().BeTrue();
+        (await store.SetAsync(scope, reserved!, SampleResponse(objectId: 1))).Should().BeTrue();
 
         var replayed = await store.TryGetAsync(scope);
         replayed.Should().NotBeNull("SetAsync must replace the pending sentinel with the actual response");
         replayed!.Response.Success.Should().BeTrue();
-        replayed.Response.AddResults.Should().HaveCount(1);
+        replayed.Response.AddResults.Should().ContainSingle();
+        replayed.Response.AddResults![0].ObjectId.Should().Be(1);
     }
 
-    [Fact]
-    public async Task TryReserveAsync_KeyExpiredInFallback_AllowsNewReservation()
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task SetThenTryGet_WithBackingReservationStore_RoundTripsEncodedReceipt()
     {
-        // When a fallback entry has expired, TryReserveAsync should allow a new reservation
-        // (the owning request timed out and never called SetAsync).
-        // We access the internal ReservationWindow constant to confirm the store's design intent.
-        DistributedApplyEditsIdempotencyStore.ReservationWindow
-            .Should().BeGreaterThan(TimeSpan.Zero, "reservation window must be a positive duration");
+        // Note: DistributedApplyEditsIdempotencyStore delegates persistence to IIdempotencyReservationStore
+        // (backed by PostgresIdempotencyReservationStore in production), not IDistributedCache.
+        var backing = new RecordingReservationStore();
+        var store = new DistributedApplyEditsIdempotencyStore(
+            backing,
+            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+        var scope = Scope(key: "key-backing-store");
+
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNull();
+        backing.TryReserveCalls.Should().Be(1);
+
+        (await store.SetAsync(scope, token!, SampleResponse(objectId: 99))).Should().BeTrue();
+        backing.CompleteCalls.Should().Be(1);
+
+        var replay = await store.TryGetAsync(scope);
+        backing.FindReceiptCalls.Should().Be(1);
+        replay.Should().NotBeNull();
+        replay!.Response.Success.Should().BeTrue();
+        replay.Response.AddResults.Should().ContainSingle();
+        replay.Response.AddResults![0].ObjectId.Should().Be(99);
     }
 
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task SetThenTryGet_WithInMemoryReservationStore_ReplaysOriginalObjectId()
+    {
+        var store = CreateStore();
+
+        (await store.SetAsync(Scope(key: "key-in-memory"), "unreserved", SampleResponse(objectId: 7))).Should().BeTrue();
+
+        var replay = await store.TryGetAsync(Scope(key: "key-in-memory"));
+        replay.Should().NotBeNull();
+        replay!.Response.AddResults![0].ObjectId.Should().Be(7);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
     public async Task SetAsync_ForeignToken_DoesNotOverwriteTheOwner()
     {
-        var store = new DistributedApplyEditsIdempotencyStore(
-            new InMemoryIdempotencyReservationStore(),
-            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-owned", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+        var store = CreateStore();
+        var scope = Scope(key: "key-owned");
         var owner = await store.TryReserveAsync(scope);
         owner.Should().NotBeNull();
 
-        (await store.SetAsync(scope, "not-the-owner", BuildTestResponse())).Should().BeFalse();
+        (await store.SetAsync(scope, "not-the-owner", SampleResponse(objectId: 1))).Should().BeFalse();
         (await store.TryGetAsync(scope)).Should().BeNull();
         (await store.TryReserveAsync(scope)).Should().BeNull();
 
-        (await store.SetAsync(scope, owner!, BuildTestResponse())).Should().BeTrue();
+        (await store.SetAsync(scope, owner!, SampleResponse(objectId: 1))).Should().BeTrue();
         (await store.TryGetAsync(scope)).Should().NotBeNull();
     }
 
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
     public async Task SetAsync_AfterOwnReservationExpiredAndWasRetaken_DoesNotOverwriteTheNewOwner()
     {
         var time = new ManualTimeProvider();
-        var store = new DistributedApplyEditsIdempotencyStore(
-            new InMemoryIdempotencyReservationStore(time),
-            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-slow", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+        var store = CreateStore(time);
+        var scope = Scope(key: "key-slow");
         var slow = await store.TryReserveAsync(scope);
         slow.Should().NotBeNull();
 
@@ -124,12 +142,13 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var retry = await store.TryReserveAsync(scope);
         retry.Should().NotBeNull();
 
-        (await store.SetAsync(scope, slow!, BuildTestResponse())).Should().BeFalse();
+        (await store.SetAsync(scope, slow!, SampleResponse(objectId: 1))).Should().BeFalse();
         (await store.TryGetAsync(scope)).Should().BeNull();
-        (await store.SetAsync(scope, retry!, BuildTestResponse())).Should().BeTrue();
+        (await store.SetAsync(scope, retry!, SampleResponse(objectId: 1))).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
     public async Task TryReserveAsync_WindowSizedToRequestTimeout_HoldsForTheWholeRequest()
     {
         DistributedApplyEditsIdempotencyStore.ReservationWindowFor(TimeSpan.FromSeconds(10))
@@ -142,7 +161,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
             new InMemoryIdempotencyReservationStore(time),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance,
             reservationWindow: window);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-long", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+        var scope = Scope(key: "key-long");
         (await store.TryReserveAsync(scope)).Should().NotBeNull();
 
         time.Advance(TimeSpan.FromMinutes(10));
@@ -152,7 +171,157 @@ public sealed class ApplyEditsIdempotencyStoreTests
         (await store.TryReserveAsync(scope)).Should().NotBeNull();
     }
 
-    // ─── Helpers ────────────────────────────────────────────────────────────────
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_SameKeyForADifferentRequest_ReportsTheMismatch()
+    {
+        var store = CreateStore();
+        var recorded = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("a"))) };
+        var reused = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("b"))) };
+
+        (await store.SetAsync(recorded, "unreserved", SampleResponse())).Should().BeTrue();
+
+        var receipt = await store.TryGetAsync(reused);
+        receipt.Should().NotBeNull();
+        receipt!.IsFor(recorded).Should().BeTrue();
+        receipt.IsFor(reused).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_DifferentPrincipal_DoesNotReplay()
+    {
+        var store = CreateStore();
+
+        (await store.SetAsync(Scope(principal: "alice"), "unreserved", SampleResponse())).Should().BeTrue();
+
+        (await store.TryGetAsync(Scope(principal: "mallory"))).Should().BeNull(
+            "an idempotency key must not replay another principal's response");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_DifferentLayer_DoesNotReplay()
+    {
+        var store = CreateStore();
+
+        (await store.SetAsync(Scope(layer: 0), "unreserved", SampleResponse())).Should().BeTrue();
+
+        (await store.TryGetAsync(Scope(layer: 1))).Should().BeNull(
+            "the same key on a different layer is a distinct edit");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ReleaseAsync_AfterReservation_AllowsTheSameKeyToReserveAgain()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "release-then-retry");
+
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNull();
+        (await store.TryReserveAsync(scope)).Should().BeNull("the reservation is still held");
+
+        await store.ReleaseAsync(scope, token!);
+
+        (await store.TryReserveAsync(scope)).Should().NotBeNull(
+            "a released reservation must not pin the key for the rest of the reservation window");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ReleaseAsync_WithInProcessFallback_AllowsTheSameKeyToReserveAgain()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "release-then-retry-fallback");
+
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNull();
+        await store.ReleaseAsync(scope, token!);
+
+        var nextToken = await store.TryReserveAsync(scope);
+        nextToken.Should().NotBeNullOrWhiteSpace();
+        (await store.TryReserveAsync(scope)).Should().BeNull("a new reservation must hold the scope against duplicates");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ReleaseAsync_AfterRecordedResponse_LeavesTheReplayValueIntact()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "recorded-then-released");
+
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNull();
+        (await store.SetAsync(scope, token!, SampleResponse(objectId: 1234))).Should().BeTrue();
+
+        await store.ReleaseAsync(scope, token!);
+
+        var replay = await store.TryGetAsync(scope);
+        replay.Should().NotBeNull("a recorded response must survive a release");
+        replay!.Response.AddResults![0].ObjectId.Should().Be(1234);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ReleaseAsync_WithoutReservation_IsANoOp()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "never-reserved");
+
+        await store.ReleaseAsync(scope, "a-token-that-never-reserved-anything");
+
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNullOrWhiteSpace();
+        (await store.TryReserveAsync(scope)).Should().BeNull("a new reservation must hold the scope against duplicates");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task ReleaseAsync_WithLapsedOwnersToken_LeavesTheSuccessorsReservationHeld()
+    {
+        var store = CreateStore();
+        var scope = Scope(key: "lapsed-owner");
+
+        var lapsedToken = await store.TryReserveAsync(scope);
+        lapsedToken.Should().NotBeNull();
+
+        await store.ReleaseAsync(scope, lapsedToken!);
+        var successorToken = await store.TryReserveAsync(scope);
+        successorToken.Should().NotBeNull();
+        successorToken.Should().NotBe(lapsedToken, "each reservation must be uniquely identifiable");
+
+        await store.ReleaseAsync(scope, lapsedToken!);
+
+        (await store.TryReserveAsync(scope)).Should().BeNull(
+            "the successor still owns the key, so a late release from the lapsed owner must not free it");
+    }
+
+    private static DistributedApplyEditsIdempotencyStore CreateStore(TimeProvider? time = null)
+        => new(
+            new InMemoryIdempotencyReservationStore(time),
+            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+
+    private static ApplyEditsIdempotencyScope Scope(
+        string key = "key-1",
+        int layer = 0,
+        string principal = "alice")
+        => new("svc", layer, new IdempotencyCaller("none", principal), new ApplyEditsRequestIdentity(key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+
+    private static ApplyEditsRequest AddRequest(string name)
+        => new()
+        {
+            Adds = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["name"] = name } }]
+        };
+
+    private static ApplyEditsResponse SampleResponse(long objectId = 42)
+        => new()
+        {
+            Success = true,
+            AddResults = [new EditResult { ObjectId = objectId, Success = true }],
+            UpdateResults = [],
+            DeleteResults = []
+        };
 
     private sealed class ManualTimeProvider : TimeProvider
     {
@@ -163,12 +332,33 @@ public sealed class ApplyEditsIdempotencyStoreTests
         public void Advance(TimeSpan by) => _now += by;
     }
 
-    private static ApplyEditsResponse BuildTestResponse() =>
-        new()
+    private sealed class RecordingReservationStore : IIdempotencyReservationStore
+    {
+        private readonly InMemoryIdempotencyReservationStore _inner = new();
+
+        public int FindReceiptCalls { get; private set; }
+        public int TryReserveCalls { get; private set; }
+        public int CompleteCalls { get; private set; }
+
+        public Task<byte[]?> FindReceiptAsync(string scopeKey, CancellationToken cancellationToken)
         {
-            Success = true,
-            AddResults = [new EditResult { ObjectId = 1, Success = true }],
-            UpdateResults = [],
-            DeleteResults = []
-        };
+            FindReceiptCalls++;
+            return _inner.FindReceiptAsync(scopeKey, cancellationToken);
+        }
+
+        public Task<IdempotencyReservation?> TryReserveAsync(string scopeKey, TimeSpan reservationWindow, CancellationToken cancellationToken)
+        {
+            TryReserveCalls++;
+            return _inner.TryReserveAsync(scopeKey, reservationWindow, cancellationToken);
+        }
+
+        public Task<bool> CompleteAsync(IdempotencyReceiptWrite write, TimeSpan receiptRetention, CancellationToken cancellationToken)
+        {
+            CompleteCalls++;
+            return _inner.CompleteAsync(write, receiptRetention, cancellationToken);
+        }
+
+        public Task ReleaseAsync(IdempotencyReservation reservation, CancellationToken cancellationToken)
+            => _inner.ReleaseAsync(reservation, cancellationToken);
+    }
 }
