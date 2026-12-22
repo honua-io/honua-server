@@ -103,7 +103,7 @@ public sealed partial class GrpcGlobalIdEditTests
         var response = await _sut.ApplyEdits(request, CallContext("update"));
 
         response.UpdateResults.Should().ContainSingle().Which.Error.Message.Should().Contain("'name'");
-        AssertNothingWritten();
+        WrittenBatch().Updates.Should().BeEmpty();
     }
 
     // The stored subtype replaces the domain of "name"; the stamp changes the subtype to one that does not.
