@@ -65,12 +65,10 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         self.assertEqual(cache_to, "${{ steps.cache_policy.outputs.cache_to }}")
 
     def test_nightly_lambda_aot_guards_cache_to_and_target_repo(self) -> None:
-        wf = load_workflow("nightly-container-build.yml")
-        job = wf["jobs"]["build-lambda-aot"]
+        job = load_workflow("nightly-container-build.yml")["jobs"]["build-lambda-aot"]
         policy = step_by_name(job, "Determine build cache export policy")
         self.assertEqual(policy.get("id"), "cache_policy")
         self.assertIn("PUBLISH_MODE", policy.get("env") or {})
-
         base_env = {
             "REGISTRY_GHCR": "ghcr.io",
             "IMAGE_NAME_GHCR": "honua-io/honua-server",
@@ -88,19 +86,18 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         ]
         for ref, publish_mode, expect_prod in cases:
             with self.subTest(ref=ref, publish_mode=publish_mode):
-                out = run_policy_script(
-                    policy["run"],
-                    {**base_env, "GITHUB_REF": ref, "PUBLISH_MODE": publish_mode},
-                )
+                out = run_policy_script(policy["run"], {**base_env, "GITHUB_REF": ref, "PUBLISH_MODE": publish_mode})
+                expected_cache = "buildcache:honua-lambda-aot-amd64,mode=max" if expect_prod else ""
+                expected_repo = "ghcr.io/honua-io/honua-server" if expect_prod else "ghcr.io/honua-io/honua-server/proof-999"
                 if expect_prod:
-                    self.assertIn("buildcache:honua-lambda-aot-amd64,mode=max", out["cache_to"])
-                    self.assertEqual(out["target_repo"], "ghcr.io/honua-io/honua-server")
+                    self.assertIn(expected_cache, out["cache_to"])
                 else:
-                    self.assertEqual(out["cache_to"], "")
-                    self.assertEqual(out["target_repo"], "ghcr.io/honua-io/honua-server/proof-999")
+                    self.assertEqual(out["cache_to"], expected_cache)
+                self.assertEqual(out["target_repo"], expected_repo)
 
-        build = step_by_name(job, "Build nightly Lambda AOT candidate by digest")
-        build_with = build.get("with") or {}
+    def test_nightly_lambda_aot_wires_policy_outputs_to_build_and_verify(self) -> None:
+        job = load_workflow("nightly-container-build.yml")["jobs"]["build-lambda-aot"]
+        build_with = step_by_name(job, "Build nightly Lambda AOT candidate by digest").get("with") or {}
         self.assertEqual(str(build_with.get("cache-to", "")), "${{ steps.cache_policy.outputs.cache_to }}")
         self.assertIn("name=${{ steps.cache_policy.outputs.target_repo }}", str(build_with.get("outputs", "")))
         verify = step_by_name(job, "Verify nightly Lambda AOT candidate before registry publication")
