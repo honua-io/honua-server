@@ -406,3 +406,10 @@ dotnet_diagnostic.CA1870.severity = error
 # (which does not filter SARIF by severity level) does not re-record test findings.
 [tests/**/*.cs]
 dotnet_diagnostic.CA2000.severity = none
+
+# S2925 (Thread.Sleep in tests) and S3415 (assertion argument order) are test-safety
+# rules enforced at warning severity (error under TreatWarningsAsErrors) for tests/ via
+# scripts/ci/analyzer-baseline/sonar.globalconfig. Keep them scoped out of src/.
+[src/**/*.cs]
+dotnet_diagnostic.S2925.severity = none
+dotnet_diagnostic.S3415.severity = none

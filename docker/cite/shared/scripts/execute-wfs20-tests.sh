@@ -319,26 +319,18 @@ if [ -n "$HTML_REPORT" ] && [ -f "$HTML_REPORT" ]; then
     cp -R "$(dirname "$HTML_REPORT")/." "$RESULTS_DIR/html-report/" 2>/dev/null || true
 fi
 
-extract_count() {
-    attr="$1"
-    file="$2"
-    value=$(grep -o "${attr}=\"[0-9][0-9]*\"" "$file" | head -n 1 | tr -cd '0-9')
-    if [ -n "$value" ]; then
-        printf '%s\n' "$value"
-    else
-        printf '0\n'
-    fi
-}
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=cite-testng-counts.sh
+. "$SCRIPT_DIR/cite-testng-counts.sh"
 
+IGNORED=0
 if [ -n "$TESTNG_RESULTS" ] && [ -f "$TESTNG_RESULTS" ]; then
-    PASSED=$(extract_count "passed" "$TESTNG_RESULTS")
-    FAILED=$(extract_count "failed" "$TESTNG_RESULTS")
-    SKIPPED=$(extract_count "skipped" "$TESTNG_RESULTS")
-    TOTAL=$((PASSED + FAILED + SKIPPED))
+    parse_testng_counts "$TESTNG_RESULTS" || exit $?
 else
     PASSED=0
     FAILED=0
     SKIPPED=0
+    IGNORED=0
     TOTAL=0
 fi
 
@@ -346,6 +338,7 @@ echo -e "${BLUE}📊 Parsing CITE test results...${NC}"
 echo "CITE Tests Passed: $PASSED"
 echo "CITE Tests Failed: $FAILED"
 echo "CITE Tests Skipped: $SKIPPED"
+echo "CITE Tests Ignored: $IGNORED"
 echo "Total CITE Tests: $TOTAL"
 
 if [ "$TOTAL" -le 0 ]; then
@@ -353,28 +346,8 @@ if [ "$TOTAL" -le 0 ]; then
     exit 1
 fi
 
-if [ "$FAILED" -eq 0 ]; then
-    COMPLIANCE_STATUS="COMPLIANT"
-elif [ "$PASSED" -gt 0 ]; then
-    COMPLIANCE_STATUS="PARTIAL"
-else
-    COMPLIANCE_STATUS="NON_COMPLIANT"
-fi
-
-cat > "$RESULTS_DIR/cite-compliance-report.xml" << EOF_REPORT
-<?xml version="1.0" encoding="UTF-8"?>
-<testReport>
-    <summary>
-        <testsRun>$TOTAL</testsRun>
-        <testsPassed>$PASSED</testsPassed>
-        <testsFailed>$FAILED</testsFailed>
-        <testsSkipped>$SKIPPED</testsSkipped>
-        <profile>$TEST_PROFILE</profile>
-        <timestamp>$(date -Iseconds)</timestamp>
-    </summary>
-    <status>$COMPLIANCE_STATUS</status>
-</testReport>
-EOF_REPORT
+derive_compliance_status
+write_cite_compliance_report "$RESULTS_DIR/cite-compliance-report.xml"
 
 HOST_UID=${HOST_UID:-}
 HOST_GID=${HOST_GID:-}
@@ -382,15 +355,20 @@ if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
     chown -R "$HOST_UID:$HOST_GID" "$RESULTS_DIR" 2>/dev/null || true
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+if [ "$TEST_EXIT_CODE" -eq 0 ] && [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ]; then
     echo -e "${GREEN}🎉 WFS 2.0 CITE gate passed with 100% passed tests${NC}"
     exit 0
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -gt 0 ]; then
-    echo -e "${YELLOW}⚠️ WFS 2.0 CITE run has skipped tests${NC}"
-    echo "Skipped tests do not satisfy the strict 100% passed evidence gate."
+if [ "$FAILED" -eq 0 ] && { [ "$SKIPPED" -gt 0 ] || [ "$IGNORED" -gt 0 ]; }; then
+    echo -e "${YELLOW}⚠️ WFS 2.0 CITE run has skipped or ignored tests${NC}"
+    echo "Skipped and ignored tests do not satisfy the strict 100% passed evidence gate."
     exit 1
+fi
+
+if [ "$FAILED" -eq 0 ] && [ "$TEST_EXIT_CODE" -ne 0 ]; then
+    echo -e "${RED}❌ WFS 2.0 CITE runner exited with ${TEST_EXIT_CODE}${NC}"
+    exit "$TEST_EXIT_CODE"
 fi
 
 if [ "$PASSED" -gt 0 ]; then

@@ -3,7 +3,7 @@ run-name: Quarantine evidence sweep
 
 on:
   schedule:
-    - cron: '17,47 * * * *'
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   publish:
     if: github.ref_name == github.event.repository.default_branch
-    # Two scheduled sweeps per hour amortize full history discovery. One pending
+    # Four scheduled sweeps per day amortize full history discovery. One pending
     # sweep replaces older pending sweeps; manual dispatch also reconciles backlog.
     concurrency:
       group: publish-flaky-test-quarantine
