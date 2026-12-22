@@ -71,93 +71,129 @@ internal static partial class SinkFeatureEncoder
     public static void WriteAttribute(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        WriteValue(writer, value, nullNonFinite: false);
+        WriteValuePreservingNonFinite(writer, value);
     }
 
     public static void WriteAttributeWithNullNonFinite(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        WriteValue(writer, value, nullNonFinite: true);
+        WriteValueNullingNonFinite(writer, value);
     }
 
-    private static void WriteValue(Utf8JsonWriter writer, object? value, bool nullNonFinite)
+    private static void WriteValuePreservingNonFinite(Utf8JsonWriter writer, object? value)
+        => WriteScalarOrComposite(writer, value, WriteValuePreservingNonFinite);
+
+    private static void WriteValueNullingNonFinite(Utf8JsonWriter writer, object? value)
     {
-        if (nullNonFinite
-            && ((value is float floatValue && !float.IsFinite(floatValue))
-                || (value is double doubleValue && !double.IsFinite(doubleValue))))
+        if ((value is float floatValue && !float.IsFinite(floatValue))
+            || (value is double doubleValue && !double.IsFinite(doubleValue)))
         {
             // NaN / +/-Infinity are not valid JSON numbers; write null to preserve numeric column typing.
             writer.WriteNullValue();
             return;
         }
 
-        if (TryWriteIntegralValue(writer, value) || TryWriteRealValue(writer, value))
+        WriteScalarOrComposite(writer, value, WriteValueNullingNonFinite);
+    }
+
+    private static void WriteScalarOrComposite(
+        Utf8JsonWriter writer,
+        object? value,
+        Action<Utf8JsonWriter, object?> writeChild)
+    {
+        if (TryWriteIntegralValue(writer, value) || TryWriteRealValue(writer, value) || TryWritePrimitiveValue(writer, value))
         {
             return;
         }
 
+        if (TryWriteCompositeValue(writer, value, writeChild))
+        {
+            return;
+        }
+
+        writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryWritePrimitiveValue(Utf8JsonWriter writer, object? value)
+    {
         switch (value)
         {
-            case null or DBNull:
-                writer.WriteNullValue();
-                break;
-            case JsonElement jsonElement:
-                jsonElement.WriteTo(writer);
-                break;
-            case JsonNode jsonNode:
-                jsonNode.WriteTo(writer);
-                break;
-            case string stringValue:
-                writer.WriteStringValue(stringValue);
-                break;
-            case byte[] bytes:
-                writer.WriteBase64StringValue(bytes);
-                break;
-            case bool boolValue:
-                writer.WriteBooleanValue(boolValue);
-                break;
-            case DateTime dateTime:
-                writer.WriteStringValue(dateTime);
-                break;
-            case DateTimeOffset dateTimeOffset:
-                writer.WriteStringValue(dateTimeOffset);
-                break;
-            case Guid guid:
-                writer.WriteStringValue(guid);
-                break;
-            case IAttributesTable nestedTable:
-                writer.WriteStartObject();
-                foreach (var nestedName in nestedTable.GetNames())
-                {
-                    writer.WritePropertyName(nestedName);
-                    WriteValue(writer, nestedTable.GetOptionalValue(nestedName), nullNonFinite);
-                }
-
-                writer.WriteEndObject();
-                break;
-            case IDictionary dictionary:
-                writer.WriteStartObject();
-                foreach (DictionaryEntry entry in dictionary)
-                {
-                    writer.WritePropertyName(Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty);
-                    WriteValue(writer, entry.Value, nullNonFinite);
-                }
-
-                writer.WriteEndObject();
-                break;
-            case IEnumerable enumerable:
-                writer.WriteStartArray();
-                foreach (var item in enumerable)
-                {
-                    WriteValue(writer, item, nullNonFinite);
-                }
-
-                writer.WriteEndArray();
-                break;
-            default:
-                writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));
-                break;
+            case null or DBNull: writer.WriteNullValue(); return true;
+            case JsonElement jsonElement: jsonElement.WriteTo(writer); return true;
+            case JsonNode jsonNode: jsonNode.WriteTo(writer); return true;
+            case string stringValue: writer.WriteStringValue(stringValue); return true;
+            case byte[] bytes: writer.WriteBase64StringValue(bytes); return true;
+            case bool boolValue: writer.WriteBooleanValue(boolValue); return true;
+            case DateTime dateTime: writer.WriteStringValue(dateTime); return true;
+            case DateTimeOffset dateTimeOffset: writer.WriteStringValue(dateTimeOffset); return true;
+            case Guid guid: writer.WriteStringValue(guid); return true;
+            default: return false;
         }
+    }
+
+    private static bool TryWriteCompositeValue(
+        Utf8JsonWriter writer,
+        object? value,
+        Action<Utf8JsonWriter, object?> writeChild)
+    {
+        switch (value)
+        {
+            case IAttributesTable nestedTable:
+                WriteAttributesObject(writer, nestedTable, writeChild);
+                return true;
+            case IDictionary dictionary:
+                WriteDictionaryObject(writer, dictionary, writeChild);
+                return true;
+            case IEnumerable enumerable:
+                WriteEnumerableArray(writer, enumerable, writeChild);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void WriteAttributesObject(
+        Utf8JsonWriter writer,
+        IAttributesTable table,
+        Action<Utf8JsonWriter, object?> writeChild)
+    {
+        writer.WriteStartObject();
+        foreach (var nestedName in table.GetNames())
+        {
+            writer.WritePropertyName(nestedName);
+            writeChild(writer, table.GetOptionalValue(nestedName));
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteDictionaryObject(
+        Utf8JsonWriter writer,
+        IDictionary dictionary,
+        Action<Utf8JsonWriter, object?> writeChild)
+    {
+        writer.WriteStartObject();
+        foreach (DictionaryEntry entry in dictionary)
+        {
+            writer.WritePropertyName(Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty);
+            writeChild(writer, entry.Value);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteEnumerableArray(
+        Utf8JsonWriter writer,
+        IEnumerable enumerable,
+        Action<Utf8JsonWriter, object?> writeChild)
+    {
+        writer.WriteStartArray();
+        foreach (var item in enumerable)
+        {
+            writeChild(writer, item);
+        }
+
+        writer.WriteEndArray();
     }
 
     private static bool TryWriteIntegralValue(Utf8JsonWriter writer, object? value)

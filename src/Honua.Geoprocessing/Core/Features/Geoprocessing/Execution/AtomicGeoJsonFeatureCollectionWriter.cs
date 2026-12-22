@@ -35,19 +35,12 @@ internal static class AtomicGeoJsonFeatureCollectionWriter
         var committed = false;
         try
         {
-            var (stagedCount, stagedBytes, canStage) = await WriteTempFilesAsync(
-                request, tempPath, ndjsonTempPath, cancellationToken).ConfigureAwait(false);
-
+            var target = new TempWriteTarget(request, tempPath, ndjsonTempPath);
+            var staged = await WriteTempFilesAsync(target, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             await request.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-
-            string? stagedReference = null;
-            if (stageEnabled && canStage && ndjsonTempPath is not null)
-            {
-                stagedReference = await managed!.StageAsync(
-                    ndjsonTempPath, stagedCount, stagedBytes, cancellationToken).ConfigureAwait(false);
-            }
-
+            var stagedReference = await StageIfEnabledAsync(managed, ndjsonTempPath, staged, cancellationToken)
+                .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, request.ResolvedPath, overwrite: false);
             committed = true;
@@ -55,67 +48,82 @@ internal static class AtomicGeoJsonFeatureCollectionWriter
         }
         finally
         {
-            if (!committed)
-            {
-                FileSinkInputReader.TryDeleteTempFile(tempPath);
-            }
-
-            if (ndjsonTempPath is not null)
-            {
-                FileSinkInputReader.TryDeleteTempFile(ndjsonTempPath);
-            }
+            CleanupTempFiles(tempPath, ndjsonTempPath, committed);
         }
     }
 
-    private static async Task<(long Count, long Bytes, bool CanStage)> WriteTempFilesAsync(
-        GeoJsonFeatureCollectionWriteRequest request,
-        string tempPath,
+    private sealed record TempWriteTarget(
+        GeoJsonFeatureCollectionWriteRequest Request,
+        string TempPath,
+        string? NdjsonTempPath);
+
+    private readonly record struct StagedTempFile(long Count, long Bytes, bool CanStage);
+
+    private static async Task<string?> StageIfEnabledAsync(
+        ManagedFeatureStreamContext? managed,
         string? ndjsonTempPath,
+        StagedTempFile staged,
+        CancellationToken cancellationToken)
+        => managed is not null && staged.CanStage && ndjsonTempPath is not null
+            ? await managed.StageAsync(ndjsonTempPath, staged.Count, staged.Bytes, cancellationToken).ConfigureAwait(false)
+            : null;
+
+    private static void CleanupTempFiles(string tempPath, string? ndjsonTempPath, bool committed)
+    {
+        if (!committed)
+        {
+            FileSinkInputReader.TryDeleteTempFile(tempPath);
+        }
+
+        if (ndjsonTempPath is not null)
+        {
+            FileSinkInputReader.TryDeleteTempFile(ndjsonTempPath);
+        }
+    }
+
+    private static async Task<StagedTempFile> WriteTempFilesAsync(
+        TempWriteTarget target,
         CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(request.ResolvedPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(target.Request.ResolvedPath)!);
         var geoJsonWriter = new GeoJsonWriter();
-        var ndjsonWriter = ndjsonTempPath is null ? null : GeoJsonArtifactCodec.CreateWriter();
+        var ndjsonWriter = target.NdjsonTempPath is null ? null : GeoJsonArtifactCodec.CreateWriter();
         await using var stream = new FileStream(
-            tempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true);
+            target.TempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true);
         await using var textWriter = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         using var jsonWriter = new JsonTextWriter(textWriter);
-        await using var ndjsonStream = ndjsonTempPath is null
+        await using var ndjsonStream = target.NdjsonTempPath is null
             ? null
-            : new FileStream(ndjsonTempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true);
+            : new FileStream(target.NdjsonTempPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 65536, useAsync: true);
 
+        await WriteCollectionHeaderAsync(jsonWriter, cancellationToken).ConfigureAwait(false);
+        var state = new StagedTempFile(0, 0, ndjsonStream is not null);
+        await foreach (var feature in target.Request.Source.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var writtenFeature = target.Request.WriteFeature(geoJsonWriter, jsonWriter, feature);
+            state = await AppendStagedLineAsync(ndjsonStream, ndjsonWriter, writtenFeature, state, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await WriteCollectionFooterAsync(jsonWriter, ndjsonStream, cancellationToken).ConfigureAwait(false);
+        return state;
+    }
+
+    private static async Task WriteCollectionHeaderAsync(JsonTextWriter jsonWriter, CancellationToken cancellationToken)
+    {
         await jsonWriter.WriteStartObjectAsync(cancellationToken).ConfigureAwait(false);
         await jsonWriter.WritePropertyNameAsync("type", cancellationToken).ConfigureAwait(false);
         await jsonWriter.WriteValueAsync("FeatureCollection", cancellationToken).ConfigureAwait(false);
         await jsonWriter.WritePropertyNameAsync("features", cancellationToken).ConfigureAwait(false);
         await jsonWriter.WriteStartArrayAsync(cancellationToken).ConfigureAwait(false);
+    }
 
-        long count = 0;
-        long bytes = 0;
-        var canStage = ndjsonStream is not null;
-
-        await foreach (var feature in request.Source.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var writtenFeature = request.WriteFeature(geoJsonWriter, jsonWriter, feature);
-            if (canStage && ndjsonStream is not null && ndjsonWriter is not null)
-            {
-                var line = FeatureStreamArtifact.SerializeLine(ndjsonWriter, writtenFeature);
-                var lineBytes = Encoding.UTF8.GetByteCount(line) + 1L;
-                if (lineBytes - 1L > DurableFeatureStream.MaximumLineBytes
-                    || bytes + lineBytes > DurableFeatureStream.MaximumBytes)
-                {
-                    canStage = false;
-                }
-                else
-                {
-                    await FeatureStreamArtifact.WriteNdjsonLineAsync(ndjsonStream, line, cancellationToken).ConfigureAwait(false);
-                    count++;
-                    bytes += lineBytes;
-                }
-            }
-        }
-
+    private static async Task WriteCollectionFooterAsync(
+        JsonTextWriter jsonWriter,
+        FileStream? ndjsonStream,
+        CancellationToken cancellationToken)
+    {
         await jsonWriter.WriteEndArrayAsync(cancellationToken).ConfigureAwait(false);
         await jsonWriter.WriteEndObjectAsync(cancellationToken).ConfigureAwait(false);
         await jsonWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -123,7 +131,29 @@ internal static class AtomicGeoJsonFeatureCollectionWriter
         {
             await ndjsonStream.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
 
-        return (count, bytes, canStage);
+    private static async Task<StagedTempFile> AppendStagedLineAsync(
+        FileStream? ndjsonStream,
+        GeoJsonArtifactWriter? ndjsonWriter,
+        IFeature feature,
+        StagedTempFile state,
+        CancellationToken cancellationToken)
+    {
+        if (!state.CanStage || ndjsonStream is null || ndjsonWriter is null)
+        {
+            return state;
+        }
+
+        var line = FeatureStreamArtifact.SerializeLine(ndjsonWriter, feature);
+        var lineBytes = Encoding.UTF8.GetByteCount(line) + 1L;
+        if (lineBytes - 1L > DurableFeatureStream.MaximumLineBytes
+            || state.Bytes + lineBytes > DurableFeatureStream.MaximumBytes)
+        {
+            return state with { CanStage = false };
+        }
+
+        await FeatureStreamArtifact.WriteNdjsonLineAsync(ndjsonStream, line, cancellationToken).ConfigureAwait(false);
+        return new StagedTempFile(state.Count + 1, state.Bytes + lineBytes, true);
     }
 }

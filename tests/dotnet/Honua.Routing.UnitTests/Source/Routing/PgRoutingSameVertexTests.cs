@@ -133,16 +133,16 @@ public sealed class PgRoutingSameVertexTests
     [Fact]
     public async Task IsNetworkAvailableAsync_ReturnsFalseWhenTablesAreEmpty_AndTrueWhenPopulated()
     {
-        await using var emptySession = new NetworkAvailabilitySession(schemaReady: true, hasRows: false);
+        await using var emptySession = new NetworkAvailabilitySession(NetworkTableState.Empty);
         var emptyProvider = CreateProvider(emptySession);
         Assert.False(await emptyProvider.IsNetworkAvailableAsync(CancellationToken.None));
         Assert.Contains(emptySession.Sql, sql => sql.Contains("EXISTS (SELECT 1 FROM", StringComparison.Ordinal));
 
-        await using var readySession = new NetworkAvailabilitySession(schemaReady: true, hasRows: true);
+        await using var readySession = new NetworkAvailabilitySession(NetworkTableState.Populated);
         var readyProvider = CreateProvider(readySession);
         Assert.True(await readyProvider.IsNetworkAvailableAsync(CancellationToken.None));
 
-        await using var missingSession = new NetworkAvailabilitySession(schemaReady: false, hasRows: true);
+        await using var missingSession = new NetworkAvailabilitySession(NetworkTableState.Missing);
         var missingProvider = CreateProvider(missingSession);
         Assert.False(await missingProvider.IsNetworkAvailableAsync(CancellationToken.None));
         Assert.DoesNotContain(missingSession.Sql, sql => sql.Contains("EXISTS (SELECT 1 FROM public.ways)", StringComparison.Ordinal));
@@ -229,18 +229,25 @@ public sealed class PgRoutingSameVertexTests
         }
     }
 
-    private sealed class NetworkAvailabilitySession(bool schemaReady, bool hasRows) : ScriptedRoutingSqlSession
+    private enum NetworkTableState
+    {
+        Missing,
+        Empty,
+        Populated,
+    }
+
+    private sealed class NetworkAvailabilitySession(NetworkTableState state) : ScriptedRoutingSqlSession
     {
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             if (sql.Contains("to_regclass", StringComparison.Ordinal))
             {
-                return [[schemaReady]];
+                return [[state != NetworkTableState.Missing]];
             }
 
             if (sql.Contains("EXISTS (SELECT 1 FROM", StringComparison.Ordinal))
             {
-                return [[hasRows]];
+                return [[state == NetworkTableState.Populated]];
             }
 
             throw new InvalidOperationException("Unexpected availability SQL: " + sql);

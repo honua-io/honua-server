@@ -1281,29 +1281,12 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             .ConfigureAwait(false) ?? string.Empty;
     }
 
-    private static async Task<(string GeometryGeoJson, double LengthMeters)> MergeEdgeGeometryAsync(
-        IDatabaseSession session,
-        NetworkDataset dataset,
-        IReadOnlyList<RouteStep> steps,
-        int outSrid,
-        bool reverseLine,
-        CancellationToken cancellationToken)
+    private static string BuildMergeEdgeGeometrySql(string edgeTable, bool reverseLine)
     {
-        // Thread the visited edge geometries into a single ordered LineString,
-        // preserving traversal order via WITH ORDINALITY and orienting each edge to
-        // start at its step's node (reverse when the edge's stored source is not the
-        // step's node). MultiLineString edges are normalized with ST_LineMerge and
-        // ST_Dump because ST_MakeLine skips MultiLineString inputs. The geodesic length
-        // sums each edge's length once in meters (ST_Length over geography), which
-        // stays correct across legs, multi-part edges, and revisits. Ordered parallel
-        // arrays (@edge_ids, @nodes) bind as two array parameters. The edge table name
-        // is a validated identifier. reverseLine flips the finished line
-        // (closest-facility FromFacility) without changing length. The expression has no
-        // quotes, so it stays valid inside the statement.
         var mergedLine = reverseLine
             ? "ST_Reverse(ST_MakeLine(the_geom ORDER BY ord, part_ord))"
             : "ST_MakeLine(the_geom ORDER BY ord, part_ord)";
-        var sql = $"""
+        return $"""
             WITH steps AS (
                 SELECT e.gid, n.node, e.ord
                 FROM unnest(@edge_ids) WITH ORDINALITY AS e(gid, ord)
@@ -1315,7 +1298,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     w.the_geom AS raw_geom,
                     (w.source <> s.node) AS is_reversed
                 FROM steps s
-                JOIN {dataset.EdgeTable} w ON w.gid = s.gid
+                JOIN {edgeTable} w ON w.gid = s.gid
             ),
             parts AS (
                 SELECT
@@ -1331,6 +1314,20 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 COALESCE((SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented), 0) AS length_m
             FROM parts;
             """;
+    }
+
+    private static async Task<(string GeometryGeoJson, double LengthMeters)> MergeEdgeGeometryAsync(
+        IDatabaseSession session,
+        NetworkDataset dataset,
+        IReadOnlyList<RouteStep> steps,
+        int outSrid,
+        bool reverseLine,
+        CancellationToken cancellationToken)
+    {
+        // Thread the visited edge geometries into a single ordered LineString,
+        // normalizing MultiLineString edges with ST_LineMerge/ST_Dump because
+        // ST_MakeLine skips MultiLineString inputs, and summing geodesic length once per edge.
+        var sql = BuildMergeEdgeGeometrySql(dataset.EdgeTable, reverseLine);
 
         var result = await session.QuerySingleOrDefaultAsync<(string GeometryGeoJson, double LengthMeters)>(
                 sql,
