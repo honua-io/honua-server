@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -359,16 +360,15 @@ internal static partial class FeatureServerEndpoints
             var partition = AppendPartition.AddsOnly(features);
             if (appendOptions.Upsert)
             {
-                var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-                var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-                var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
-                    featureReader,
-                    filterService,
-                    callerResource!,
-                    upsertStorageLayerId!.Value,
-                    features,
-                    appendOptions.UpsertMatchingField!,
-                    versionContext,
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
+                var (matches, matchError) = await ResolveAppendUpsertMatchesAsync(
+                    context,
+                    new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
+                    {
+                        Features = features,
+                        MatchingField = appendOptions.UpsertMatchingField!,
+                        UnmaskedResource = resource,
+                    },
                     cancellationToken).ConfigureAwait(false);
                 if (matchError is not null)
                 {
@@ -476,6 +476,7 @@ internal static partial class FeatureServerEndpoints
 
         var service = validationResult.Service!;
         var publication = validationResult.Publication!;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         var resource = validationResult.Resource!;
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, resource, AuthorizationOperation.Update, service, cancellationToken).ConfigureAwait(false);

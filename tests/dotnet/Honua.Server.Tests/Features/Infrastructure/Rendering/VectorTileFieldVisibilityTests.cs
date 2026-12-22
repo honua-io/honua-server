@@ -104,7 +104,7 @@ public sealed class VectorTileFieldVisibilityTests
             Arg.Do<FeatureQuery?>(value => received = value), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
             Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<byte[]?>([1, 2, 3]));
 
-        var tileQuery = await VectorTileQuery.ForLayerAsync(context, resource, query ?? new FeatureQuery());
+        var tileQuery = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(resource, null), query ?? new FeatureQuery());
         var result = await VectorTileExecution.ExecuteAsync(context, provider, 1, 0, 0, 0,
             tileQuery, new TileOptions(), new TileLimits(), CancellationToken.None);
         await result.ExecuteAsync(context);

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
@@ -124,6 +125,23 @@ public sealed class PostgresJobQueueDispatchRepairTests(DatabaseFixtureAdapter d
 
         (await harness.IsInQueueAsync(remote.OperationId)).Should().BeFalse();
         (await harness.Queue.TryClaimAsync("worker-a")).Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task ReconcileStaleClaimsAsync_CancelledImportAwaitingOutcomeRecovery_IsEnqueued()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var recovering = CreateQueuedJob("recovering", spec: new() { Kind = ExecutionJobKind.GeoservicesImport }) with
+        {
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            CurrentPhase = JobExecutionService.OutcomeRecoveryPhase
+        };
+        (await harness.JobStore.TryCreateAsync(recovering)).Should().BeTrue();
+        await AgeLastWriteAsync(harness, recovering.OperationId, TimeSpan.FromMinutes(2));
+
+        await harness.Queue.ReconcileStaleClaimsAsync(TimeSpan.FromSeconds(60), CancellationToken.None);
+
+        (await harness.Queue.TryClaimAsync("worker-a")).Should().Be(recovering.OperationId);
     }
 
     [IntegrationTest]

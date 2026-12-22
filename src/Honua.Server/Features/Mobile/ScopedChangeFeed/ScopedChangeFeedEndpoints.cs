@@ -177,17 +177,19 @@ internal static class ScopedChangeFeedEndpoints
             return defaults;
         }
 
+        var maxPageSize = ParsePositiveIntOrDefault(section["MaxPageSize"], defaults.MaxPageSize);
+        var defaultPageSize = ParsePositiveIntOrDefault(section["DefaultPageSize"], defaults.DefaultPageSize);
         return new ScopedChangeFeedOptions(
             RetentionGenerations: ParseLongOrDefault(section["RetentionGenerations"], defaults.RetentionGenerations),
-            DefaultPageSize: ParseIntOrDefault(section["DefaultPageSize"], defaults.DefaultPageSize),
-            MaxPageSize: ParseIntOrDefault(section["MaxPageSize"], defaults.MaxPageSize));
+            DefaultPageSize: Math.Min(defaultPageSize, maxPageSize),
+            MaxPageSize: maxPageSize);
     }
 
     private static long ParseLongOrDefault(string? raw, long fallback)
         => long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
-    private static int ParseIntOrDefault(string? raw, int fallback)
-        => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    private static int ParsePositiveIntOrDefault(string? raw, int fallback)
+        => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0 ? value : fallback;
 
     internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid)
     {

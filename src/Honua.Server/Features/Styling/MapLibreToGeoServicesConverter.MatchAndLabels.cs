@@ -38,7 +38,7 @@ internal static partial class MapLibreToGeoServicesConverter
 
             foreach (var entry in labelElement.EnumerateArray())
             {
-                if (!IsMatchLabelScalar(entry))
+                if (!MapLibreStyleNormalizer.IsMatchLabelScalar(entry))
                 {
                     return false;
                 }
@@ -49,7 +49,7 @@ internal static partial class MapLibreToGeoServicesConverter
             return true;
         }
 
-        if (!IsMatchLabelScalar(labelElement))
+        if (!MapLibreStyleNormalizer.IsMatchLabelScalar(labelElement))
         {
             return false;
         }
@@ -57,7 +57,4 @@ internal static partial class MapLibreToGeoServicesConverter
         stops.Add(new MatchStop(ConvertValue(labelElement), color));
         return true;
     }
-
-    private static bool IsMatchLabelScalar(JsonElement element)
-        => element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False;
 }

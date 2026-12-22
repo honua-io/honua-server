@@ -1288,6 +1288,7 @@ run_topology() {
   provision_output_store || return 1
   compose up -d || { preflight_failure="candidate topology failed to start"; return 1; }
   wait_ready && wait_peer_ready || { preflight_failure="topology did not become ready"; return 1; }
+  wait_native_worker || { preflight_failure="native worker did not announce itself"; return 1; }
   read_running_identity || { preflight_failure="candidate identity could not be read from running containers"; return 1; }
   candidate_matches_request || { preflight_failure="running candidate identity does not match requested source/images"; return 1; }
 }

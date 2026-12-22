@@ -323,26 +323,22 @@ internal static class SpatialJoinSupport
 
     private static IEnumerable<IFeature> QueryWrapped(STRtree<IFeature> index, NtsEnvelope envelope)
     {
-        if (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0)
-        {
-            return index.Query(envelope);
-        }
-
         if (envelope.Width >= 360.0)
         {
-            return index.Query(new NtsEnvelope(-180.0, 180.0, envelope.MinY, envelope.MaxY));
+            return index.Query(new NtsEnvelope(-1e9, 1e9, envelope.MinY, envelope.MaxY));
         }
 
         var seen = new HashSet<IFeature>(ReferenceEqualityComparer.Instance);
-        CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX), Math.Min(180.0, envelope.MaxX), envelope.MinY, envelope.MaxY), seen);
-        if (envelope.MaxX > 180.0)
+        // Query the unclipped envelope first so indexed features stored beyond -180..180 are matched directly.
+        CollectRange(index, envelope, seen);
+        if (envelope.MaxX > 0.0)
         {
-            CollectRange(index, new NtsEnvelope(-180.0, Math.Min(180.0, envelope.MaxX - 360.0), envelope.MinY, envelope.MaxY), seen);
+            CollectRange(index, new NtsEnvelope(envelope.MinX - 360.0, envelope.MaxX - 360.0, envelope.MinY, envelope.MaxY), seen);
         }
 
-        if (envelope.MinX < -180.0)
+        if (envelope.MinX < 0.0)
         {
-            CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX + 360.0), 180.0, envelope.MinY, envelope.MaxY), seen);
+            CollectRange(index, new NtsEnvelope(envelope.MinX + 360.0, envelope.MaxX + 360.0, envelope.MinY, envelope.MaxY), seen);
         }
 
         return seen;

@@ -17,7 +17,6 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
-using Honua.Core.Features.Warehouse.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.DuckDB.Features.FeatureStore;
 using Honua.Db.DuckDB.Features.FeatureStore.Services;
@@ -240,7 +239,6 @@ internal static class ServiceCollectionExtensions
     {
         const string managedBootstrap = "managed";
         services.AddSingleton(options);
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IWarehouseProviderCapabilityDescriptor, DuckDbWarehouseCapabilityDescriptor>());
         services.AddKeyedSingleton<DuckDBSpatialBootstrap>(managedBootstrap, (sp, _) =>
             new DuckDBSpatialBootstrap(
                 options.SpatialExtensionPath,

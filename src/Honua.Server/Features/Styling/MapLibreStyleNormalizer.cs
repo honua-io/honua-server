@@ -1248,7 +1248,7 @@ internal static class MapLibreStyleNormalizer
         return $"MapLibre expression 'match' labels in {context} must be literal scalars or non-empty arrays of literal scalars.";
     }
 
-    private static bool IsMatchLabelScalar(JsonElement element)
+    internal static bool IsMatchLabelScalar(JsonElement element)
         => element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False;
 
     private static bool TryValidateStepExpression(JsonElement[] items, string context, out string? error)

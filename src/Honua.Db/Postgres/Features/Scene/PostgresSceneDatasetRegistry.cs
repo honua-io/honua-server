@@ -76,24 +76,24 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
         cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
         allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-        asset_storage_prefix, serving_format, content_kind
+        asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
         """;
+
+    // Raised by the scene_datasets trigger that guards storage the reclaim sweep has claimed.
+    private const string ReclaimedStorageState = "HS409";
 
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<PostgresSceneDatasetRegistry> _logger;
-    private readonly ISceneAssetHydrator? _hydrator;
 
     public PostgresSceneDatasetRegistry(
         IPrimaryDatabaseConnectionProvider connectionProvider,
         IHostEnvironment environment,
-        ILogger<PostgresSceneDatasetRegistry> logger,
-        ISceneAssetHydrator? hydrator = null)
+        ILogger<PostgresSceneDatasetRegistry> logger)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _hydrator = hydrator;
     }
 
     public async ValueTask<SceneDataset?> FindAsync(string id, CancellationToken cancellationToken = default)
@@ -111,43 +111,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
 
         try
         {
-            SceneDatasetRecord? record;
+            await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.Add(new NpgsqlParameter("@id", id));
 
-            // Scope the connection/command/reader so they are disposed (returned to the pool) at the
-            // closing brace, before the potentially long-running hydration below.
-            await using (var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (var command = connection.CreateCommand())
-            {
-                command.CommandText = sql;
-                command.Parameters.Add(new NpgsqlParameter("@id", id));
-
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                record = await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                    ? MapRow(reader)
-                    : null;
-            }
-
-            if (record is null)
-            {
-                return null;
-            }
-
-            var localAssetRoot = CanonicalizeAssetRoot(record.AssetRoot);
-
-            // Read-through hydration seam (ADR-0060): every serving path (HTTP, gRPC, I3S,
-            // OpenUSD) resolves through FindAsync, so materializing the local asset cache here — after
-            // the connection is released and before projection — makes a scene published on one node
-            // servable from any node without touching a single endpoint. A no-op for legacy rows with
-            // no storage prefix, and a fast marker check once the local cache is current.
-            // Native COPC serving opens bounded ranges directly from the origin.
-            if (_hydrator is not null
-                && SceneServingProjection.ResolveServingFormat(record) != SceneServingFormat.Copc
-                && !string.IsNullOrEmpty(record.AssetStoragePrefix))
-            {
-                await _hydrator.EnsureLocalAsync(record, localAssetRoot, cancellationToken).ConfigureAwait(false);
-            }
-
-            return ProjectToServing(record, localAssetRoot);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? ProjectToServing(MapRow(reader))
+                : null;
         }
         catch (Exception ex)
         {
@@ -175,13 +147,13 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
                 cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
                 allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-                asset_storage_prefix, serving_format, content_kind
+                asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
             ) VALUES (
                 @dataset_id, @id, @name, @description, @asset_root, @tileset_file_name, @dataset_type,
                 @extent_xmin, @extent_ymin, @extent_xmax, @extent_ymax, @crs,
                 @cache_max_age_seconds, @cache_no_store, @edition_gate, @requires_auth, @is_public,
                 @allowed_roles, @status, @validation_message, @revision, @created_at, @created_by, @updated_at,
-                @asset_storage_prefix, @serving_format, @content_kind
+                @asset_storage_prefix, @serving_format, @content_kind, @extent_zmin, @extent_zmax
             )
             """;
 
@@ -202,6 +174,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             _logRegisterDuplicate(_logger, dbRecord.Id, ex);
             throw new SceneDatasetAlreadyExistsException(
                 $"A scene dataset with this id or name already exists.", ex);
+        }
+        catch (PostgresException ex) when (ex.SqlState == ReclaimedStorageState)
+        {
+            throw ReclaimedStorage(ex);
         }
         catch (SceneDatasetAlreadyExistsException)
         {
@@ -320,6 +296,8 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_ymin           = @extent_ymin,
                 extent_xmax           = @extent_xmax,
                 extent_ymax           = @extent_ymax,
+                extent_zmin           = @extent_zmin,
+                extent_zmax           = @extent_zmax,
                 crs                   = @crs,
                 cache_max_age_seconds = @cache_max_age_seconds,
                 cache_no_store        = @cache_no_store,
@@ -353,6 +331,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             _logUpdated(_logger, record.DatasetId, newRevision, null);
             return record with { Revision = newRevision, UpdatedAt = DateTimeOffset.UtcNow };
         }
+        catch (PostgresException ex) when (ex.SqlState == ReclaimedStorageState)
+        {
+            throw ReclaimedStorage(ex);
+        }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             throw new SceneDatasetAlreadyExistsException(
@@ -365,6 +347,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             throw;
         }
     }
+
+    private static SceneStorageReclaimedException ReclaimedStorage(PostgresException exception)
+        => new("The stored output this scene names has been deleted; publish the scene again.", exception);
 
     public async Task<bool> DeactivateAsync(Guid datasetId, CancellationToken cancellationToken = default)
     {
@@ -397,14 +382,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         }
     }
 
-    private static SceneDataset ProjectToServing(SceneDatasetRecord record, string canonicalAssetRoot)
+    private SceneDataset ProjectToServing(SceneDatasetRecord record)
     {
         return new SceneDataset
         {
             Id = record.Id,
             Name = record.Name,
+            DatasetId = record.DatasetId,
             Description = record.Description,
-            AssetRoot = canonicalAssetRoot,
+            AssetRoot = CanonicalizeAssetRoot(record.AssetRoot),
             AssetStoragePrefix = record.AssetStoragePrefix,
             TilesetFileName = record.TilesetFileName,
             ServingFormat = SceneServingProjection.ResolveServingFormat(record),
@@ -442,7 +428,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 reader.GetDouble(7),
                 reader.GetDouble(8),
                 reader.GetDouble(9),
-                reader.GetDouble(10));
+                reader.GetDouble(10),
+                reader.IsDBNull(27) ? null : reader.GetDouble(27),
+                reader.IsDBNull(28) ? null : reader.GetDouble(28));
         }
 
         var crs = reader.IsDBNull(11) ? null : reader.GetString(11);
@@ -525,6 +513,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         command.Parameters.Add(new NpgsqlParameter("@extent_ymin", (object?)record.Extent?.YMin ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_xmax", (object?)record.Extent?.XMax ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_ymax", (object?)record.Extent?.YMax ?? DBNull.Value));
+        command.Parameters.Add(new NpgsqlParameter("@extent_zmin",
+            record.Extent?.ZMin is { } zMin ? zMin : DBNull.Value));
+        command.Parameters.Add(new NpgsqlParameter("@extent_zmax",
+            record.Extent?.ZMax is { } zMax ? zMax : DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@crs", (object?)record.Crs ?? DBNull.Value));
 
         var cachePolicy = record.CachePolicy ?? SceneCachePolicy.Default;

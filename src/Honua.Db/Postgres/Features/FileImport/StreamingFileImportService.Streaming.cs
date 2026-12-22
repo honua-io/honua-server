@@ -161,6 +161,11 @@ internal sealed partial class StreamingFileImportService
                 var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
                     ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
                     : []);
+                if (hadExistingTarget && loadMode != ImportLoadMode.Replace)
+                {
+                    typedColumnInference.KeepNumberColumns(
+                        await ReadNumberColumnsAsync(connection, (targetSchema, allowedTableName), cancellationToken));
+                }
 
                 var featureStream = ReadImportFeatures(new FeatureReadContext(fileStream, format, loadMode)
                 {
@@ -379,7 +384,8 @@ internal sealed partial class StreamingFileImportService
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
                                 IsNewTarget = !hadExistingTarget,
-                                KeyField = keyScreen?.Key
+                                KeyField = keyScreen?.Key,
+                                AppendOnceId = request.AppendOnceId
                             },
                             CancellationToken.None);
                         dataCommitted = true;
@@ -471,7 +477,8 @@ internal sealed partial class StreamingFileImportService
                             connection,
                             new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
-                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen?.Key));
+                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(
+                            connection, (targetSchema, allowedTableName), appendUsesStaging ? null : keyScreen?.Key));
                     }
 
                     try

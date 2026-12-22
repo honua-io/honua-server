@@ -49,6 +49,7 @@ internal sealed class WorkTaskAssetReader(
             return WorkTaskAsset.Fail("assetId", "No asset with this ID exists on the layer.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
         var lookup = await FindUniqueAsync((target.Snapshot!, target), (subject.Profile, subject.AssetId, null), cancellationToken)
             .ConfigureAwait(false);
         if (lookup.ErrorMessage is { } error)

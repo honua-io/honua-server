@@ -957,18 +957,15 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
             var blockedEdgeCount = await ResolveBlockedEdgesAsync(
                 session, dataset, request.Barriers, request.InSrid, cancellationToken).ConfigureAwait(false);
-            // Location-allocation evaluates travel cost FROM each demand point TO each
-            // candidate facility. Because OneToManyCostAsync probes pgr_dijkstraCost
-            // from facilityVid to demandVids, we run over ReversedEdgesSql (where edge
-            // cost/reverse_cost are swapped) so directed one-way streets are traversed
-            // in the demand -> facility travel direction.
-            var edgesSql = ApplyBlockedEdgeFilter(ReversedEdgesSql(dataset, profile), blockedEdgeCount);
+            // Location-allocation evaluates travel cost FROM each candidate facility TO
+            // each demand point, matching the declared "Facility to Demand" contract.
+            // OneToManyCostAsync probes pgr_dijkstraCost from facilityVid to demandVids,
+            // so we run over OutboundEdgesSql to preserve directed one-way streets.
+            var edgesSql = ApplyBlockedEdgeFilter(OutboundEdgesSql(dataset, profile), blockedEdgeCount);
 
             // Build the candidate-facility × demand-point impedance matrix:
             // matrix[facility][demand] = network cost (PositiveInfinity when
-            // unreachable / beyond the cutoff). Demand -> facility distance equals
-            // facility -> demand over the outbound graph for a symmetric profile; we
-            // probe from each facility vertex to all demand vertices.
+            // unreachable / beyond the cutoff).
             var facilityVertices = await SnapAllAsync(
                 session, dataset, request.Facilities, request.InSrid, cancellationToken).ConfigureAwait(false);
             var demandVertices = await SnapAllAsync(
@@ -1284,6 +1281,36 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             .ConfigureAwait(false) ?? string.Empty;
     }
 
+    private static string BuildMergeEdgeGeometrySql(string edgeTable, string mergedLineExpression)
+        => $"""
+            WITH steps AS (
+                SELECT e.gid, n.node, e.ord
+                FROM unnest(@edge_ids) WITH ORDINALITY AS e(gid, ord)
+                JOIN unnest(@nodes)    WITH ORDINALITY AS n(node, ord) USING (ord)
+            ),
+            oriented AS (
+                SELECT
+                    s.ord,
+                    w.the_geom AS raw_geom,
+                    (w.source <> s.node) AS is_reversed
+                FROM steps s
+                JOIN {edgeTable} w ON w.gid = s.gid
+            ),
+            parts AS (
+                SELECT
+                    o.ord,
+                    CASE WHEN o.is_reversed THEN -COALESCE(d.path[1], 1) ELSE COALESCE(d.path[1], 1) END AS part_ord,
+                    CASE WHEN o.is_reversed THEN ST_Reverse(d.geom) ELSE d.geom END AS the_geom
+                FROM oriented o
+                CROSS JOIN LATERAL ST_Dump(ST_LineMerge(o.raw_geom)) AS d
+                WHERE GeometryType(d.geom) = 'LINESTRING'
+            )
+            SELECT
+                ST_AsGeoJSON(ST_Transform({mergedLineExpression}, @out_srid)) AS geojson,
+                COALESCE((SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented), 0) AS length_m
+            FROM parts;
+            """;
+
     private static async Task<(string GeometryGeoJson, double LengthMeters)> MergeEdgeGeometryAsync(
         IDatabaseSession session,
         NetworkDataset dataset,
@@ -1293,36 +1320,12 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         CancellationToken cancellationToken)
     {
         // Thread the visited edge geometries into a single ordered LineString,
-        // preserving traversal order via WITH ORDINALITY and orienting each edge to
-        // start at its step's node (reverse when the edge's stored source is not the
-        // step's node). The geodesic length sums each oriented edge's length in
-        // meters (ST_Length over geography), which stays correct across legs and
-        // revisits. Ordered parallel arrays (@edge_ids, @nodes) bind as two array
-        // parameters. The edge table name is a validated identifier.
-        // reverseLine flips the finished line (closest-facility FromFacility) without
-        // changing length. The expression has no quotes, so it stays valid inside
-        // the statement.
+        // normalizing MultiLineString edges with ST_LineMerge/ST_Dump because
+        // ST_MakeLine skips MultiLineString inputs, and summing geodesic length once per edge.
         var mergedLine = reverseLine
-            ? "ST_Reverse(ST_MakeLine(the_geom ORDER BY ord))"
-            : "ST_MakeLine(the_geom ORDER BY ord)";
-        var sql = $"""
-            WITH steps AS (
-                SELECT e.gid, n.node, e.ord
-                FROM unnest(@edge_ids) WITH ORDINALITY AS e(gid, ord)
-                JOIN unnest(@nodes)    WITH ORDINALITY AS n(node, ord) USING (ord)
-            ),
-            oriented AS (
-                SELECT
-                    s.ord,
-                    CASE WHEN w.source = s.node THEN w.the_geom ELSE ST_Reverse(w.the_geom) END AS the_geom
-                FROM steps s
-                JOIN {dataset.EdgeTable} w ON w.gid = s.gid
-            )
-            SELECT
-                ST_AsGeoJSON(ST_Transform({mergedLine}, @out_srid)) AS geojson,
-                COALESCE(SUM(ST_Length(the_geom::geography)), 0) AS length_m
-            FROM oriented;
-            """;
+            ? "ST_Reverse(ST_MakeLine(the_geom ORDER BY ord, part_ord))"
+            : "ST_MakeLine(the_geom ORDER BY ord, part_ord)";
+        var sql = BuildMergeEdgeGeometrySql(dataset.EdgeTable, mergedLine);
 
         var result = await session.QuerySingleOrDefaultAsync<(string GeometryGeoJson, double LengthMeters)>(
                 sql,

@@ -937,7 +937,7 @@ select_pre_pr_format_timeout() {
 
 # Keep format aligned with CI: builds enforce these baseline-aware rules.
 # dotnet format does not load DiagnosticSuppressor (dotnet/sdk#51364).
-review_build_diagnostics=(CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851)
+review_build_diagnostics=(CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851 S2699 S2077)
 
 run_bounded_dotnet_format() {
     if [[ -n "${format_timeout_command}" ]]; then

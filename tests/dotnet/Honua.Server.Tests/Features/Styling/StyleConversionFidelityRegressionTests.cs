@@ -39,7 +39,7 @@ public sealed class StyleConversionFidelityRegressionTests
     public void GeoServicesToMapLibre_NormalizedClassBreaks_ReportsUnsupported()
     {
         const string json = """
-        {"renderer":{"type":"classBreaks","field":"pop","normalizationField":"area","normalizationType":"esriNormalizeByField",
+        {"renderer":{"type":"classBreaks","field":"pop","normalizationField":"area","normalizationType":"byField",
           "classBreakInfos":[{"classMinValue":0,"classMaxValue":10,"symbol":{"type":"esriSFS","color":[0,255,0,255]}}]}}
         """;
 

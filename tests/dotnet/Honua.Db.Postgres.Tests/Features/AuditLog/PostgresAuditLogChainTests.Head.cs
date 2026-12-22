@@ -123,6 +123,70 @@ public sealed partial class PostgresAuditLogChainTests
     }
 
     [IntegrationTest]
+    public async Task Verify_UnnumberedWriterInterleavedWithNumberedWriter_VerifiesAndDetectsARemovedRow()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var numberedWriter = KeyedSink(schema);
+            await numberedWriter.RecordAsync(Event("numbered-1", "auth.success"));
+            await AppendKeyedUnnumberedRowAsync(schema, "unnumbered-1");
+            await numberedWriter.RecordAsync(Event("numbered-2", "auth.success"));
+            await AppendKeyedUnnumberedRowAsync(schema, "unnumbered-2");
+
+            var anchors = new InMemoryAnchorStore();
+            var verifier = AnchoredVerifier(schema, anchors);
+            await PublishHeadAsync(verifier, anchors);
+
+            await numberedWriter.RecordAsync(Event("numbered-3", "auth.success"));
+            var mixed = await verifier.VerifyAsync();
+            mixed.Verified.Should().BeTrue(mixed.FailureReason);
+            mixed.Head!.Sequence.Should().Be(3);
+
+            await DeleteBypassingRulesAsync(schema, "correlation_id = 'unnumbered-2'");
+            (await verifier.VerifyAsync()).Verified.Should().BeFalse("a row between two others was removed");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task Verify_DetectsRemovedUnnumberedTail_AgainstThePublishedHead()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            await KeyedSink(schema).RecordAsync(Event("numbered-1", "auth.success"));
+            await AppendKeyedUnnumberedRowAsync(schema, "unnumbered-1");
+            var anchors = new InMemoryAnchorStore();
+            var verifier = AnchoredVerifier(schema, anchors);
+            await PublishHeadAsync(verifier, anchors);
+
+            await DeleteBypassingRulesAsync(schema, "correlation_id = 'unnumbered-1'");
+            (await verifier.VerifyAsync()).FailureReason.Should().Contain("removed from the end");
+
+            await KeyedSink(schema).RecordAsync(Event("numbered-2", "auth.success"));
+            (await verifier.VerifyAsync()).FailureReason.Should().Contain("rewritten");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private async Task AppendKeyedUnnumberedRowAsync(string schema, string correlationId)
+    {
+        var previous = (await ReadChainAsync(schema))[^1].EntryHash;
+        await InsertUnnumberedRowAsync(
+            schema,
+            new UnnumberedRow(correlationId, new DateTimeOffset(2026, 7, 6, 0, 0, 0, TimeSpan.Zero), previous) { Key = ChainKey });
+    }
+
+    [IntegrationTest]
     public async Task Verify_DetectsEmptiedLog_AgainstThePublishedHead()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
