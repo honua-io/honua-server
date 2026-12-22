@@ -156,60 +156,25 @@ internal static partial class FeatureServerEndpoints
                 continue;
             }
 
-            var pageOffset = 0;
-            while (true)
+            List<(string Key, Feature Row)> storedRows;
+            try
             {
-                QueryResult<Feature> page;
-                try
+                storedRows = await lookup.ReadRowsAsync(query, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Honua.Core.Exceptions.MaskedFieldReferenceException)
+            {
+                return (null, $"Field '{matchingField}' does not exist on the layer.");
+            }
+
+            foreach (var (storedKey, stored) in storedRows)
+            {
+                var objectId = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(stored, objectIdFieldName);
+                if (matches.TryGetValue(storedKey, out var existing) && existing != objectId)
                 {
-                    page = await featureReader.QueryAsync(
-                        storageLayerId,
-                        pageOffset == 0 ? query : query with { Offset = pageOffset },
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (Honua.Core.Exceptions.MaskedFieldReferenceException)
-                {
-                    return (null, $"Field '{matchingField}' does not exist on the layer.");
-                }
-                if (page.Items.IsDefaultOrEmpty)
-                {
-                    break;
+                    return (null, $"upsertMatchingField '{field.Name}' matches more than one feature for the value '{storedKey}'. Remove the duplicate features or choose a unique field.");
                 }
 
-                foreach (var stored in page.Items)
-                {
-                    if (!TryGetAppendAttribute(stored.Attributes, field.Name, out var storedRaw))
-                    {
-                        continue;
-                    }
-
-                    var storedKey = NormalizeAppendMatchKey(storedRaw, field.Type);
-                    if (storedKey is null)
-                    {
-                        continue;
-                    }
-
-                    var objectId = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(stored, objectIdFieldName);
-                    if (matches.TryGetValue(storedKey, out var existing) && existing != objectId)
-                    {
-                        return (null, $"upsertMatchingField '{field.Name}' matches more than one feature for the value '{storedKey}'. Remove the duplicate features or choose a unique field.");
-                    }
-
-                    matches[storedKey] = objectId;
-                }
-
-                if (!page.HasMoreResults)
-                {
-                    break;
-                }
-
-                var nextOffset = pageOffset + page.Items.Length;
-                if (nextOffset <= pageOffset)
-                {
-                    break;
-                }
-
-                pageOffset = nextOffset;
+                matches[storedKey] = objectId;
             }
         }
 
@@ -253,6 +218,31 @@ internal static partial class FeatureServerEndpoints
                 : (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
         }
 
+        internal async Task<List<(string Key, Feature Row)>> ReadRowsAsync(FeatureQuery query, CancellationToken cancellationToken)
+        {
+            var rows = new List<(string Key, Feature Row)>();
+            var offset = 0;
+            QueryResult<Feature> page;
+            do
+            {
+                page = await Reader.QueryAsync(StorageLayerId, offset == 0 ? query : query with { Offset = offset }, cancellationToken)
+                    .ConfigureAwait(false);
+                foreach (var row in page.Items.IsDefault ? [] : page.Items)
+                {
+                    if (TryGetAppendAttribute(row.Attributes, Field.Name, out var raw) &&
+                        NormalizeAppendMatchKey(raw, Field.Type) is { } key)
+                    {
+                        rows.Add((key, row));
+                    }
+                }
+
+                offset += page.Items.IsDefault ? 0 : page.Items.Length;
+            }
+            while (page.HasMoreResults && !page.Items.IsDefaultOrEmpty);
+
+            return rows;
+        }
+
         // The layer filter and row security decide which rows the caller may update, but a key is unique among
         // all stored rows. Setting the enforced filter here keeps the store from adding those two.
         internal async Task<bool> IsStoredBeyondTheCallersViewAsync(string[] unmatchedKeys, CancellationToken cancellationToken)
@@ -260,8 +250,8 @@ internal static partial class FeatureServerEndpoints
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {
                 if (QueryFor(batch).Query is { } query &&
-                    (await Reader.QueryAsync(StorageLayerId, query with { EnforcedSqlFilter = EveryRow, Limit = 1 }, cancellationToken)
-                        .ConfigureAwait(false)).Items is { IsDefaultOrEmpty: false })
+                    (await ReadRowsAsync(query with { EnforcedSqlFilter = EveryRow }, cancellationToken).ConfigureAwait(false))
+                        .Exists(stored => batch.Contains(stored.Key)))
                 {
                     return true;
                 }
