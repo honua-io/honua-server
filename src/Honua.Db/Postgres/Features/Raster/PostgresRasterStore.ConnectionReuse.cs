@@ -8,35 +8,45 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal sealed partial class PostgresRasterStore
 {
-    private readonly record struct StretchBoundsLookup(
-        RasterStretch Stretch,
-        int LayerId,
-        long RasterId,
-        int[]? Bands);
+    private sealed record StretchBoundsLookup
+    {
+        public required RasterStretch Stretch { get; init; }
+        public required int LayerId { get; init; }
+        public required long RasterId { get; init; }
+        public int[]? Bands { get; init; }
+    }
 
-    private readonly record struct SingleRasterStatsRead(
-        int LayerId,
-        long RasterId,
-        int[]? Bands);
+    private sealed record SingleRasterStatsRead
+    {
+        public required int LayerId { get; init; }
+        public required long RasterId { get; init; }
+        public int[]? Bands { get; init; }
+    }
 
-    private readonly record struct MosaicStatsRead(
-        int LayerId,
-        long[] RasterIds,
-        RasterMergeStrategy MergeStrategy,
-        int[]? Bands);
+    private sealed record MosaicStatsRead
+    {
+        public required int LayerId { get; init; }
+        public required long[] RasterIds { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public int[]? Bands { get; init; }
+    }
 
-    private readonly record struct SingleRasterHistogramRead(
-        int LayerId,
-        long RasterId,
-        int[]? Bands,
-        int BinCount);
+    private sealed record SingleRasterHistogramRead
+    {
+        public required int LayerId { get; init; }
+        public required long RasterId { get; init; }
+        public int[]? Bands { get; init; }
+        public required int BinCount { get; init; }
+    }
 
-    private readonly record struct MosaicHistogramRead(
-        int LayerId,
-        long[] RasterIds,
-        RasterMergeStrategy MergeStrategy,
-        int[]? Bands,
-        int BinCount);
+    private sealed record MosaicHistogramRead
+    {
+        public required int LayerId { get; init; }
+        public required long[] RasterIds { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public int[]? Bands { get; init; }
+        public required int BinCount { get; init; }
+    }
 
     private async Task<IReadOnlyList<StretchBounds>?> ResolveStretchBoundsAsync(
         DbConnection connection,
@@ -45,7 +55,7 @@ internal sealed partial class PostgresRasterStore
     {
         var stats = await GetStatisticsOnConnectionAsync(
             connection,
-            new SingleRasterStatsRead(request.LayerId, request.RasterId, request.Bands),
+            new SingleRasterStatsRead { LayerId = request.LayerId, RasterId = request.RasterId, Bands = request.Bands },
             cancellationToken).ConfigureAwait(false);
         if (stats.Length == 0)
         {
@@ -56,7 +66,13 @@ internal sealed partial class PostgresRasterStore
             request.Stretch,
             () => GetHistogramsOnConnectionAsync(
                 connection,
-                new SingleRasterHistogramRead(request.LayerId, request.RasterId, request.Bands, StretchHistogramBins),
+                new SingleRasterHistogramRead
+                {
+                    LayerId = request.LayerId,
+                    RasterId = request.RasterId,
+                    Bands = request.Bands,
+                    BinCount = StretchHistogramBins
+                },
                 cancellationToken)).ConfigureAwait(false);
         return BuildStretchBounds(request.Stretch, stats, histograms);
     }
@@ -66,9 +82,6 @@ internal sealed partial class PostgresRasterStore
         SingleRasterStatsRead request,
         CancellationToken cancellationToken)
     {
-        // Serve persisted statistics (written at import time, or backfilled below). Computing
-        // ST_SummaryStats per request scans every raster pixel and takes tens of seconds on
-        // real-world datasets, so the request path must never recompute.
         var stats = await ReadOrBackfillRasterStatisticsAsync(
             new SourceRangeRequest { Connection = connection, LayerId = request.LayerId, RasterIds = [request.RasterId] },
             cancellationToken).ConfigureAwait(false);
@@ -94,8 +107,6 @@ internal sealed partial class PostgresRasterStore
             DatabaseSchemaRequirement.RasterLayerStatistics,
             cancellationToken).ConfigureAwait(false);
 
-        // Mosaic statistics are keyed by (layer, merge strategy, raster-id set) so any change
-        // to the layer's raster membership invalidates the persisted rows automatically.
         var signature = CreateMosaicSignature(request.RasterIds);
         var strategyKey = request.MergeStrategy.ToString();
 
@@ -109,279 +120,7 @@ internal sealed partial class PostgresRasterStore
                 .ConfigureAwait(false);
         }
 
-        if (request.Bands != null)
-        {
-            return OrderStatisticsByRequestedBands(stats, request.Bands);
-        }
-
-        return stats.ToArray();
-    }
-
-    private async Task<RasterHistogram[]> GetHistogramsOnConnectionAsync(
-        DbConnection connection,
-        SingleRasterHistogramRead request,
-        CancellationToken cancellationToken)
-    {
-        var effectiveBands = await ResolveSingleRasterBandsAsync(connection, request, cancellationToken).ConfigureAwait(false);
-        if (effectiveBands.Length == 0)
-        {
-            return Array.Empty<RasterHistogram>();
-        }
-
-        var batched = await TryGetHistogramsBatchedAsync(
-            connection, request.LayerId, request.RasterId, effectiveBands, request.BinCount, cancellationToken).ConfigureAwait(false);
-        if (batched is not null)
-        {
-            return batched;
-        }
-
-        var results = new List<RasterHistogram>(effectiveBands.Length);
-        foreach (var band in effectiveBands)
-        {
-            var sql = $"""
-                SELECT (h).min AS bin_min,
-                       (h).max AS bin_max,
-                       (h).count AS bin_count
-                FROM (
-                    SELECT ST_Histogram({_blocks.All("rd")}, @band, @binCount, false) AS h
-                    FROM {_rasterDataTable} rd
-                    WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                ) sub
-                """;
-            results.Add(await ReadSingleBandHistogramAsync(
-                connection,
-                sql,
-                band,
-                request.BinCount,
-                cmd =>
-                {
-                    AddParameter(cmd, "@layerId", request.LayerId);
-                    AddParameter(cmd, "@rasterId", request.RasterId);
-                },
-                (request.LayerId, request.RasterId),
-                cancellationToken).ConfigureAwait(false));
-        }
-
-        return results.ToArray();
-    }
-
-    private async Task<RasterHistogram[]> GetMosaicHistogramsOnConnectionAsync(
-        DbConnection connection,
-        MosaicHistogramRead request,
-        CancellationToken cancellationToken)
-    {
-        var effectiveBands = await ResolveMosaicBandsAsync(connection, request, cancellationToken).ConfigureAwait(false);
-        if (effectiveBands.Length == 0)
-        {
-            return Array.Empty<RasterHistogram>();
-        }
-
-        var results = new List<RasterHistogram>(effectiveBands.Length);
-        foreach (var band in effectiveBands)
-        {
-            var sql = $"""
-                WITH requested AS (
-                    SELECT unnest(@rasterIds) AS raster_id
-                ),
-                source AS (
-                    {AllPixelsMosaicSource}
-                ),
-                merged AS (
-                    SELECT {CreateMosaicAggregateExpression(request.MergeStrategy)} AS rast
-                    FROM source
-                    WHERE rast IS NOT NULL
-                )
-                SELECT (h).min AS bin_min,
-                       (h).max AS bin_max,
-                       (h).count AS bin_count
-                FROM (
-                    SELECT ST_Histogram(rast, @band, @binCount, false) AS h
-                    FROM merged
-                    WHERE rast IS NOT NULL
-                ) sub
-                """;
-            results.Add(await ReadSingleBandHistogramAsync(
-                connection,
-                sql,
-                band,
-                request.BinCount,
-                cmd =>
-                {
-                    AddParameter(cmd, "@layerId", request.LayerId);
-                    AddParameter(cmd, "@rasterIds", request.RasterIds);
-                },
-                (request.LayerId, request.RasterIds[0]),
-                cancellationToken).ConfigureAwait(false));
-        }
-
-        return results.ToArray();
-    }
-
-    private async Task<int[]> ResolveSingleRasterBandsAsync(
-        DbConnection connection,
-        SingleRasterHistogramRead request,
-        CancellationToken cancellationToken)
-    {
-        if (request.Bands is { Length: > 0 })
-        {
-            return request.Bands;
-        }
-
-        await using var bandsCommand = connection.CreateCommand();
-        bandsCommand.CommandText = $"""
-            SELECT band_count
-            FROM {_rasterDataTable}
-            WHERE layer_id = @layerId AND id = @rasterId
-            """;
-        AddParameter(bandsCommand, "@layerId", request.LayerId);
-        AddParameter(bandsCommand, "@rasterId", request.RasterId);
-        var bandCountResult = await bandsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        if (bandCountResult is null or DBNull)
-        {
-            return Array.Empty<int>();
-        }
-
-        var totalBands = bandCountResult switch
-        {
-            int intValue => intValue,
-            long longValue => checked((int)longValue),
-            _ => Convert.ToInt32(bandCountResult, System.Globalization.CultureInfo.InvariantCulture)
-        };
-        var effectiveBands = new int[totalBands];
-        for (var i = 0; i < totalBands; i++)
-        {
-            effectiveBands[i] = i + 1;
-        }
-
-        return effectiveBands;
-    }
-
-    private async Task<int[]> ResolveMosaicBandsAsync(
-        DbConnection connection,
-        MosaicHistogramRead request,
-        CancellationToken cancellationToken)
-    {
-        if (request.Bands is { Length: > 0 })
-        {
-            return request.Bands;
-        }
-
-        await using var bandsCommand = connection.CreateCommand();
-        bandsCommand.CommandText = $"""
-            WITH requested AS (
-                SELECT unnest(@rasterIds) AS raster_id
-            ),
-            source AS (
-                {AllPixelsMosaicSource}
-            ),
-            merged AS (
-                SELECT {CreateMosaicAggregateExpression(request.MergeStrategy)} AS rast
-                FROM source
-                WHERE rast IS NOT NULL
-            )
-            SELECT ST_NumBands(rast)
-            FROM merged
-            WHERE rast IS NOT NULL
-            """;
-        AddParameter(bandsCommand, "@layerId", request.LayerId);
-        AddParameter(bandsCommand, "@rasterIds", request.RasterIds);
-        var bandCountResult = await bandsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        if (bandCountResult is null or DBNull)
-        {
-            return Array.Empty<int>();
-        }
-
-        var totalBands = Convert.ToInt32(bandCountResult, System.Globalization.CultureInfo.InvariantCulture);
-        var effectiveBands = new int[totalBands];
-        for (var i = 0; i < totalBands; i++)
-        {
-            effectiveBands[i] = i + 1;
-        }
-
-        return effectiveBands;
-    }
-
-    private async Task<RasterHistogram> ReadSingleBandHistogramAsync(
-        DbConnection connection,
-        string sql,
-        int band,
-        int binCount,
-        Action<DbCommand> bindParameters,
-        (int LayerId, long RasterId) logTarget,
-        CancellationToken cancellationToken)
-    {
-        await using var histogramCommand = connection.CreateCommand();
-        histogramCommand.CommandText = sql;
-        bindParameters(histogramCommand);
-        AddParameter(histogramCommand, "@band", band);
-        AddParameter(histogramCommand, "@binCount", binCount);
-
-        var counts = new long[binCount];
-        double overallMin = double.NaN;
-        double overallMax = double.NaN;
-        var index = 0;
-
-        try
-        {
-            await using var histogramReader = await histogramCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            while (await histogramReader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                var binMin = histogramReader.IsDBNull(0) ? double.NaN : histogramReader.GetDouble(0);
-                var binMax = histogramReader.IsDBNull(1) ? double.NaN : histogramReader.GetDouble(1);
-                var count = histogramReader.IsDBNull(2) ? 0L :
-                    histogramReader.GetValue(2) switch
-                    {
-                        long longValue => longValue,
-                        int intValue => (long)intValue,
-                        _ => Convert.ToInt64(histogramReader.GetValue(2), System.Globalization.CultureInfo.InvariantCulture)
-                    };
-
-                if (index < counts.Length)
-                {
-                    counts[index] = count;
-                }
-
-                if (index == 0)
-                {
-                    overallMin = binMin;
-                }
-
-                if (!double.IsNaN(binMax))
-                {
-                    overallMax = binMax;
-                }
-
-                index++;
-            }
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            // PostGIS ST_Histogram fails on uniform-value rasters; surface an empty
-            // histogram so the endpoint stays well-shaped instead of 500ing.
-            PostgresRasterLog.HistogramFailed(_logger, ex, logTarget.LayerId, logTarget.RasterId, band);
-            return new RasterHistogram
-            {
-                Band = band,
-                BinCount = 0,
-                Min = 0,
-                Max = 0,
-                Counts = Array.Empty<long>()
-            };
-        }
-
-        if (index < binCount)
-        {
-            Array.Resize(ref counts, index);
-        }
-
-        return new RasterHistogram
-        {
-            Band = band,
-            BinCount = counts.Length,
-            Min = double.IsNaN(overallMin) ? 0 : overallMin,
-            Max = double.IsNaN(overallMax) ? 0 : overallMax,
-            Counts = counts
-        };
+        return request.Bands != null ? OrderStatisticsByRequestedBands(stats, request.Bands) : stats.ToArray();
     }
 
     private static string BuildSinglePassBandVectorSql(string rastCte)

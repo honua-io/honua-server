@@ -572,7 +572,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (query.Stretch is { } stretch && CanResolveStretchBounds(stretch, query.BandArithmetic, query.Terrain))
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
-                connection, new StretchBoundsLookup(stretch, layerId, referenceRasterId, query.Bands), cancellationToken).ConfigureAwait(false);
+                connection, new StretchBoundsLookup { Stretch = stretch, LayerId = layerId, RasterId = referenceRasterId, Bands = query.Bands }, cancellationToken).ConfigureAwait(false);
             if (ShouldCapDisplayBands(query))
             {
                 stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
@@ -834,7 +834,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (query.Stretch is { } stretch && CanResolveStretchBounds(stretch, query.BandArithmetic, query.Terrain))
         {
             var stretchBounds = await ResolveStretchBoundsAsync(
-                connection, new StretchBoundsLookup(stretch, layerId, rasterId, query.Bands), cancellationToken).ConfigureAwait(false);
+                connection, new StretchBoundsLookup { Stretch = stretch, LayerId = layerId, RasterId = rasterId, Bands = query.Bands }, cancellationToken).ConfigureAwait(false);
             if (ShouldCapDisplayBands(query))
             {
                 stretchBounds = CapDisplayStretchBounds(stretchBounds, query.OutputFormat);
@@ -1581,7 +1581,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
             rendering, "stats_source.pixels", "stats_source.pixels",
-            stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup(stretch, layerId, rasterId, null), cancellationToken),
+            stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup { Stretch = stretch, LayerId = layerId, RasterId = rasterId }, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
@@ -1621,7 +1621,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var renderExtraParams = new List<(string Name, object Value)>();
         var rasterExpr = await BuildRenderedStatsExpressionAsync(
             rendering, "stats_source.pixels", "stats_source.pixels",
-            stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup(stretch, layerId, rasterId, null), cancellationToken),
+            stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup { Stretch = stretch, LayerId = layerId, RasterId = rasterId }, cancellationToken),
             renderExtraParams, cancellationToken).ConfigureAwait(false);
 
         var rastCte = $"""
@@ -2182,7 +2182,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         {
             rasterExpr = await BuildIdentifyRenderingExpressionAsync(
                 rule, sourcePixels,
-                stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup(stretch, layerId, rasterId, rule.Bands), cancellationToken),
+                stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup { Stretch = stretch, LayerId = layerId, RasterId = rasterId, Bands = rule.Bands }, cancellationToken),
                 extraParams, cancellationToken).ConfigureAwait(false);
             if (rule.Bands is { Length: > 0 } bands)
             {
@@ -2460,7 +2460,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
         }
 
-        var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead(layerId, rasterId, null), cancellationToken).ConfigureAwait(false);
+        var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
         var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
 
         await using var dynCommand = connection.CreateCommand();
@@ -2650,7 +2650,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 includeOverviewResampling: false, cancellationToken).ConfigureAwait(false);
         }
 
-        var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead(layerId, rasterId, null), cancellationToken).ConfigureAwait(false);
+        var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
         var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
 
         // The tile reference raster is aligned to the gridset window bounds in the gridset SRID, so
@@ -2852,7 +2852,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await GetStatisticsOnConnectionAsync(
-            connection, new SingleRasterStatsRead(layerId, rasterId, bands), cancellationToken).ConfigureAwait(false);
+            connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId, Bands = bands }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<RasterStatistics[]> GetMosaicStatisticsAsync(
@@ -2877,7 +2877,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await GetMosaicStatisticsOnConnectionAsync(
-            connection, new MosaicStatsRead(layerId, rasterIds, mergeStrategy, bands), cancellationToken).ConfigureAwait(false);
+            connection, new MosaicStatsRead { LayerId = layerId, RasterIds = rasterIds, MergeStrategy = mergeStrategy, Bands = bands }, cancellationToken).ConfigureAwait(false);
     }
 
     internal static RasterStatistics[] OrderStatisticsByRequestedBands(
@@ -3427,7 +3427,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await GetHistogramsOnConnectionAsync(
-            connection, new SingleRasterHistogramRead(layerId, rasterId, bands, binCount), cancellationToken).ConfigureAwait(false);
+            connection, new SingleRasterHistogramRead { LayerId = layerId, RasterId = rasterId, Bands = bands, BinCount = binCount }, cancellationToken).ConfigureAwait(false);
     }
 
     private string AllPixelsMosaicSource => $"""
@@ -3472,7 +3472,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await GetMosaicHistogramsOnConnectionAsync(
-            connection, new MosaicHistogramRead(layerId, rasterIds, mergeStrategy, bands, binCount), cancellationToken).ConfigureAwait(false);
+            connection, new MosaicHistogramRead { LayerId = layerId, RasterIds = rasterIds, MergeStrategy = mergeStrategy, Bands = bands, BinCount = binCount }, cancellationToken).ConfigureAwait(false);
     }
 
     // ----- AOI-clipped statistics / histograms --------------------------------
@@ -3532,7 +3532,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var rasterExpr = request.Rendering is { HasRendering: true } rule
             ? await BuildRenderedStatsExpressionAsync(
                 rule, baseExpr, AoiSourcePixels,
-                stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup(stretch, request.LayerId, request.RasterId, null), cancellationToken),
+                stretch => ResolveStretchBoundsAsync(connection, new StretchBoundsLookup { Stretch = stretch, LayerId = request.LayerId, RasterId = request.RasterId }, cancellationToken),
                 renderExtraParams, cancellationToken).ConfigureAwait(false)
             : baseExpr;
 

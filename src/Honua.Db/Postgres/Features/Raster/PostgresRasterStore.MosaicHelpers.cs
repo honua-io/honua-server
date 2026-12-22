@@ -102,7 +102,7 @@ internal sealed partial class PostgresRasterStore
     {
         var stats = await GetMosaicStatisticsOnConnectionAsync(
             connection,
-            new MosaicStatsRead(request.LayerId, request.RasterIds, request.MergeStrategy, request.Bands),
+            new MosaicStatsRead { LayerId = request.LayerId, RasterIds = request.RasterIds, MergeStrategy = request.MergeStrategy, Bands = request.Bands },
             cancellationToken)
             .ConfigureAwait(false);
         if (stats.Length == 0)
@@ -114,7 +114,7 @@ internal sealed partial class PostgresRasterStore
             request.Stretch,
             () => GetMosaicHistogramsOnConnectionAsync(
                 connection,
-                new MosaicHistogramRead(request.LayerId, request.RasterIds, request.MergeStrategy, request.Bands, StretchHistogramBins),
+                new MosaicHistogramRead { LayerId = request.LayerId, RasterIds = request.RasterIds, MergeStrategy = request.MergeStrategy, Bands = request.Bands, BinCount = StretchHistogramBins },
                 cancellationToken))
             .ConfigureAwait(false);
         return BuildStretchBounds(request.Stretch, stats, histograms);
