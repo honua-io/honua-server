@@ -704,6 +704,7 @@ internal static partial class FeatureServerEndpoints
         int pageSize,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var candidateIds = changes
             .Where(change => change.Operation is FeatureChangeOperation.Insert or FeatureChangeOperation.Update)
             .Select(change => change.ObjectId)
@@ -714,6 +715,7 @@ internal static partial class FeatureServerEndpoints
 
         var rlsSource = context.RequestServices.GetService<IRowLevelSecurityFilterSource>();
         var hasVisibilityPolicy = !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression) ||
+                                  !string.IsNullOrWhiteSpace(layer.Publication.PermanentFilter?.Expression) ||
                                   rlsSource is not null &&
                                   await rlsSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false) is not null;
         var isScoped = layerScope.SqlFilter is not null || layerScope.SpatialFilter is not null;
