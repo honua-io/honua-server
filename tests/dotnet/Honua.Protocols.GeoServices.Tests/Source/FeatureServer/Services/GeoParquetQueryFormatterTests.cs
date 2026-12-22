@@ -1479,7 +1479,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         BboxOrdinate(bbox, "ymax", 1).Should().BeNull();
     }
 
-    private static async Task AssertCoveringPath(JsonElement covering, string ordinate)
+    private static void AssertCoveringPath(JsonElement covering, string ordinate)
     {
         var path = covering.GetProperty(ordinate).EnumerateArray().Select(e => e.GetString()).ToArray();
         path.Should().Equal("bbox", ordinate);
