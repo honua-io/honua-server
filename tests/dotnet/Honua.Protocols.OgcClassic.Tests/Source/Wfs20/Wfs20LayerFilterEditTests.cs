@@ -19,11 +19,13 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
 {
     private const string StoredName = "layer-filter-stored";
+    private const string SiblingLayer = "sibling-layer";
+    private const string Rename = "<wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>layer-filter-changed</wfs:Value></wfs:Property>";
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Community);
 
     public static TheoryData<string, string> Edits => new()
     {
-        { "Update", "<wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>layer-filter-changed</wfs:Value></wfs:Property>" },
+        { "Update", Rename },
         { "Delete", string.Empty },
     };
 
@@ -81,19 +83,41 @@ public sealed class Wfs20LayerFilterEditTests : IAsyncLifetime
             ],
         });
         _fixture.HideRowsThroughASiblingLayer();
-        const string siblingDelete = """
-            <wfs:Delete typeName="sibling-layer"><fes:Filter><fes:PropertyIsEqualTo>
-              <fes:ValueReference>objectid</fes:ValueReference><fes:Literal>1</fes:Literal>
-            </fes:PropertyIsEqualTo></fes:Filter></wfs:Delete>
-            """;
 
-        var body = await PostTransactionAsync(siblingDelete + StoredRowAction("Delete", string.Empty));
+        var body = await PostTransactionAsync(
+            FirstRowAction("Delete", SiblingLayer, string.Empty) + StoredRowAction("Delete", string.Empty));
 
         body.Should().Contain("<wfs:totalDeleted>2</wfs:totalDeleted>");
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(0, body);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update, Operations.Delete)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    public async Task Transaction_OnTwoLayersOfOneResource_AppliesActionsInDocumentOrder()
+    {
+        _fixture.HideRowsThroughASiblingLayer();
+
+        var body = await PostTransactionAsync(
+            StoredRowAction("Update", Rename) +
+            FirstRowAction("Update", SiblingLayer, Rename) +
+            FirstRowAction("Delete", WebAppFixture.TestOgcLayerLocalName, string.Empty));
+
+        body.Should().Contain("<wfs:totalUpdated>2</wfs:totalUpdated>").And.Contain("<wfs:totalDeleted>1</wfs:totalDeleted>");
+        (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(0, body);
+    }
+
     private Task<string> TransactAsync(string action, string properties) => PostTransactionAsync(StoredRowAction(action, properties));
+
+    private static string FirstRowAction(string action, string typeName, string properties) => $$"""
+        <wfs:{{action}} typeName="{{typeName}}">
+          {{properties}}
+          <fes:Filter><fes:PropertyIsEqualTo>
+            <fes:ValueReference>objectid</fes:ValueReference><fes:Literal>1</fes:Literal>
+          </fes:PropertyIsEqualTo></fes:Filter>
+        </wfs:{{action}}>
+        """;
 
     private static string StoredRowAction(string action, string properties) => $$"""
         <wfs:{{action}} typeName="{{WebAppFixture.TestOgcLayerLocalName}}">

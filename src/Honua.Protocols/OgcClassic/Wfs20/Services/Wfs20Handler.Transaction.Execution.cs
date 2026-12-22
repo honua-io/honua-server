@@ -6,7 +6,6 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Collaboration;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
@@ -30,8 +29,8 @@ internal sealed partial class Wfs20Handler
         public bool RollbackOnFailure { get; init; }
         public IFeatureWriterTransaction? WriterTransaction { get; init; }
         public string? ServiceName { get; init; }
-        public MetadataV2Layer? Publication { get; init; }
-        public int? PublicLayerId => Publication?.LayerIndex;
+        public int? PublicLayerId { get; init; }
+        public ILookup<long, MetadataV2Layer>? PublicationsByRow { get; init; }
         public IReadOnlyDictionary<long, Feature>? StoredRows { get; init; }
     }
 
@@ -50,7 +49,6 @@ internal sealed partial class Wfs20Handler
         WfsPreparedEditRequest request,
         CancellationToken cancellationToken)
     {
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(request.Publication);
         var editBatch = await BuildValidatedEditBatchAsync(request, cancellationToken).ConfigureAwait(false);
         var lockRejections = await EvaluateWfsFeatureLocksAsync(context, request, editBatch, cancellationToken)
             .ConfigureAwait(false);
@@ -128,7 +126,7 @@ internal sealed partial class Wfs20Handler
         var gateTarget = new ProtocolEditGate.Target(context, request.Resource)
         {
             LayerId = request.LayerId,
-            Reader = request.EditStore?.Reader ?? _featureReader,
+            Reader = GateReader(request),
             ServiceName = request.ServiceName,
             PublicLayerId = request.PublicLayerId,
             StoredRows = request.StoredRows,
@@ -284,6 +282,23 @@ internal sealed partial class Wfs20Handler
 
         return builder.ToImmutable();
     }
+
+    private IFeatureReader GateReader(WfsPreparedEditRequest request)
+    {
+        var reader = request.EditStore?.Reader ?? _featureReader;
+        return request.PublicationsByRow is { } publications
+            ? new PublicationScopedFeatureReader(reader, publications)
+            : reader;
+    }
+
+    private static ILookup<long, MetadataV2Layer> PublicationsByRow(ImmutableArray<PreparedTransactionOperation> operations)
+        => operations
+            .Where(static operation => operation.EditOperation.Kind != FeatureEditOperationKind.Create)
+            .Select(static operation => (
+                Id: operation.EditOperation.ObjectId ?? operation.EditOperation.Feature!.Value.Id,
+                operation.Descriptor.Publication))
+            .DistinctBy(static addressed => (addressed.Id, addressed.Publication.Metadata.Id))
+            .ToLookup(static addressed => addressed.Id, static addressed => addressed.Publication);
 
     private static Dictionary<long, Feature>? BuildDeleteStoredRows(
         ImmutableArray<PreparedTransactionOperation> operations)
