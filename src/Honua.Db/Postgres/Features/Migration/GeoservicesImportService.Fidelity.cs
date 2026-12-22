@@ -412,8 +412,19 @@ internal sealed partial class GeoservicesImportService
             }
             if (!string.IsNullOrWhiteSpace(keyField))
             {
-                metadata["originKeyField"] = keyField!;
-                metadata["destinationKeyField"] = keyField!;
+                if (string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase))
+                {
+                    metadata["destinationKeyField"] = keyField!;
+                }
+                else if (string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase))
+                {
+                    metadata["originKeyField"] = keyField!;
+                }
+                else
+                {
+                    metadata["originKeyField"] = keyField!;
+                    metadata["destinationKeyField"] = keyField!;
+                }
             }
             if (relatedTableId.HasValue)
             {

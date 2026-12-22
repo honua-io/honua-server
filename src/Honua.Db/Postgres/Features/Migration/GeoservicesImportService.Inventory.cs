@@ -86,6 +86,8 @@ internal sealed partial class GeoservicesImportService
                 }
             }
 
+            ReconcilePairedRelationshipKeyFields(fidelityClassifications);
+
             var orderedResources = resources.OrderBy(static resource => resource.Id, StringComparer.Ordinal).ToArray();
             var orderedStyles = styles.OrderBy(static style => style.Id, StringComparer.Ordinal).ToArray();
             var orderedDependencies = dependencies.OrderBy(static dependency => dependency.Id, StringComparer.Ordinal).ToArray();
@@ -336,6 +338,98 @@ internal sealed partial class GeoservicesImportService
             fidelityClassifications,
             MigrationInventoryHelpers.NormalizeStrings(resourceWarnings),
             MigrationInventoryHelpers.NormalizeStrings(missingArtifacts));
+    }
+
+    private static void ReconcilePairedRelationshipKeyFields(List<MigrationFidelityClassificationRecord> classifications)
+    {
+        var relationshipIndices = Enumerable.Range(0, classifications.Count)
+            .Where(i => string.Equals(classifications[i].Category, "relationships", StringComparison.Ordinal)
+                && classifications[i].Metadata.ContainsKey("relationshipId"))
+            .ToArray();
+        if (relationshipIndices.Length < 2)
+        {
+            return;
+        }
+
+        foreach (var index in relationshipIndices)
+        {
+            if (TryBuildPairedRelationshipRecord(classifications, relationshipIndices, index) is { } updated)
+            {
+                classifications[index] = updated;
+            }
+        }
+    }
+
+    private static MigrationFidelityClassificationRecord? TryBuildPairedRelationshipRecord(
+        List<MigrationFidelityClassificationRecord> classifications,
+        int[] relationshipIndices,
+        int index)
+    {
+        var record = classifications[index];
+        var role = record.Metadata.GetValueOrDefault("role");
+        var isOrigin = string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase);
+        var isDestination = string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase);
+        if (!isOrigin && !isDestination)
+        {
+            return null;
+        }
+
+        var missingKey = isOrigin ? "destinationKeyField" : "originKeyField";
+        if (record.Metadata.ContainsKey(missingKey))
+        {
+            return null;
+        }
+
+        var relationshipId = record.Metadata["relationshipId"];
+        var partnerRole = isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin";
+        var matches = relationshipIndices
+            .Where(otherIndex => otherIndex != index)
+            .Select(otherIndex => classifications[otherIndex])
+            .Where(other => IsMatchingPartnerRelationship(record, other, relationshipId, partnerRole, missingKey))
+            .ToArray();
+        if (matches.Length != 1)
+        {
+            return null;
+        }
+
+        return record with
+        {
+            Metadata = new Dictionary<string, string>(record.Metadata, StringComparer.Ordinal)
+            {
+                [missingKey] = matches[0].Metadata[missingKey]
+            }
+        };
+    }
+
+    private static bool IsMatchingPartnerRelationship(
+        MigrationFidelityClassificationRecord record,
+        MigrationFidelityClassificationRecord candidate,
+        string relationshipId,
+        string partnerRole,
+        string keyName)
+        => string.Equals(candidate.Metadata.GetValueOrDefault("relationshipId"), relationshipId, StringComparison.Ordinal)
+            && string.Equals(candidate.Metadata.GetValueOrDefault("role"), partnerRole, StringComparison.OrdinalIgnoreCase)
+            && PointsToResource(record, candidate.SourceId)
+            && PointsToResource(candidate, record.SourceId)
+            && !string.IsNullOrWhiteSpace(candidate.Metadata.GetValueOrDefault(keyName));
+
+    private static bool PointsToResource(MigrationFidelityClassificationRecord relationship, string targetSourceId)
+    {
+        if (!relationship.Metadata.TryGetValue("relatedLayerIds", out var related) || string.IsNullOrWhiteSpace(related))
+        {
+            return false;
+        }
+
+        var lastColon = targetSourceId.LastIndexOf(':');
+        if (lastColon < 0 || lastColon == targetSourceId.Length - 1)
+        {
+            return false;
+        }
+
+        var targetId = targetSourceId[(lastColon + 1)..];
+        return related.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(entry => string.Equals(entry, $"layer:{targetId}", StringComparison.Ordinal)
+                || string.Equals(entry, $"table:{targetId}", StringComparison.Ordinal));
     }
 
     private static MigrationSourceInventoryArtifact CreateFailedScanArtifact(

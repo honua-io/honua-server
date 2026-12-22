@@ -26,7 +26,8 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
 
         var distance = TemplateBuildHelpers.TryGetMetadataDouble(package, "distance");
-        var unit = TemplateBuildHelpers.FirstArtifactMetadata(package, "unit") ?? "meters";
+        var unit = TemplateBuildHelpers.FirstArtifactMetadata(package, "unit");
+        var dissolve = TemplateBuildHelpers.FirstArtifactMetadata(package, "dissolve");
         var bufferedCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "bufferedFeatureCount");
         var dissolvedCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "dissolvedFeatureCount");
         var totalArea = TemplateBuildHelpers.TryGetMetadataDouble(package, "totalAreaSquareMeters");
@@ -44,9 +45,10 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         }
         else
         {
+            var unitClause = unit is null ? string.Empty : $" (unit declared as {unit})";
             sections.Add(new ParagraphSection
             {
-                Text = $"Buffer distance was not recorded on the result package (unit declared as {unit})."
+                Text = $"Buffer distance was not recorded on the result package{unitClause}."
             });
         }
 
@@ -85,7 +87,7 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(distance, unit, bufferedCount, dissolvedCount, totalArea)
+            DeterministicText = BuildDeterministicSummary(distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea)
         };
 
         return new AnalysisReportDraft
@@ -102,14 +104,18 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
 
     private static string BuildDeterministicSummary(
         double? distance,
-        string unit,
+        string? unit,
+        string? dissolve,
         double? bufferedCount,
         double? dissolvedCount,
         double? totalArea)
     {
+        var unitLabel = unit ?? "not recorded";
         var distancePhrase = distance is { } d
-            ? $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} {unit}"
-            : $"a buffer (distance unrecorded; unit {unit})";
+            ? (unit is null
+                ? $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} (unit not recorded)"
+                : $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} {unit}")
+            : $"a buffer (distance unrecorded; unit {unitLabel})";
 
         var bufferedPhrase = bufferedCount is { } bc
             ? $"buffered {bc.ToString("N0", CultureInfo.InvariantCulture)} feature(s)"
@@ -117,7 +123,9 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
 
         var dissolvedPhrase = dissolvedCount is { } dc
             ? $"and dissolved them into {dc.ToString("N0", CultureInfo.InvariantCulture)} group(s)"
-            : "without dissolution";
+            : bool.TryParse(dissolve, out var dissolveFlag)
+                ? (dissolveFlag ? "with dissolution enabled (group count not recorded)" : "without dissolution")
+                : "(dissolution status not recorded)";
 
         var areaPhrase = totalArea is { } area
             ? $"covering {TemplateBuildHelpers.FormatNumber(area)} m²"

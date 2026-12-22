@@ -321,7 +321,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         format.Value,
                         errorMessage,
                         stopwatch.Elapsed,
-                        warnings);
+                        warnings,
+                        ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -346,7 +347,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         format.Value,
                         errorMessage,
                         stopwatch.Elapsed,
-                        warnings);
+                        warnings,
+                        ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -376,7 +378,13 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 warnings = discovery.Warnings;
                 if (discovery.Layers.Length == 0)
                 {
-                    return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed, warnings);
+                    return ImportResult.CreateFailure(
+                        request.TableName,
+                        format.Value,
+                        "No features found in file",
+                        stopwatch.Elapsed,
+                        warnings,
+                        ImportValidationErrorCodes.EmptyDataset);
                 }
 
                 FileGdb.FileGdbReader.FileGdbLayerInfo layer;
@@ -392,7 +400,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         format.Value,
                         errorMessage,
                         stopwatch.Elapsed,
-                        warnings);
+                        warnings,
+                        ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -409,7 +418,12 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 {
                     errorMessage = prep.ErrorMessage;
                     result = ImportResult.CreateFailure(
-                        request.TableName, format.Value, errorMessage, stopwatch.Elapsed, warnings);
+                        request.TableName,
+                        format.Value,
+                        errorMessage,
+                        stopwatch.Elapsed,
+                        warnings,
+                        ImportValidationErrorCodes.SourceFileInvalid);
                     return result;
                 }
 
@@ -632,7 +646,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         format.Value,
                         errorMessage,
                         stopwatch.Elapsed,
-                        warnings);
+                        warnings,
+                        ImportValidationErrorCodes.EmptyDataset);
                 }
 
                 return result;

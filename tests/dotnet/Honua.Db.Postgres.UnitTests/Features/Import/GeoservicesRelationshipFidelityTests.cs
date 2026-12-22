@@ -44,8 +44,60 @@ public sealed class GeoservicesRelationshipFidelityTests
         record.Metadata["cardinality"].Should().Be("esriRelCardinalityOneToMany");
         record.Metadata["role"].Should().Be("esriRelRoleOrigin");
         record.Metadata["originKeyField"].Should().Be("INSPECTION_ID");
-        record.Metadata["destinationKeyField"].Should().Be("INSPECTION_ID");
+        record.Metadata.Should().NotContainKey("destinationKeyField");
         record.Metadata["relatedLayerIds"].Should().Be("layer:3");
+    }
+
+    [Fact]
+    public async Task ScanSourceAsync_PairedOriginAndDestinationRelationships_ResolvesDistinctKeyFields()
+    {
+        var rootJson = "{" +
+            "\"currentVersion\":11.2," +
+            "\"serviceDescription\":\"Relationships Test\"," +
+            "\"capabilities\":\"Query\"," +
+            "\"layers\":[{\"id\":0,\"name\":\"Inspections\"}]," +
+            "\"tables\":[{\"id\":3,\"name\":\"Photos\"}]" +
+            "}";
+        var originLayerJson = "{" +
+            "\"id\":0,\"name\":\"Inspections\"," +
+            "\"geometryType\":\"esriGeometryPoint\"," +
+            "\"capabilities\":\"Query\"," +
+            "\"spatialReference\":{\"wkid\":3857}," +
+            "\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleOrigin\",\"keyField\":\"GlobalID\",\"relatedTableId\":3}]," +
+            "\"drawingInfo\":{\"renderer\":{\"type\":\"simple\"}}," +
+            "\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"GlobalID\",\"type\":\"esriFieldTypeGlobalID\"}]" +
+            "}";
+        var destTableJson = "{" +
+            "\"id\":3,\"name\":\"Photos\"," +
+            "\"capabilities\":\"Query\"," +
+            "\"relationships\":[{\"id\":2,\"name\":\"InspectionPhotos\",\"cardinality\":\"esriRelCardinalityOneToMany\",\"role\":\"esriRelRoleDestination\",\"keyField\":\"ParentGlobalID\",\"relatedTableId\":0}]," +
+            "\"fields\":[{\"name\":\"OBJECTID\",\"type\":\"esriFieldTypeOID\"},{\"name\":\"ParentGlobalID\",\"type\":\"esriFieldTypeGUID\"}]" +
+            "}";
+        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["/arcgis/rest/services/Inspections/FeatureServer?f=json"] = rootJson,
+            ["/arcgis/rest/services/Inspections/FeatureServer/0?f=json"] = originLayerJson,
+            ["/arcgis/rest/services/Inspections/FeatureServer/0/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":1}",
+            ["/arcgis/rest/services/Inspections/FeatureServer/3?f=json"] = destTableJson,
+            ["/arcgis/rest/services/Inspections/FeatureServer/3/query?where=1%3D1&returnCountOnly=true&f=json"] = "{\"count\":2}"
+        };
+        var service = CreateService(new FixtureHttpHandler(responses));
+
+        var artifact = await service.ScanSourceAsync(new GeoservicesDiscoveryRequest
+        {
+            ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+            TimeoutSeconds = 5
+        });
+
+        var originRecord = artifact.FidelityClassifications.Should().ContainSingle(r =>
+            r.SourceId == "resource:Inspections:layer:0" && r.Category == "relationships").Subject;
+        originRecord.Metadata["originKeyField"].Should().Be("GlobalID");
+        originRecord.Metadata["destinationKeyField"].Should().Be("ParentGlobalID");
+
+        var destRecord = artifact.FidelityClassifications.Should().ContainSingle(r =>
+            r.SourceId == "resource:Inspections:table:3" && r.Category == "relationships").Subject;
+        destRecord.Metadata["destinationKeyField"].Should().Be("ParentGlobalID");
+        destRecord.Metadata["originKeyField"].Should().Be("GlobalID");
     }
 
     [Fact]

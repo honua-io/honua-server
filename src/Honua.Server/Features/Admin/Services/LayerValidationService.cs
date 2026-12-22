@@ -151,6 +151,10 @@ internal sealed class LayerValidationService(
                 .ConfigureAwait(false);
             return (externalTable, null);
         }
+        catch (ArgumentException)
+        {
+            return (null, "Mapped external storage connection is not a supported PostgreSQL connection.");
+        }
         catch (Exception ex) when (ex is DbException or TimeoutException or System.Security.Authentication.AuthenticationException or ServiceUnavailableException or DataConnectionUnusableException)
         {
             return (null, "Mapped external storage connection could not be opened.");
