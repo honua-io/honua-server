@@ -41,7 +41,6 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
 
         private static async Task DropRunDatabaseAsync(NpgsqlDataSource server, string runDatabase)
         {
-            NpgsqlConnection.ClearAllPools();
             await using var command = server.CreateCommand($"DROP DATABASE IF EXISTS \"{runDatabase}\" WITH (FORCE);");
             await command.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
@@ -422,14 +421,6 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         {
             try
             {
-                // Flush any idle physical connections Npgsql still holds for the
-                // target database in process-wide pools. The per-test NpgsqlDataSource
-                // is disposed before this runs, but seed/migration paths that opened
-                // connections from a bare connection string can leave pooled backends
-                // that re-appear in pg_stat_activity between the terminate and the drop
-                // (the classic "database is being accessed by other users" race).
-                NpgsqlConnection.ClearAllPools();
-
                 await using var conn = await DataSource.OpenConnectionAsync().ConfigureAwait(false);
 
                 // Terminate any lingering backends so DROP DATABASE is not blocked by
