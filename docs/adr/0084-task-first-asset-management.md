@@ -25,7 +25,7 @@ trunk (amended 2026-12-21).
 >   2026-12-21 rule requiring two-step expand/contract schema changes and
 >   revertible deployments (recorded in a separate migration-policy ADR).
 > - Removed broken link to deleted `../specs/asset-management-rc3.md` and
->   internal planning markers (`NEEDS-MAIN`).
+>   internal planning markers.
 
 ## Context
 Small-government crews need to know today's work, record condition and service
