@@ -155,6 +155,18 @@ public sealed class HarnessEventsTests
         HarnessEvents.MeasuredDurationMs(entries[1], entries[0]).Should().Be(0, "clocks never run backwards in the view");
     }
 
+    [Theory]
+    [InlineData("{\"v\":1,\"seq\":0,\"attempt\":\"1\",\"kind\":\"log\",\"level\":\"info\",\"message\":\"bad \\udce9 name\"}")]
+    [InlineData("{\"v\":1,\"seq\":0,\"attempt\":\"1\",\"kind\":\"artifact\",\"artifact\":{\"name\":\"file\\udce9.tif\",\"sizeBytes\":10}}")]
+    [InlineData("{\"v\":1,\"seq\":0,\"attempt\":\"1\",\"kind\":\"\\udce9\"}")]
+    public void Parse_UnpairedSurrogateEscape_FallsBackToTextWithoutThrowing(string line)
+    {
+        var events = HarnessEvents.Parse(line);
+
+        events.Should().ContainSingle().Which.Kind.Should().Be("text");
+        events[0].Text.Should().Be(line);
+    }
+
     [Fact]
     public void WriteDevkitRun_ProducesV1RecordsThatParseBack()
     {

@@ -43,6 +43,9 @@ public sealed class ErrorHandlingPolicyTests
         // Pure route-table partials and dispatcher files whose handlers live
         // in companion files that *do* carry error-handling scaffolding.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminInfoEndpoints.cs"),
+        // The reads and writes run through AdminLayerAuthoringEndpoints.DisplaySpatial, which shapes the
+        // 400, 404, 409 and 422 problem details.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminLayerAuthoringEndpoints.Extrusion.cs"),
         // Pure route wiring. Request validation and stream failure handling live in
         // AdminLiveStream (400 for an unknown topic, catch of cancellation and IO).
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminLiveEndpoints.cs"),

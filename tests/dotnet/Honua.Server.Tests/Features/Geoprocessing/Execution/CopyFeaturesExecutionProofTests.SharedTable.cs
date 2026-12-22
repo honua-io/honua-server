@@ -132,7 +132,7 @@ public sealed partial class CopyFeaturesExecutionProofTests
 
         var artifacts = new List<string>();
         var context = Substitute.For<IJobExecutionContext>();
-        context.When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
             .Do(c => artifacts.Add(c.ArgAt<string>(0)));
 
         var result = await executor.ExecuteAsync(job, context, CancellationToken.None);

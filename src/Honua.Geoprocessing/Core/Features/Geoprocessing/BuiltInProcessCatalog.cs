@@ -1522,12 +1522,13 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "source.csv",
             Title = "CSV Source",
-            Description = "Parses an inline CSV document into a FeatureCollection, deriving geometry from a WKT column (wkt/geom/geometry/shape/...) or a longitude/latitude column pair (lon/lng/x and lat/y). Managed parser — no native dependency.",
+            Description = "Parses an inline RFC-4180 CSV document (including quoted multi-line fields) into a FeatureCollection, deriving geometry from a WKT/EWKT column (wkt/geom/geometry/shape/...) or a longitude/latitude column pair (lon/lng/x and lat/y). Emits a warning for malformed WKT rows. Managed parser — no native dependency.",
             Category = "source",
             Parameters =
             [
                 Param("inline", "Inline CSV", "CSV document supplied directly, including a header row.", ProcessParameterValueType.Text, required: true),
-                Param("delimiter", "Delimiter", "Single-character field delimiter override. Defaults to comma.", ProcessParameterValueType.Text, defaultValue: ","),
+                Param("delimiter", "Delimiter", "Single-character field delimiter override (including tab). Defaults to comma.", ProcessParameterValueType.Text, defaultValue: ","),
+                Param("srid", "Source SRID", "Optional positive SRID applied to WKT geometries without an EWKT SRID prefix and to coordinate columns (defaults to 4326 for longitude/latitude).", ProcessParameterValueType.Srid),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -1580,6 +1581,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("outFields", "Output Fields", "Optional comma-separated output field allow-list. Defaults to all (*).", ProcessParameterValueType.Text),
                 Param("outSrid", "Output SRID", "Optional output spatial reference (outSR).", ProcessParameterValueType.Srid),
                 Param("pageSize", "Page Size", "Records per page (resultRecordCount). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("token", "ArcGIS Token", "Inline ArcGIS token for immediate use. Prefer tokenSecretReference.", ProcessParameterValueType.Text),
                 Param("tokenSecretReference", "Token Secret Reference", "Secret reference that resolves to an ArcGIS token at execution time.", ProcessParameterValueType.Text),
                 Param("username", "Username", "HTTP Basic username for secured ArcGIS endpoints.", ProcessParameterValueType.Text),
@@ -1602,6 +1604,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("where", "CQL2 Filter", "Optional CQL2-text filter expression.", ProcessParameterValueType.Text),
                 Param("bbox", "Bounding Box", "Optional 'minX,minY,maxX,maxY' bbox filter.", ProcessParameterValueType.Text),
                 Param("pageSize", "Page Size", "Features per page (limit). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("username", "Username", "Optional HTTP Basic username.", ProcessParameterValueType.Text),
                 Param("passwordSecretReference", "Password Secret Reference", "Secret reference that resolves to the HTTP Basic password.", ProcessParameterValueType.Text),
                 Param("since", "Since Watermark", "Optional incremental-extract watermark (ISO-8601 instant), mapped to a datetime open interval.", ProcessParameterValueType.Text),
@@ -1621,6 +1624,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("where", "CQL Filter", "Optional CQL/ECQL predicate sent as CQL_FILTER. Requires an upstream WFS supporting that extension.", ProcessParameterValueType.Text),
                 Param("bbox", "Bounding Box", "Optional 'minX,minY,maxX,maxY' bbox filter.", ProcessParameterValueType.Text),
                 Param("pageSize", "Page Size", "Features per page (count). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("username", "Username", "Optional HTTP Basic username.", ProcessParameterValueType.Text),
                 Param("passwordSecretReference", "Password Secret Reference", "Secret reference that resolves to the HTTP Basic password.", ProcessParameterValueType.Text),
             ],
@@ -1710,7 +1714,10 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
                 Param("batchSize", "Batch Size", "Insert batch size. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
-                Param("batchId", "Batch Id", "Run batch id tagged on every row. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Run batch id tagged on every row and recorded atomically in a transaction receipt so retries do not duplicate committed rows. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("idempotencyColumn", "Idempotency Column", "Optional destination column storing per-row idempotency keys (must be supplied with idempotencyConstraint and idempotencyKey).", ProcessParameterValueType.Text),
+                Param("idempotencyConstraint", "Idempotency Constraint", "Optional unique constraint name on idempotencyColumn used for conflict-safe inserts.", ProcessParameterValueType.Text),
+                Param("idempotencyKey", "Idempotency Key", "Optional logical write key prefix combined with each feature index when idempotencyColumn is supplied.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
