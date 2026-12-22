@@ -1,19 +1,27 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
 
+internal readonly record struct LocalMetricOrigin(double X, double Y);
+
+internal readonly record struct LocalMetricScale(double MetersPerX, double MetersPerY);
+
+internal readonly record struct LocalMetricConversion(
+    double Value,
+    bool UseLocalMetricSpace,
+    bool IsGeographic,
+    double AngularUnitToRadians);
+
 // Projects a geometry into a local tangent-plane metric space centered on its envelope so
 // explicit linear-unit tolerances and distances in generalize/offset match ground meters
 // on geographic (meridian convergence) and Web Mercator (sec(lat) conformal scale) CRSs.
-internal readonly record struct GeometryServiceLocalMetricSpace(
-    double OriginX,
-    double OriginY,
-    double MetersPerX,
-    double MetersPerY)
+internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, LocalMetricScale scale)
 {
+    private const double MeanEarthRadiusMeters = 6_371_000d;
     private const double Wgs84SemiMajorMeters = 6_378_137d;
     private const double Wgs84Flattening = 1d / 298.257223563d;
     private const double Wgs84EccentricitySquared = (2d * Wgs84Flattening) - (Wgs84Flattening * Wgs84Flattening);
@@ -22,57 +30,67 @@ internal readonly record struct GeometryServiceLocalMetricSpace(
     private static readonly double _webMercatorMaxAbsoluteY =
         Wgs84SemiMajorMeters * Math.Log(Math.Tan((Math.PI / 4d) + (WebMercatorMaxAbsoluteLatitudeDegrees * Math.PI / 360d)));
 
-    public static bool TryCreate(
-        Geometry geometry,
-        bool isGeographic,
-        double angularUnitToRadians,
-        out GeometryServiceLocalMetricSpace space)
+    public static LocalMetricConversion ResolveLinearParameter(
+        double valueInUnit,
+        string unitName,
+        (int Srid, bool IsGeographic, double MetersPerNativeUnit) crs)
     {
-        var envelope = geometry.EnvelopeInternal;
-        if (geometry.IsEmpty || envelope.IsNull)
+        var valueMeters = valueInUnit * GeometryServiceRequestParser.GetUnitMultiplier(unitName);
+        if (!double.IsFinite(valueMeters))
         {
-            space = default;
-            return false;
+            return new LocalMetricConversion(double.NaN, false, crs.IsGeographic, Math.PI / 180d);
         }
 
-        var originX = envelope.Centre.X;
-        var originY = envelope.Centre.Y;
-        if (!double.IsFinite(originX) || !double.IsFinite(originY))
+        if (crs.IsGeographic || SpatialReferenceExtensions.IsWebMercatorSrid(crs.Srid))
         {
-            throw new ArgumentException("Geometry coordinates must be finite.");
+            var angularUnitToRadians = crs.MetersPerNativeUnit / MeanEarthRadiusMeters;
+            return new LocalMetricConversion(valueMeters, true, crs.IsGeographic, angularUnitToRadians);
         }
 
-        if (isGeographic)
+        return new LocalMetricConversion(valueMeters / crs.MetersPerNativeUnit, false, false, Math.PI / 180d);
+    }
+
+    public static GeometryServiceLocalMetricSpace? CreateForGeographic(Geometry geometry, double angularUnitToRadians)
+    {
+        var origin = ReadOrigin(geometry);
+        if (origin is null)
         {
-            var unitRadians = double.IsFinite(angularUnitToRadians) && angularUnitToRadians > 0d
-                ? angularUnitToRadians
-                : Math.PI / 180d;
-            var phi = Math.Clamp(originY * unitRadians, -MaxGeographicLatitudeRadians, MaxGeographicLatitudeRadians);
-            var sinPhi = Math.Sin(phi);
-            var cosPhi = Math.Cos(phi);
-            var w = Math.Sqrt(1d - (Wgs84EccentricitySquared * sinPhi * sinPhi));
-            var primeVerticalRadius = Wgs84SemiMajorMeters / w;
-            var meridionalRadius = Wgs84SemiMajorMeters * (1d - Wgs84EccentricitySquared) / (w * w * w);
-            space = new GeometryServiceLocalMetricSpace(
-                originX,
-                originY,
-                primeVerticalRadius * cosPhi * unitRadians,
-                meridionalRadius * unitRadians);
-            return true;
+            return null;
+        }
+
+        var unitRadians = double.IsFinite(angularUnitToRadians) && angularUnitToRadians > 0d
+            ? angularUnitToRadians
+            : Math.PI / 180d;
+        var phi = Math.Clamp(origin.Value.Y * unitRadians, -MaxGeographicLatitudeRadians, MaxGeographicLatitudeRadians);
+        var sinPhi = Math.Sin(phi);
+        var cosPhi = Math.Cos(phi);
+        var w = Math.Sqrt(1d - (Wgs84EccentricitySquared * sinPhi * sinPhi));
+        var primeVerticalRadius = Wgs84SemiMajorMeters / w;
+        var meridionalRadius = Wgs84SemiMajorMeters * (1d - Wgs84EccentricitySquared) / (w * w * w);
+        return new GeometryServiceLocalMetricSpace(
+            origin.Value,
+            new LocalMetricScale(primeVerticalRadius * cosPhi * unitRadians, meridionalRadius * unitRadians));
+    }
+
+    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry)
+    {
+        var origin = ReadOrigin(geometry);
+        if (origin is null)
+        {
+            return null;
         }
 
         // Web Mercator local conformal scale factor is sec(lat) = cosh(y / R),
         // so ground meters per Mercator unit is 1 / cosh(y / R).
-        var clampedY = Math.Clamp(originY, -_webMercatorMaxAbsoluteY, _webMercatorMaxAbsoluteY);
+        var clampedY = Math.Clamp(origin.Value.Y, -_webMercatorMaxAbsoluteY, _webMercatorMaxAbsoluteY);
         var metersPerMercatorUnit = 1d / Math.Cosh(clampedY / Wgs84SemiMajorMeters);
-        space = new GeometryServiceLocalMetricSpace(originX, originY, metersPerMercatorUnit, metersPerMercatorUnit);
-        return true;
+        return new GeometryServiceLocalMetricSpace(origin.Value, new LocalMetricScale(metersPerMercatorUnit, metersPerMercatorUnit));
     }
 
     public Geometry ToMetricCopy(Geometry geometry)
     {
         var copy = geometry.Copy();
-        copy.Apply(new ScaleFilter(OriginX, OriginY, MetersPerX, MetersPerY, forward: true));
+        copy.Apply(new ForwardScaleFilter(origin, scale));
         copy.GeometryChanged();
         return copy;
     }
@@ -85,17 +103,30 @@ internal readonly record struct GeometryServiceLocalMetricSpace(
         }
 
         var copy = metricGeometry.Copy();
-        copy.Apply(new ScaleFilter(OriginX, OriginY, MetersPerX, MetersPerY, forward: false));
+        copy.Apply(new InverseScaleFilter(origin, scale));
         copy.GeometryChanged();
         return copy;
     }
 
-    private sealed class ScaleFilter(
-        double originX,
-        double originY,
-        double metersPerX,
-        double metersPerY,
-        bool forward) : ICoordinateSequenceFilter
+    private static LocalMetricOrigin? ReadOrigin(Geometry geometry)
+    {
+        var envelope = geometry.EnvelopeInternal;
+        if (geometry.IsEmpty || envelope.IsNull)
+        {
+            return null;
+        }
+
+        var originX = envelope.Centre.X;
+        var originY = envelope.Centre.Y;
+        if (!double.IsFinite(originX) || !double.IsFinite(originY))
+        {
+            throw new ArgumentException("Geometry coordinates must be finite.");
+        }
+
+        return new LocalMetricOrigin(originX, originY);
+    }
+
+    private sealed class ForwardScaleFilter(LocalMetricOrigin origin, LocalMetricScale scale) : ICoordinateSequenceFilter
     {
         public bool Done => false;
         public bool GeometryChanged => true;
@@ -104,20 +135,38 @@ internal readonly record struct GeometryServiceLocalMetricSpace(
         {
             var x = seq.GetX(i);
             var y = seq.GetY(i);
-            if (!double.IsFinite(x) || !double.IsFinite(y))
-            {
-                throw new ArgumentException("Geometry coordinates must be finite.");
-            }
-
-            var scaledX = forward ? (x - originX) * metersPerX : originX + (x / metersPerX);
-            var scaledY = forward ? (y - originY) * metersPerY : originY + (y / metersPerY);
-            if (!double.IsFinite(scaledX) || !double.IsFinite(scaledY))
-            {
-                throw new ArgumentException("Geometry coordinates overflow during metric conversion.");
-            }
-
+            EnsureFinite(x, y, "Geometry coordinates must be finite.");
+            var scaledX = (x - origin.X) * scale.MetersPerX;
+            var scaledY = (y - origin.Y) * scale.MetersPerY;
+            EnsureFinite(scaledX, scaledY, "Geometry coordinates overflow during metric conversion.");
             seq.SetX(i, scaledX);
             seq.SetY(i, scaledY);
+        }
+    }
+
+    private sealed class InverseScaleFilter(LocalMetricOrigin origin, LocalMetricScale scale) : ICoordinateSequenceFilter
+    {
+        public bool Done => false;
+        public bool GeometryChanged => true;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            var x = seq.GetX(i);
+            var y = seq.GetY(i);
+            EnsureFinite(x, y, "Geometry coordinates must be finite.");
+            var scaledX = origin.X + (x / scale.MetersPerX);
+            var scaledY = origin.Y + (y / scale.MetersPerY);
+            EnsureFinite(scaledX, scaledY, "Geometry coordinates overflow during metric conversion.");
+            seq.SetX(i, scaledX);
+            seq.SetY(i, scaledY);
+        }
+    }
+
+    private static void EnsureFinite(double x, double y, string message)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            throw new ArgumentException(message);
         }
     }
 }

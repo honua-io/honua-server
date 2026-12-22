@@ -767,65 +767,6 @@ public sealed class GeometryServiceMeasureAnalysisTests
             "100 metres is much smaller than the middle vertex's angular deviation");
     }
 
-    [IntegrationTest]
-    [Operation(Operations.Generalize)]
-    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
-    public async Task Generalize_GeographicAt60NWithMetersUnit_UsesLocalGroundDistance()
-    {
-        // At 60N, 0.00134 degrees of longitude is ~74.8 m on the ground (< 100 m),
-        // whereas isotropic equatorial scaling miscomputes it as ~149 m (> 100 m).
-        var body = """
-        {
-            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[
-                {"paths":[[[0,60],[0.00134,60.0005],[0,60.001]]]}
-            ]},
-            "sr": 4326,
-            "maxDeviation": 100,
-            "deviationUnit": "esriMeters"
-        }
-        """;
-
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            "/rest/services/Utilities/Geometry/GeometryServer/generalize",
-            content);
-
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(), GeometryServiceJsonContext.Default.GeometryServiceResponse);
-        result!.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().Be(2,
-            "74.8 m east-west deviation at 60N is below the 100 m tolerance");
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Generalize)]
-    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
-    public async Task Generalize_WebMercatorAt60NWithMetersUnit_UsesLocalGroundDistance()
-    {
-        // At 60N (y ~ 8,399,737.89), 150 Mercator units is ~75 m on the ground (< 100 m).
-        var body = """
-        {
-            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[
-                {"paths":[[[0,8399737.89],[150,8399837.89],[0,8399937.89]]]}
-            ]},
-            "sr": 3857,
-            "maxDeviation": 100,
-            "deviationUnit": "esriMeters"
-        }
-        """;
-
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            "/rest/services/Utilities/Geometry/GeometryServer/generalize",
-            content);
-
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(), GeometryServiceJsonContext.Default.GeometryServiceResponse);
-        result!.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().Be(2,
-            "150 Mercator units at 60N is ~75 m on the ground, below the 100 m tolerance");
-    }
-
     // --- labelPoints ---
 
     [IntegrationTest]

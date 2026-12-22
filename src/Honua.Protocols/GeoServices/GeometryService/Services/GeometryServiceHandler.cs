@@ -1246,37 +1246,18 @@ internal sealed partial class GeometryServiceHandler(
                 return CreateError(context, 400, deviationError);
             }
 
-            var maxDeviationInSpatialReferenceUnits = maxDeviation;
-            var useLocalMetricSpace = false;
-            var isGeographic = false;
-            var angularUnitToRadians = Math.PI / 180d;
+            var conversion = new LocalMetricConversion(maxDeviation, false, false, Math.PI / 180d);
             var deviationUnit = GeometryServiceRequestParser.GetValue(values, "deviationUnit");
             if (!string.IsNullOrWhiteSpace(deviationUnit))
             {
-                var deviationMeters = maxDeviation * GeometryServiceRequestParser.GetUnitMultiplier(deviationUnit);
-                if (!double.IsFinite(deviationMeters) || deviationMeters <= 0)
+                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
+                    .ConfigureAwait(false);
+                conversion = GeometryServiceLocalMetricSpace.ResolveLinearParameter(
+                    maxDeviation, deviationUnit, (sr!.Value, spatialContext.IsGeographic, spatialContext.MetersPerNativeUnit));
+                if (!double.IsFinite(conversion.Value) || conversion.Value <= 0)
                 {
                     GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
                     return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
-                }
-
-                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
-                    .ConfigureAwait(false);
-                if (spatialContext.IsGeographic || SpatialReferenceExtensions.IsWebMercatorSrid(sr!.Value))
-                {
-                    useLocalMetricSpace = true;
-                    isGeographic = spatialContext.IsGeographic;
-                    angularUnitToRadians = spatialContext.MetersPerNativeUnit / MeanEarthRadiusMeters;
-                    maxDeviationInSpatialReferenceUnits = deviationMeters;
-                }
-                else
-                {
-                    maxDeviationInSpatialReferenceUnits = deviationMeters / spatialContext.MetersPerNativeUnit;
-                    if (!double.IsFinite(maxDeviationInSpatialReferenceUnits) || maxDeviationInSpatialReferenceUnits <= 0)
-                    {
-                        GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
-                        return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
-                    }
                 }
             }
 
@@ -1285,10 +1266,10 @@ internal sealed partial class GeometryServiceHandler(
                 GeometryJsonStrings = geomStrings,
                 GeometryType = geomType,
                 SR = sr!.Value,
-                MaxDeviation = maxDeviationInSpatialReferenceUnits,
-                UseLocalMetricSpace = useLocalMetricSpace,
-                IsGeographic = isGeographic,
-                AngularUnitToRadians = angularUnitToRadians,
+                MaxDeviation = conversion.Value,
+                UseLocalMetricSpace = conversion.UseLocalMetricSpace,
+                IsGeographic = conversion.IsGeographic,
+                AngularUnitToRadians = conversion.AngularUnitToRadians,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -1647,36 +1628,17 @@ internal sealed partial class GeometryServiceHandler(
             // in a per-geometry local tangent-plane metric space so meridian convergence and
             // sec(latitude) scale are respected.
             var offsetUnit = GeometryServiceRequestParser.GetValue(values, "offsetUnit");
-            var offsetDistanceNative = offsetDistance;
-            var useLocalMetricSpace = false;
-            var isGeographic = false;
-            var angularUnitToRadians = Math.PI / 180d;
+            var conversion = new LocalMetricConversion(offsetDistance, false, false, Math.PI / 180d);
             if (!string.IsNullOrWhiteSpace(offsetUnit))
             {
-                var offsetMeters = offsetDistance * GeometryServiceRequestParser.GetUnitMultiplier(offsetUnit);
-                if (!double.IsFinite(offsetMeters))
+                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
+                    .ConfigureAwait(false);
+                conversion = GeometryServiceLocalMetricSpace.ResolveLinearParameter(
+                    offsetDistance, offsetUnit, (sr!.Value, spatialContext.IsGeographic, spatialContext.MetersPerNativeUnit));
+                if (!double.IsFinite(conversion.Value))
                 {
                     GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
                     return CreateError(context, 400, "Parameter 'offsetDistance' overflows after unit conversion.");
-                }
-
-                var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
-                    .ConfigureAwait(false);
-                if (spatialContext.IsGeographic || SpatialReferenceExtensions.IsWebMercatorSrid(sr!.Value))
-                {
-                    useLocalMetricSpace = true;
-                    isGeographic = spatialContext.IsGeographic;
-                    angularUnitToRadians = spatialContext.MetersPerNativeUnit / MeanEarthRadiusMeters;
-                    offsetDistanceNative = offsetMeters;
-                }
-                else
-                {
-                    offsetDistanceNative = offsetMeters / spatialContext.MetersPerNativeUnit;
-                    if (!double.IsFinite(offsetDistanceNative))
-                    {
-                        GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
-                        return CreateError(context, 400, "Parameter 'offsetDistance' overflows after unit conversion.");
-                    }
                 }
             }
 
@@ -1685,13 +1647,13 @@ internal sealed partial class GeometryServiceHandler(
                 GeometryJsonStrings = geomStrings,
                 GeometryType = geomType,
                 SR = sr!.Value,
-                OffsetDistance = offsetDistanceNative,
+                OffsetDistance = conversion.Value,
                 OffsetUnit = offsetUnit,
                 OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
                 BevelRatio = bevelRatio,
-                UseLocalMetricSpace = useLocalMetricSpace,
-                IsGeographic = isGeographic,
-                AngularUnitToRadians = angularUnitToRadians,
+                UseLocalMetricSpace = conversion.UseLocalMetricSpace,
+                IsGeographic = conversion.IsGeographic,
+                AngularUnitToRadians = conversion.AngularUnitToRadians,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -2893,11 +2855,13 @@ internal sealed partial class GeometryServiceHandler(
             .Select(geomJson =>
             {
                 var geometry = ReadGeometry(geomJson);
-                var offsetGeometry = parameters.UseLocalMetricSpace
-                    && GeometryServiceLocalMetricSpace.TryCreate(
-                        geometry, parameters.IsGeographic, parameters.AngularUnitToRadians, out var space)
-                    ? space.FromMetricCopy(GeometryServiceOffset.Draw(space.ToMetricCopy(geometry), joinStyle, parameters))
-                    : GeometryServiceOffset.Draw(geometry, joinStyle, parameters);
+                var space = ResolveLocalMetricSpace(
+                    geometry,
+                    new LocalMetricConversion(
+                        parameters.OffsetDistance, parameters.UseLocalMetricSpace, parameters.IsGeographic, parameters.AngularUnitToRadians));
+                var offsetGeometry = space is null
+                    ? GeometryServiceOffset.Draw(geometry, joinStyle, parameters)
+                    : space.FromMetricCopy(GeometryServiceOffset.Draw(space.ToMetricCopy(geometry), joinStyle, parameters));
                 return parameters.ResultBudget.Add(writer.Write(offsetGeometry));
             })
             .ToList();
@@ -3648,11 +3612,22 @@ internal sealed partial class GeometryServiceHandler(
 
     // The simplifier repairs a polygon it made invalid with a zero-width buffer, which nodes it;
     // lines are simplified without a repair.
+    private static GeometryServiceLocalMetricSpace? ResolveLocalMetricSpace(
+        Geometry geometry,
+        LocalMetricConversion conversion)
+        => !conversion.UseLocalMetricSpace
+            ? null
+            : conversion.IsGeographic
+                ? GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians)
+                : GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry);
+
     private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
     {
-        if (parameters.UseLocalMetricSpace
-            && GeometryServiceLocalMetricSpace.TryCreate(
-                geometry, parameters.IsGeographic, parameters.AngularUnitToRadians, out var space))
+        var space = ResolveLocalMetricSpace(
+            geometry,
+            new LocalMetricConversion(
+                parameters.MaxDeviation, parameters.UseLocalMetricSpace, parameters.IsGeographic, parameters.AngularUnitToRadians));
+        if (space is not null)
         {
             var metric = space.ToMetricCopy(geometry);
             parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(metric)]);
