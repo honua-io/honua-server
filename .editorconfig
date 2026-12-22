@@ -406,3 +406,7 @@ dotnet_diagnostic.CA1870.severity = error
 # (which does not filter SARIF by severity level) does not re-record test findings.
 [tests/**/*.cs]
 dotnet_diagnostic.CA2000.severity = none
+
+[src/**/*.cs]
+dotnet_diagnostic.S2925.severity = none
+dotnet_diagnostic.S3415.severity = none
