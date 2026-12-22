@@ -10,8 +10,8 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureDataAccess
 {
-    private readonly record struct RowMutationResult<T>(T Value, ImmutableArray<FeatureOperationEvidence> Evidence);
-    private readonly record struct EvidenceMutationContext(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
+    internal readonly record struct RowMutationResult<T>(T Value, ImmutableArray<FeatureOperationEvidence> Evidence);
+    internal readonly record struct EvidenceMutationContext(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
 
     private async Task<RowMutationResult<T>> ExecuteEvidenceMutationAsync<T>(
         EvidenceMutationContext context,

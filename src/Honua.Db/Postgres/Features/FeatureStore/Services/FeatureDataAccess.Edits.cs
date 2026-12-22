@@ -1775,7 +1775,7 @@ internal sealed partial class FeatureDataAccess
         return blobs.Count == 0 ? deleted : deleted with { AttachmentBlobs = blobs };
     }
 
-    private void StageAttachmentBlobs(NpgsqlTransaction batchTransaction, IReadOnlyList<DeletedAttachmentBlob> blobs)
+    internal void StageAttachmentBlobs(NpgsqlTransaction batchTransaction, IReadOnlyList<DeletedAttachmentBlob> blobs)
     {
         if (blobs.Count == 0)
         {
@@ -1907,9 +1907,15 @@ internal sealed partial class FeatureDataAccess
         // Replica uploads also require the row transaction so provenance is stamped atomically.
         // A row-level security write check does too: each row is re-selected with the
         // caller's predicate and rolled back when it falls outside it, which the autocommit
-        // bulk INSERT cannot do.
-        if (transaction == null && features.Length > 1 && !outboxActive && !FeatureOperationEvidenceScope.IsActive && ReplicaUploadOriginScope.Current is null &&
-            writeCheck is null)
+        // bulk INSERT cannot do. Creates carrying explicit object IDs (CreateUnderOwnId) also
+        // stay on the single-row path because CreateBatchWithConnectionAsync omits objectid.
+        if (CanUseNonTransactionalCreateBatch(
+                transaction,
+                features,
+                outboxActive,
+                FeatureOperationEvidenceScope.IsActive,
+                ReplicaUploadOriginScope.Current,
+                writeCheck))
         {
             return await ExecuteAdaptiveNonTransactionalCreateBatchAsync(
                 features,
@@ -2117,6 +2123,21 @@ internal sealed partial class FeatureDataAccess
 
         public ImmutableArray<EditOperationResult> Results { get; } = results;
     }
+
+    internal static bool CanUseNonTransactionalCreateBatch(
+        NpgsqlTransaction? transaction,
+        ImmutableArray<Feature> features,
+        bool outboxActive,
+        bool evidenceActive,
+        string? replicaOrigin,
+        SqlFragment? writeCheck)
+        => transaction is null
+            && features.Length > 1
+            && !outboxActive
+            && !evidenceActive
+            && replicaOrigin is null
+            && writeCheck is null
+            && !features.Any(static feature => feature.CreateUnderOwnId);
 
     private static ImmutableArray<T> Slice<T>(ImmutableArray<T> source, int start, int length)
     {
@@ -2456,7 +2477,7 @@ internal sealed partial class FeatureDataAccess
         return result;
     }
 
-    private async Task<RowMutationResult<TResult>> RunRowMutationWithSavepointAsync<TResult>(
+    internal async Task<RowMutationResult<TResult>> RunRowMutationWithSavepointAsync<TResult>(
         EvidenceMutationContext context,
         Func<NpgsqlConnection, NpgsqlTransaction?, CancellationToken, Task<TResult>> mutateAndAppendOutbox,
         CancellationToken cancellationToken)
@@ -2481,8 +2502,19 @@ internal sealed partial class FeatureDataAccess
         catch
         {
             _pendingAttachmentBlobs.DiscardAfter(pendingBlobCount);
-            await batchTransaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            await batchTransaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            if (_pendingAttachmentBlobs.Count == 0 && ReferenceEquals(_attachmentBlobTransaction, batchTransaction))
+            {
+                _attachmentBlobTransaction = null;
+            }
+            try
+            {
+                await batchTransaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+                await batchTransaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
+            {
+                Log.SavepointRollbackFailed(_logger, savepoint, rollbackEx);
+            }
             throw;
         }
     }

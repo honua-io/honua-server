@@ -295,4 +295,30 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
         thrown.InnerException.Should().BeOfType<TimeoutException>();
         rightBatchCalls.Should().Be(1);
     }
+
+    [Fact]
+    public void CanUseNonTransactionalCreateBatch_ReturnsFalseWhenAnyFeatureCreatesUnderOwnId()
+    {
+        var normal = Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty);
+        var ownId = Feature.Create(7001, null, ImmutableDictionary<string, object?>.Empty) with
+        {
+            CreateUnderOwnId = true,
+        };
+
+        FeatureDataAccess.CanUseNonTransactionalCreateBatch(
+            transaction: null,
+            [normal, normal],
+            outboxActive: false,
+            evidenceActive: false,
+            replicaOrigin: null,
+            writeCheck: null).Should().BeTrue();
+
+        FeatureDataAccess.CanUseNonTransactionalCreateBatch(
+            transaction: null,
+            [normal, ownId],
+            outboxActive: false,
+            evidenceActive: false,
+            replicaOrigin: null,
+            writeCheck: null).Should().BeFalse();
+    }
 }

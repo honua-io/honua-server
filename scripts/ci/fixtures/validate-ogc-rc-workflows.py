@@ -159,6 +159,9 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         steps = maps["jobs"]["ogc-maps-conformance"]["steps"]
         checkout = next(step for step in steps if step.get("name") == "Checkout code")
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_sha || github.sha }}")
+        parse = next(step for step in steps if step.get("name") == "Parse results")
+        total_line = next(line for line in parse["run"].splitlines() if line.strip().startswith("TOTAL_TESTS="))
+        self.assertIn("| head -n 1", total_line)
         gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
         base_env = {
             **os.environ,
@@ -168,6 +171,11 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "PASSED_TESTS": "5",
             "FAILED_TESTS": "0",
             "SKIPPED_TESTS": "0",
+            "CORE_PASSED": "true",
+            "COLLECTION_MAP_PASSED": "true",
+            "DATASET_MAP_PASSED": "true",
+            "FORMATS_PASSED": "true",
+            "SPATIAL_PASSED": "true",
         }
         cases = {
             "pass": ({}, 0),
@@ -179,6 +187,12 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "failed-tests": ({"PASSED_TESTS": "4", "FAILED_TESTS": "1"}, 1),
             "count-mismatch": ({"PASSED_TESTS": "4"}, 1),
             "non-numeric-count": ({"SKIPPED_TESTS": ""}, 1),
+            "core-class-missing": ({"CORE_PASSED": "false"}, 1),
+            "collection-map-class-missing": ({"COLLECTION_MAP_PASSED": "false"}, 1),
+            "dataset-map-class-missing": ({"DATASET_MAP_PASSED": "false"}, 1),
+            "formats-class-missing": ({"FORMATS_PASSED": "false"}, 1),
+            "spatial-class-missing": ({"SPATIAL_PASSED": "false"}, 1),
+            "missing-class-env": ({"SPATIAL_PASSED": ""}, 1),
         }
         for name, (overrides, expected_rc) in cases.items():
             with self.subTest(case=name):
