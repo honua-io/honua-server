@@ -30,8 +30,14 @@ internal readonly struct RasterRenderTrace(Activity? activity)
         }
 
         var end = Stopwatch.GetTimestamp();
-        var previous = _span.GetTagItem(phase) is double total ? total : 0d;
-        _span.SetTag(phase, previous + Stopwatch.GetElapsedTime(start, end).TotalMilliseconds);
+        Add(phase, Stopwatch.GetElapsedTime(start, end));
         return end;
+    }
+
+    // Work measured before the span started still counts towards its phase.
+    internal void Add(string phase, TimeSpan elapsed)
+    {
+        var previous = _span?.GetTagItem(phase) is double total ? total : 0d;
+        _span?.SetTag(phase, previous + elapsed.TotalMilliseconds);
     }
 }

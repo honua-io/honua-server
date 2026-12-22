@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Validation.Abstractions;
@@ -45,6 +46,9 @@ public sealed partial class FeatureProviderQueryRouter
         }
 
         public LayerStyleDefinition? Style => _resolved.Style;
+
+        public StyledQuery WithCallerResource(MetadataV2Object callerResource)
+            => new(_router, _layer with { Resource = callerResource }, _resolved);
 
         public Task<FeatureProviderBinding> ResolveBindingAsync(CancellationToken cancellationToken)
             => _router.ResolveRegisteredBindingAsync(_layer, _resolved.Connection, cancellationToken);

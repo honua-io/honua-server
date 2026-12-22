@@ -30,6 +30,22 @@ public sealed class RasterRenderTraceTests
     }
 
     [UnitTest]
+    public void Add_WorkMeasuredBeforeTheSpan_AccumulatesOnItsPhase()
+    {
+        using var span = new Activity("map")
+        {
+            ActivityTraceFlags = ActivityTraceFlags.Recorded,
+            IsAllDataRequested = true
+        };
+        var trace = new RasterRenderTrace(span);
+
+        trace.Add(RasterRenderTrace.Style, TimeSpan.FromMilliseconds(3));
+        trace.Add(RasterRenderTrace.Style, TimeSpan.FromMilliseconds(4));
+
+        span.GetTagItem(RasterRenderTrace.Style).Should().Be(7d);
+    }
+
+    [UnitTest]
     public void Record_MissingOrUnrecordedRequest_SkipsTimingAndTags()
     {
         using var unsampled = new Activity("map") { IsAllDataRequested = true };
@@ -44,6 +60,7 @@ public sealed class RasterRenderTraceTests
             var trace = new RasterRenderTrace(span);
             trace.Start().Should().Be(0);
             trace.Record(RasterRenderTrace.Read, 0).Should().Be(0);
+            trace.Add(RasterRenderTrace.Style, TimeSpan.FromMilliseconds(3));
             span?.TagObjects.Should().BeEmpty();
         }
     }
