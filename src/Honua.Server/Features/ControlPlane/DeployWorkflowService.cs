@@ -1135,10 +1135,22 @@ internal sealed partial class DeployWorkflowService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    await MarkRollbackSubmissionRetryableAsync(rollbackClaim, ex).ConfigureAwait(false);
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            $"Rollback provider submission was not confirmed ({ex.GetType().Name}).")
+                        .ConfigureAwait(false);
                     throw;
                 }
-                updated = BuildRollbackOutcomeRecord(rollbackClaim, observation, operation.ProviderOperationId);
+                if (!IsRollbackConfirmed(observation))
+                {
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            observation.Message ?? $"Rollback backend returned unexpected status '{observation.Status}'.")
+                        .ConfigureAwait(false);
+                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                }
+
+                updated = BuildConfirmedRollbackRecord(rollbackClaim, observation, operation.ProviderOperationId);
 
                 if (!await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
@@ -1157,38 +1169,12 @@ internal sealed partial class DeployWorkflowService
         return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
     }
 
-    private static WorkflowOperationRecord BuildRollbackOutcomeRecord(
-        WorkflowOperationRecord rollbackClaim,
-        DeployObservation observation,
-        string? priorProviderOperationId)
-    {
-        var rollbackNotConfirmed = observation.IsTransientFailure ||
-            observation.Status is not (WorkflowOperationStatus.RollbackRequested
+    private static bool IsRollbackConfirmed(DeployObservation observation)
+        => !observation.IsTransientFailure &&
+            observation.Status is WorkflowOperationStatus.RollbackRequested
                 or WorkflowOperationStatus.RolledBack
                 or WorkflowOperationStatus.Failed
-                or WorkflowOperationStatus.ManualInterventionRequired);
-        return rollbackNotConfirmed
-            ? BuildUnconfirmedRollbackRecord(rollbackClaim, observation, priorProviderOperationId)
-            : BuildConfirmedRollbackRecord(rollbackClaim, observation, priorProviderOperationId);
-    }
-
-    private static WorkflowOperationRecord BuildUnconfirmedRollbackRecord(
-        WorkflowOperationRecord rollbackClaim,
-        DeployObservation observation,
-        string? priorProviderOperationId)
-        => rollbackClaim with
-        {
-            Status = WorkflowOperationStatus.RollbackRequested,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            CompletedAt = null,
-            ProviderOperationId = observation.ProviderOperationId ?? priorProviderOperationId,
-            CurrentPhase = RollbackSubmissionRetryablePhase,
-            ErrorMessage = observation.Message
-                ?? (observation.IsTransientFailure
-                    ? "Rollback provider submission encountered a transient error and will be retried."
-                    : $"Rollback backend returned unexpected status '{observation.Status}'; retry is allowed."),
-            Deploy = PendingRollbackRetry(rollbackClaim.Deploy!)
-        };
+                or WorkflowOperationStatus.ManualInterventionRequired;
 
     // The recorded attempt makes the reconciler re-drive the provider rollback on its bounded budget.
     private static DeployOperationSpec PendingRollbackRetry(DeployOperationSpec deploy)
@@ -1231,7 +1217,7 @@ internal sealed partial class DeployWorkflowService
 
     private async Task MarkRollbackSubmissionRetryableAsync(
         WorkflowOperationRecord rollbackClaim,
-        Exception submissionException)
+        string reason)
     {
         var workflowStore = _workflowStore;
         if (workflowStore == null)
@@ -1247,7 +1233,7 @@ internal sealed partial class DeployWorkflowService
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentPhase = RollbackSubmissionRetryablePhase,
-                ErrorMessage = $"Rollback provider submission was not confirmed ({submissionException.GetType().Name}).",
+                ErrorMessage = reason,
                 Deploy = PendingRollbackRetry(current.Deploy!)
             };
 

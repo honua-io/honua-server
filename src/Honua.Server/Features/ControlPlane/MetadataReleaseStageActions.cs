@@ -162,7 +162,7 @@ internal sealed class MetadataReleaseDataJobDispatcher(
             if (DateTimeOffset.UtcNow > deadline)
             {
                 await RequestCancellationBestEffortAsync(jobStore, jobOperationId).ConfigureAwait(false);
-                throw new TimeoutException($"Data-populate job '{jobOperationId}' did not complete within {MaxWait}.");
+                throw new DataPopulateDeadlineException($"Data-populate job '{jobOperationId}' did not complete within {MaxWait}.");
             }
 
             await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
@@ -202,6 +202,9 @@ internal sealed class MetadataReleaseDataJobDispatcher(
     }
 
 }
+
+// The job outran its deadline, unlike a dependency timeout that a later pass can retry.
+internal sealed class DataPopulateDeadlineException(string message) : TimeoutException(message);
 
 internal sealed class MetadataReleaseActivator(IServiceScopeFactory scopeFactory) : IMetadataReleaseActivator
 {

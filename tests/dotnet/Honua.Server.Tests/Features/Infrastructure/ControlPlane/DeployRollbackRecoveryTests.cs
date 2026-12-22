@@ -107,6 +107,28 @@ public sealed class DeployRollbackRecoveryTests
     }
 
     [UnitTest]
+    public async Task RequestRollbackAsync_TransientFailureLosesToAConcurrentObservation_StillRecordsTheRetry()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("aws-lambda-gitops");
+        backend.TargetKind.Returns(DeployTargetKind.AwsLambda);
+        const string operationId = "dep-interleaved";
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            var claimed = (await harness.Store.GetAsync(operationId))!;
+            await harness.Store.TrySetAsync(claimed with { CurrentPhase = "Observed while the provider call was running." });
+            return new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." };
+        });
+        await harness.Store.TryCreateAsync(CreateDeployOperation(new DeploySeed { OperationId = operationId, TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling }));
+
+        var updated = await CreateDeployService(harness.Store, backend, CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops"))
+            .RequestRollbackAsync(operationId, "alice", "bad deploy");
+
+        updated!.Deploy!.Parameters.Should().ContainKey(DeployWorkflowReconciler.RollbackTransientAttemptsParameterKey);
+    }
+
+    [UnitTest]
     public async Task DeployReconciler_ForwardStatusOutlastsTheRollbackTimeout_RequiresManualIntervention()
     {
         var harness = new RecordingWorkflowHarness();

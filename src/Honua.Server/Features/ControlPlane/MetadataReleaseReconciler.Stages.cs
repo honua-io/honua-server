@@ -25,7 +25,7 @@ internal sealed partial class MetadataReleaseReconciler
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (ex is not TimeoutException && ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
+            if (ex is not DataPopulateDeadlineException && ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
             {
                 throw;
             }
