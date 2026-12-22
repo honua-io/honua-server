@@ -285,12 +285,27 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
 
         # A not_applicable result claiming a governed test_id must still pass revision validation.
         mismatched = test_mod.envelope()
-        mismatched["server_commit"] = "f" * 40
+        mismatched["fixture_revision"] = "other-fixture-revision"
         mismatched["results"] = [
             {**mismatched["results"][0], "test_case_id": "case-a", "status": "not_applicable"},
         ]
         verdict = test_mod.only_verdict([req], [("b.cert.json", mismatched)])
         self.assertEqual(verdict["result"], "fail")
+        self.assertIn("revision-mismatch", test_mod.blocker_codes(verdict))
+
+        # A not_applicable result claiming two governed rows must fail ambiguous-resolution.
+        req_two = test_mod.requirement(operation="other-op", test_ids=["case-a"])
+        ambiguous = test_mod.envelope()
+        ambiguous["results"] = [
+            {**ambiguous["results"][0], "test_case_id": "case-a", "status": "not_applicable"},
+        ]
+        verdicts = test_mod.module.verify_release(
+            test_mod.requirements_document(req, req_two),
+            [("c.cert.json", ambiguous)],
+            test_mod.candidate(),
+        )
+        self.assertEqual(verdicts[0]["result"], "fail")
+        self.assertIn("ambiguous-resolution", test_mod.blocker_codes(verdicts[0]))
 
     def test_mcp_live_certification_bounds_contracts_skipped(self) -> None:
         mod = load_module("verify_mcp", "scripts/certification/verify_mcp_live_certification.py")
