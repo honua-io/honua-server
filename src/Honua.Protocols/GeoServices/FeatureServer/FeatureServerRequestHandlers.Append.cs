@@ -448,10 +448,11 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
-    private static bool TryGetAppendAttribute(
-        IReadOnlyDictionary<string, object?> attributes,
+    private static bool TryGetAppendAttribute<TAttributes>(
+        TAttributes attributes,
         string fieldName,
         out object? value)
+        where TAttributes : IReadOnlyDictionary<string, object?>
     {
         if (attributes.TryGetValue(fieldName, out value))
         {
