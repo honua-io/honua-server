@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -12,6 +13,10 @@ namespace Honua.Analyzers;
 internal static class RefusedLayerBroadCatchAnalysis
 {
     private const string MapsAttributeName = "MapsResourceAccessDenied";
+
+    private static readonly SymbolDisplayFormat FullTypeNameFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
 
     public static void AnalyzeCatchClause(SyntaxNodeAnalysisContext context)
     {
@@ -204,9 +209,16 @@ internal static class RefusedLayerBroadCatchAnalysis
 
     private static bool DelegatesToCanonicalMapper(CatchClauseSyntax catchClause, SyntaxNodeAnalysisContext context)
     {
-        var exceptionSymbol = catchClause.Declaration is null
-            ? null
-            : context.SemanticModel.GetDeclaredSymbol(catchClause.Declaration, context.CancellationToken);
+        if (catchClause.Declaration is null)
+        {
+            return false;
+        }
+
+        var exceptionSymbol = context.SemanticModel.GetDeclaredSymbol(catchClause.Declaration, context.CancellationToken);
+        if (exceptionSymbol is null)
+        {
+            return false;
+        }
 
         foreach (var node in catchClause.Block.DescendantNodes(RefusedLayerSyntaxHelpers.IsUnconditionalCatchNode))
         {
@@ -216,12 +228,13 @@ internal static class RefusedLayerBroadCatchAnalysis
             }
 
             var method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
-            if (!IsCanonicalMapperCall(invocation, method))
+            if (!IsCanonicalMapperCall(method, out var isExceptionMapperMap)
+                || !InvocationPassesSymbol(invocation, exceptionSymbol, context))
             {
                 continue;
             }
 
-            if (exceptionSymbol is null || InvocationPassesSymbol(invocation, exceptionSymbol, context))
+            if (MapperResultIsReturned(invocation, catchClause, isExceptionMapperMap, context))
             {
                 return true;
             }
@@ -230,26 +243,262 @@ internal static class RefusedLayerBroadCatchAnalysis
         return false;
     }
 
-    private static bool IsCanonicalMapperCall(InvocationExpressionSyntax invocation, IMethodSymbol? method)
+    private static bool IsCanonicalMapperCall(IMethodSymbol? method, out bool isExceptionMapperMap)
     {
-        if (method is not null && RefusedLayerSyntaxHelpers.HasAttributeNamed(method, MapsAttributeName))
+        isExceptionMapperMap = false;
+        if (method is null)
+        {
+            return false;
+        }
+
+        if (RefusedLayerSyntaxHelpers.HasAttributeNamed(method, MapsAttributeName))
         {
             return true;
         }
 
-        var methodName = method?.Name ?? RefusedLayerSyntaxHelpers.GetInvokedMethodName(invocation);
-        var typeName = method?.ContainingType?.Name ?? RefusedLayerSyntaxHelpers.GetReceiverTypeOrIdentifierName(invocation);
-        return methodName is not null && IsCanonicalTypeAndMethod(typeName, methodName);
+        var fullTypeName = method.ContainingType?.ToDisplayString(FullTypeNameFormat);
+        if (string.Equals(fullTypeName, "Honua.Infrastructure.Models.ExceptionMapper", StringComparison.Ordinal)
+            && string.Equals(method.Name, "Map", StringComparison.Ordinal))
+        {
+            isExceptionMapperMap = true;
+            return true;
+        }
+
+        return (string.Equals(fullTypeName, "Honua.Infrastructure.Models.StandardErrorHelpers", StringComparison.Ordinal)
+                && (string.Equals(method.Name, "CreateFromException", StringComparison.Ordinal)
+                    || string.Equals(method.Name, "CreateQueryFailure", StringComparison.Ordinal)))
+            || (string.Equals(fullTypeName, "Honua.Protocols.OData.Services.ODataUtilityService", StringComparison.Ordinal)
+                && string.Equals(method.Name, "CreateODataFailure", StringComparison.Ordinal));
     }
 
-    private static bool IsCanonicalTypeAndMethod(string? typeName, string methodName)
-        => (string.Equals(typeName, "StandardErrorHelpers", StringComparison.Ordinal)
-                && (string.Equals(methodName, "CreateFromException", StringComparison.Ordinal)
-                    || string.Equals(methodName, "CreateQueryFailure", StringComparison.Ordinal)))
-            || (string.Equals(typeName, "ODataUtilityService", StringComparison.Ordinal)
-                && string.Equals(methodName, "CreateODataFailure", StringComparison.Ordinal))
-            || (string.Equals(typeName, "ExceptionMapper", StringComparison.Ordinal)
-                && string.Equals(methodName, "Map", StringComparison.Ordinal));
+    private static bool MapperResultIsReturned(
+        InvocationExpressionSyntax invocation,
+        CatchClauseSyntax catchClause,
+        bool isExceptionMapperMap,
+        SyntaxNodeAnalysisContext context)
+    {
+        var unwrappedParent = GetParentSkippingParensAndAwait(invocation);
+        if (!isExceptionMapperMap)
+        {
+            if (unwrappedParent is ReturnStatementSyntax returnStmt)
+            {
+                return !HasBypassErrorReturn(catchClause, returnStmt, null, false, context);
+            }
+
+            if (unwrappedParent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator }
+                && context.SemanticModel.GetDeclaredSymbol(declarator, context.CancellationToken) is ILocalSymbol local
+                && !IsLocalReassignedOrPassedByRef(catchClause.Block, local, context))
+            {
+                var consumer = FindUnconditionalResultConsumer(catchClause.Block, local, context);
+                return consumer is not null && !HasBypassErrorReturn(catchClause, consumer, local, false, context);
+            }
+
+            return false;
+        }
+
+        if (IsDirectStatusCodeAccessInReturnOrThrow(invocation, out var directConsumer))
+        {
+            return !HasBypassErrorReturn(catchClause, directConsumer, null, true, context);
+        }
+
+        if (unwrappedParent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax mappedDeclarator }
+            && context.SemanticModel.GetDeclaredSymbol(mappedDeclarator, context.CancellationToken) is ILocalSymbol mappedLocal
+            && !IsLocalReassignedOrPassedByRef(catchClause.Block, mappedLocal, context))
+        {
+            var consumer = FindUnconditionalStatusCodeConsumer(catchClause.Block, mappedLocal, context);
+            return consumer is not null && !HasBypassErrorReturn(catchClause, consumer, mappedLocal, true, context);
+        }
+
+        return false;
+    }
+
+    private static SyntaxNode? GetParentSkippingParensAndAwait(SyntaxNode node)
+    {
+        var parent = node.Parent;
+        while (parent is ParenthesizedExpressionSyntax or AwaitExpressionSyntax)
+        {
+            parent = parent.Parent;
+        }
+
+        return parent;
+    }
+
+    private static bool IsDirectStatusCodeAccessInReturnOrThrow(
+        InvocationExpressionSyntax invocation,
+        out StatementSyntax consumer)
+    {
+        consumer = null!;
+        var parent = invocation.Parent;
+        while (parent is ParenthesizedExpressionSyntax)
+        {
+            parent = parent.Parent;
+        }
+
+        if (parent is not MemberAccessExpressionSyntax memberAccess
+            || !string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var statement = memberAccess.FirstAncestorOrSelf<StatementSyntax>();
+        if (statement is ReturnStatementSyntax or ThrowStatementSyntax)
+        {
+            consumer = statement;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static StatementSyntax? FindUnconditionalResultConsumer(
+        BlockSyntax block,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var node in block.DescendantNodes(RefusedLayerSyntaxHelpers.IsUnconditionalCatchNode))
+        {
+            if (node is ReturnStatementSyntax { Expression: { } expr } returnStmt
+                && IsIdentifierForSymbol(UnwrapParensAndAwait(expr), local, context))
+            {
+                return returnStmt;
+            }
+
+            if (node is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax memberAccess
+                } call
+                && string.Equals(memberAccess.Name.Identifier.Text, "ExecuteAsync", StringComparison.Ordinal)
+                && IsIdentifierForSymbol(RefusedLayerSyntaxHelpers.UnwrapParentheses(memberAccess.Expression), local, context))
+            {
+                return call.FirstAncestorOrSelf<StatementSyntax>();
+            }
+        }
+
+        return null;
+    }
+
+    private static StatementSyntax? FindUnconditionalStatusCodeConsumer(
+        BlockSyntax block,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var node in block.DescendantNodes(RefusedLayerSyntaxHelpers.IsUnconditionalCatchNode))
+        {
+            if (node is ReturnStatementSyntax { Expression: { } returnExpr } returnStmt
+                && ExpressionReadsStatusCode(returnExpr, local, context))
+            {
+                return returnStmt;
+            }
+
+            if (node is ThrowStatementSyntax { Expression: { } thrownExpr } throwStmt
+                && IsRpcExceptionExpression(thrownExpr, context)
+                && ExpressionReadsStatusCode(thrownExpr, local, context))
+            {
+                return throwStmt;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ExpressionReadsStatusCode(
+        ExpressionSyntax expression,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var memberAccess in expression.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>())
+        {
+            if (string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal)
+                && IsIdentifierForSymbol(RefusedLayerSyntaxHelpers.UnwrapParentheses(memberAccess.Expression), local, context))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsLocalReassignedOrPassedByRef(
+        BlockSyntax block,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var node in block.DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody))
+        {
+            if (node is AssignmentExpressionSyntax assignment
+                && SymbolEqualityComparer.Default.Equals(
+                    context.SemanticModel.GetSymbolInfo(assignment.Left, context.CancellationToken).Symbol,
+                    local))
+            {
+                return true;
+            }
+
+            if (node is ArgumentSyntax argument
+                && !argument.RefKindKeyword.IsKind(SyntaxKind.None)
+                && !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword)
+                && SymbolEqualityComparer.Default.Equals(
+                    context.SemanticModel.GetSymbolInfo(argument.Expression, context.CancellationToken).Symbol,
+                    local))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasBypassErrorReturn(
+        CatchClauseSyntax catchClause,
+        StatementSyntax allowedConsumer,
+        ILocalSymbol? local,
+        bool isExceptionMapperMap,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var node in catchClause.Block.DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody))
+        {
+            if (node is not ReturnStatementSyntax { Expression: { } expr } ret
+                || ret == allowedConsumer
+                || !IsErrorReturnExpression(expr, context))
+            {
+                continue;
+            }
+
+            if (local is null)
+            {
+                return true;
+            }
+
+            var usesMapper = isExceptionMapperMap
+                ? ExpressionReadsStatusCode(expr, local, context)
+                : IsIdentifierForSymbol(UnwrapParensAndAwait(expr), local, context);
+            if (!usesMapper)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ExpressionSyntax UnwrapParensAndAwait(ExpressionSyntax expression)
+    {
+        expression = RefusedLayerSyntaxHelpers.UnwrapParentheses(expression);
+        while (expression is AwaitExpressionSyntax awaitExpr)
+        {
+            expression = RefusedLayerSyntaxHelpers.UnwrapParentheses(awaitExpr.Expression);
+        }
+
+        return expression;
+    }
+
+    private static bool IsIdentifierForSymbol(
+        ExpressionSyntax expression,
+        ISymbol target,
+        SyntaxNodeAnalysisContext context)
+        => expression is IdentifierNameSyntax
+            && SymbolEqualityComparer.Default.Equals(
+                context.SemanticModel.GetSymbolInfo(expression, context.CancellationToken).Symbol,
+                target);
 
     private static bool InvocationPassesSymbol(
         InvocationExpressionSyntax invocation,

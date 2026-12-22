@@ -16,6 +16,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
         using Honua.Core.Exceptions;
+        using Honua.Infrastructure.Models;
 
         public sealed class BadHandlers
         {
@@ -188,6 +189,79 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 catch (Exception ex) when (ex is not OtherExceptions.ResourceAccessDeniedException) { return Results.StatusCode(500); }
             }
 
+            public async Task<IResult> DiscardedStandardErrorMapper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    _ = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    return Results.StatusCode(500);
+                }
+            }
+
+            public async Task<IResult> OverwrittenMapperResult(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    result = Results.StatusCode(500);
+                    return result;
+                }
+            }
+
+            public async Task<IResult> ExceptionMapperDetailOnly(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    var mapped = ExceptionMapper.Map(ex);
+                    _ = mapped.Detail;
+                    return Results.StatusCode(500);
+                }
+            }
+
+            public async Task<IResult> DiscardedExceptionMapper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    _ = ExceptionMapper.Map(ex);
+                    return Results.StatusCode(500);
+                }
+            }
+
+            public async Task<IResult> ConditionalBypassBeforeMapperReturn(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    if (flag)
+                    {
+                        return Results.StatusCode(500);
+                    }
+
+                    return result;
+                }
+            }
+
+            public async Task<IResult> WrongNamespaceCanonicalMapper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return WrongMappers.StandardErrorHelpers.CreateFromException(ctx, ex); }
+            }
+
+            public async Task<IResult> TernaryDropsMapperResult(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    return flag ? result : Results.StatusCode(500);
+                }
+            }
+
             private Task ResolveLocalAsync() => _mask.ResolveAsync();
         }
         """;
@@ -197,6 +271,8 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
         using Honua.Core.Exceptions;
+        using Honua.Infrastructure.Models;
+        using Honua.Protocols.OData.Services;
 
         public sealed class GoodHandlers
         {
@@ -260,6 +336,32 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 catch (Exception ex) { var m = ExceptionMapper.Map(ex); return Results.StatusCode(m.StatusCode); }
             }
 
+            public async Task<IResult> UsesStoredCreateFromException(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    return result;
+                }
+            }
+
+            public async Task UsesExecutedCreateQueryFailure(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q");
+                    await result.ExecuteAsync(ctx);
+                }
+            }
+
+            public async Task<IResult> UsesDirectExceptionMapperStatusCode(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return Results.StatusCode(ExceptionMapper.Map(ex).StatusCode); }
+            }
+
             public async Task<IResult> UsesAttributedMapper(HttpContext ctx)
             {
                 try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
@@ -305,7 +407,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
-        Assert.Equal(25, hn0006a.Length);
+        Assert.Equal(32, hn0006a.Length);
         Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
@@ -324,6 +426,13 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Contains(messages, m => m.Contains("'UnnamedCatchUnrelatedFilter'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'WrongNamespaceSiblingCatch'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'WrongNamespaceNegatedFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'DiscardedStandardErrorMapper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'OverwrittenMapperResult'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ExceptionMapperDetailOnly'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'DiscardedExceptionMapper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ConditionalBypassBeforeMapperReturn'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'WrongNamespaceCanonicalMapper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'TernaryDropsMapperResult'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -390,6 +499,6 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
-        Assert.Equal(25, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Equal(32, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }

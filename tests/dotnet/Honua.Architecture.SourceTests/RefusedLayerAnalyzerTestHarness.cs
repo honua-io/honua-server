@@ -23,8 +23,8 @@ internal static class RefusedLayerAnalyzerTestHarness
         [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
         public sealed class ChecksFieldMaskAtCallerAttribute : Attribute { }
 
-        public interface IResult { }
-        public sealed class FakeResult : IResult { }
+        public interface IResult { Task ExecuteAsync(HttpContext ctx); }
+        public sealed class FakeResult : IResult { public Task ExecuteAsync(HttpContext ctx) => Task.CompletedTask; }
         public sealed class ODataBatchResponseItem { }
         public sealed class RpcException : Exception { public RpcException(string msg) : base(msg) { } }
         public sealed class HttpResponse { public int StatusCode { get; set; } }
@@ -35,22 +35,36 @@ internal static class RefusedLayerAnalyzerTestHarness
             public static IResult StatusCode(int code) => new FakeResult();
         }
 
-        public static class StandardErrorHelpers
+        namespace Honua.Infrastructure.Models
         {
-            public static IResult CreateFromException(HttpContext ctx, Exception ex) => new FakeResult();
-            public static IResult CreateQueryFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
-            public static IResult CreateReadFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+            public static class StandardErrorHelpers
+            {
+                public static IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+                public static IResult CreateQueryFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+                public static IResult CreateReadFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+            }
+
+            public static class ExceptionMapper
+            {
+                public static (int StatusCode, string Detail) Map(System.Exception ex) => (500, "err");
+                public static bool IsLayerSourceRefusal(System.Exception ex) => false;
+            }
         }
 
-        public static class ODataUtilityService
+        namespace Honua.Protocols.OData.Services
         {
-            public static IResult CreateODataFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+            public static class ODataUtilityService
+            {
+                public static IResult CreateODataFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+            }
         }
 
-        public static class ExceptionMapper
+        namespace WrongMappers
         {
-            public static (int StatusCode, string Detail) Map(Exception ex) => (500, "err");
-            public static bool IsLayerSourceRefusal(Exception ex) => false;
+            public static class StandardErrorHelpers
+            {
+                public static IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+            }
         }
 
         public interface IFieldMaskSource { Task ResolveAsync(); }
