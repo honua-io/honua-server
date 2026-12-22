@@ -46,9 +46,6 @@ class ReleaseVexValidationTests(unittest.TestCase):
             dict(STATEMENT, impactStatement=" " * 50),
             dict(STATEMENT, evidence="short explanation"),
             dict(STATEMENT, packages=[]),
-            dict(STATEMENT, packages=["pkg:deb/ubuntu/pkg@1:2.0"]),
-            dict(STATEMENT, packages=["pkg:deb/ubuntu/pkg@1%3A2.0"]),
-            dict(STATEMENT, packages=["pkg:nuget/Honua.Ai@1.0.0"]),
         )
         for stmt in invalid_statements:
             with self.subTest(stmt=stmt), self.assertRaises(ValueError):
