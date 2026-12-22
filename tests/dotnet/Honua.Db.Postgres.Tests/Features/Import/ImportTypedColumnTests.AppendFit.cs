@@ -142,10 +142,10 @@ public sealed partial class ImportTypedColumnTests
         public string PhysicalTable { get; set; } = string.Empty;
 
         public Task<ImportResult> AppendAsync(string fileName, string content, string? appendOnceId = null)
-            => LoadAsync(new LoadInput(ImportLoadMode.Append, fileName, content, appendOnceId));
+            => LoadAsync(new LoadInput { Mode = ImportLoadMode.Append, FileName = fileName, Content = content, AppendOnceId = appendOnceId });
 
         public Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
-            => LoadAsync(new LoadInput(mode, fileName, content));
+            => LoadAsync(new LoadInput { Mode = mode, FileName = fileName, Content = content });
 
         private async Task<ImportResult> LoadAsync(LoadInput input)
         {
@@ -164,6 +164,15 @@ public sealed partial class ImportTypedColumnTests
             });
         }
 
-        private sealed record LoadInput(ImportLoadMode Mode, string FileName, string Content, string? AppendOnceId = null);
+        private sealed record LoadInput
+        {
+            public required ImportLoadMode Mode { get; init; }
+
+            public required string FileName { get; init; }
+
+            public required string Content { get; init; }
+
+            public string? AppendOnceId { get; init; }
+        }
     }
 }

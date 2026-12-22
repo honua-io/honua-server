@@ -247,14 +247,22 @@ internal sealed partial class FileImportJobExecutor(
 
     private sealed record MaterializeObjectStoreArgs(IServiceProvider Services, ImportRequest Request, long FileSize);
 
-    private sealed record MaterializedObjectStoreInput(
-        ImportRequest Request,
-        Stream? MaterializedStream,
-        string? MaterializedTemp,
-        ICloudFileStorage? StagedCloud,
-        string? StagedCloudFileId,
-        bool StagedCopyIsReproducible,
-        bool NeedsFullTextScan);
+    private sealed record MaterializedObjectStoreInput
+    {
+        public required ImportRequest Request { get; init; }
+
+        public Stream? MaterializedStream { get; init; }
+
+        public string? MaterializedTemp { get; init; }
+
+        public ICloudFileStorage? StagedCloud { get; init; }
+
+        public string? StagedCloudFileId { get; init; }
+
+        public bool StagedCopyIsReproducible { get; init; }
+
+        public bool NeedsFullTextScan { get; init; }
+    }
 
     private static async Task<MaterializedObjectStoreInput> MaterializeObjectStoreInputAsync(
         MaterializeObjectStoreArgs args,
@@ -279,7 +287,16 @@ internal sealed partial class FileImportJobExecutor(
         var stream = materialized.DisposeStream ? active.FileStream : null;
         var temp = materialized.DeleteLocalFile ? active.LocalFilePath : null;
         var deleteCloud = materialized.DeleteCloudFile && cloud is not null;
-        return new(active, stream, temp, deleteCloud ? cloud : null, deleteCloud ? active.CloudFileId : null, deleteCloud, validatingReader.NeedsFullTextScan);
+        return new MaterializedObjectStoreInput
+        {
+            Request = active,
+            MaterializedStream = stream,
+            MaterializedTemp = temp,
+            StagedCloud = deleteCloud ? cloud : null,
+            StagedCloudFileId = deleteCloud ? active.CloudFileId : null,
+            StagedCopyIsReproducible = deleteCloud,
+            NeedsFullTextScan = validatingReader.NeedsFullTextScan,
+        };
     }
 
     private static JobExecutionResult Completed(IReadOnlyList<string>? warnings)
