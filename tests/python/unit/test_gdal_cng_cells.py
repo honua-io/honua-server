@@ -17,10 +17,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-LIB = HERE.parent / "lib"
-LANES_GDAL = HERE.parent / "lanes" / "gdal"
-REPO = HERE.parents[2]
+REPO = Path(__file__).resolve().parents[3]
+ROSTER = REPO / "certification" / "bounded-roster"
+LIB = ROSTER / "lib"
+LANES_GDAL = ROSTER / "lanes" / "gdal"
 REQUIREMENTS = REPO / "certification" / "client-protocol-requirements.v1.json"
 
 
