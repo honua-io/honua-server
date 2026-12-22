@@ -109,7 +109,7 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         var body = await PostUpsertOnAsync("gauge", WithGauge("source-renamed", 0.1));
 
         using var document = JsonDocument.Parse(body);
-        document.RootElement.GetProperty("error").GetRawText().Should().Contain("published over a source table");
+        document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(405, body);
         (await CountStoredAsync("source-stored")).Should().Be(2);
         (await CountStoredAsync("source-renamed")).Should().Be(0);
     }
