@@ -173,7 +173,7 @@ internal sealed partial class ExecutionJobReconciler(
         catch (Exception ex) when (licenseCancellation.IsCancellationRequested && ex is not OutOfMemoryException)
         {
             reconcileOutcome = "license_expired";
-            await FailExpiredJobAsync(operationId, persistedSuccess).ConfigureAwait(false);
+            await FailExpiredJobAsync(operationId, persistedSuccess ? LateSuccessHandling.Replace : LateSuccessHandling.Preserve).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -266,113 +266,6 @@ internal sealed partial class ExecutionJobReconciler(
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 Log.ExecutionJobLeaseCleanupFailed(logger, operationId, exception.GetType().Name);
-            }
-        }
-    }
-
-    private async Task FailExpiredJobAsync(string operationId, bool replaceLateSuccess)
-    {
-        var job = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
-        if (job is null || (job.Status.IsTerminal() && !(replaceLateSuccess && job.Status == ExecutionJobStatus.Succeeded)))
-        {
-            return;
-        }
-
-        var cancelConfirmed = await TryCancelExpiredProviderJobAsync(job).ConfigureAwait(false);
-        if (!cancelConfirmed)
-        {
-            await RecordLicenseExpiryPendingCancelAsync(operationId, replaceLateSuccess).ConfigureAwait(false);
-            return;
-        }
-
-        await RecordLicenseExpiredFailedAsync(operationId, replaceLateSuccess).ConfigureAwait(false);
-    }
-
-    private async Task<bool> TryCancelExpiredProviderJobAsync(ExecutionJobRecord job)
-    {
-        var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
-        if (backend is null || (job.Status == ExecutionJobStatus.Queued
-            && !ExecutionJobCancellationHelper.HasSubmittedProviderMarker(job)
-            && !string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal)))
-        {
-            return true;
-        }
-
-        try
-        {
-            // Cancellation of the provider workload must use a token independent of the expired license.
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await backend.CancelAsync(job, timeout.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.ExecutionJobReconcileFailed(logger, job.OperationId, ex);
-            return false;
-        }
-    }
-
-    private async Task RecordLicenseExpiryPendingCancelAsync(string operationId, bool replaceLateSuccess)
-    {
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
-            if (current is null || (current.Status.IsTerminal() &&
-                !(replaceLateSuccess && current.Status == ExecutionJobStatus.Succeeded)))
-            {
-                break;
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var pending = current with
-            {
-                Status = current.Status.IsTerminal() ? ExecutionJobStatus.Running : current.Status,
-                ErrorMessage = "license expired",
-                CurrentPhase = "Cancelling: license expired (provider cancel pending retry)",
-                UpdatedAt = now,
-                CompletedAt = null,
-                CancellationRequestedAt = current.CancellationRequestedAt ?? now,
-                ArtifactReferences = [],
-                PercentComplete = null,
-                NextRetryAt = null
-            };
-            if (await jobStore.TrySetAsync(pending, cancellationToken: CancellationToken.None).ConfigureAwait(false))
-            {
-                break;
-            }
-        }
-    }
-
-    private async Task RecordLicenseExpiredFailedAsync(string operationId, bool replaceLateSuccess)
-    {
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            var current = await jobStore.GetAsync(operationId, CancellationToken.None).ConfigureAwait(false);
-            if (current is null || (current.Status.IsTerminal() &&
-                !(replaceLateSuccess && current.Status == ExecutionJobStatus.Succeeded)))
-            {
-                break;
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var failed = current with
-            {
-                Status = ExecutionJobStatus.Failed,
-                ErrorMessage = "license expired",
-                CurrentPhase = "Failed: license expired",
-                UpdatedAt = now,
-                CompletedAt = now,
-                CancellationRequestedAt = current.CancellationRequestedAt ?? now,
-                ArtifactReferences = [],
-                PercentComplete = null,
-                NextRetryAt = null
-            };
-            if (await jobStore.TrySetAsync(failed, cancellationToken: CancellationToken.None).ConfigureAwait(false))
-            {
-                ControlPlaneTelemetry.RecordExecutionTransition(current, failed);
-                await BridgeProgressAsync(current, failed, CancellationToken.None).ConfigureAwait(false);
-                await NotifyTerminalAsync(failed).ConfigureAwait(false);
-                break;
             }
         }
     }
