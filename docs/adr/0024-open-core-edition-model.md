@@ -134,7 +134,7 @@ Everything in Pro, plus:
 | **Private Operator Copilot** | AI DevOps/operator tooling, rollout planning, delegated operations, and implementation workflows delivered through private enterprise tooling on top of the public control-plane API | Change Management / Support |
 | **Compliance** | SOC 2 / FedRAMP evidence collection; data residency controls; encryption-at-rest key rotation | Product Assurance |
 | **Federated Queries** | Cross-instance queries (Honua-to-Honua); external source proxy (GeoServices REST, OGC WFS). _Not implemented on trunk as of 2026-12-21._ | Integrations |
-| **Multi-Tenancy** | _Superseded (2026-12-21): customer deployments are single-tenant only_ | Deployment Options |
+| **Multi-Tenancy (internal)** | Used only on Honua's own demonstration infrastructure, its sole deployment. It is not offered for customer deployment and carries no availability, performance, or support claim. Cross-tenant disclosure remains a full-severity security defect on that stack. _Amended 2026-12-21: customer deployments are single-tenant only._ | Deployment Options |
 | **Usage Analytics** | Dashboard — queries/sec, popular layers, slow queries, storage growth, user activity | Reporting |
 | **Plugin SDK** | Custom endpoints, pre/post-edit hooks, validators, computed fields (.NET source-gen, AOT-safe) | Integrations |
 | **Batch Geocoding** | Multi-address geocoding execution in a single request (`geocoding.batch`) over both the GeoServices `geocodeAddresses` HTTP operation and the MCP `honua_geocode_addresses` tool — the volume/enterprise geocoding workload, distinct from the Community single-address forward/reverse path (#2981) | Product Assurance |
@@ -321,11 +321,11 @@ areas. Decisions, all "gate as declared" (no tier changes):
   `alerts.dwell`) falls through to the ordinary configured-edition validation `400`,
   whose message says the cap is the cause. Reporting a cap denial as a missing key
   would send an operator to purchase or reinstall a license they already own. The
-  same split drives the per-channel `unauthorized` validation messages for
-  per-trigger and per-channel checks that run after `POST /rules/test`'s
-  endpoint-level `alerts.evaluation` 402 gate (`AlertAdminEndpoints.cs:82–106`),
-  which checks `alerts.evaluation` itself before evaluating individual triggers or
-  channels.
+  same split drives the per-channel `unauthorized` validation messages, and it is
+  the only way the `POST /rules/test` surface — which never runs the 402 gate — can
+  attribute a denial at all. _Amended 2026-12-21: `POST /rules/test` now runs an
+  endpoint-level `alerts.evaluation` 402 gate (`AlertAdminEndpoints.cs`) before it
+  evaluates individual triggers or channels._
 - **Output cache (#2998).** `caching.output-cache` (Pro) is evaluated **live, per
   request**, not captured at boot. `Program` wires `app.UseOutputCache()` inside
   an `app.UseWhen(...)` branch whose predicate is
