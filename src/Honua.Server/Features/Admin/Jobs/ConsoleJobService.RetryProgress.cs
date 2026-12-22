@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -15,8 +16,8 @@ internal sealed partial class ConsoleJobService
 {
     private sealed record RetryProgressReset(
         IUniversalProgressStore Store,
-        GeoprocessingProgress Previous,
-        GeoprocessingProgress Reset);
+        OperationProgressWrite Reset,
+        OperationProgressWrite Previous);
 
     // The terminal callback leaves an already-terminal progress entry alone, so the previous
     // attempt's entry must be reopened before the job becomes claimable again.
@@ -24,7 +25,7 @@ internal sealed partial class ConsoleJobService
         ExecutionJobRecord retried,
         CancellationToken cancellationToken)
     {
-        if (retried.Spec.Kind != ExecutionJobKind.Geoprocessing
+        if (retried.Spec.Kind is not (ExecutionJobKind.Geoprocessing or ExecutionJobKind.LayerPublish)
             || serviceProvider.GetService<IUniversalProgressStore>() is not { } progressStore)
         {
             return null;
@@ -32,20 +33,19 @@ internal sealed partial class ConsoleJobService
 
         try
         {
-            var previous = await progressStore
-                .GetProgressAsync<GeoprocessingProgress>(retried.OperationId, cancellationToken)
-                .ConfigureAwait(false);
-            if (previous is null || previous.WorkflowStatus == GeoprocessingWorkflowStatus.AwaitingExecution)
+            var previous = await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false);
+            if (previous is null || AwaitingRetry(previous, retried.CurrentPhase) is not { } reset)
             {
                 return null;
             }
 
-            var reset = previous.AwaitingRetry(retried.CurrentPhase);
+            var retention = ProgressRetention(retried.Spec.Kind);
+            var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
             var result = await progressStore
-                .TryReplaceProgressAsync(ProgressWrite(retried.OperationId, reset), previous, cancellationToken)
+                .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
                 .ConfigureAwait(false);
             return result.Outcome == ProgressCompareAndSetOutcome.Updated
-                ? new RetryProgressReset(progressStore, previous, reset)
+                ? new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention))
                 : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -116,7 +116,7 @@ internal sealed partial class ConsoleJobService
         try
         {
             await reopened.Store
-                .TryReplaceProgressAsync(ProgressWrite(jobId, reopened.Previous), reopened.Reset, CancellationToken.None)
+                .TryReplaceProgressAsync(reopened.Previous, reopened.Reset.Progress, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -125,11 +125,19 @@ internal sealed partial class ConsoleJobService
         }
     }
 
-    private OperationProgressWrite ProgressWrite(string jobId, GeoprocessingProgress progress)
-        => new(
-            jobId,
-            progress,
-            serviceProvider.GetService<IOptionsMonitor<GeoprocessingExecutorOptions>>()?.CurrentValue.ResultRetention);
+    private static IOperationProgress? AwaitingRetry(IOperationProgress previous, string? currentPhase)
+        => previous switch
+        {
+            GeoprocessingProgress { WorkflowStatus: not GeoprocessingWorkflowStatus.AwaitingExecution } geoprocessing
+                => geoprocessing.AwaitingRetry(currentPhase),
+            LayerPublishJobProgress { Status: not OperationStatus.Queued } publish => publish.AwaitingRetry(currentPhase),
+            _ => null,
+        };
+
+    private TimeSpan? ProgressRetention(ExecutionJobKind kind)
+        => kind == ExecutionJobKind.LayerPublish
+            ? LayerPublishJobWork.ProgressRetention
+            : serviceProvider.GetService<IOptionsMonitor<GeoprocessingExecutorOptions>>()?.CurrentValue.ResultRetention;
 
     [LoggerMessage(117010, LogLevel.Warning, "Manual retry progress reset failed for job {JobId}")]
     private static partial void RetryProgressResetFailed(ILogger logger, string jobId, Exception exception);

@@ -46,4 +46,15 @@ public sealed record LayerPublishJobProgress : IOperationProgress, ITenantOwnedP
     public TimeSpan Duration => (CompletedAt ?? DateTimeOffset.UtcNow) - StartedAt;
 
     public OperationType Type => OperationType.Publishing;
+
+    /// <summary>Returns this progress reset for another attempt at the same publish.</summary>
+    public LayerPublishJobProgress AwaitingRetry(string? currentPhase)
+        => this with
+        {
+            Status = OperationStatus.Queued,
+            RowsMaterialized = 0,
+            CompletedAt = null,
+            ErrorMessage = null,
+            CurrentPhase = currentPhase ?? CurrentPhase,
+        };
 }
