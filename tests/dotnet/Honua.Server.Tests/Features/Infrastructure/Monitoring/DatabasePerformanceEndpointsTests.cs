@@ -34,12 +34,13 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     public async Task GetQueryCacheStatistics_Unauthenticated_ReturnsUnauthorized()
     {
         await using var authFixture = new WebAppFixture()
+            .UsePrivateDatabase()
             .UseSeed("tests/seed/server.yaml")
             .WithTestAuthorization();
         await authFixture.InitializeAsync();
 
         using var anonymousClient = authFixture.CreateClient();
-        var response = await anonymousClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
+        using var response = await anonymousClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -50,12 +51,13 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     public async Task GetQueryCacheStatistics_AuthenticatedAdmin_ReturnsOkWithStatistics()
     {
         await using var authFixture = new WebAppFixture()
+            .UsePrivateDatabase()
             .UseSeed("tests/seed/server.yaml")
             .WithTestAuthorization();
         await authFixture.InitializeAsync();
 
         using var adminClient = authFixture.CreateAdminClient();
-        var response = await adminClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
+        using var response = await adminClient.GetAsync("/api/v1/admin/performance/database/query-cache/statistics");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
