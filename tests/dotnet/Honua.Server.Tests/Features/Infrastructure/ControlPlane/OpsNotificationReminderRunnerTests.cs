@@ -410,6 +410,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         OpsNotificationReminderRunner Runner(IOpsFindingsEvidenceSource source) => new(store, source,
             harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
         await Runner(findings).RunAsync(CancellationToken.None);
+        clock.Now += PostgresOpsNotificationStore.FindingAbsenceGrace;
+        await Runner(findings).RunAsync(CancellationToken.None);
         (await store.ListDueAsync(clock.Now.AddMinutes(1), 100)).Should().ContainSingle()
             .Which.EpisodeId.Should().Be(original.EpisodeId);
         var recovered = CreateFindings();

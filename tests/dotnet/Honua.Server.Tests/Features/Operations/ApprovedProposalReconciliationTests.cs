@@ -30,6 +30,11 @@ public sealed class ApprovedProposalReconciliationTests
     private readonly IOperationExecutor _executor = Substitute.For<IOperationExecutor>();
     private OperationProposal? _written;
 
+    // Like the real executors, answers with the status it was given for a job its backend does not know.
+    public ApprovedProposalReconciliationTests()
+        => _executor.GetStatusAsync(Arg.Any<OperationHandle>(), Arg.Any<CancellationToken>())
+            .Returns(call => Status(call.Arg<OperationHandle>().Status));
+
     [UnitTheory]
     [InlineData(OperationHandleStatus.Completed, OperationProposalStatus.Succeeded, null)]
     [InlineData(OperationHandleStatus.Failed, OperationProposalStatus.Failed, "The job failed.")]
@@ -199,15 +204,17 @@ public sealed class ApprovedProposalReconciliationTests
 
     private void BackendReports(OperationHandleStatus status)
         => _executor.GetStatusAsync(Arg.Is<OperationHandle>(handle => handle.JobId == JobId), Arg.Any<CancellationToken>())
-            .Returns(new OperationStatus
-            {
-                OperationInstanceId = InstanceId,
-                OperationId = "control-plane.deploy",
-                CorrelationId = "corr-1",
-                Status = status,
-                CreatedAt = LongAgo,
-                UpdatedAt = LongAgo,
-            });
+            .Returns(Status(status));
+
+    private static OperationStatus Status(OperationHandleStatus status) => new()
+    {
+        OperationInstanceId = InstanceId,
+        OperationId = "control-plane.deploy",
+        CorrelationId = "corr-1",
+        Status = status,
+        CreatedAt = LongAgo,
+        UpdatedAt = LongAgo,
+    };
 
     private async Task SweepAsync(OperationProposal proposal, OperationHandle? instance, IOperationExecutor? executor = null)
     {
