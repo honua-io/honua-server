@@ -3,7 +3,10 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Grpc.Core;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using NSubstitute;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Proto = Geospatial.V1;
@@ -50,18 +53,25 @@ public sealed partial class GrpcApplyEditsGateTests
         response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
     }
 
-    [UnitTest]
+    // The stored subtype allows S and refuses XL.
+    [UnitTheory]
+    [InlineData("S")]
+    [InlineData("XL")]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
-    public async Task PartialUpdate_RefusedByTheStoredSubtype_IsNotCheckedForOwnership()
+    public async Task PartialUpdate_OfAnotherOwnersRow_IsDeniedWhateverItsSubtypeAllows(string size)
     {
-        var harness = Harness(resource: SubtypedShirtResource("blue") with
+        var reader = StoredRowReader();
+        var stored = (await reader.GetAsync(1, StoredId, CancellationToken.None))!.Value;
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [stored]));
+        var harness = Harness(reader, SubtypedShirtResource("blue") with
         {
             OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "name" },
         });
 
-        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update("XL")]), Context(harness));
+        var denied = await CallAsync(harness, PartialRequest(updates: [Update(size)]));
 
-        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeFalse();
+        denied!.StatusCode.Should().Be(StatusCode.PermissionDenied);
     }
 
     [UnitTest]
