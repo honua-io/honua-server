@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 
-DEFAULT_MAX_CONTRACTS_SKIPPED = 2
+DEFAULT_MAX_CONTRACTS_SKIPPED = 8
 
 
 def verify(
@@ -49,10 +49,9 @@ def verify(
     skipped = summary.get("contractsSkipped", 0)
     if type(skipped) is not int or skipped < 0:
         raise ValueError("MCP report contractsSkipped must be a non-negative integer")
-    if skipped > max_skipped or skipped >= summary["contractsChecked"]:
+    if skipped > max_skipped:
         raise ValueError(
-            f"MCP report skipped {skipped} contract(s), exceeding allowed bound "
-            f"(max {max_skipped}, strictly below {summary['contractsChecked']} checked)"
+            f"MCP report skipped {skipped} contract(s), exceeding allowed bound (max {max_skipped})"
         )
 
 

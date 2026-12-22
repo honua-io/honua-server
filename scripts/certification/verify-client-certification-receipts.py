@@ -468,6 +468,15 @@ def _receipt_result_defects(
                 "receipt rather than reinterpreting it")
             continue
         claimed = [row for row in rows if result.get("test_case_id") in (row.get("test_ids") or ())]
+        if result["status"] == "not_applicable":
+            if len(claimed) > 1:
+                defects.append(
+                    f"ambiguous-resolution: result {result['test_case_id']!r} resolves to "
+                    f"{len(claimed)} governed requirements "
+                    f"({sorted(row['operation'] for row in claimed)}); the consumer requires exactly one")
+            elif len(claimed) == 1:
+                defects += _revision_defects(envelope, claimed[0], candidate)
+            continue
         if not claimed:
             # Absence from this mirror is not proof that some other governed row
             # admits the observation. The consumer rejects unresolved executable
@@ -485,8 +494,7 @@ def _receipt_result_defects(
                 f"({sorted(row['operation'] for row in claimed)}); the consumer requires exactly one")
             continue
         defects += _revision_defects(envelope, claimed[0], candidate)
-        if result["status"] != "not_applicable":
-            defects += _result_defects(result, claimed[0], envelope, contract)
+        defects += _result_defects(result, claimed[0], envelope, contract)
     return list(dict.fromkeys(defects))
 
 
@@ -529,6 +537,7 @@ def verify_release(
             and envelope.get("deployment_target") == requirement["deployment_target"]
             for result in envelope.get("results", []) + envelope.get("extensions", [])
             if isinstance(result, dict) and result.get("test_case_id") in test_ids
+            and result.get("status") != "not_applicable"
         ]
 
         if not matches:
@@ -578,17 +587,10 @@ def verify_release(
 
         # Several test IDs may substantiate one operation in the same receipt.
         # Every observation has already passed provenance/facet validation. Read
-        # all statuses so an earlier pass cannot conceal a later failure, skip,
-        # or unauthorized not_applicable verdict.
-        status_rank = {"pass": 0, "not_applicable": 1, "skip": 2, "fail": 3}
+        # all statuses so an earlier pass cannot conceal a later failure or skip.
+        status_rank = {"pass": 0, "skip": 1, "fail": 2}
         name, envelope, result = max(matches, key=lambda match: status_rank[match[2]["status"]])
-        if result["status"] == "not_applicable":
-            verdicts.append(_verdict(requirement, "skip", blockers=[_blocker(
-                "cell-skipped",
-                f"{name}: governed test {result.get('test_case_id')!r} reported not_applicable, "
-                "which the release gate fails closed on.",
-                "honua-io/honua-server")]))
-        elif result["status"] == "skip":
+        if result["status"] == "skip":
             verdicts.append(_verdict(requirement, "skip", blockers=[_blocker(
                 "cell-skipped",
                 f"{name}: the governed cell was skipped, which the release gate fails closed on.",

@@ -349,8 +349,9 @@ fi
 # Update test parameters with current profile without mutating the tracked copy permanently.
 if [[ "$PROFILE" != "default" ]]; then
     echo -e "${YELLOW}Using CITE profile: $PROFILE${NC}"
-    TEST_PARAMS_BACKUP="$(mktemp)"
-    cp "$TEST_PARAMS_FILE" "$TEST_PARAMS_BACKUP"
+    backup_tmp="$(mktemp)"
+    cp "$TEST_PARAMS_FILE" "$backup_tmp" || { rm -f "$backup_tmp"; exit 1; }
+    TEST_PARAMS_BACKUP="$backup_tmp"
     python3 - "$TEST_PARAMS_FILE" "$PROFILE" <<'PY'
 import re, sys
 from pathlib import Path

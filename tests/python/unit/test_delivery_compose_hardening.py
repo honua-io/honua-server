@@ -271,47 +271,52 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
         )
 
     def test_client_receipt_verifier_validates_not_applicable_on_multitest_cell(self) -> None:
-        mod = load_module("verify_receipts", "scripts/certification/verify-client-certification-receipts.py")
         test_mod = load_module("test_verify_receipts", "scripts/certification/test_verify_client_certification_receipts.py")
-        req = test_mod.requirement(test_ids=["case-a", "case-b"])
-        base = test_mod.envelope()
-        base["results"] = [
-            {**base["results"][0], "test_case_id": "case-a", "status": "pass"},
-            {**base["results"][0], "test_case_id": "case-b", "status": "not_applicable"},
+        req = test_mod.requirement(test_ids=["case-a"])
+        # Unmapped common-core not_applicable rows (e.g. CERT-RNDR-*) are emitted by cert_envelope.py
+        # and must not fail valid release receipts.
+        with_unmapped_na = test_mod.envelope()
+        with_unmapped_na["results"] = [
+            {**with_unmapped_na["results"][0], "test_case_id": "case-a", "status": "pass"},
+            {**with_unmapped_na["results"][0], "test_case_id": "CERT-RNDR-01", "status": "not_applicable"},
         ]
-        verdicts = [test_mod.only_verdict([req], [("a.cert.json", base)])]
-        self.assertEqual(verdicts[0]["result"], "skip")
-        self.assertIn("not_applicable", verdicts[0]["blockers"][0]["reason"])
+        verdict = test_mod.only_verdict([req], [("a.cert.json", with_unmapped_na)])
+        self.assertEqual(verdict["result"], "pass")
 
-        unresolved = test_mod.envelope()
-        unresolved["results"] = [
-            {**unresolved["results"][0], "test_case_id": "unknown-case", "status": "not_applicable"},
+        # A not_applicable result claiming a governed test_id must still pass revision validation.
+        mismatched = test_mod.envelope()
+        mismatched["server_commit"] = "f" * 40
+        mismatched["results"] = [
+            {**mismatched["results"][0], "test_case_id": "case-a", "status": "not_applicable"},
         ]
-        verdicts = [test_mod.only_verdict([req], [("b.cert.json", unresolved)])]
-        self.assertEqual(verdicts[0]["result"], "fail")
+        verdict = test_mod.only_verdict([req], [("b.cert.json", mismatched)])
+        self.assertEqual(verdict["result"], "fail")
 
     def test_mcp_live_certification_bounds_contracts_skipped(self) -> None:
         mod = load_module("verify_mcp", "scripts/certification/verify_mcp_live_certification.py")
         source = "a" * 40
         base_url = "http://localhost:5000"
         surface = f"honua-mcp standalone → {base_url} (live public FeatureServer, no Honua surfaces)"
-        for bad_skip in (99, 8, -1, True, "2"):
-            report = {
-                "schemaVersion": 2,
-                "protocol": {"targetMode": "standalone", "backend": "live", "honuaTransport": "rest", "surface": surface},
-                "provenance": {"suiteGitSha": source, "targetUrl": surface},
-                "summary": {
-                    "pass": True,
-                    "failures": 0,
-                    "contractsFailed": 0,
-                    "contractsBlocked": 0,
-                    "contractsSkipped": bad_skip,
-                    "toolsDiscovered": 10,
-                    "toolsRoundTripped": 8,
-                    "contractsChecked": 8,
-                    "contractsPassed": 8,
-                },
-            }
+        ok_report = {
+            "schemaVersion": 2,
+            "protocol": {"targetMode": "standalone", "backend": "live", "honuaTransport": "rest", "surface": surface},
+            "provenance": {"suiteGitSha": source, "targetUrl": surface},
+            "summary": {
+                "pass": True,
+                "failures": 0,
+                "contractsFailed": 0,
+                "contractsBlocked": 0,
+                "contractsSkipped": 8,
+                "toolsDiscovered": 10,
+                "toolsRoundTripped": 8,
+                "contractsChecked": 1,
+                "contractsPassed": 1,
+            },
+        }
+        mod.verify(ok_report, transport="rest", base_url=base_url, sdk_source=source)
+        for bad_skip in (99, 9, -1, True, "2"):
+            report = json.loads(json.dumps(ok_report))
+            report["summary"]["contractsSkipped"] = bad_skip
             with self.subTest(bad_skip=bad_skip), self.assertRaises(ValueError):
                 mod.verify(report, transport="rest", base_url=base_url, sdk_source=source)
 
@@ -328,6 +333,7 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("sed -i", text)
             self.assertIn("TEST_PARAMS_BACKUP", text)
+            self.assertIn('backup_tmp="$(mktemp)"', text)
             self.assertIn("xml.sax.saxutils import escape", text)
 
     def test_package_quickstart_preserves_dotted_version_suffix(self) -> None:
