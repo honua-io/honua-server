@@ -110,4 +110,65 @@ public sealed class ProcessPlanValidatorWave3Tests
             },
         ],
     };
+
+    [UnitTest]
+    public void Validate_ComputedFieldWithExplicitExpressionOp_IsAccepted()
+    {
+        var plan = new AnalysisPlan
+        {
+            PlanId = "plan-computed-expression",
+            IntentId = "intent-computed-expression",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = "transform.computed-field",
+                    Inputs = new Dictionary<string, string>
+                    {
+                        ["input"] = "data:application/geo+json;base64,e30=",
+                        ["target"] = "out_val",
+                        ["op"] = "expression",
+                        ["expression"] = "a + b",
+                    },
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void Validate_ComputedFieldWithExplicitExpressionOpAndMissingExpression_IsRejected()
+    {
+        var plan = new AnalysisPlan
+        {
+            PlanId = "plan-computed-expression-missing",
+            IntentId = "intent-computed-expression-missing",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = "transform.computed-field",
+                    Inputs = new Dictionary<string, string>
+                    {
+                        ["input"] = "data:application/geo+json;base64,e30=",
+                        ["target"] = "out_val",
+                        ["op"] = "expression",
+                    },
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Should().Contain(v =>
+            v.FieldPath == "steps[s1].inputs.expression"
+            && v.Code == "MISSING_REQUIRED_PARAMETER");
+    }
 }

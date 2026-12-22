@@ -382,4 +382,78 @@ public sealed class AttributeTransformExecutorTests
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
         return (result.Status, publishedUri);
     }
+
+    [UnitTest]
+    public async Task ComputedField_DivideBySmallNonZeroNumber_EmitsQuotient()
+    {
+        var executor = new ComputedFieldTransformExecutor(Options());
+        var input = BuildInputUri(Feature(Point(0, 0), ("a", 1.0), ("b", 1e-10)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ComputedFieldTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("target", "ratio"),
+            ("op", "divide"),
+            ("left", "a"),
+            ("right", "b"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        Convert.ToDouble(features[0].Attributes.GetOptionalValue("ratio"), CultureInfo.InvariantCulture)
+            .Should().BeApproximately(1e10, 1.0);
+    }
+
+    [UnitTest]
+    public async Task ComputedField_ConcatAndConst_PreserveWhitespaceOnlyLiteral()
+    {
+        var executor = new ComputedFieldTransformExecutor(Options());
+        var input = BuildInputUri(Feature(Point(0, 0), ("first", "John"), ("last", "Doe")));
+
+        var (concatStatus, concatUri) = await RunAsync(
+            executor,
+            ComputedFieldTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("target", "full"),
+            ("op", "concat"),
+            ("fields", "first,last"),
+            ("separator", " "));
+
+        concatStatus.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(concatUri!).Single().Attributes.GetOptionalValue("full").Should().Be("John Doe");
+
+        var (constStatus, constUri) = await RunAsync(
+            executor,
+            ComputedFieldTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("target", "blank"),
+            ("op", "const"),
+            ("value", " "));
+
+        constStatus.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(constUri!).Single().Attributes.GetOptionalValue("blank").Should().Be(" ");
+    }
+
+    [UnitTest]
+    public async Task AttributeFilter_Contains_PreservesWhitespaceOnlyValue()
+    {
+        var executor = new AttributeFilterTransformExecutor(Options());
+        var input = BuildInputUri(
+            Feature(Point(0, 0), ("label", "two words")),
+            Feature(Point(1, 1), ("label", "oneword")));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            AttributeFilterTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("field", "label"),
+            ("op", "contains"),
+            ("value", " "));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        features[0].Attributes.GetOptionalValue("label").Should().Be("two words");
+    }
 }

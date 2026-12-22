@@ -169,6 +169,31 @@ public sealed class ExpressionEngineTests
         tree.Evaluate(new MapContext { ["a"] = 10d }).Should().Be(20d);
     }
 
+    [UnitTest]
+    public void Evaluate_SmallNonZeroNumbers_AreNotTreatedAsZero()
+    {
+        var context = new MapContext { ["tiny"] = 1e-10 };
+
+        ((double)ExpressionEngine.Evaluate("1 / tiny", context)!).Should().BeApproximately(1e10, 1.0);
+        ((double)ExpressionEngine.Evaluate("3e-10 % 2e-10", context)!).Should().BeApproximately(1e-10, 1e-18);
+        ExpressionEngine.Evaluate("if(tiny, \"nz\", \"z\")", context).Should().Be("nz");
+        ExpressionEngine.Evaluate("if(0, \"nz\", \"z\")", context).Should().Be("z");
+    }
+
+    [UnitTheory]
+    [InlineData("missing < 5")]
+    [InlineData("missing < -100")]
+    [InlineData("missing <= \"\"")]
+    [InlineData("missing >= \"\"")]
+    [InlineData("\"\" <= missing")]
+    [InlineData("\"\" >= missing")]
+    public void Evaluate_NullOrderingComparisons_ReturnFalse(string expression)
+    {
+        var context = new MapContext { ["missing"] = null };
+
+        ExpressionEngine.Evaluate(expression, context).Should().Be(false);
+    }
+
     internal sealed class MapContext : IExpressionContext
     {
         private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);

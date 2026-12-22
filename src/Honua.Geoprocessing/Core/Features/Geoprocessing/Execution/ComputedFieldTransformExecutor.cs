@@ -134,14 +134,14 @@ internal sealed class ComputedFieldTransformExecutor(
 
         if (op == "const")
         {
-            value = inputs.GetOrDefault("value", string.Empty);
+            value = inputs.GetRawOrDefault("value", string.Empty);
             return true;
         }
 
         if (op == "concat")
         {
             var fields = SplitFields(inputs, "fields");
-            var separator = inputs.GetOrDefault("separator", string.Empty);
+            var separator = inputs.GetRawOrDefault("separator", string.Empty);
             var parts = fields.Select(f =>
                 attributes.Exists(f)
                     ? Convert.ToString(attributes.GetOptionalValue(f), CultureInfo.InvariantCulture) ?? string.Empty
@@ -169,7 +169,7 @@ internal sealed class ComputedFieldTransformExecutor(
                 result = left * right;
                 break;
             case "divide":
-                if (Math.Abs(right) < ExpressionValues.ZeroTolerance)
+                if (right == 0d)
                 {
                     return false;
                 }

@@ -23,7 +23,7 @@ internal sealed class AttributeFilterTransformExecutor(
     {
         var field = inputs.Require("field");
         var op = inputs.GetOrDefault("op", "eq");
-        inputs.TryGet("value", out var value);
+        var value = inputs.GetRawOrNull("value");
 
         await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {

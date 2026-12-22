@@ -81,7 +81,7 @@ internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, Ex
             case ExpressionTokenKind.Slash:
                 {
                     var divisor = ExpressionValues.ToNumber(r);
-                    if (Math.Abs(divisor) < ExpressionValues.ZeroTolerance)
+                    if (divisor == 0d)
                     {
                         throw new ExpressionEvaluationException("division by zero");
                     }
@@ -91,7 +91,7 @@ internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, Ex
             case ExpressionTokenKind.Percent:
                 {
                     var divisor = ExpressionValues.ToNumber(r);
-                    if (Math.Abs(divisor) < ExpressionValues.ZeroTolerance)
+                    if (divisor == 0d)
                     {
                         throw new ExpressionEvaluationException("modulo by zero");
                     }
@@ -136,9 +136,6 @@ internal sealed class FunctionNode(string name, IReadOnlyList<ExpressionNode> ar
 
 internal static class ExpressionValues
 {
-    // Arithmetic that cancels to zero can leave a floating-point residue, so exact equality would miss the zero sentinel and produce a garbage quotient or the wrong branch.
-    internal const double ZeroTolerance = 1e-9;
-
     public static double ToNumber(object? value)
     {
         if (TryToNumber(value, out var number))
@@ -179,13 +176,13 @@ internal static class ExpressionValues
     {
         null => false,
         bool b => b,
-        double d => Math.Abs(d) >= ZeroTolerance,
-        float f => Math.Abs(f) >= ZeroTolerance,
+        double d => d != 0d,
+        float f => f != 0f,
         int i => i != 0,
         long l => l != 0,
         short sh => sh != 0,
         byte by => by != 0,
-        decimal m => Math.Abs(m) >= (decimal)ZeroTolerance,
+        decimal m => m != 0m,
         string s => s.Length > 0 && !string.Equals(s, "false", StringComparison.OrdinalIgnoreCase) && s != "0",
         _ => true,
     };
@@ -221,6 +218,11 @@ internal static class ExpressionValues
 
     public static int? TryCompare(object? left, object? right)
     {
+        if (left is null || right is null)
+        {
+            return null;
+        }
+
         if (TryToNumber(left, out var ln) && TryToNumber(right, out var rn))
         {
             if (double.IsNaN(ln) || double.IsNaN(rn))

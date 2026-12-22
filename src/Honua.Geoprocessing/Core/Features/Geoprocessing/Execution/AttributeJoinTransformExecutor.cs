@@ -45,7 +45,7 @@ internal sealed class AttributeJoinTransformExecutor(
         var carryFields = inputs.TryGet("fields", out var f) && !string.IsNullOrWhiteSpace(f)
             ? Split(f!)
             : Array.Empty<string>();
-        var prefix = inputs.GetOrDefault("prefix", string.Empty);
+        var prefix = inputs.GetRawOrDefault("prefix", string.Empty);
 
         var opts = _options.CurrentValue;
         var rightFeatures = await OverlayExecutorSupport.ReadLayerAsync(
