@@ -262,6 +262,47 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
         feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.8, 1e-6);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertsOfTheSameRowsInOppositeOrder_AllApply()
+    {
+        var marker = "vorder_" + Guid.NewGuid().ToString("N")[..8];
+        string[] stored = [marker + "_a", marker + "_b"];
+        foreach (var name in stored)
+        {
+            await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(name)), ("f", "json"));
+        }
+
+        var firstVersion = await CreateVersionAsync("admin." + marker + "_1");
+        var secondVersion = await CreateVersionAsync("admin." + marker + "_2");
+        (string Added, string? Version, string[] Updated)[] upserts =
+        [
+            (marker + "_1", null, stored),
+            (marker + "_2", null, [.. stored.Reverse()]),
+            (marker + "_3", firstVersion, stored),
+            (marker + "_4", firstVersion, [.. stored.Reverse()]),
+            (marker + "_5", secondVersion, [.. stored.Reverse()]),
+        ];
+
+        var responses = await Task.WhenAll(upserts.Select(upsert => PostFormAsync($"{LayerBase}/append",
+            ("edits", BuildUpsertJson([.. upsert.Updated, upsert.Added])), ("upsert", "true"), ("upsertMatchingField", "name"),
+            ("gdbVersion", upsert.Version ?? string.Empty), ("f", "json"))));
+
+        foreach (var response in responses)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+            document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+        }
+
+        foreach (var upsert in upserts)
+        {
+            (await QueryCountAsync(upsert.Added, upsert.Version)).Should().Be(1, upsert.Added);
+        }
+    }
+
     private Task<HeldTransaction> BeginDescribingInVersionAsync(long objectId, string versionGuid)
         => HeldTransaction.BeginAsync(
             _fixture,
