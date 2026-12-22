@@ -82,6 +82,26 @@ public sealed class ImportTypedColumnSampleTests
         inference.ValueWarnings(columns).Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [InlineData("0.12345678901234567")]
+    [InlineData("12345678901234567890")]
+    [InlineData("00501")]
+    public void Mismatch_CodeAfterTheSampleInANumberColumn_KeepsTheRowAndTheColumnAsText(string code)
+    {
+        var inference = Sampled("reading", "1.5", "2.5");
+        inference.Observe("reading", "1.5", 1);
+
+        inference.Mismatch("reading", code).Should().BeNull();
+        inference.Observe("reading", code, 1_001);
+        inference.Mismatch("reading", "high").Should().Contain("is not a number");
+
+        var columns = inference.Resolve();
+        columns.Should().ContainSingle().Which.PostgresType.Should().Be("text");
+        inference.ValueWarnings(columns).Should().ContainSingle().Which.Should()
+            .Contain("Column 'reading' was kept as text").And.Contain($"'{code}' (row 1001)");
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public void Mismatch_NumberTooLongToStore_RejectedInANumberColumn()

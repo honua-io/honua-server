@@ -9,7 +9,8 @@ namespace Honua.Core.Features.FileImport.Services;
 // A column stores numbers, dates, date-times or true/false when at least TypedSharePercent of its non-empty values in
 // the first rows parse as that type, and at least one does. That decision is fixed before any row is stored: a
 // later value that does not parse rejects its row and never turns the column back into text. Numbers with a
-// leading zero are codes, so a column holding one stays text. A column that first appears after the sampled
+// leading zero, or with more digits than a number type holds exactly, are codes: a column holding one, in any row,
+// is text. A column that first appears after the sampled
 // rows is typed from all its values, and is kept as text when they disagree.
 internal sealed partial class ImportTypedColumnInference
 {
@@ -26,6 +27,7 @@ internal sealed partial class ImportTypedColumnInference
     private readonly Dictionary<string, string> _sampledSpellings = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _sampledCaseCollisions = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _unreadableGeometryColumns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Value, int Row)> _codesInNumberColumns = new(StringComparer.OrdinalIgnoreCase);
     private bool _sampleDecided;
 
     private enum Family
@@ -86,7 +88,7 @@ internal sealed partial class ImportTypedColumnInference
         if (!_decided.TryGetValue(name, out var decided) || decided == Family.Text
             || _sampledSpellings.TryGetValue(name, out var spelling) && spelling != name
             || _columns.GetValueOrDefault(name) == Kind.Reject
-            || FamilyOf(value) is var family && (family == Family.Empty || family == decided))
+            || FamilyOf(value) is var family && (family == Family.Empty || family == decided || decided == Family.Number && family == Family.Code))
         {
             return null;
         }
@@ -144,6 +146,11 @@ internal sealed partial class ImportTypedColumnInference
             Tally(_late, name)?.Add(family, value, sourceRow);
         }
 
+        if (_decided.GetValueOrDefault(name) == Family.Number && FamilyOf(value) == Family.Code)
+        {
+            _codesInNumberColumns.TryAdd(name, (QuoteValue(value), sourceRow));
+        }
+
         var kind = Classify(value, preserveStringScalars, inferTemporalStrings);
         if (kind == Kind.Timestamp)
         {
@@ -188,6 +195,13 @@ internal sealed partial class ImportTypedColumnInference
             return string.Create(CultureInfo.InvariantCulture,
                 $"Column '{name}' was kept as text because {share}, "
                 + $"below the {TypedSharePercent}% {ColumnKind(family)} column needs; values that are not include {sampled.Examples(family)}.");
+        }
+
+        if (_codesInNumberColumns.TryGetValue(name, out var code))
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Column '{name}' was kept as text because a number column would change {code.Value} (row {code.Row}), "
+                + $"which has a leading zero or more digits than a number type holds exactly.");
         }
 
         if (_late.TryGetValue(name, out var late) && late.Best() is var (lateFamily, lateCount) && lateCount > 0 && lateCount < late.NonEmpty)
