@@ -212,11 +212,15 @@ public sealed class TileSeedCachePersistenceTests
         return provider;
     }
 
+    // Within a service the layer is addressed by its index, otherwise by its storage layer id.
     private static Task<TileOperationProgress> ExecuteOperationAsync(
         ServiceProvider services, string operation, string? serviceId = null)
+        => ExecuteOperationAsync(services, operation, (serviceId, serviceId is null ? 41 : 0));
+
+    internal static Task<TileOperationProgress> ExecuteOperationAsync(
+        IServiceProvider services, string operation, (string? ServiceId, int LayerId) target)
     {
-        // Within a service the layer is addressed by its index, otherwise by its storage layer id.
-        var layerId = serviceId is null ? 41 : 0;
+        var (serviceId, layerId) = target;
         var core = new TileOperationExecutionCore(
             Substitute.For<IUniversalProgressStore>(),
             new OutputCacheInvalidationService(null, null, null,

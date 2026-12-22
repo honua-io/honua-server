@@ -161,6 +161,7 @@ internal static partial class FeatureServerEndpoints
                 "which does not support vector tile generation.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         try
         {
             return await VectorTileExecution.ExecuteAsync(
