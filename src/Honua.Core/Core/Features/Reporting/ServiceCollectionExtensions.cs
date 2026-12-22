@@ -23,23 +23,10 @@ public static class ServiceCollectionExtensions
 
         services.AddOptions<ReportingConfiguration>()
             .Bind(configuration.GetSection(ReportingConfiguration.SectionName))
-            .PostConfigure(options =>
-            {
-                if (string.IsNullOrWhiteSpace(options.Narrative.ApiKey))
-                {
-                    var envKey = Environment.GetEnvironmentVariable("HONUA_REPORTING_NARRATIVE_API_KEY");
-                    if (!string.IsNullOrWhiteSpace(envKey))
-                    {
-                        options.Narrative.ApiKey = envKey;
-                    }
-                }
-            })
             .ValidateOnStart();
         services.TryAddSingleton<IValidateOptions<ReportingConfiguration>, ReportingConfigurationValidator>();
 
         services.TryAddSingleton(TimeProvider.System);
-
-        services.TryAddSingleton<DeterministicNarrativeProvider>();
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAnalysisReportTemplate, GenericAnalysisReportTemplate>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAnalysisReportTemplate, AnalyticsBufferAggregateReportTemplate>());

@@ -10,6 +10,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Server.Features.Operations;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -91,6 +92,34 @@ public sealed class OperationGatewayApprovalConcurrencyTests
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         executorCallCount.Should().Be(0, "an already-resolved proposal must not be executed again");
+    }
+
+    [UnitTheory]
+    [InlineData(true, "p-keyed")]
+    [InlineData(false, "caller-key")]
+    public async Task ApplyApprovedProposal_ForAFinding_ExecutesUnderItsOwnKey(bool forFinding, string expectedKey)
+    {
+        var proposal = CreateProposal("p-keyed", OperationProposalStatus.AwaitingApproval);
+        proposal = proposal with
+        {
+            Audit = proposal.Audit with { IdempotencyKey = "caller-key" },
+            AutonomyMetadata = forFinding
+                ? new OperationProposalAutonomyMetadata { FindingId = "caller-key", Rule = "deploy-manual-intervention" }
+                : null,
+        };
+        string? executedKey = null;
+        var executor = Substitute.For<IOperationExecutor>();
+        executor.OperationClass.Returns(OperationClass.Deploy);
+        executor.ExecuteAsync(
+                Arg.Do<OperationGatewayRequest>(request => executedKey = request.IdempotencyKey),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns("exec-op-id");
+
+        await BuildGateway(new InMemoryProposalStore(proposal), executor)
+            .ApplyApprovedProposalAsync("p-keyed", new OperationProposalApprovalContext { ApprovedBy = "admin", TenantId = string.Empty });
+
+        executedKey.Should().Be(expectedKey);
     }
 
     // ── sequential approval then reject confirms no double-execute ────────────

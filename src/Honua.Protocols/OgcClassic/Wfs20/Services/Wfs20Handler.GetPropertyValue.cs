@@ -244,7 +244,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var featureType in featureTypes)
         {
-            var resolvedValueReference = ResolveValueReference(featureType.Resource, valueReference);
+            var resolvedValueReference = ResolveValueReference(featureType, valueReference);
             var query = await BuildValueQueryAsync(
                 featureType,
                 resolvedValueReference,
@@ -315,13 +315,18 @@ internal sealed partial class Wfs20Handler
         bool requireResourceIdQualifier,
         CancellationToken cancellationToken)
     {
-        ImmutableArray<string>? outFields = valueReference.IsGeometry || valueReference.IsFeatureId
-            ? ImmutableArray<string>.Empty
-            : ImmutableArray.Create(valueReference.CanonicalName);
+        // A computed value is evaluated from the stored attributes, so its query reads all of them.
+        ImmutableArray<string>? outFields = valueReference switch
+        {
+            { IsGeometry: true } or { IsFeatureId: true } => ImmutableArray<string>.Empty,
+            { IsComputed: true } => null,
+            _ => ImmutableArray.Create(valueReference.CanonicalName)
+        };
+        var fieldAliases = descriptor.Publication.FieldAliases;
 
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, new FesFilterInput(normalizedFilter), cancellationToken).ConfigureAwait(false);
-        var orderBy = ParseSortBy(descriptor.Resource, sortBy);
+        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, new FesFilterInput(normalizedFilter) { FieldAliases = fieldAliases }, cancellationToken).ConfigureAwait(false);
+        var orderBy = ParseSortBy(descriptor.Resource, sortBy, fieldAliases);
         var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, descriptor.Resource, WfsVersion: null), cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(normalizedResourceId, descriptor, enforceResourceIdTypeMatch, requireResourceIdQualifier);
@@ -461,7 +466,7 @@ internal sealed partial class Wfs20Handler
                 }
                 else
                 {
-                    properties[plan.ValueReference.CanonicalName] = ExtractValue(feature, plan.ValueReference);
+                    properties[plan.ValueReference.ExposedName] = ExtractValue(feature, plan.ValueReference);
                 }
 
                 features.Add(OgcGeoJsonFeatureBuilder.Create(featureId, properties, geometry));
@@ -477,9 +482,12 @@ internal sealed partial class Wfs20Handler
         return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
     }
 
-    private static ValueReferenceResolution ResolveValueReference(MetadataV2Object resource, string valueReference)
+    private static ValueReferenceResolution ResolveValueReference(WfsFeatureTypeDescriptor descriptor, string valueReference)
     {
-        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, valueReference) { AllowGeometryAlias = true })
+        var resource = descriptor.Resource;
+        var fieldAliases = descriptor.Publication.FieldAliases;
+        var resolvedName = WfsPropertyNameResolver.Resolve(
+            new WfsPropertyNameRequest(resource, valueReference) { AllowGeometryAlias = true, FieldAliases = fieldAliases })
             ?? throw new ArgumentException($"Unknown valueReference '{valueReference}' for feature type '{resource.Metadata.Name}'.");
 
         var geometryField = resource.FindPrimaryGeometryField();
@@ -493,7 +501,10 @@ internal sealed partial class Wfs20Handler
             candidate.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography) &&
             candidate.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase));
 
-        return new ValueReferenceResolution(valueReference, resolvedName, isGeometry, isFeatureId, field);
+        return new ValueReferenceResolution(valueReference, resolvedName, isGeometry, isFeatureId, field)
+        {
+            ExposedFields = OgcExposedFieldMapping.For(resource, fieldAliases)
+        };
     }
 
     private static object? ExtractValue(Feature feature, ValueReferenceResolution valueReference)
@@ -501,6 +512,11 @@ internal sealed partial class Wfs20Handler
         if (valueReference.IsFeatureId)
         {
             return feature.Id;
+        }
+
+        if (valueReference is { IsComputed: true, Field: { } computedField })
+        {
+            return valueReference.ExposedFields.EvaluateComputed(computedField, feature.Attributes);
         }
 
         return feature.Attributes.TryGetValue(valueReference.CanonicalName, out var value)
@@ -680,5 +696,10 @@ internal sealed partial class Wfs20Handler
         string CanonicalName,
         bool IsGeometry,
         bool IsFeatureId,
-        MetadataV2Field? Field);
+        MetadataV2Field? Field)
+    {
+        public required OgcExposedFieldMapping ExposedFields { get; init; }
+        public bool IsComputed => Field is not null && OgcExposedFieldMapping.IsComputed(Field);
+        public string ExposedName => Field is null ? CanonicalName : ExposedFields.ExposedNameOf(Field);
+    }
 }

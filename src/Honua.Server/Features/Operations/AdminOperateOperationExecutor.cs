@@ -8,6 +8,7 @@ using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.Admin.TileOperations;
 
 namespace Honua.Server.Features.Operations;
 
@@ -23,6 +24,8 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
     private readonly TimeProvider _clock;
     private readonly OperationLineageAttestationStore _lineageAttestationStore;
 
+    internal ITileCacheJobService? ExportJobs { get; init; }
+
     public static AdminOperateOperationExecutor Create(
         IServiceProvider services, IAdminHttpOperationDefinition definition, IOperationDescriptor descriptor) => new(
         definition,
@@ -32,7 +35,10 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         services.GetService<IAdminApiKeyStore>(),
         services.GetRequiredService<TimeProvider>(),
         services.GetRequiredService<OperationLineageAttestationStore>(),
-        services.GetRequiredService<IOperationSecretStore>());
+        services.GetRequiredService<IOperationSecretStore>())
+        {
+            ExportJobs = services.GetService<ITileCacheJobService>(),
+        };
 
     public AdminOperateOperationExecutor(IAdminHttpOperationDefinition definition, IOperationDescriptor descriptor,
         IHttpClientFactory httpClientFactory,
@@ -337,7 +343,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                     }
                 };
             }
-            return new OperationHandle
+            var completed = new OperationHandle
             {
                 OperationInstanceId = operationInstanceId,
                 OperationId = OperationId,
@@ -347,6 +353,43 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                 UpdatedAt = now,
                 Result = result,
             };
+            return response.StatusCode == System.Net.HttpStatusCode.Accepted ? AsQueued(completed, payload) : completed;
+        }
+    }
+
+    // HTTP 202 means a background job was started, not that the work finished.
+    private OperationHandle AsQueued(OperationHandle accepted, string payload)
+    {
+        var jobId = ReadJobId(payload);
+        return accepted with
+        {
+            Status = jobId is null ? OperationHandleStatus.Indeterminate : OperationHandleStatus.Queued,
+            JobId = jobId,
+            Reason = jobId is null ? $"{_definition.Title} was accepted but did not return a job id." : null,
+            Result = accepted.Result! with
+            {
+                Summary = $"{_definition.Title} {(jobId is null ? "outcome is indeterminate" : "queued")}.",
+            },
+        };
+    }
+
+    private static string? ReadJobId(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("data", out var data)
+                && data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("jobId", out var jobId)
+                && jobId.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(jobId.GetString())
+                    ? jobId.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -503,10 +546,31 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         }.Uri;
     }
 
-    public Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
+    // The handle as its background job stands now; a handle that follows no job is returned unchanged.
+    private async Task<OperationHandle> FollowJobAsync(
+        OperationHandle handle, CancellationToken cancellationToken)
+    {
+        if (ExportJobs is null || string.IsNullOrWhiteSpace(handle.JobId)
+            || handle.Status is not (OperationHandleStatus.Queued or OperationHandleStatus.Running))
+        {
+            return handle;
+        }
+
+        var job = await ExportJobs.GetAsync(handle.JobId, cancellationToken).ConfigureAwait(false);
+        var status = job is null ? OperationHandleStatus.Indeterminate : LayerPublishJobStatusProjection.MapStatus(job.Status);
+        return handle with
+        {
+            Status = status,
+            Reason = job is null ? "The queued job is no longer present." : job.ErrorMessage ?? handle.Reason,
+            Result = handle.Result is null ? null : handle.Result with { Summary = $"{_definition.Title}: {status}." },
+        };
+    }
+
+    public async Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(handle);
-        return Task.FromResult(new OperationStatus
+        handle = await FollowJobAsync(handle, cancellationToken).ConfigureAwait(false);
+        return new OperationStatus
         {
             OperationInstanceId = handle.OperationInstanceId,
             OperationId = OperationId,
@@ -525,7 +589,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
             Reason = handle.Reason,
             ResourceIds = handle.ResourceIds,
             EvidenceRefs = handle.EvidenceRefs,
-        });
+        };
     }
 
     private string BuildQuery(OperationRequest request)
