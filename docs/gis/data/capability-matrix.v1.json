@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 438,
-      "provingTestCount": 2344,
+      "provingTestCount": 2356,
       "maturity": {
         "implemented": 436,
         "experimental": 2
@@ -961,7 +961,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 12,
-      "provingTestCount": 69,
+      "provingTestCount": 71,
       "maturity": {
         "implemented": 12
       },
@@ -1527,7 +1527,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 12,
-      "provingTestCount": 30,
+      "provingTestCount": 36,
       "maturity": {
         "implemented": 12
       },
@@ -1727,7 +1727,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 50,
-      "provingTestCount": 812,
+      "provingTestCount": 813,
       "maturity": {
         "implemented": 50
       },
@@ -1898,7 +1898,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 594,
+      "provingTestCount": 595,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -2178,7 +2178,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 524,
+      "provingTestCount": 527,
       "maturity": {
         "implemented": 20
       },
@@ -2310,7 +2310,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 91,
+      "provingTestCount": 97,
       "maturity": {
         "implemented": 13
       },
@@ -2494,7 +2494,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 257,
+      "provingTestCount": 268,
       "maturity": {
         "implemented": 2
       },
@@ -2624,7 +2624,7 @@
       "edition": "Community",
       "status": "preview",
       "entryCount": 2,
-      "provingTestCount": 24,
+      "provingTestCount": 26,
       "maturity": {
         "preview": 2
       },
