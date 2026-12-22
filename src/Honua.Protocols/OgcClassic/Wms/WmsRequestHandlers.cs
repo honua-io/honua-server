@@ -71,6 +71,8 @@ internal static partial class WmsRequestHandlers
         string Identifier,
         MetadataV2GraphSnapshot Snapshot)
     {
+        public OgcClassicFilterFields FilterFields => new(Resource, Publication.FieldAliases);
+
         public async Task<Feature?> ReadFirstFeatureAsync(IFeatureReader reader, FeatureQuery query, CancellationToken cancellationToken)
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
@@ -786,11 +788,7 @@ internal static partial class WmsRequestHandlers
                     "FILTER is not supported for raster layers."));
             }
 
-            var (filter, error) = TranslateWmsLayerFilter(
-                context,
-                filterExpressionService,
-                layers[i].Resource,
-                token);
+            var (filter, error) = TranslateWmsLayerFilter(context, (filterExpressionService, layers[i].FilterFields), token);
             if (error is not null)
             {
                 return (null, error);
@@ -804,15 +802,15 @@ internal static partial class WmsRequestHandlers
 
     internal static (SqlFragment? Filter, IResult? Error) TranslateWmsLayerFilter(
         HttpContext context,
-        IFilterExpressionService filterExpressionService,
-        MetadataV2Object resource,
+        (IFilterExpressionService Service, OgcClassicFilterFields Fields) target,
         string token)
     {
+        var publicResource = target.Fields.Resource;
         FilterExpression expression;
         try
         {
             // Per layer: one FILTER token can apply to several layers with different CRSs.
-            var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+            var defaultSrid = publicResource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
             expression = Fes20Parser.ParseFilter(token, defaultSrid);
         }
         catch (Fes20ParseException ex)
@@ -821,14 +819,10 @@ internal static partial class WmsRequestHandlers
                 Wfs20Handler.DescribeValidationFailure(ex)));
         }
 
-        var publicResource = resource.WithoutHiddenSchemaFields();
         try
         {
-            expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
-                expression,
-                publicResource,
-                propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(publicResource, propertyName) { AllowGeometryAlias = true }));
-            expression = filterExpressionService.Normalize(expression, publicResource);
+            expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, target.Fields);
+            expression = target.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException)
         {
@@ -842,7 +836,16 @@ internal static partial class WmsRequestHandlers
                 "FILTER expression must be a boolean predicate."));
         }
 
-        var translation = filterExpressionService.Translate(expression, publicResource);
+        return TranslateWmsPredicate(context, target, expression);
+    }
+
+    private static (SqlFragment? Filter, IResult? Error) TranslateWmsPredicate(
+        HttpContext context,
+        (IFilterExpressionService Service, OgcClassicFilterFields Fields) target,
+        FilterExpression expression)
+    {
+        var publicResource = target.Fields.Resource;
+        var translation = target.Service.Translate(expression, publicResource);
         if (!translation.IsSuccess)
         {
             var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));

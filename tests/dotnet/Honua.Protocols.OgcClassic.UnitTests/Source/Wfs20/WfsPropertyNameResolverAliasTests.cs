@@ -55,6 +55,7 @@ public sealed class WfsPropertyNameResolverAliasTests
             [
                 new MetadataV2Field { Name = "disp_col", Type = MetadataV2FieldType.String, Alias = "display name" },
                 new MetadataV2Field { Name = "eo_col", Type = MetadataV2FieldType.Double, Alias = "eo:cloud_cover" },
+                new MetadataV2Field { Name = "cloud_cover", Type = MetadataV2FieldType.Double },
                 new MetadataV2Field { Name = "trap_col", Type = MetadataV2FieldType.Double, Alias = "eo_x003A_cloud_cover" },
             ],
         };
@@ -71,6 +72,10 @@ public sealed class WfsPropertyNameResolverAliasTests
             AllowGeometryAlias = true,
             FieldAliases = publicationAliases
         }).Should().Be("disp_col");
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo:cloud_cover")
+        {
+            FieldAliases = publicationAliases
+        }).Should().Be("eo_col");
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo_x003A_cloud_cover")
         {
             AllowGeometryAlias = true,

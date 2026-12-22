@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Rendering;
@@ -40,7 +39,7 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            var (filter, error) = TranslateWmsLayerCqlFilter(context, (filterExpressionService, layers[i].Resource), token);
+            var (filter, error) = TranslateWmsLayerCqlFilter(context, (filterExpressionService, layers[i].FilterFields), token);
             if (error is not null)
             {
                 return (null, error);
@@ -54,17 +53,17 @@ internal static partial class WmsRequestHandlers
 
     internal static (SqlFragment? Filter, IResult? Error) TranslateWmsLayerCqlFilter(
         HttpContext context,
-        (IFilterExpressionService Service, MetadataV2Object Resource) target,
+        (IFilterExpressionService Service, OgcClassicFilterFields Fields) target,
         string cqlText)
     {
-        if (OgcClassicRasterSupport.IsRasterResource(target.Resource))
+        if (OgcClassicRasterSupport.IsRasterResource(target.Fields.Resource))
         {
             return (null, CreateWmsServiceException(context, "InvalidParameterValue",
                 "CQL_FILTER is not supported for raster layers."));
         }
 
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));
-        var (filter, error) = OgcClassicCqlFilter.Translate((target.Service, logger), target.Resource, cqlText);
+        var (filter, error) = OgcClassicCqlFilter.Translate((target.Service, logger), target.Fields, cqlText);
         return error is null
             ? (filter, null)
             : (null, CreateWmsServiceException(context, "InvalidParameterValue", error));

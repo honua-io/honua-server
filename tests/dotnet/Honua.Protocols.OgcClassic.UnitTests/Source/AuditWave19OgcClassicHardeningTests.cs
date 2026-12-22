@@ -91,8 +91,7 @@ public sealed class AuditWave19OgcClassicHardeningTests
 
         var (filter, error) = WmsRequestHandlers.TranslateWmsLayerFilter(
             context,
-            filterService,
-            resource,
+            (filterService, new(resource)),
             """<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>name</fes:ValueReference><fes:Literal>a</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
 
         filter.Should().BeNull();

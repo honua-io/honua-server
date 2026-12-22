@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -113,7 +112,7 @@ internal static class WfsCqlFilterHelper
 
     internal static SqlFragment? Translate(
         (IFilterExpressionService Service, ILogger? Logger) services,
-        MetadataV2Object resource,
+        OgcClassicFilterFields fields,
         (string? CqlFilter, string? FesFilter) filters)
     {
         if (string.IsNullOrWhiteSpace(filters.CqlFilter))
@@ -122,7 +121,7 @@ internal static class WfsCqlFilterHelper
         }
 
         EnsureNoFesConflict(filters.FesFilter);
-        var (filter, error) = OgcClassicCqlFilter.Translate(services, resource, filters.CqlFilter);
+        var (filter, error) = OgcClassicCqlFilter.Translate(services, fields, filters.CqlFilter);
         return error is null ? filter : throw new WfsQueryException("InvalidParameterValue", error, "cql_filter");
     }
 

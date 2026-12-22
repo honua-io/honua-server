@@ -82,7 +82,7 @@ public sealed class WmsCqlAndHtmlTests
         var tokens = OgcClassicCqlFilter.SplitTokens("  name LIKE 'Hon%'  ");
         tokens.Should().Equal("name LIKE 'Hon%'");
 
-        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), resource, tokens.Single());
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), new(resource), tokens.Single());
 
         error.Should().BeNull();
         filter.Should().NotBeNull();
@@ -133,7 +133,7 @@ public sealed class WmsCqlAndHtmlTests
         service.Normalize(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
             .Returns(_ => throw new NotSupportedException("internal-normalization-detail"));
 
-        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), CreateResource(), "population > 100");
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), new(CreateResource()), "population > 100");
 
         filter.Should().BeNull();
         error.Should().Be("Unsupported CQL_FILTER expression.");
@@ -149,7 +149,7 @@ public sealed class WmsCqlAndHtmlTests
         var parseService = Substitute.For<IFilterExpressionService>();
         parseService.Parse(FilterLanguage.Cql2Text, Arg.Any<string>())
             .Returns(FilterParseResult.Failure("internal-parse-detail"));
-        var (_, parseError) = OgcClassicCqlFilter.Translate((parseService, null), CreateResource(), "bad");
+        var (_, parseError) = OgcClassicCqlFilter.Translate((parseService, null), new(CreateResource()), "bad");
         parseError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-parse-detail");
 
         var translateService = Substitute.For<IFilterExpressionService>();
@@ -161,7 +161,7 @@ public sealed class WmsCqlAndHtmlTests
         translateService.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
             .Returns(FilterTranslationResult.Failure("internal-sql-translator-detail"));
 
-        var (filter, translateError) = OgcClassicCqlFilter.Translate((translateService, null), CreateResource(), "population > 100");
+        var (filter, translateError) = OgcClassicCqlFilter.Translate((translateService, null), new(CreateResource()), "population > 100");
         filter.Should().BeNull();
         translateError.Should().Be("Invalid CQL_FILTER expression.").And.NotContain("internal-sql-translator-detail");
     }
@@ -393,7 +393,7 @@ public sealed class WmsCqlAndHtmlTests
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
         context.Request.QueryString = new QueryString("?VERSION=1.3.0");
         return WmsRequestHandlers.TranslateWmsLayerCqlFilter(
-            context, (new FilterExpressionService(new FilterExpressionTranslator(_sql)), CreateResource()), cqlFilter);
+            context, (new FilterExpressionService(new FilterExpressionTranslator(_sql)), new(CreateResource())), cqlFilter);
     }
 
     private async Task<(int Status, string Body)> TranslateCqlAsync(string cqlFilter)
