@@ -15,7 +15,7 @@ using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-// Measurements quoted in ADR-0093 and its pull request: write volume under heartbeat load, and
+// Measurements quoted in ADR-0081 and its pull request: write volume under heartbeat load, and
 // the query plans of the claim, list and reconciler statements on a seeded table. They take
 // minutes and print their result, so they run only when asked for.
 [Protocol(TestProtocols.Infrastructure)]

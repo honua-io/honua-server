@@ -80,10 +80,9 @@ Applying it:
   units, two scopes, two roots. Resembling each other is not a reason to share
   a prefix.
 
-- **GeoServices aliases exist only where the GeoServices specification exposes one.**
-  `MapServer` exposes WMS/WMTS and `ImageServer` exposes WCS/WMTS to match
-  GeoServices service layouts; `FeatureServer` has no `WFS` alias here because
-  the specification defines none there. The alias surface is a compatibility
+- **GeoServices aliases exist only where the originating vendor's own server has one.**
+  `MapServer` exposes WMS/WMTS and `ImageServer` exposes WCS/WMTS because that
+  server does; `FeatureServer` has no `WFS` alias here because it has none there. The alias surface is a compatibility
   surface, and it copies rather than extends.
 
 The corollary, which is the part worth enforcing: **adding a path scope that the

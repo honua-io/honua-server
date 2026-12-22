@@ -395,10 +395,20 @@ results, or the independent shard-local build fallback.
   repeated project skipped the producer, and an older source head missing a
   required fingerprint input could not publish trusted reusable evidence.
 
-Because billed-minute improvements were well below the ADR's 60% promotion
-threshold, this evidence was **not** sufficient for enforcement. Independent
-shard builds remain the authority until a consumer meets every promotion
-criterion.
+Both representative profiles met the predeclared A/B requirement that runner
+time and p90 time-to-first-test improve without parity loss. The billed-minute
+improvement was only two rounded runner-minutes in each profile (about 14.3
+percent and 6.3 percent), however, so this evidence is **not** sufficient for
+enforcement. In particular it does not satisfy the ADR's 60 percent promotion
+threshold. Repository variable `HONUA_SERVER_TEST_PREBUILD_SHADOW=true` starts
+automatic exact-head producer-availability observations. Those plan, build,
+package, and timing results do **not** count toward the required 20 parity
+observations because the observer does not consume the artifact or compare test
+outcomes. Twenty distinct representative exact heads must also pass either the
+manual benchmark consumer or a separately reviewed read-only parity consumer
+that executes the same selection through both paths and compares stable result
+identities. Independent shard builds remain the authority until that consumer
+exists and every promotion criterion passes.
 
 Control-plane prerequisites were exercised on hosted infrastructure in the same
 window: default-branch Review Gate re-attestation published an exact-head

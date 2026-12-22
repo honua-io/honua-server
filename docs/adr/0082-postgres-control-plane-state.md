@@ -7,12 +7,12 @@ description: "Moves all durable shared control-plane, security, coordination, an
 
 ## Status
 Proposed (2026-11-09); implemented on trunk (amended 2026-12-21). Builds on
-[ADR-0093](0093-postgres-job-substrate.md) and reuses its rules,
+[ADR-0096](0096-postgres-job-substrate.md) and reuses its rules,
 its `leases` table, `JobStoreDatabase` and test harness. Supersedes
 ADR-0017 and ADR-0021 (both remain deleted in git history at `94a000659d0^`)
 in full, and the Redis statements in ADR-0025
 ("Redis and Durability", context item 4, the Redis consequences),
-ADR-0031 (what ADR-0093 left) and
+ADR-0031 (what ADR-0096 left) and
 ADR-0032 ("Persistence"). Decision record: honua-server#6809
 (founder ruling 2026-11-09: "lets go all in on postgis jobs. remove redis.").
 
@@ -23,7 +23,7 @@ ADR-0032 ("Persistence"). Decision record: honua-server#6809
 >   `tests/dotnet/Honua.Architecture.SourceTests/RetiredCacheDependencyTests.cs`
 >   and `scripts/ci/check-retired-cache.py`).
 > - Renumbered cross-link: references to deleted `0081-postgres-job-substrate.md`
->   now point to [ADR-0093](0093-postgres-job-substrate.md) to avoid colliding
+>   now point to [ADR-0096](0096-postgres-job-substrate.md) to avoid colliding
 >   with live [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - Rows D7 (`feature_change_events`) and E5–E8 (per-node realtime, SignalR
 >   `AdminHub`, no `LISTEN/NOTIFY`) were replaced by
@@ -42,7 +42,7 @@ ADR-0032 ("Persistence"). Decision record: honua-server#6809
 > - Point-in-time `honua-console` commit SHA was removed for public-repo hygiene.
 
 ## Context
-On the branch base, 271 source files mention Redis. Besides jobs (ADR-0093) it is the record of
+On the branch base, 271 source files mention Redis. Besides jobs (ADR-0096) it is the record of
 truth for approvals, operation instances and secrets, workflow operations, the data-protection key
 ring, pipeline definitions and runs, API keys and OAuth clients, and it carries sessions, tokens,
 replay protection, idempotency, leases, catalog invalidation, progress, the change-event log, caches,
@@ -57,7 +57,7 @@ that depends on one. Each replacement deletes the Redis class and every in-memor
 existed only because Redis was optional. Nothing protects earlier installs: no migration tool, no
 dual-store period, no compatibility shim.
 
-House rules (ADR-0093): one statement per transaction on a pooled connection; `FOR UPDATE SKIP
+House rules (ADR-0096): one statement per transaction on a pooled connection; `FOR UPDATE SKIP
 LOCKED`; lease rows; no session advisory locks, `SET` or `LISTEN/NOTIFY`; expiry, leases, consume and
 replay decided in SQL against `now()`; `expires_at` plus a bounded sweep; one write path per record;
 raw Npgsql; contract tests on PostgreSQL through Testcontainers.
@@ -65,7 +65,7 @@ raw Npgsql; contract tests on PostgreSQL through Testcontainers.
 New stores live in `Honua.Server` beside their feature (it references every project and already
 holds `PostgresAdminApiKeyStore`); `Honua.Hosting` has no Npgsql reference and gets none. They take
 `JobStoreDatabase` and use `ILeaseStore` (`Honua.Core`), which is the three lease statements of
-ADR-0093 section 3.5 over `leases`.
+ADR-0096 section 3.5 over `leases`.
 
 Record tables share one shape unless a row below says otherwise: text primary key (`COLLATE "C"`),
 `version BIGINT`, the filter columns the queries need, `record JSON` written in the same statement as
@@ -195,7 +195,7 @@ on the tables below and on `leases` and `execution_jobs`.
 
 | State | Table | Key | Swept |
 |---|---|---|---|
-| Jobs, queue, logs, result packages | ADR-0093 tables | | ADR-0093 |
+| Jobs, queue, logs, result packages | ADR-0096 tables | | ADR-0096 |
 | Leases, leadership, fire claims | `leases` | `lease_key` | expired |
 | Proposals | `operation_proposals` | `proposal_id` | terminal, 365 d |
 | Operation instances | `operation_instances` | `operation_instance_id` | inactive, 30 d |
@@ -223,14 +223,14 @@ on the tables below and on `leases` and `execution_jobs`.
 | Change events, webhook deliveries | `feature_change_events`, `webhook_deliveries` | `cursor`; `event_id` | 7 d and 20,000 events |
 
 ### Background work after this change
-There is **one sweep**: the retention sweep of ADR-0093 section 3.12, which also takes the tables
+There is **one sweep**: the retention sweep of ADR-0096 section 3.12, which also takes the tables
 above. Every 10 minutes on every serving node it runs one statement per swept table (18 here, 4 in
-ADR-0093): `DELETE` of at most 1,000 rows chosen by an index range on `expires_at` with `FOR UPDATE
+ADR-0096): `DELETE` of at most 1,000 rows chosen by an index range on `expires_at` with `FOR UPDATE
 SKIP LOCKED`, repeated only while a batch is full. An idle database costs 22 index probes per node
 per 10 minutes. It never scans or locks a whole table. The job branch has not pushed its sweep
 service; this branch writes one against that description and the two become one service on rebase.
 
-Polls, none of which deletes: the two job reconcilers (ADR-0093); a held lease or leadership renews
+Polls, none of which deletes: the two job reconcilers (ADR-0096); a held lease or leadership renews
 with one `UPDATE` every third of its duration; the MCP cancellation poll is one query per second per
 node while that node has active requests; the catalog probe is on demand.
 
@@ -241,7 +241,7 @@ advisory-lock connection. Added per request: one primary-key read to validate a 
 one statement the first time a node sees a bearer token (B8); one probe for a non-read request (C5).
 The operation-secret store, the key ring and SAML replay are called synchronously by ASP.NET and use
 synchronous Npgsql commands; they are rare. Behind RDS Proxy nothing here pins a connection; the
-pinning caveat of ADR-0093 section 7 (`Database:SessionSettings:Mode`) is unchanged.
+pinning caveat of ADR-0096 section 7 (`Database:SessionSettings:Mode`) is unchanged.
 `PostgresAiExecutionAdmissionStore` already uses `SET LOCAL` and a transaction-level advisory lock.
 Both end with the transaction, which is not the session pinning the rule is about, so it is unchanged.
 

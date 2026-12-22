@@ -80,8 +80,7 @@ asks for.
 
 Adopt **UI5 Web Components** (`@ui5/webcomponents` and
 `@ui5/webcomponents-fiori`, Apache-2.0) as the application-chrome component set
-across `honua-sdk-js` and `honua-console` (originally including `honua-studio`,
-retired per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)).
+across `honua-sdk-js`, `honua-console`, and `honua-studio`.
 
 The deciding factor is coverage against the actual gap. Honua's application
 surface is data-dense — attribute tables, feature lists, filter bars, and
@@ -174,12 +173,22 @@ adapter is added as a correctness fallback, it is lazy-loaded, and any
 additional canvas adapter for sankey/treemap/gauge coverage joins the same
 registry rather than replacing the grammar.
 
-**Agents author the narrowed Honua grammar, never raw Vega-Lite.** Originally
-this ADR noted a divergence with two server-side generation prompts
-(`ReportGenerationPrompt.cs` and `DashboardGenerationPrompt.cs`) that emitted
-raw Vega-Lite v5; both prompts were removed with the server-side generation
-families. On `honua-server` trunk, `ContentPublicationBodyValidator.cs`
-validates that chart panels declare a Vega-Lite `$schema`. The
+**Agents author the narrowed Honua grammar, never raw Vega-Lite — scoped to
+SDK Studio compositions.** This rule governs the `honua-sdk-js` Studio
+composition path only. It does **not** retroactively bind the two server-side
+generators, which today instruct agents to emit raw Vega-Lite **v5**:
+`ReportGenerationPrompt.cs:29` and `DashboardGenerationPrompt.cs:30` both
+require a `chartSpec` declaring `https://vega.github.io/schema/vega-lite/v5.json`,
+and their generation schemas leave `chartSpec` unconstrained.
+
+That is a real divergence, stated here rather than papered over: two agent
+chart contracts coexist, on different Vega-Lite majors. It is not resolved by
+this ADR because those two prompts belong to the server-side generation
+families that **#3255 (D5) proposes retiring** in favour of client-side
+inference. If D5 lands, the divergence disappears with the generators. If D5 is
+rejected, the generators must be migrated onto the narrowed grammar and the
+version pin reconciled — and that migration is then in scope for whoever
+rejects it, not deferred again. The
 published `vega-lite-schema.json` is 1.88 MB across 458 JSON Schema draft-07
 definitions with deep `$ref` nesting. It cannot be placed in a model's context,
 and a model authoring against it directly will not reliably produce valid
@@ -293,10 +302,10 @@ flows — the specific components whose absence motivated this ADR.
    blocker.
 2. **CSP behaviour** without `unsafe-inline`, given UI5's own bootstrap and
    theme/i18n asset loading. **Reopening gate**, together with (3).
-3. **Host navigation behaviour** (originally scoped to a `harness/blazor-host`
-   fixture in the now-retired `honua-studio`; superseded by static SPA console
-   architecture per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)).
-   Focus management across shadow-DOM boundaries remains a relevant check.
+3. **Blazor host behaviour** under enhanced navigation and render-mode
+   re-instantiation, plus focus management across shadow-DOM boundaries. The
+   `harness/blazor-host` fixture in `honua-studio` exists for exactly this
+   hazard and should be the proving ground.
 4. **Form-associated custom elements** (`ElementInternals`) for real native
    `<form>` participation.
 5. **Realistic per-application bundle weight**, measured on a public-facing
@@ -311,7 +320,7 @@ Internationalization and RTL are shipped rather than retrofitted. The
 agent-facing component registry becomes generated, which both unblocks reliable
 AI authoring and removes a recurring class of hand-maintained-roster drift.
 Chrome becomes representable in the migration disposition matrix for the first
-time. Console and embedded SDK converge on one design system.
+time. Console, Studio, and embedded SDK converge on one design system.
 
 **Harder.** The upstream default theme is a strong visual identity, so reaching
 a distinctly Honua look is real design work rather than a token swap, and it

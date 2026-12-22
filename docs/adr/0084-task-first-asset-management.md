@@ -6,8 +6,8 @@ description: "Models assets, work tasks, inspections, and programmes on ordinary
 # ADR-0084: Task-first asset management on ordinary layers
 
 ## Status
-Proposed for 2026.1-rc.3 (2026-11-10); core storage and endpoints implemented on
-trunk (amended 2026-12-21).
+Proposed for 2026.1-rc.3 (2026-11-10); amended 2026-12-21. Core scope approved; contract
+details and open decisions remain subject to review.
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`.
 > - Core asset and task storage/endpoints are implemented under
@@ -21,7 +21,7 @@ trunk (amended 2026-12-21).
 >   Studio was retired by
 >   [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - **Founder ruling (2026-12-21) — upgrade/rollback policy:** Item 8's
->   reference to expand-only migrations under `#7276` is superseded by the
+>   expand-only migrations are consistent with the
 >   2026-12-21 rule requiring two-step expand/contract schema changes and
 >   revertible deployments (recorded in a separate migration-policy ADR).
 > - Removed broken link to deleted `../specs/asset-management-rc3.md` and
@@ -63,9 +63,9 @@ those capabilities and split authorization and conflict handling.
 7. Console provides setup and planning; mobile SDK provides runtime primitives;
    Collect provides staff task UX. Studio supplies reporter and dashboard
    templates. Agent mutations require the existing human approval path.
-8. All migrations follow the repository migration policy (see the 2026-12-21
-   amendment above). Reuse published shared contracts; mobile-specific storage
-   and sync adapters do not duplicate neutral SDK rules.
+8. All migrations are expand-only under #7276. Reuse published shared contracts; mobile-specific storage
+   and sync adapters do not duplicate neutral SDK rules,
+   subject to a pending contract-placement ruling.
 
 ## Alternatives considered
 A separate asset database would duplicate spatial queries and access control.

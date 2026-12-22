@@ -11,6 +11,9 @@ Accepted (2026-10-23); amended 2026-12-21.
 > **Amendment (2026-12-21):** Verified against `origin/trunk`.
 > - `Studio` was retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md);
 >   SDKs, Console, and the open protocol standards remain Apache-2.0.
+> - Honua Collect is now licensed under Apache-2.0 (see
+>   [editions and licensing](../concepts/editions-and-licensing.md)); the Collect
+>   statements below record the original decision.
 > - `PackageLicenseFile` is set in 7 library `.csproj` files on trunk
 >   (`Honua.Core.Abstractions`, `Honua.Core`, `Honua.Geocoding`, `Honua.Geometry`,
 >   `Honua.Jobs`, `Honua.Plugins.Abstractions`, `Honua.Routing`); the container
@@ -40,8 +43,8 @@ License. Licensor: Honua Geo Inc.
   includes the signed license envelope and edition and entitlement gating.
 - Future license: each version is additionally licensed under Apache-2.0 two years after it is made
   available.
-- Prior versions remain under ELv2. SDKs, Console, and the open protocol standards stay
-  Apache-2.0 (Studio was retired per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)).
+- Prior versions remain under ELv2. SDKs, Console, Studio and the open protocol standards stay
+  Apache-2.0.
 
 ## Consequences
 - NuGet packages use `PackageLicenseFile` (FCL has no SPDX identifier); container images carry

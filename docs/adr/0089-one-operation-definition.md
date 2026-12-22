@@ -198,9 +198,8 @@ Resolve unmatched routes against all five descriptor providers:
 `ServerOperationDescriptorProvider`, `StagedImportOperationDescriptorProvider`,
 `AdminApiOperationDescriptorProvider`, `AdminConnectImportOperationDescriptorProvider`
 and `AdminAccessOperationDescriptorProvider`. The server provider includes
-`AdminOperateOperationCatalog`, AI admission and control-plane
-rollback (formerly also Studio operations, retired per
-[ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)). Configuration deployment-target/job registries are not descriptor
+`AdminOperateOperationCatalog`, Studio operations, AI admission and control-plane
+rollback. Configuration deployment-target/job registries are not descriptor
 providers. Compatibility-only descriptors for legacy operation classes do not
 establish coverage for concrete routes with distinct inputs and handlers.
 
@@ -216,7 +215,7 @@ Classify by the handler and application service before excluding a route:
 | `POST /alerts/rules/test` | `AlertAdminEndpoints.HandleTestRule` validates a supplied draft and returns findings without storing a rule. Read-only candidate. |
 | `POST /packages/validate` and `/packages/preview` | `PackageReviewEndpoints.HandleReview` delegates to `PackageReviewService.ReviewAsync`. Its registered requirement and analysis-plan adapters return findings; the latter uses `GeoprocessingJobService.ValidatePlan` and `DryRunPlan`, which inspect plans/catalogs and return estimates without submitting or storing a job. Read-only with the current adapter registrations. |
 | Form package version validation | `FormPackageLifecycleService.ValidateAsync` stores validation for draft versions. Include as a mutation. |
-| Studio draft validation and preview | Retired per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md). Historically updated draft validation/modification fields. |
+| Studio draft validation and preview | `StudioPackageLifecycleService.ValidateDraftAsync` updates the draft validation and modification fields; preview calls validation. Include as mutations. |
 | Workflow version validation and dry run | `WorkflowPackageService.ValidateVersionAsync` and `DryRunVersionAsync` load the version, validate/compile its graph and resolve output schemas. Their geoprocessing calls authorize and return validation/estimates; they do not submit work or save a version. Read-only candidates despite the endpoint wrapper name. |
 
 These classifications describe the current implementation, including its registered

@@ -25,7 +25,7 @@ Builds on ADR-0036 and
 > - gRPC sync transport, scoped task command receipts, and `honua-mobile#421`
 >   consolidation remain pending adoption gates.
 > - Removed broken link to deleted `../specs/asset-management-rc3.md`; updated
->   relative source links from `../../../../src/` to `../../src/`.
+>   relative source links from `../../src/` to `../../src/`.
 
 ## Context
 

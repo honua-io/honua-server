@@ -6,7 +6,7 @@ description: "Stores mutable configuration in PostgreSQL under a single monotoni
 # ADR-0086: One source of truth and one generation number for configuration and caches
 
 ## Status
-Accepted (2026-11-12); amended 2026-12-21. Builds on [ADR-0082](0082-postgres-control-plane-state.md)
+Accepted (2026-11-12); amended 2026-12-21. Founder-approved. Builds on [ADR-0082](0082-postgres-control-plane-state.md)
 (PostgreSQL holds all shared state) and [ADR-0083](0083-cdn-is-the-shared-cache.md) (the CDN is the
 shared cache). First stage ships in 2026.1-rc.2 with honua-server#7392.
 
@@ -22,12 +22,6 @@ shared cache). First stage ships in 2026.1-rc.2 with honua-server#7392.
 >   object-storage connections, services, layers, service layers, and layer
 >   fields (migrations `156`, `216`, `222`, `244`). Feature data edits do
 >   **not** advance it on trunk.
-> - **Relationship to [ADR-0090](0090-certified-reference-architecture.md) §4
->   (Needs founder review):** Proposed ADR-0090 §4 proposes extending the
->   single generation to include human-controlled data edits, which would change
->   this accepted ADR's exclusion below. That reconciliation is marked
->   **Needs founder review** in ADR-0090; this accepted decision remains
->   unchanged pending founder direction.
 > - Removed broken link to deleted `../architecture-criteria.md`.
 
 ## Context

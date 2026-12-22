@@ -6,8 +6,9 @@ description: "Uses a PostgreSQL event log with one dedicated LISTEN connection p
 # ADR-0085: Cross-node realtime runs on a PostgreSQL event log behind one fan-out provider
 
 ## Status
-Proposed (2026-11-11); implemented on trunk (amended 2026-12-21). Builds on
-[ADR-0093](0093-postgres-job-substrate.md) and [ADR-0082](0082-postgres-control-plane-state.md).
+Proposed (2026-11-11); implemented on trunk (amended 2026-12-21).
+Founder-approved design, 2026-11-11. Target release 2026.1-rc.3. Builds on
+[ADR-0096](0096-postgres-job-substrate.md) and [ADR-0082](0082-postgres-control-plane-state.md).
 It replaces ADR-0082 rows D7 (the planned `feature_change_events` table) and E5 to E8 (realtime
 per node only), and amends one ADR-0082 house rule (no `LISTEN/NOTIFY`) with the single exception
 in Decision 3.
@@ -22,7 +23,7 @@ in Decision 3.
 > - Saved-map collaboration sessions referenced below were retired with Studio
 >   per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - Renumbered cross-link: deleted `0081-postgres-job-substrate.md` now points
->   to [ADR-0093](0093-postgres-job-substrate.md).
+>   to [ADR-0096](0096-postgres-job-substrate.md).
 > - Removed broken link to deleted `../specs/realtime-cross-node-rc3.md`.
 
 ## Context

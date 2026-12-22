@@ -9,7 +9,7 @@ using NpgsqlTypes;
 
 namespace Honua.ControlPlane;
 
-// Job logs in PostgreSQL (ADR-0093). A stream row counts what was appended and dropped; an entry's
+// Job logs in PostgreSQL (ADR-0081). A stream row counts what was appended and dropped; an entry's
 // sequence is its absolute position, so a cursor stays valid when older entries are trimmed.
 internal sealed partial class PostgresExecutionLogStore : IExecutionLogStore
 {

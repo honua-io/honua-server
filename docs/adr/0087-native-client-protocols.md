@@ -69,7 +69,7 @@ cloud-native files, not behind gRPC.
      implementation exists; adopting it needs its own ADR.
 3. **OGC API and GeoServices REST are compatibility surfaces.** They stay complete and tested for
    third-party tools, existing desktop GIS and clients that cannot change during a migration. New
-   Honua clients do not build on them, and Honua's own applications (Console, Collect, the
+   Honua clients do not build on them, and Honua's own applications (Studio, Console, Collect, the
    SDKs) use the native path.
 4. **Examples lead with the native path.** Every SDK getting-started page, sample, tutorial and demo
    shows gRPC and cloud-native files first. OGC API and GeoServices REST examples follow in sections

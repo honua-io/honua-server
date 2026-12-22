@@ -7,7 +7,12 @@ description: "Establishes OGC 3D Tiles 1.1 as the canonical hosted scene format,
 
 ## Status
 
-Accepted (2026-08-22); amended 2026-12-21.
+Accepted (2026-08-22); amended 2026-12-21. Tracked by
+[#3278](https://github.com/honua-io/honua-server/issues/3278) and the 3D epic
+[#3249](https://github.com/honua-io/honua-server/issues/3249). This ADR is the
+architecture input to the 2026.1 capability truth pass in
+[#3279](https://github.com/honua-io/honua-server/issues/3279); it does not promote
+any deferred capability to implemented.
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`.
 > - `QuantizedMeshTerrainEndpoints.cs` now exists at
@@ -19,7 +24,7 @@ Accepted (2026-08-22); amended 2026-12-21.
 > - Saved-map collaboration sessions referenced in Context were retired with
 >   Studio per [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
 > - Competitor prose flagged by `scripts/ci/competitor-terms.v1.json` has been
->   neutralized, and verbose point-in-time cross-repo issue links were trimmed.
+>   neutralized.
 
 ## Context
 
@@ -578,20 +583,52 @@ LAZ/COPC documentation, and removes the dead SLPK entry points.
 
 ## Follow-up ownership
 
-Historical 2026.1 cross-repository issue tracking for catalog axes, canonical
-contract packs, access-session fixtures, gRPC `ResolveScene` projection, SDK
-consumer lanes, I3S geometry, durable scene-generation jobs, quantized-mesh
-terrain, and MCP projections is maintained in the issue trackers of
-`honua-server`, `geospatial-grpc`, `honua-sdk-js`, `honua-sdk-dotnet`, and
-`honua-sdk-python`.
+- [#3279](https://github.com/honua-io/honua-server/issues/3279): 2026.1 truth,
+  licensing alignment, documentation correction, and SLPK removal.
+- [#3409](https://github.com/honua-io/honua-server/issues/3409): catalog axes and
+  compatibility migration.
+- [#3410](https://github.com/honua-io/honua-server/issues/3410): versioned
+  list/metadata/resolve contract pack and admin-resolve convergence.
+- [#3433](https://github.com/honua-io/honua-server/issues/3433): versioned
+  access-session response and credential-transport request templates.
+- [geospatial-grpc#90](https://github.com/honua-io/geospatial-grpc/issues/90):
+  additive list/get catalog axes plus `ResolveScene` protocol contract, typed
+  HTTP/TileService delivery choices, and published package.
+- [#3437](https://github.com/honua-io/honua-server/issues/3437): consume that
+  package and project canonical resolution, authorization, and TileService
+  transport selection in Honua.Server.
+- [honua-sdk-js#1393](https://github.com/honua-io/honua-sdk-js/issues/1393),
+  [#1394](https://github.com/honua-io/honua-sdk-js/issues/1394), and
+  [#1396](https://github.com/honua-io/honua-sdk-js/issues/1396): consume the
+  REST contract, bind protected renderer resources, and produce installed JS
+  evidence in that order.
+- [honua-sdk-dotnet#312](https://github.com/honua-io/honua-sdk-dotnet/issues/312):
+  consume the versioned discovery/access-session fixtures and produce installed
+  .NET package evidence; its scene certification feeds
+  [#308](https://github.com/honua-io/honua-sdk-dotnet/issues/308).
+- [honua-sdk-python#212](https://github.com/honua-io/honua-sdk-python/issues/212):
+  consume the same fixtures, enforce scoped host-session attachment, and produce
+  installed Python package evidence.
+- [#3381](https://github.com/honua-io/honua-server/issues/3381): run the final
+  coordinating lane against exact installed JS/.NET/Python packages, the exact
+  server image/source, the gRPC package/server projection, and fixture revision;
+  this is the promotion evidence owner rather than any repository-local smoke.
+- [#3280](https://github.com/honua-io/honua-server/issues/3280): production I3S
+  geometry, if/when the deferred lane resumes.
+- [#3284](https://github.com/honua-io/honua-server/issues/3284): durable jobs and
+  validated LOD fixture.
+- [#3285](https://github.com/honua-io/honua-server/issues/3285): quantized-mesh
+  terrain provider.
+- [#3286](https://github.com/honua-io/honua-server/issues/3286): MCP projections
+  after the canonical contract pack.
 
 Release ordering is fail-closed: catalog migration lands first; REST and
 access-session fixtures and the gRPC protocol/server projection all land next;
-each repository then publishes its consumer package; the coordinating
-cross-SDK lane runs final installed-candidate evidence against the exact server
-image/source, gRPC package, and fixture revision. `scene.catalog` remains
-deferred until that coordinating lane proves the JS, .NET, and Python consumers
-against the same versioned list/get/resolve pack and proves canonical
-HTTP/TileService selection. Protected host parity additionally requires their
-scope/redirect and credential-leak evidence; examples or server-local
-SDK-shaped mocks do not satisfy it.
+each repository then publishes its consumer package; #3381 runs the final
+installed-candidate evidence against the exact server image/source, gRPC package,
+and fixture revision. The SDK-local lanes feed #3381 but cannot promote maturity
+by themselves. `scene.catalog` remains deferred until that coordinating lane
+proves the JS, .NET, and Python consumers against the same versioned
+list/get/resolve pack and proves canonical HTTP/TileService selection. Protected
+host parity additionally requires their scope/redirect and credential-leak
+evidence; examples or server-local SDK-shaped mocks do not satisfy it.

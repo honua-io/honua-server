@@ -1,9 +1,9 @@
 ---
 type: reference
-title: "ADR-0093: PostgreSQL is the durable job substrate"
+title: "ADR-0096: PostgreSQL is the durable job substrate"
 description: "Uses PostgreSQL as the single durable store for execution jobs, queue position, leases, logs, and geoprocessing result packages (renumbered from ADR-0081)."
 ---
-# ADR-0093: PostgreSQL is the durable job substrate
+# ADR-0096: PostgreSQL is the durable job substrate
 
 ## Status
 Proposed (2026-11-09); implemented on trunk, renumbered from ADR-0081 (2026-12-21)
@@ -12,6 +12,8 @@ because `0081` is occupied by live
 Redis-as-system-of-record statements in ADR-0025 ("Redis and Durability") and
 ADR-0031 ("Redis remains the coordination layer for job state") for execution
 jobs, the job queue, job logs and geoprocessing result packages.
+Workflow operations, proposals, operation instances and operation secrets stay on Redis until their
+own change (since made by ADR-0082, see below).
 Decision record: honua-server#6809 (founder decision and amendment, 2026-11-09).
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`.
