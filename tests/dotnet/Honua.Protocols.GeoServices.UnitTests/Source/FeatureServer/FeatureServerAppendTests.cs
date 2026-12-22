@@ -216,19 +216,22 @@ public sealed class FeatureServerAppendTests
         security.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(new SqlFragment("owner = @p0", ["alice"]));
         await using var services = new ServiceCollection()
             .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
+        var unmasked = MatchResource() with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "status = 'open'" } };
 
         await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
             new DefaultHttpContext { RequestServices = services },
-            new FeatureServerEndpoints.AppendUpsertTarget(MatchResource(), 4, null)
+            new FeatureServerEndpoints.AppendUpsertTarget(unmasked with { SchemaFields = [.. unmasked.SchemaFields] }, 4, null)
             {
                 Features = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
                 MatchingField = "code",
-                UnmaskedResource = MatchResource() with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "status = 'open'" } },
+                UnmaskedResource = unmasked,
             },
             CancellationToken.None);
 
         limits[^1]!.Sql.Should().Be("(status = @p0) AND (owner = @p1)");
         limits[^1]!.Parameters.Should().Equal("open", "alice");
+        filters.Received(1).ParseAndNormalize(
+            Arg.Any<FilterLanguage>(), Arg.Any<string?>(), Arg.Is<MetadataV2Object>(resource => ReferenceEquals(resource, unmasked)));
     }
 
     private static async Task<(IReadOnlyDictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
