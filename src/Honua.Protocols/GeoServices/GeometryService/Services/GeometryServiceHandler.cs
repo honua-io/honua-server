@@ -2853,7 +2853,7 @@ internal sealed partial class GeometryServiceHandler(
                 var geometry = ReadGeometry(geomJson);
                 var offsetGeometry = TransformLinePartsInLocalMetricSpace(
                     geometry,
-                    (parameters.MetricConversion, LocalMetricLatitude.EnvelopeCentre),
+                    (parameters.MetricConversion, LocalMetricScaling.EnvelopeCentre),
                     part => GeometryServiceOffset.Draw(part, joinStyle, parameters));
                 return parameters.ResultBudget.Add(writer.Write(offsetGeometry));
             })
@@ -3606,17 +3606,17 @@ internal sealed partial class GeometryServiceHandler(
     private static GeometryServiceLocalMetricSpace? ResolveLocalMetricSpace(
         Geometry geometry,
         LocalMetricConversion conversion,
-        LocalMetricLatitude latitude)
+        LocalMetricScaling scaling)
         => conversion.Mode switch
         {
-            LocalMetricMode.Geographic => GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians, latitude),
-            LocalMetricMode.WebMercator => GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry, latitude),
+            LocalMetricMode.Geographic => GeometryServiceLocalMetricSpace.CreateForGeographic(geometry, conversion.AngularUnitToRadians, scaling),
+            LocalMetricMode.WebMercator => GeometryServiceLocalMetricSpace.CreateForWebMercator(geometry, scaling),
             _ => null
         };
 
     private static Geometry TransformLinePartsInLocalMetricSpace(
         Geometry geometry,
-        (LocalMetricConversion Conversion, LocalMetricLatitude Latitude) metric,
+        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
         Func<Geometry, Geometry> transform)
     {
         if (metric.Conversion.Mode == LocalMetricMode.Native || geometry is not MultiLineString || geometry.NumGeometries <= 1)
@@ -3640,10 +3640,10 @@ internal sealed partial class GeometryServiceHandler(
 
     private static Geometry TransformSinglePartInLocalMetricSpace(
         Geometry geometry,
-        (LocalMetricConversion Conversion, LocalMetricLatitude Latitude) metric,
+        (LocalMetricConversion Conversion, LocalMetricScaling Scaling) metric,
         Func<Geometry, Geometry> transform)
     {
-        var space = ResolveLocalMetricSpace(geometry, metric.Conversion, metric.Latitude);
+        var space = ResolveLocalMetricSpace(geometry, metric.Conversion, metric.Scaling);
         return space is null
             ? transform(geometry)
             : space.FromMetricCopy(transform(space.ToMetricCopy(geometry)));
@@ -3656,7 +3656,7 @@ internal sealed partial class GeometryServiceHandler(
         parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(geometry)]);
         return TransformLinePartsInLocalMetricSpace(
             geometry,
-            (parameters.MetricConversion, LocalMetricLatitude.NearestEquator),
+            (parameters.MetricConversion, LocalMetricScaling.LargestInEnvelope),
             part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
     }
 

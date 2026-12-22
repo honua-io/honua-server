@@ -165,20 +165,21 @@ public sealed class GeometryServiceLocalMetricTests(GeometryServiceComponentFixt
         Math.Abs(paths[1][0][0].GetDouble()).Should().BeApproximately(200.0, 2.0);
     }
 
+    // Each path has one vertex that deviates just over 100 m, at the end where the ground scale of that
+    // axis is largest: 117 m east at the equator, or 100.4 m north at 70 degrees.
     [IntegrationTheory]
-    [InlineData(4326, "0.00105,0.0005", "0,0.001", "0,70")]
-    [InlineData(3857, "117,100", "0,200", "0,11068715.66")]
+    [InlineData(4326, "[0,0],[0.00105,0.0005],[0,0.001],[0,70]", 3)]
+    [InlineData(4326, "[0,0],[0.00105,-0.0005],[0,-0.001],[0,-70]", 3)]
+    [InlineData(4326, "[0,0],[0,70],[0.01,70.0009],[0.02,70]", 4)]
+    [InlineData(3857, "[0,0],[117,100],[0,200],[0,11068715.66]", 3)]
     [Operation(Operations.Generalize)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
-    public async Task Generalize_SinglePartSpanningLatitudes_NeverExceedsMaxDeviation(
-        int sr, string deviating, string next, string northEnd)
+    public async Task Generalize_SinglePartSpanningLatitudes_KeepsVertexBeyondMaxDeviation(
+        int sr, string path, int expectedVertices)
     {
-        // The second vertex deviates 117 m at the equator; the line then runs up to 70N.
         var body = $$"""
         {
-            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[
-                {"paths":[[[0,0],[{{deviating}}],[{{next}}],[{{northEnd}}]]]}
-            ]},
+            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[{"paths":[[{{path}}]]}]},
             "sr": {{sr}},
             "maxDeviation": 100,
             "deviationUnit": "esriMeters"
@@ -186,8 +187,8 @@ public sealed class GeometryServiceLocalMetricTests(GeometryServiceComponentFixt
         """;
 
         var result = await PostGeometryAsync("generalize", body);
-        result.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().BeGreaterThan(2,
-            "removing the equatorial vertex would move the line by more than maxDeviation");
+        result.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().BeGreaterThanOrEqualTo(expectedVertices,
+            "removing the vertex would move the line by more than maxDeviation");
     }
 
     private async Task<GeometryServiceResponse> PostGeometryAsync(string operation, string body)

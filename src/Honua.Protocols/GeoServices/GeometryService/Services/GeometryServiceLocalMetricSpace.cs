@@ -17,14 +17,15 @@ internal enum LocalMetricMode
     WebMercator
 }
 
-// The latitude whose ground scale the whole geometry is measured with.
-internal enum LocalMetricLatitude
+// How one ground scale is chosen for a geometry that spans latitudes.
+internal enum LocalMetricScaling
 {
-    // Balances the scale error of a tall geometry over both of its ends.
+    // The scale at the envelope centre balances the error over both ends of a tall geometry.
     EnvelopeCentre,
 
-    // Never understates a ground distance, so a tolerance stays an upper bound along a tall geometry.
-    NearestEquator
+    // The largest scale within the envelope never understates a ground distance, so a tolerance
+    // stays an upper bound along the whole geometry.
+    LargestInEnvelope
 }
 
 internal readonly record struct LocalMetricConversion(
@@ -36,7 +37,7 @@ internal readonly record struct LocalMetricConversion(
         => new(value, LocalMetricMode.Native, Math.PI / 180d);
 }
 
-// Projects a geometry into a local tangent-plane metric space at one latitude of its envelope so
+// Projects a geometry into a local tangent-plane metric space with one scale per axis so
 // explicit linear-unit tolerances and distances in generalize/offset match ground meters
 // on geographic (meridian convergence) and Web Mercator (sec(lat) conformal scale) CRSs.
 internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, LocalMetricScale scale)
@@ -77,9 +78,9 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
     public static GeometryServiceLocalMetricSpace? CreateForGeographic(
         Geometry geometry,
         double angularUnitToRadians,
-        LocalMetricLatitude latitude)
+        LocalMetricScaling scaling)
     {
-        var origin = ReadOrigin(geometry, latitude);
+        var origin = ReadOrigin(geometry, scaling);
         if (origin is null)
         {
             return null;
@@ -88,20 +89,32 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         var unitRadians = double.IsFinite(angularUnitToRadians) && angularUnitToRadians > 0d
             ? angularUnitToRadians
             : Math.PI / 180d;
-        var phi = Math.Clamp(origin.Value.Y * unitRadians, -MaxGeographicLatitudeRadians, MaxGeographicLatitudeRadians);
-        var sinPhi = Math.Sin(phi);
-        var cosPhi = Math.Cos(phi);
-        var w = Math.Sqrt(1d - (Wgs84EccentricitySquared * sinPhi * sinPhi));
-        var primeVerticalRadius = Wgs84SemiMajorMeters / w;
-        var meridionalRadius = Wgs84SemiMajorMeters * (1d - Wgs84EccentricitySquared) / (w * w * w);
+        // A degree of longitude is longest nearest the equator, a degree of latitude nearest the pole.
+        var envelope = geometry.EnvelopeInternal;
+        var latitudeForNorthScale = scaling == LocalMetricScaling.LargestInEnvelope
+            ? Math.Max(Math.Abs(envelope.MinY), Math.Abs(envelope.MaxY))
+            : origin.Value.Y;
+        var eastPhi = ToGeographicRadians(origin.Value.Y, unitRadians);
+        var primeVerticalRadius = Wgs84SemiMajorMeters / EllipsoidalLatitudeFactor(eastPhi);
+        var meridionalRadius = Wgs84SemiMajorMeters * (1d - Wgs84EccentricitySquared)
+            / Math.Pow(EllipsoidalLatitudeFactor(ToGeographicRadians(latitudeForNorthScale, unitRadians)), 3);
         return new GeometryServiceLocalMetricSpace(
             origin.Value,
-            new LocalMetricScale(primeVerticalRadius * cosPhi * unitRadians, meridionalRadius * unitRadians));
+            new LocalMetricScale(primeVerticalRadius * Math.Cos(eastPhi) * unitRadians, meridionalRadius * unitRadians));
     }
 
-    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry, LocalMetricLatitude latitude)
+    private static double ToGeographicRadians(double latitude, double unitRadians)
+        => Math.Clamp(latitude * unitRadians, -MaxGeographicLatitudeRadians, MaxGeographicLatitudeRadians);
+
+    private static double EllipsoidalLatitudeFactor(double phi)
     {
-        var origin = ReadOrigin(geometry, latitude);
+        var sinPhi = Math.Sin(phi);
+        return Math.Sqrt(1d - (Wgs84EccentricitySquared * sinPhi * sinPhi));
+    }
+
+    public static GeometryServiceLocalMetricSpace? CreateForWebMercator(Geometry geometry, LocalMetricScaling scaling)
+    {
+        var origin = ReadOrigin(geometry, scaling);
         if (origin is null)
         {
             return null;
@@ -135,7 +148,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         return copy;
     }
 
-    private static LocalMetricOrigin? ReadOrigin(Geometry geometry, LocalMetricLatitude latitude)
+    private static LocalMetricOrigin? ReadOrigin(Geometry geometry, LocalMetricScaling scaling)
     {
         var envelope = geometry.EnvelopeInternal;
         if (geometry.IsEmpty || envelope.IsNull)
@@ -144,7 +157,7 @@ internal sealed class GeometryServiceLocalMetricSpace(LocalMetricOrigin origin, 
         }
 
         var originX = envelope.Centre.X;
-        var originY = latitude == LocalMetricLatitude.NearestEquator
+        var originY = scaling == LocalMetricScaling.LargestInEnvelope
             ? Math.Max(envelope.MinY, Math.Min(0d, envelope.MaxY))
             : envelope.Centre.Y;
         if (!double.IsFinite(originX) || !double.IsFinite(originY))
