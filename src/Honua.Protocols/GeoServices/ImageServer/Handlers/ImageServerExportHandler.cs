@@ -910,7 +910,7 @@ internal sealed partial class ImageServerExportHandler
 
             if (!string.IsNullOrWhiteSpace(request.Interpolation))
             {
-                if (!TryParseInterpolation(request.Interpolation, out var resamplingAlgorithm))
+                if (ParseInterpolation(request.Interpolation) is not { } resamplingAlgorithm)
                 {
                     error = new ExportParameterParseError(
                         $"interpolation '{request.Interpolation}' is not supported. Supported: RSP_NearestNeighbor, RSP_BilinearInterpolation, RSP_CubicConvolution.",
@@ -1141,24 +1141,14 @@ internal sealed partial class ImageServerExportHandler
         return true;
     }
 
-    private static bool TryParseInterpolation(string interpolation, out ResamplingAlgorithm algorithm)
-    {
-        switch (interpolation.Trim().ToLowerInvariant())
+    private static ResamplingAlgorithm? ParseInterpolation(string interpolation)
+        => interpolation.Trim().ToLowerInvariant() switch
         {
-            case "rsp_nearestneighbor":
-                algorithm = ResamplingAlgorithm.NearestNeighbor;
-                return true;
-            case "rsp_bilinearinterpolation":
-                algorithm = ResamplingAlgorithm.Bilinear;
-                return true;
-            case "rsp_cubicconvolution":
-                algorithm = ResamplingAlgorithm.Bicubic;
-                return true;
-            default:
-                algorithm = default;
-                return false;
-        }
-    }
+            "rsp_nearestneighbor" => ResamplingAlgorithm.NearestNeighbor,
+            "rsp_bilinearinterpolation" => ResamplingAlgorithm.Bilinear,
+            "rsp_cubicconvolution" => ResamplingAlgorithm.Bicubic,
+            _ => null,
+        };
 
     private static bool IsEsriPixelType(string pixelType)
         => pixelType.Trim().ToUpperInvariant() is

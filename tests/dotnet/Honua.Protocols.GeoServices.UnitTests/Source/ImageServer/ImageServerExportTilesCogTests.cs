@@ -79,35 +79,10 @@ public sealed class ImageServerExportTilesCogTests
     public async Task ExportTilesAsync_CogOnlyLayer_PackagesCogTiles()
     {
         byte[]? uploadedArchive = null;
-        _storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var req = call.Arg<FileUploadRequest>();
-                using var copy = new MemoryStream();
-                req.Content.CopyTo(copy);
-                uploadedArchive = copy.ToArray();
-                return UploadResult.CreateSuccess(new CloudFile
-                {
-                    FileId = "file-1",
-                    FileName = req.FileName,
-                    StoragePath = $"imageserver/export-tiles/{req.FileName}",
-                    ContentType = req.ContentType,
-                    SizeBytes = uploadedArchive.Length,
-                    UploadedAt = DateTimeOffset.UtcNow,
-                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
-                    Provider = CloudStorageProvider.Local,
-                });
-            });
-        _storage.GetPresignedUrlAsync("file-1", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
-            .Returns("https://example.test/file-1.zip");
-
+        ConfigureArchiveUpload(bytes => uploadedArchive = bytes);
         var handler = new ImageServerExportTilesHandler(
-            _graphProvider,
-            _rasterStore,
-            NullLogger<ImageServerExportTilesHandler>.Instance,
-            _storage);
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
 
-        var context = CreateContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["format"] = "png",
@@ -115,13 +90,39 @@ public sealed class ImageServerExportTilesCogTests
             ["exportExtent"] = "-180,-85,180,85",
         };
 
-        var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
+        var result = await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
 
         var json = result.Should().BeOfType<JsonHttpResult<ImageServerExportTilesResponse>>().Which;
         json.Value!.TileCount.Should().Be(1);
         uploadedArchive.Should().NotBeNull();
         using var zip = new ZipArchive(new MemoryStream(uploadedArchive!), ZipArchiveMode.Read);
         zip.Entries.Select(e => e.FullName).Should().Contain("0/0/0.png");
+    }
+
+    private void ConfigureArchiveUpload(Action<byte[]> onUploaded)
+    {
+        _storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<FileUploadRequest>();
+                using var copy = new MemoryStream();
+                req.Content.CopyTo(copy);
+                var bytes = copy.ToArray();
+                onUploaded(bytes);
+                return UploadResult.CreateSuccess(new CloudFile
+                {
+                    FileId = "file-1",
+                    FileName = req.FileName,
+                    StoragePath = $"imageserver/export-tiles/{req.FileName}",
+                    ContentType = req.ContentType,
+                    SizeBytes = bytes.Length,
+                    UploadedAt = DateTimeOffset.UtcNow,
+                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                    Provider = CloudStorageProvider.Local,
+                });
+            });
+        _storage.GetPresignedUrlAsync("file-1", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://example.test/file-1.zip");
     }
 
     [UnitTest]
@@ -149,6 +150,26 @@ public sealed class ImageServerExportTilesCogTests
         var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
 
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status402PaymentRequired);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportTilesAsync_CogOnlyLayerWithNonDefaultMosaicRule_ReturnsNotImplemented()
+    {
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
+        var context = CreateContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+            ["mosaicRule"] = """{"mosaicOperation":"MT_MEAN"}""",
+        };
+
+        var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
     }
 
     [UnitTest]

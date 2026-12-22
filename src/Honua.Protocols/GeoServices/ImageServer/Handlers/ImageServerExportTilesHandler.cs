@@ -58,8 +58,7 @@ internal sealed class ImageServerExportTilesHandler
         string TileExtension,
         DateTimeOffset? Timestamp,
         DateTimeOffset? TimeStart,
-        bool TilePackage,
-        bool UseCogFallback = false);
+        bool TilePackage);
 
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly IRasterStore _rasterStore;
@@ -219,6 +218,8 @@ internal sealed class ImageServerExportTilesHandler
         await using var archiveStream = new MemoryStream();
         var exportedTileCount = 0;
 
+        var cogStream = await ImageServerExportTilesCogSupport.ResolveStreamAsync(
+            context, new(_graphProvider, layerId, publicationId, plan.RasterFormat, plan.Tiles), cancellationToken).ConfigureAwait(false);
         try
         {
             // Render each populated tile once; flatten into a {z}/{x}/{y}.ext ZIP
@@ -226,31 +227,9 @@ internal sealed class ImageServerExportTilesHandler
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> ReadTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
-                var cogResolver = plan.UseCogFallback
-                    ? context.RequestServices.GetService<ICogTileResolver>()
-                    : null;
-
                 foreach (var tile in plan.Tiles)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (plan.UseCogFallback && cogResolver is not null)
-                    {
-                        var lookup = await cogResolver.GetTileForLayerAsync(
-                            layerId,
-                            tile.Z,
-                            tile.Y,
-                            tile.X,
-                            plan.RasterFormat,
-                            token).ConfigureAwait(false);
-                        if (lookup.Result is not { Data.Length: > 0 } cogTile)
-                        {
-                            continue;
-                        }
-
-                        yield return new TilePackageWriter.PackagedTile(tile.Z, tile.X, tile.Y, cogTile.Data);
-                        continue;
-                    }
-
                     var tileGeometry = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Z, tile.Y, tile.X);
                     var selectedRasters = await _rasterStore.QueryRastersAsync(
                         layerId,
@@ -296,6 +275,7 @@ internal sealed class ImageServerExportTilesHandler
                 }
             }
 
+            var tileStream = cogStream ?? ReadTilesAsync(cancellationToken);
             if (plan.TilePackage)
             {
                 exportedTileCount = await TilePackageWriter.WriteAsync(
@@ -304,13 +284,13 @@ internal sealed class ImageServerExportTilesHandler
                     plan.TileExtension,
                     ResolveEsriCacheFormat(plan.RasterFormat),
                     plan.Bounds,
-                    ReadTilesAsync(cancellationToken),
+                    tileStream,
                     cancellationToken).ConfigureAwait(false);
             }
             else
             {
                 using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, leaveOpen: true);
-                await foreach (var tile in ReadTilesAsync(cancellationToken).ConfigureAwait(false))
+                await foreach (var tile in tileStream.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     var entry = archive.CreateEntry(
                         $"{tile.Level}/{tile.Column}/{tile.Row}.{plan.TileExtension}",
@@ -562,22 +542,13 @@ internal sealed class ImageServerExportTilesHandler
                 extentTransform.Error ?? "Invalid exportExtent spatial reference."));
         }
 
-        var useCogFallback = false;
-        if (context.RequestServices.GetService<ICogTileResolver>() is not null)
+        var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        if (await ImageServerExportTilesCogSupport.ValidateAsync(
+                new(context, snapshot, resolvedLayer.Publication, mergeStrategy, mosaicRuleRaw),
+                cancellationToken).ConfigureAwait(false) is { } cogError)
         {
-            var cogRegistrations = await ImageServerCogRasters.ListCogOnlyAsync(
-                context,
-                new ImageServerCogLayer(snapshot, resolvedLayer.Publication, []),
-                cancellationToken).ConfigureAwait(false);
-            if (cogRegistrations.Length > 0)
-            {
-                if (!ImageServerCogRasters.IsEntitled(context))
-                {
-                    return (null, ImageServerCogRasters.PaymentRequired(context));
-                }
-
-                useCogFallback = true;
-            }
+            return (null, cogError);
         }
 
         var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
@@ -598,7 +569,6 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, packageError!));
         }
 
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, ImageServerRequestValues.GetString(values, "mosaicRule"));
         return (new ExportTilesPlan(
             storageLayerId,
             mergeStrategy,
@@ -612,8 +582,7 @@ internal sealed class ImageServerExportTilesHandler
             tileExtension,
             timestamp,
             timeStart,
-            tilePackage,
-            useCogFallback), null);
+            tilePackage), null);
     }
 
 
@@ -1106,21 +1075,16 @@ internal sealed class ImageServerExportTilesHandler
                 context, extentTransform.Error ?? "Invalid exportExtent spatial reference."));
         }
 
-        if (context.RequestServices.GetService<ICogTileResolver>() is not null)
+        var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        if (await ImageServerExportTilesCogSupport.ValidateAsync(
+                new(context, snapshot, resolvedLayer.Publication, mergeStrategy, mosaicRuleRaw),
+                cancellationToken).ConfigureAwait(false) is { } cogError)
         {
-            var cogRegistrations = await ImageServerCogRasters.ListCogOnlyAsync(
-                context,
-                new ImageServerCogLayer(snapshot, resolvedLayer.Publication, []),
-                cancellationToken).ConfigureAwait(false);
-            if (cogRegistrations.Length > 0 && !ImageServerCogRasters.IsEntitled(context))
-            {
-                return (null, ImageServerCogRasters.PaymentRequired(context));
-            }
+            return (null, cogError);
         }
 
         var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
-        var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
         var timeRaw = ImageServerRequestValues.GetString(values, "time");
 
         var descriptor = new TileExportRasterSourceDescriptor(

@@ -452,6 +452,8 @@ public class ImageServerCatalogQueryHandlerTests
     [InlineData("[1, 2")]
     [InlineData("[null]")]
     [InlineData("100,abc")]
+    [InlineData("100,200,")]
+    [InlineData("100,,200")]
     [InlineData(",,")]
     public async Task QueryCatalogAsync_InvalidOrEmptyObjectIds_ReturnsBadRequest(string objectIds)
     {

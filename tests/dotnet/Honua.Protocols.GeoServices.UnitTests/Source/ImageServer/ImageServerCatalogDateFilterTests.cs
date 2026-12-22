@@ -37,26 +37,33 @@ public sealed class ImageServerCatalogDateFilterTests
                 .Select(item => item.ObjectId).Should().Equal(1, 2);
             evaluator.Apply(Items(), "AcquisitionDate > TIMESTAMP '2023-06-01 00:00:00'")
                 .Select(item => item.ObjectId).Should().Equal(2);
-            evaluator.Apply(Items(), "AcquisitionDate > '2023-06-01'")
-                .Select(item => item.ObjectId).Should().Equal(2);
-            evaluator.Apply(Items(), "AcquisitionDate = '2024-01-15'")
-                .Select(item => item.ObjectId).Should().Equal(2);
-            evaluator.Apply(Items(), "AcquisitionDate = '2024-01-15T00:00:00Z'")
-                .Select(item => item.ObjectId).Should().Equal(2);
-            evaluator.Apply(Items(), "AcquisitionDate < '2023-06-01'")
-                .Select(item => item.ObjectId).Should().Equal(1);
-            evaluator.Apply(Items(), "AcquisitionDate >= 1704067200000")
-                .Select(item => item.ObjectId).Should().Equal(2);
-            evaluator.Apply(Items(), "AcquisitionDate < 1685577600000")
-                .Select(item => item.ObjectId).Should().Equal(1);
-            evaluator.Apply(Items(), "AcquisitionDate = 1705276800000")
-                .Select(item => item.ObjectId).Should().Equal(2);
         }
         finally
         {
             CultureInfo.CurrentCulture = originalCulture;
             CultureInfo.CurrentUICulture = originalUiCulture;
         }
+    }
+
+    [UnitTest]
+    public void Apply_DateStringAndEpochComparisons_AreChronological()
+    {
+        var evaluator = new ImageServerCatalogFilterEvaluator();
+
+        evaluator.Apply(Items(), "AcquisitionDate > '2023-06-01'")
+            .Select(item => item.ObjectId).Should().Equal(2);
+        evaluator.Apply(Items(), "AcquisitionDate = '2024-01-15'")
+            .Select(item => item.ObjectId).Should().Equal(2);
+        evaluator.Apply(Items(), "AcquisitionDate = '2024-01-15T00:00:00Z'")
+            .Select(item => item.ObjectId).Should().Equal(2);
+        evaluator.Apply(Items(), "AcquisitionDate < '2023-06-01'")
+            .Select(item => item.ObjectId).Should().Equal(1);
+        evaluator.Apply(Items(), "AcquisitionDate >= 1704067200000")
+            .Select(item => item.ObjectId).Should().Equal(2);
+        evaluator.Apply(Items(), "AcquisitionDate < 1685577600000")
+            .Select(item => item.ObjectId).Should().Equal(1);
+        evaluator.Apply(Items(), "AcquisitionDate = 1705276800000")
+            .Select(item => item.ObjectId).Should().Equal(2);
     }
 
     private static ImageServerCatalogItem[] Items() =>

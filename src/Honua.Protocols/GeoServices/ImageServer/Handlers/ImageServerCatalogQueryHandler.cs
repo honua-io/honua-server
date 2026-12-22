@@ -238,7 +238,8 @@ internal sealed class ImageServerCatalogQueryHandler
             return (null, "where clause exceeds the maximum length of 2000 characters.");
         }
 
-        if (!TryParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"), out var objectIds, out var objectIdsError))
+        var (objectIds, objectIdsError) = ParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"));
+        if (objectIdsError is not null)
         {
             return (null, objectIdsError);
         }
@@ -749,83 +750,83 @@ internal sealed class ImageServerCatalogQueryHandler
         return fields.Where(field => allowed.Contains(field.Name)).ToArray();
     }
 
-    private static bool TryParseObjectIds(string? raw, out List<long>? objectIds, out string? error)
+    private static (List<long>? Ids, string? Error) ParseObjectIds(string? raw)
     {
-        objectIds = null;
-        error = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            return (null, null);
         }
 
         var trimmed = raw.Trim();
-        if (trimmed.StartsWith('['))
+        return trimmed.StartsWith('[')
+            ? ParseObjectIdsJsonArray(trimmed)
+            : ParseObjectIdsCsv(trimmed);
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsJsonArray(string trimmed)
+    {
+        try
         {
-            try
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
             {
-                using var doc = JsonDocument.Parse(trimmed);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                {
-                    error = "objectIds must be a JSON array or comma-separated list of integer ids.";
-                    return false;
-                }
-
-                var ids = new List<long>(doc.RootElement.GetArrayLength());
-                foreach (var element in doc.RootElement.EnumerateArray())
-                {
-                    if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var id))
-                    {
-                        ids.Add(id);
-                    }
-                    else if (element.ValueKind == JsonValueKind.String &&
-                             long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
-                    {
-                        ids.Add(stringId);
-                    }
-                    else
-                    {
-                        error = "objectIds must contain valid integer ids.";
-                        return false;
-                    }
-                }
-
-                if (ids.Count == 0)
-                {
-                    error = "objectIds must contain at least one valid integer id.";
-                    return false;
-                }
-
-                objectIds = ids;
-                return true;
+                return (null, "objectIds must be a JSON array or comma-separated list of integer ids.");
             }
-            catch (JsonException)
+
+            var ids = new List<long>(doc.RootElement.GetArrayLength());
+            foreach (var element in doc.RootElement.EnumerateArray())
             {
-                error = "objectIds must be a valid JSON array or comma-separated list of integer ids.";
-                return false;
+                if (TryReadObjectIdElement(element) is not { } id)
+                {
+                    return (null, "objectIds must contain valid integer ids.");
+                }
+
+                ids.Add(id);
             }
+
+            return ids.Count == 0
+                ? (null, "objectIds must contain at least one valid integer id.")
+                : (ids, null);
+        }
+        catch (JsonException)
+        {
+            return (null, "objectIds must be a valid JSON array or comma-separated list of integer ids.");
+        }
+    }
+
+    private static long? TryReadObjectIdElement(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var id))
+        {
+            return id;
         }
 
-        var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0)
+        if (element.ValueKind == JsonValueKind.String &&
+            long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
         {
-            error = "objectIds must contain at least one valid integer id.";
-            return false;
+            return stringId;
         }
 
+        return null;
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsCsv(string trimmed)
+    {
+        var parts = trimmed.Split(',', StringSplitOptions.TrimEntries);
         var parsed = new List<long>(parts.Length);
         foreach (var part in parts)
         {
             if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
             {
-                error = $"Invalid objectId '{part}'.";
-                return false;
+                return (null, $"Invalid objectId '{part}'.");
             }
 
             parsed.Add(id);
         }
 
-        objectIds = parsed;
-        return true;
+        return parsed.Count == 0
+            ? (null, "objectIds must contain at least one valid integer id.")
+            : (parsed, null);
     }
 
     private static bool IsSupportedFormat(string? format)

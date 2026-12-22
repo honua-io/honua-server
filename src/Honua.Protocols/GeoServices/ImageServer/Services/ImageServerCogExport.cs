@@ -61,14 +61,10 @@ internal static class ImageServerCogExport
             return new ImageServerCogExportResult(null, refusal);
         }
 
-        if (request.LockRasterIds is { } lockIds)
+        registrations = ApplyLockFilter(registrations, request.LockRasterIds);
+        if (registrations.Length == 0)
         {
-            var byId = registrations.ToDictionary(static r => r.Id);
-            registrations = lockIds.Distinct().Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
-            if (registrations.Length == 0)
-            {
-                return new ImageServerCogExportResult(null, StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
-            }
+            return new ImageServerCogExportResult(null, StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
         }
 
         var canvas = CogCanvas.Create(request, registrations);
@@ -82,6 +78,17 @@ internal static class ImageServerCogExport
             ?? NullLogger.Instance;
         var tiles = await new CogTileSource(resolver!, logger).ReadAllAsync(canvas.Reads, cancellationToken).ConfigureAwait(false);
         return new ImageServerCogExportResult(Compose(canvas, tiles, request.Query), null);
+    }
+
+    private static CogRegistration[] ApplyLockFilter(CogRegistration[] registrations, long[]? lockIds)
+    {
+        if (lockIds is null)
+        {
+            return registrations;
+        }
+
+        var byId = registrations.ToDictionary(static r => r.Id);
+        return lockIds.Distinct().Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
     }
 
     private static IResult? Refuse(HttpContext context, ImageServerCogExportRequest request)
