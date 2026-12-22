@@ -534,7 +534,7 @@ public sealed class NominatimGeocodeProviderTests
         string expectedErrorCode)
     {
         const string secretBody = "upstream-secret-token=do-not-leak";
-        using var httpClient = new HttpClient(new ErrorStatusHandler(statusCode, secretBody))
+        using var httpClient = new HttpClient(new ErrorStatusHttpMessageHandler(statusCode, secretBody))
         {
             BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
         };
@@ -565,15 +565,6 @@ public sealed class NominatimGeocodeProviderTests
             .ForwardGeocodeAsync(new ForwardGeocodeRequest("10 Downing St", 5, 4326, null), CancellationToken.None));
 
         Assert.Equal(GeocodeErrorCodes.NetworkTimeout, exception.ErrorCode);
-    }
-
-    private sealed class ErrorStatusHandler(HttpStatusCode statusCode, string body) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(statusCode)
-            {
-                Content = new StringContent(body, Encoding.UTF8, "text/plain")
-            });
     }
 
     private sealed class RawBytesHandler(byte[] bytes, string charSet) : HttpMessageHandler
