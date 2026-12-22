@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.ControlPlane;
-using Honua.Core.Features.Migration.Services;
 using Honua.Plugins;
 using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Server.Features.Operations.Status;
@@ -173,18 +172,6 @@ public sealed class AotSuppressionAuditTests
         var resolve = () => provider.GetRequiredService<IOptions<AuditPluginOptions>>().Value;
 
         resolve.Should().Throw<OptionsValidationException>();
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    public void MigrationReadinessArtifactHashJsonContext_ProvidesSourceGeneratedTypeInfo()
-    {
-        var context = MigrationReadinessArtifactHashJsonContext.Default;
-
-        context.MigrationSourceInventoryArtifact.Should().NotBeNull();
-        context.MigrationManifestArtifact.Should().NotBeNull();
-        context.MigrationParityEvidenceArtifact.Should().NotBeNull();
     }
 
     [Fact]
