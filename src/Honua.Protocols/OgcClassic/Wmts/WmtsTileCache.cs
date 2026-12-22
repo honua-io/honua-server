@@ -62,7 +62,7 @@ internal sealed record WmtsTileCachePlanInput
     public required MetadataV2Layer Publication { get; init; }
     public required MetadataV2Object Resource { get; init; }
     public required int StorageLayerId { get; init; }
-    public required string SnapshotEtag { get; init; }
+    public required MetadataV2GraphSnapshot? Snapshot { get; init; }
     public required int ServiceSrid { get; init; }
     public required int MaxFeatures { get; init; }
     public required string Style { get; init; }
@@ -161,13 +161,14 @@ internal static class WmtsTileCache
     {
         var storage = context.RequestServices.GetService<ICloudFileStorage>();
         var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
-        if (storage is null || storageOptions?.Enabled == false)
+        if (storage is null || storageOptions?.Enabled == false ||
+            input.Snapshot is not { } snapshot || !CloudTileCache.CanStoreTilesOf(snapshot, input.StorageLayerId))
         {
             return null;
         }
 
         var (keyContext, maskedFields) = await ResolveKeyContextAsync(
-            new WmtsPolicyResolveTarget { Context = context, Input = input, Storage = storage, StorageOptions = storageOptions },
+            new WmtsPolicyResolveTarget { Context = context, Input = input, SnapshotEtag = snapshot.Etag, Storage = storage, StorageOptions = storageOptions },
             cancellationToken).ConfigureAwait(false);
         var savedPlan = RasterMapRenderingPipeline.ResolveSavedStylePlan(
             input.Resource, input.StorageLayerId, context.RequestServices.GetService<IGeoServicesStyleConverter>());
@@ -185,6 +186,7 @@ internal static class WmtsTileCache
     {
         public required HttpContext Context { get; init; }
         public required WmtsTileCachePlanInput Input { get; init; }
+        public required string SnapshotEtag { get; init; }
         public required ICloudFileStorage Storage { get; init; }
         public CloudStorageOptions? StorageOptions { get; init; }
     }
@@ -215,6 +217,7 @@ internal static class WmtsTileCache
 
         return (new WmtsTileKeyContext
         {
+            SnapshotEtag = target.SnapshotEtag,
             StorageOptions = target.StorageOptions,
             Generation = generation,
             RlsFingerprint = rlsFingerprint,
@@ -266,6 +269,7 @@ internal static class WmtsTileCache
 
     private sealed record WmtsTileKeyContext
     {
+        public required string SnapshotEtag { get; init; }
         public CloudStorageOptions? StorageOptions { get; init; }
         public required long Generation { get; init; }
         public required string RlsFingerprint { get; init; }
@@ -282,7 +286,7 @@ internal static class WmtsTileCache
         {
             StorageOptions = keyContext.StorageOptions,
             Generation = keyContext.Generation,
-            SnapshotEtag = input.SnapshotEtag,
+            SnapshotEtag = keyContext.SnapshotEtag,
             ServiceId = input.ServiceId,
             ServiceMetadataId = input.Service.Metadata.Id,
             PublicationId = input.Publication.Metadata.Id,

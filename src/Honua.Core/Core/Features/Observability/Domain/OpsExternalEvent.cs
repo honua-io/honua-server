@@ -5,4 +5,19 @@ namespace Honua.Core.Features.Observability.Domain;
 
 public sealed record OpsExternalEvent(string Id, DateTimeOffset OccurredAt, string Body);
 
+// A null detail type covers every detail type of the source.
+public sealed record OpsExternalEventKind(string Source, string? DetailType = null);
+
+public sealed record OpsExternalEventQuery
+{
+    public required DateTimeOffset Since { get; init; }
+
+    public required IReadOnlyList<OpsExternalEventKind> Kinds { get; init; }
+
+    // The last event of the previous page.
+    public OpsExternalEvent? After { get; init; }
+
+    public int PageSize { get; init; } = 1000;
+}
+
 public sealed record OpsEventQueueMessage(string ReceiptHandle, string Body);
