@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -11,6 +12,8 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
 
@@ -90,7 +93,7 @@ public sealed class FeatureServerAppendTests
             CancellationToken.None);
 
         error.Should().BeNull();
-        await reader.Received(2).QueryAsync(
+        await reader.Received(1).QueryAsync(
             4,
             Arg.Is<FeatureQuery>(query => query.VersionContext == version),
             Arg.Any<CancellationToken>());
@@ -178,25 +181,47 @@ public sealed class FeatureServerAppendTests
     }
 
     [UnitTest]
-    public async Task LoadAppendUpsertMatches_KeyStoredOutsideTheCallersView_IsRefused()
+    public async Task ResolveAppendUpsertMatches_KeyStoredOutsideTheLayer_IsRefused()
     {
-        var outsideTheView = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
+        var (matches, error) = await ResolveKeyOutsideTheViewAsync(rowSecurity: null);
+
+        matches.Should().BeNull();
+        error.Should().Contain("outside this layer");
+    }
+
+    [UnitTest]
+    public async Task ResolveAppendUpsertMatches_KeyWithheldByRowSecurity_IsNotDisclosed()
+    {
+        var (matches, error) = await ResolveKeyOutsideTheViewAsync(new SqlFragment("owner = @p", ["alice"]));
+
+        matches.Should().BeEmpty();
+        error.Should().BeNull();
+    }
+
+    private static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
+    {
+        var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(4, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<FeatureQuery>().EnforcedSqlFilter is null
-                ? QueryResult<Feature>.Create(0, [])
-                : QueryResult<Feature>.Create(1, [outsideTheView]));
+            .Returns(call => call.Arg<FeatureQuery>().EnforcedSqlFilter is { Sql: "1 = 1" }
+                ? QueryResult<Feature>.Create(1, [stored])
+                : QueryResult<Feature>.Create(0, []));
         var filters = Substitute.For<IFilterExpressionService>();
         filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
             .Returns(FilterTranslationResult.Success(null, new SqlFragment("code = @p", new object?[] { "a" })));
+        var security = Substitute.For<IRowLevelSecurityFilterSource>();
+        security.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(rowSecurity);
+        await using var services = new ServiceCollection()
+            .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
 
-        var (matches, error) = await FeatureServerEndpoints.LoadAppendUpsertMatchesAsync(
-            reader, filters, MatchResource(), 4,
-            [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
-            "code", CancellationToken.None);
-
-        matches.Should().BeNull();
-        error.Should().Contain("already uses");
+        return await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
+            new DefaultHttpContext { RequestServices = services },
+            new FeatureServerEndpoints.AppendUpsertTarget(MatchResource(), 4, null)
+            {
+                Features = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = "a" } }],
+                MatchingField = "code",
+            },
+            CancellationToken.None);
     }
 
     [UnitTest]

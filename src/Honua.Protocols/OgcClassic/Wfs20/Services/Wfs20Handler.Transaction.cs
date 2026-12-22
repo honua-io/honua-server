@@ -285,7 +285,7 @@ internal sealed partial class Wfs20Handler
         var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
         var descriptors = published.Select(static type => type with { }).ToImmutableArray();
         var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
-        var distinctLayerIds = new HashSet<int>();
+        var publicationIds = new HashSet<string>(StringComparer.Ordinal);
         // Keyed on publication and operation so every addressed service and action
         // is authorized independently: a transaction that both inserts
         // into and updates the same layer must clear both the Insert and Update gates,
@@ -316,7 +316,7 @@ internal sealed partial class Wfs20Handler
                     actionElement,
                     descriptors,
                     operations,
-                    distinctLayerIds,
+                    publicationIds,
                     validatedPublications,
                     cancellationToken).ConfigureAwait(false),
                 "Update" => await PrepareUpdateOperationsAsync(
@@ -324,7 +324,7 @@ internal sealed partial class Wfs20Handler
                     actionElement,
                     descriptors,
                     operations,
-                    distinctLayerIds,
+                    publicationIds,
                     validatedPublications,
                     cancellationToken).ConfigureAwait(false),
                 "Delete" => await PrepareDeleteOperationsAsync(
@@ -332,7 +332,7 @@ internal sealed partial class Wfs20Handler
                     actionElement,
                     descriptors,
                     operations,
-                    distinctLayerIds,
+                    publicationIds,
                     validatedPublications,
                     cancellationToken).ConfigureAwait(false),
                 "Replace" => await PrepareReplaceOperationsAsync(
@@ -340,7 +340,7 @@ internal sealed partial class Wfs20Handler
                     actionElement,
                     descriptors,
                     operations,
-                    distinctLayerIds,
+                    publicationIds,
                     validatedPublications,
                     cancellationToken).ConfigureAwait(false),
                 "Native" => Wfs20ErrorResults.CreateNotImplemented(
@@ -402,7 +402,7 @@ internal sealed partial class Wfs20Handler
         return TransactionPreparationResult.Success(
             operations.ToImmutable(),
             layerId,
-            distinctLayerIds.Count,
+            publicationIds.Count,
             hasAnyRecognisedActions,
             parsedDeleteActions,
             parsedUpdateActions);
@@ -466,7 +466,7 @@ internal sealed partial class Wfs20Handler
         XElement insertElement,
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
         ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
+        HashSet<string> publicationIds,
         HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
         CancellationToken cancellationToken)
     {
@@ -513,7 +513,7 @@ internal sealed partial class Wfs20Handler
                 return validationError;
             }
 
-            distinctLayerIds.Add(descriptor.StorageLayerId);
+            publicationIds.Add(descriptor.Publication.Metadata.Id);
             var feature = await BuildTransactionInsertFeatureAsync(
                 descriptor.Resource,
                 featureElement,
@@ -542,7 +542,7 @@ internal sealed partial class Wfs20Handler
         XElement updateElement,
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
         ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
+        HashSet<string> publicationIds,
         HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
         CancellationToken cancellationToken)
     {
@@ -581,7 +581,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        publicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var changes = await ParseTransactionUpdateChangesAsync(
             descriptor.Resource, updateElement, cancellationToken, actionSrsName).ConfigureAwait(false);
@@ -642,7 +642,7 @@ internal sealed partial class Wfs20Handler
         XElement deleteElement,
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
         ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
+        HashSet<string> publicationIds,
         HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
         CancellationToken cancellationToken)
     {
@@ -675,7 +675,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        publicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
@@ -726,7 +726,7 @@ internal sealed partial class Wfs20Handler
         XElement replaceElement,
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
         ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
+        HashSet<string> publicationIds,
         HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
         CancellationToken cancellationToken)
     {
@@ -764,7 +764,7 @@ internal sealed partial class Wfs20Handler
             return validationError;
         }
 
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        publicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
@@ -2409,7 +2409,7 @@ internal sealed partial class Wfs20Handler
         bool rollbackOnFailure,
         CancellationToken cancellationToken)
     {
-        if (prepared.LayerIdCount <= 1)
+        if (prepared.PublicationCount <= 1)
         {
             // Pass each operation's request-intent geometry flag alongside the
             // EditOperation so the outbox payload tracks the request rather than the
@@ -2483,7 +2483,7 @@ internal sealed partial class Wfs20Handler
         var deletedCount = 0;
 
         foreach (var layerGroup in prepared.Operations
-                     .GroupBy(static operation => operation.Descriptor.StorageLayerId)
+                     .GroupBy(static operation => (operation.Descriptor.StorageLayerId, operation.Descriptor.Publication.Metadata.Id))
                      .OrderBy(static group => group.Min(operation => operation.Sequence)))
         {
             var operations = layerGroup.OrderBy(static operation => operation.Sequence).ToImmutableArray();
@@ -2499,7 +2499,7 @@ internal sealed partial class Wfs20Handler
                     new WfsPreparedEditRequest
                     {
                         EditStore = descriptor.EditStore,
-                        LayerId = layerGroup.Key,
+                        LayerId = layerGroup.Key.StorageLayerId,
                         Resource = resource,
                         Operations = operations
                             .Select(static operation => operation.AdapterOperation)
@@ -2544,7 +2544,7 @@ internal sealed partial class Wfs20Handler
                     InvalidOperationException or ArgumentException => "Invalid feature data.",
                     _ => "Transaction failed."
                 };
-                Wfs20Log.MultiLayerTransactionLayerFailed(_logger, ex, layerGroup.Key, safeError);
+                Wfs20Log.MultiLayerTransactionLayerFailed(_logger, ex, layerGroup.Key.StorageLayerId, safeError);
 
                 var failedCreates = operations.Count(static op => op.EditOperation.Kind == FeatureEditOperationKind.Create);
                 var failedUpdates = operations.Count(static op => op.EditOperation.Kind == FeatureEditOperationKind.Update);
@@ -3070,7 +3070,7 @@ internal sealed partial class Wfs20Handler
     private readonly record struct TransactionPreparationResult(
         ImmutableArray<PreparedTransactionOperation> Operations,
         int LayerId,
-        int LayerIdCount,
+        int PublicationCount,
         IResult? ErrorResult,
         int InsertCount,
         int UpdateCount,

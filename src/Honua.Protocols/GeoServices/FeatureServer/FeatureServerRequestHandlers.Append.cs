@@ -4,11 +4,14 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -178,8 +181,49 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        return await lookup.IsStoredBeyondTheCallersViewAsync([.. keys.Where(key => !matches.ContainsKey(key))], cancellationToken).ConfigureAwait(false)
-            ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature unavailable through this layer already uses. Send a different value.")
+        return (matches, null);
+    }
+
+    internal sealed record AppendUpsertTarget(MetadataV2Object Resource, int StorageLayerId, VersionContext? VersionContext)
+    {
+        internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
+
+        internal required string MatchingField { get; init; }
+    }
+
+    internal static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveAppendUpsertMatchesAsync(
+        HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
+    {
+        var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
+        var filters = context.RequestServices.GetRequiredService<IFilterExpressionService>();
+        var (matches, error) = await LoadAppendUpsertMatchesAsync(
+            reader,
+            filters,
+            target.Resource,
+            target.StorageLayerId,
+            target.Features,
+            target.MatchingField,
+            target.VersionContext,
+            cancellationToken).ConfigureAwait(false);
+        if (matches is null)
+        {
+            return (null, error);
+        }
+
+        var field = target.Resource.SchemaFields.First(candidate =>
+            !candidate.Hidden && candidate.Name.Equals(target.MatchingField, StringComparison.OrdinalIgnoreCase));
+        var lookup = new AppendKeyLookup(reader, filters, field)
+        {
+            Resource = target.Resource,
+            StorageLayerId = target.StorageLayerId,
+            VersionContext = target.VersionContext is { IsDefault: false } version ? version : null,
+        };
+        var unmatched = CollectAppendMatchKeys(target.Features, field).Keys.Where(key => !matches.ContainsKey(key)).ToArray();
+        var rowSecurity = context.RequestServices.GetService<IRowLevelSecurityFilterSource>() is { } source && unmatched.Length > 0
+            ? await source.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false)
+            : null;
+        return await lookup.IsStoredOutsideTheLayerAsync(unmatched, rowSecurity, cancellationToken).ConfigureAwait(false)
+            ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.")
             : (matches, null);
     }
 
@@ -243,14 +287,15 @@ internal static partial class FeatureServerEndpoints
             return rows;
         }
 
-        // The layer filter and row security decide which rows the caller may update, but a key is unique among
-        // all stored rows. Setting the enforced filter here keeps the store from adding those two.
-        internal async Task<bool> IsStoredBeyondTheCallersViewAsync(string[] unmatchedKeys, CancellationToken cancellationToken)
+        // A layer filter decides which rows can be updated, but a key is unique among all rows of the resource.
+        // Row security still applies, so the answer never tells a caller about a row withheld from that caller.
+        internal async Task<bool> IsStoredOutsideTheLayerAsync(
+            string[] unmatchedKeys, SqlFragment? rowSecurity, CancellationToken cancellationToken)
         {
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {
                 if (QueryFor(batch).Query is { } query &&
-                    (await ReadRowsAsync(query with { EnforcedSqlFilter = EveryRow }, cancellationToken).ConfigureAwait(false))
+                    (await ReadRowsAsync(query with { EnforcedSqlFilter = rowSecurity ?? EveryRow }, cancellationToken).ConfigureAwait(false))
                         .Exists(stored => batch.Contains(stored.Key)))
                 {
                     return true;
