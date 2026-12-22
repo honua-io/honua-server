@@ -81,9 +81,7 @@ public static partial class FeatureEditGate
         FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
         var resource = check.Resource;
-        var subtypeDomainFields = IsSubtypeReplacedByTheOwner(resource, row)
-            ? FrozenSet<string>.Empty
-            : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
+        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -95,7 +93,7 @@ public static partial class FeatureEditGate
         // Server-derived writes may target non-editable fields, but still obey their schema.
         return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
         {
-            SubtypeDomainFields = subtypeDomainFields,
+            SubtypeDomainFields = IsSubtypeReplacedByTheOwner(resource, row) ? FrozenSet<string>.Empty : subtypeDomainFields,
         });
     }
 

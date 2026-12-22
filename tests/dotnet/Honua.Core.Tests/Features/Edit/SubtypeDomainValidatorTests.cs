@@ -147,18 +147,25 @@ public sealed class SubtypeDomainValidatorTests
 
     [UnitTest]
     public void AttributeRules_CalculatedOnInsertWithAnOwnerStampedSubtype_IsJudgedByTheFieldsOwnDomain()
-        => RejectedInserts(new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = true })
-            .Should().ContainSingle();
+        => RejectedInserts(CalculatingResource("material", "'Y'") with { OwnerEditPolicy = StampingPolicy }).Should().ContainSingle();
+
+    [UnitTest]
+    public void AttributeRules_SubmittedOnInsertWithAnOwnerStampedSubtype_IsNotRejudgedForAnotherCalculation()
+        => RejectedInserts(CalculatingResource("diameter", "5") with { OwnerEditPolicy = StampingPolicy }, ("material", "Y")).Should().BeEmpty();
 
     [UnitTest]
     public void AttributeRules_CalculatedOnInsertWithAnUnstampedOwnerSubtype_IsJudgedByTheSubtypesDomain()
-        => RejectedInserts(new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = false })
+        => RejectedInserts(CalculatingResource("material", "'Y'") with { OwnerEditPolicy = StampingPolicy with { StampOwnerOnInsert = false } })
             .Should().BeEmpty();
 
-    private static IReadOnlyList<FeatureEditHookRejection> RejectedInserts(MetadataV2OwnerEditPolicy policy)
+    private static MetadataV2OwnerEditPolicy StampingPolicy
+        => new() { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = true };
+
+    private static IReadOnlyList<FeatureEditHookRejection> RejectedInserts(
+        MetadataV2Object resource, params (string Field, object? Value)[] submitted)
     {
-        var resource = CalculatingResource("material", "'Y'") with { OwnerEditPolicy = policy };
-        var insert = Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty.Add("pipe_type", 2L));
+        var attributes = submitted.Append(("pipe_type", 2L)).ToImmutableDictionary(static pair => pair.Item1, static pair => pair.Item2);
+        var insert = Feature.Create(0, null, attributes);
 
         return FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
             resource, new FeatureEditHookScope("pipes", 0), FeatureEditBatch.Create(creates: [insert]))).Rejections;
