@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -40,7 +41,7 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         {
             var registered = services.Last(static service => service.ServiceType == typeof(IReplicaStore));
             services.AddScoped<IReplicaStore>(provider =>
-                new InterruptedReplicaStore((IReplicaStore)registered.ImplementationFactory!(provider), () => _afterRegistration()));
+                InterruptedReplicaStore.Wrap((IReplicaStore)registered.ImplementationFactory!(provider)));
         });
     });
 
@@ -471,29 +472,31 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         return rows;
     }
 
-    private sealed class InterruptedReplicaStore(IReplicaStore store, Func<Task> afterRegistration) : IReplicaStore
+    // Runs the interruption between registering a replica and recording its first window.
+    private class InterruptedReplicaStore : DispatchProxy
     {
-        public async Task<ReplicaState> RegisterAtCurrentGenerationAsync(ReplicaState replica, CancellationToken cancellationToken = default)
+        private IReplicaStore _store = null!;
+
+        public static IReplicaStore Wrap(IReplicaStore store)
         {
-            var registered = await store.RegisterAtCurrentGenerationAsync(replica, cancellationToken);
-            await afterRegistration();
-            return registered;
+            var proxy = Create<IReplicaStore, InterruptedReplicaStore>();
+            ((InterruptedReplicaStore)(object)proxy)._store = store;
+            return proxy;
         }
 
-        public Task SetAsync(ReplicaState replica, CancellationToken cancellationToken = default)
-            => store.SetAsync(replica, cancellationToken);
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var result = targetMethod!.Invoke(_store, args);
+            return targetMethod.Name == nameof(IReplicaStore.RegisterAtCurrentGenerationAsync)
+                ? InterruptAfterAsync((Task<ReplicaState>)result!)
+                : result;
+        }
 
-        public Task<bool> TrySetSyncStateAsync(
-            ReplicaState replica, long expectedLastSyncGeneration, long expectedUploadBaseGeneration, CancellationToken cancellationToken = default)
-            => store.TrySetSyncStateAsync(replica, expectedLastSyncGeneration, expectedUploadBaseGeneration, cancellationToken);
-
-        public Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
-            => store.GetAsync(replicaId, cancellationToken);
-
-        public Task<IReadOnlyList<ReplicaState>> ListByServiceAsync(string serviceId, CancellationToken cancellationToken = default)
-            => store.ListByServiceAsync(serviceId, cancellationToken);
-
-        public Task<bool> RemoveAsync(string replicaId, CancellationToken cancellationToken = default)
-            => store.RemoveAsync(replicaId, cancellationToken);
+        private static async Task<ReplicaState> InterruptAfterAsync(Task<ReplicaState> registration)
+        {
+            var registered = await registration;
+            await _afterRegistration();
+            return registered;
+        }
     }
 }
