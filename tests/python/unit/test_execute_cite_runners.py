@@ -161,13 +161,14 @@ class ExecuteWfs20RunnerTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("<status>COMPLIANT</status>", report)
 
-    def test_ignored_and_total_mismatch_fail(self) -> None:
-        for label, xml in [
-            ("ignored", _testng((4, 3, 0, 0), 1)),
-            ("total_mismatch", _testng((5, 4, 0, 0), 0)),
+    def test_ignored_runner_exit_and_total_mismatch_fail(self) -> None:
+        for label, xml, exit_code in [
+            ("ignored", _testng((4, 3, 0, 0), 1), 0),
+            ("runner_exit", _testng((4, 4, 0, 0), 0), 1),
+            ("total_mismatch", _testng((5, 4, 0, 0), 0), 0),
         ]:
             with self.subTest(case=label):
-                proc, report = self._run_parse_and_gate(xml)
+                proc, report = self._run_parse_and_gate(xml, test_exit_code=exit_code)
                 self.assertNotEqual(proc.returncode, 0, f"{label} exited 0:\n{proc.stdout}\n{proc.stderr}")
                 self.assertNotIn("<status>COMPLIANT</status>", report)
 

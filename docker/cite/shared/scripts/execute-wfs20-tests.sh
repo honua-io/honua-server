@@ -355,7 +355,7 @@ if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
     chown -R "$HOST_UID:$HOST_GID" "$RESULTS_DIR" 2>/dev/null || true
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ]; then
+if [ "$TEST_EXIT_CODE" -eq 0 ] && [ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$IGNORED" -eq 0 ] && [ "$PASSED" -eq "$TOTAL" ]; then
     echo -e "${GREEN}🎉 WFS 2.0 CITE gate passed with 100% passed tests${NC}"
     exit 0
 fi
@@ -364,6 +364,11 @@ if [ "$FAILED" -eq 0 ] && { [ "$SKIPPED" -gt 0 ] || [ "$IGNORED" -gt 0 ]; }; the
     echo -e "${YELLOW}⚠️ WFS 2.0 CITE run has skipped or ignored tests${NC}"
     echo "Skipped and ignored tests do not satisfy the strict 100% passed evidence gate."
     exit 1
+fi
+
+if [ "$FAILED" -eq 0 ] && [ "$TEST_EXIT_CODE" -ne 0 ]; then
+    echo -e "${RED}❌ WFS 2.0 CITE runner exited with ${TEST_EXIT_CODE}${NC}"
+    exit "$TEST_EXIT_CODE"
 fi
 
 if [ "$PASSED" -gt 0 ]; then
