@@ -273,7 +273,7 @@ internal sealed partial class ExecutionJobReconciler(
     private static ExecutionJobRecord CancelQueuedJob(ExecutionJobRecord job)
     {
         var now = DateTimeOffset.UtcNow;
-        return job with
+        var cancelled = job with
         {
             Status = ExecutionJobStatus.Cancelled,
             UpdatedAt = now,
@@ -281,6 +281,7 @@ internal sealed partial class ExecutionJobReconciler(
             CurrentPhase = "Cancelled before submission",
             NextRetryAt = null
         };
+        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, cancelled);
     }
 
     private async Task<ExecutionJobRecord> StartJobAsync(

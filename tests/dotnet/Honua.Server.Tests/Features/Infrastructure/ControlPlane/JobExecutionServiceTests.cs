@@ -1556,13 +1556,17 @@ public sealed partial class JobExecutionServiceTests
         Assert.False(cancellationTokens.Cancel(provisioning.OperationId));
     }
 
-    [UnitTest]
-    public async Task ProcessJob_ShutdownRequeue_HonoursDurableCancellationSignal()
+    [UnitTheory]
+    [InlineData(null, ExecutionJobStatus.Cancelled)]
+    [InlineData(ExecutionJobCancellationHelper.TimeoutErrorPrefix + "00:01:00.", ExecutionJobStatus.Failed)]
+    public async Task ProcessJob_ShutdownRequeue_HonoursDurableCancellationSignal(
+        string? policyError, ExecutionJobStatus expectedStatus)
     {
         var provisioning = CreateProvisioningJob() with
         {
             RetryPolicy = JobRetryPolicy.None,
-            CancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-1)
+            CancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-1),
+            ErrorMessage = policyError
         };
 
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
@@ -1596,7 +1600,8 @@ public sealed partial class JobExecutionServiceTests
 
         await jobStore.Received().TrySetAsync(
             Arg.Is<ExecutionJobRecord>(j =>
-                j.Status == ExecutionJobStatus.Cancelled &&
+                j.Status == expectedStatus &&
+                (policyError == null || j.ErrorMessage == policyError) &&
                 j.CompletedAt.HasValue),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());

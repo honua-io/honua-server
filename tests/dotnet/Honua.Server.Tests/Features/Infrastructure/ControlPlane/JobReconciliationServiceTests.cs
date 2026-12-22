@@ -731,8 +731,11 @@ public sealed partial class JobReconciliationServiceTests
             Arg.Any<CancellationToken>());
     }
 
-    [UnitTest]
-    public async Task HeartbeatExpiry_HonoursDurableCancellationSignal_TransitionsToCancelled()
+    [UnitTheory]
+    [InlineData(null, ExecutionJobStatus.Cancelled)]
+    [InlineData(ExecutionJobCancellationHelper.TimeoutErrorPrefix + "00:01:00.", ExecutionJobStatus.Failed)]
+    public async Task HeartbeatExpiry_DurableCancellationSignal_EndsWithTheRequestedOutcome(
+        string? policyError, ExecutionJobStatus expectedStatus)
     {
         var snapshot = CreateRunningJob(
             retryPolicy: new JobRetryPolicy
@@ -752,7 +755,8 @@ public sealed partial class JobReconciliationServiceTests
                 MaxDuration = TimeSpan.FromHours(24)
             }) with
         {
-            CancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-5)
+            CancellationRequestedAt = DateTimeOffset.UtcNow.AddSeconds(-5),
+            ErrorMessage = policyError
         };
 
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
@@ -772,7 +776,7 @@ public sealed partial class JobReconciliationServiceTests
         await RunSingleSweepAsync(service, cts.Token);
 
         await jobStore.Received(1).TrySetAsync(
-            Arg.Is<ExecutionJobRecord>(j => j.Status == ExecutionJobStatus.Cancelled),
+            Arg.Is<ExecutionJobRecord>(j => j.Status == expectedStatus && (policyError == null || j.ErrorMessage == policyError)),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
 

@@ -86,6 +86,11 @@ internal static class ExecutionJobCancellationHelper
         => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
             || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
 
+    internal static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
+        => settled.Status == ExecutionJobStatus.Cancelled && job.CommittedEffectReferences.Count == 0 && WasCancelledByPolicy(job)
+            ? settled with { Status = ExecutionJobStatus.Failed, ErrorMessage = job.ErrorMessage, CurrentPhase = "Failed" }
+            : settled;
+
     internal static BatchComputeObservation SettlePolicyCancellation(
         ExecutionJobRecord job,
         BatchComputeObservation observation,
@@ -113,6 +118,7 @@ internal static class ExecutionJobCancellationHelper
             CompletedAt = cancelNow,
             CurrentPhase = "Cancelled before submission"
         };
+        cancelled = KeepPolicyFailure(job, cancelled);
 
         if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
@@ -193,6 +199,7 @@ internal static class ExecutionJobCancellationHelper
                     CompletedAt = now,
                     CurrentPhase = cancelledPhase
                 };
+                cancelled = KeepPolicyFailure(current, cancelled);
 
                 if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {

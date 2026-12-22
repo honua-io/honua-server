@@ -120,15 +120,8 @@ internal sealed partial class JobExecutionService
 
     private static ExecutionJobRecord CreateTerminatedJob(ExecutionJobRecord job, JobTermination termination)
     {
-        if (termination.Status == ExecutionJobStatus.Cancelled
-            && job.CommittedEffectReferences.Count == 0
-            && ExecutionJobCancellationHelper.WasCancelledByPolicy(job))
-        {
-            termination = termination with { Status = ExecutionJobStatus.Failed, Reason = job.ErrorMessage! };
-        }
-
         var now = DateTimeOffset.UtcNow;
-        return job with
+        var terminated = job with
         {
             Status = termination.Status,
             UpdatedAt = now,
@@ -149,6 +142,7 @@ internal sealed partial class JobExecutionService
                 ? job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
                 : "Failed"
         };
+        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, terminated);
     }
 
     private async Task CompleteTerminationAsync(ExecutionJobRecord terminal, CancellationToken cancellationToken)

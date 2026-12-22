@@ -578,6 +578,7 @@ internal sealed partial class JobReconciliationService(
                 ? [.. job.Warnings, JobExecutionService.CommittedCancellationWarning] : job.Warnings,
             CurrentPhase = job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
         };
+        cancelledJob = ExecutionJobCancellationHelper.KeepPolicyFailure(job, cancelledJob);
         if (!await jobStore.TrySetAsync(cancelledJob, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             return false;

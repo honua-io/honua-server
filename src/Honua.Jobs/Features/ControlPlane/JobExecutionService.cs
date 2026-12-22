@@ -1184,10 +1184,6 @@ internal sealed partial class JobExecutionService : BackgroundService
             effectiveStatus = ExecutionJobStatus.Cancelled;
         }
 
-        var stoppedByPolicy = effectiveStatus == ExecutionJobStatus.Cancelled && !hasCommittedCancellation
-            && ExecutionJobCancellationHelper.WasCancelledByPolicy(job);
-        effectiveStatus = stoppedByPolicy ? ExecutionJobStatus.Failed : effectiveStatus;
-
         var now = DateTimeOffset.UtcNow;
         var final = job with
         {
@@ -1196,7 +1192,6 @@ internal sealed partial class JobExecutionService : BackgroundService
             CompletedAt = now,
             ErrorMessage = effectiveStatus switch
             {
-                ExecutionJobStatus.Failed when stoppedByPolicy => job.ErrorMessage,
                 ExecutionJobStatus.Failed => SafeExecutionFailureMessage,
                 ExecutionJobStatus.Cancelled when hasCommittedCancellation => CommittedCancellationWarning,
                 ExecutionJobStatus.Cancelled => "Cancelled by operator (durable signal honoured at finalization).",
@@ -1216,7 +1211,8 @@ internal sealed partial class JobExecutionService : BackgroundService
             }
         };
 
-        return (final, effectiveStatus);
+        final = ExecutionJobCancellationHelper.KeepPolicyFailure(job, final);
+        return (final, final.Status);
     }
 
     private async Task AbandonJobAsync(
@@ -1259,6 +1255,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                     ? [.. current.Warnings, CommittedCancellationWarning] : current.Warnings,
                 CurrentPhase = current.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
             };
+            cancelled = ExecutionJobCancellationHelper.KeepPolicyFailure(current, cancelled);
             if (!await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 cancellationTokens.Remove(current.OperationId, workerId);
