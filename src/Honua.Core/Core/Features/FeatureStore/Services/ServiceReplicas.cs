@@ -3,20 +3,19 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
-using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
-namespace Honua.Protocols.GeoServices.FeatureServer.Services;
+namespace Honua.Core.Features.FeatureStore.Services;
 
 // A replica records the service as its creator addressed it, by id or by name in any case.
 // One service's name can be another's id, so the recorded text is resolved like a request path.
-internal readonly record struct ServiceReplicas(IResourceValidator Services, MetadataV2Service Service)
+public readonly record struct ServiceReplicas(IResourceValidator Services, MetadataV2Service Service)
 {
     // Services of several protocols can share a name; replicas belong to the FeatureServer one while it is enabled.
     public static async Task<ResourceValidationResult<MetadataV2Service>> ResolveServiceAsync(
         IResourceValidator services, string address, CancellationToken cancellationToken)
     {
         var featureServer = await services
-            .ValidateServiceV2Async(address, MetadataV2ServiceProtocols.FeatureServer, cancellationToken)
+            .ValidateServiceV2Async(address, ServiceProtocols.FeatureServer, cancellationToken)
             .ConfigureAwait(false);
         return featureServer.IsValid
             ? featureServer
