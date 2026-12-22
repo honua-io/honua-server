@@ -447,7 +447,6 @@ internal static partial class FeatureServerEndpoints
         // Otherwise the replica is registered first, at the committed generation its data is read
         // through, so the data and the replica cursor describe the same point in the change log.
         ReplicaState? registered = null;
-        var compactedBefore = 0L;
         long dataGeneration;
         if (syncModel == ReplicaSyncModelNone)
         {
@@ -469,8 +468,6 @@ internal static partial class FeatureServerEndpoints
                 ScopeDefinition = SerializeReplicaScope(scope),
                 StorageLayerIds = BindReplicaStorageLayers(layerIds, createLayers)
             };
-            compactedBefore = await context.RequestServices.GetRequiredService<IChangeTracker>()
-                .GetCompactedThroughGenerationAsync(cancellationToken);
             registered = await replicaStore.RegisterAtCurrentGenerationAsync(
                 record,
                 cancellationToken: cancellationToken);
@@ -518,10 +515,20 @@ internal static partial class FeatureServerEndpoints
         }
 
         var data = delivery;
-        if (registered is not null && data.ThroughGeneration != registered.LastSyncGeneration &&
-            await RecordFirstWindowAsync(context, new(registered, compactedBefore), data.ThroughGeneration) is { } windowError)
+        if (registered is not null && data.ThroughGeneration != registered.LastSyncGeneration)
         {
-            return windowError;
+            var windowed = registered with { LastSyncGeneration = data.ThroughGeneration };
+            var cursorRecorded = await replicaStore.TrySetSyncStateAsync(
+                windowed,
+                registered.LastSyncGeneration,
+                registered.UploadBaseGeneration,
+                cancellationToken: cancellationToken);
+            if (!cursorRecorded)
+            {
+                return StandardErrorHelpers.CreateConflict(
+                    context,
+                    $"Replica '{registered.ReplicaId}' was synchronized by a concurrent request before its initial data was recorded. Synchronize it from generation 0.");
+            }
         }
 
         var isPerLayer = string.Equals(syncModel, "perLayer", StringComparison.OrdinalIgnoreCase);
@@ -668,8 +675,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = RestartLayersInCompactedHistory(
-            sinceByLayer, await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken));
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
             fullResyncRequired ? null : replicaId,
@@ -923,8 +929,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = RestartLayersInCompactedHistory(
-            sinceByLayer, await ReadCompactedHistoryAsync(changeTracker, replica: null, cancellationToken));
+        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
         activity?.SetTag("honua.extractChanges.sinceGen", sinceByLayer.Values.DefaultIfEmpty(0).Min());
         activity?.SetTag("honua.extractChanges.throughGen", throughGeneration);
         activity?.SetTag("honua.extractChanges.returnIdsOnly", returnIdsOnly);
@@ -1259,6 +1264,12 @@ internal static partial class FeatureServerEndpoints
 
             if (!layerEdits.IsDefaultOrEmpty && replayedUpload is null)
             {
+                if (await CheckReplicaUploadCompactionAsync(context, replica, cancellationToken) is { } compactionConflict)
+                {
+                    await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
+                    return compactionConflict;
+                }
+
                 ReplicaLayerReceiptTracker? receiptTracker = null;
                 try
                 {
@@ -1433,9 +1444,8 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            var heldGeneration = acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration;
-            downloadFullResync = (await ReadCompactedHistoryAsync(changeTracker, replica, cancellationToken)).Covers(heldGeneration);
-            var downloadSinceGen = downloadFullResync ? 0L : heldGeneration;
+            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
+                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the

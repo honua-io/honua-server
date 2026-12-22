@@ -22,10 +22,6 @@ public interface IChangeTracker
     Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(0L);
 
-    // Waits for a compaction already in progress, whose result is not visible until it commits.
-    Task<long> GetCompactedThroughAfterRunningCompactionAsync(CancellationToken cancellationToken = default)
-        => GetCompactedThroughGenerationAsync(cancellationToken);
-
     // Highest committed generation visible to this transaction, including writes ahead of the
     // download prefix; use only for write/snapshot bookkeeping, never as a resumable download cursor.
     Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)

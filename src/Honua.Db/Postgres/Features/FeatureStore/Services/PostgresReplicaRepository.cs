@@ -17,9 +17,6 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
     internal const int FeatureRecoveryLockNamespace = 144047712;
     internal const int FeatureRecoveryLockKey = 1;
 
-    // PostgresFeatureChangeCompactor holds this lock while it compacts.
-    internal const int FeatureCompactionLockKey = 3;
-
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
 
     public PostgresReplicaRepository(

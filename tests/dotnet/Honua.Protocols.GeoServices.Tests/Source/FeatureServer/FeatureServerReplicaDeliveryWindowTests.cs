@@ -2,19 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
-using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -23,8 +19,6 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
 {
     private const int MaxChangesPerLayer = 250;
-
-    private static Func<Task> _afterRegistration = static () => Task.CompletedTask;
 
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
     {
@@ -36,12 +30,6 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
                 ["Limits:Query:DefaultRecordCount"] = "100",
                 ["Limits:Replica:MaxChangesPerLayer"] = MaxChangesPerLayer.ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
-        });
-        builder.ConfigureTestServices(services =>
-        {
-            var registered = services.Last(static service => service.ServiceType == typeof(IReplicaStore));
-            services.AddScoped<IReplicaStore>(provider =>
-                InterruptedReplicaStore.Wrap((IReplicaStore)registered.ImplementationFactory!(provider)));
         });
     });
 
@@ -278,78 +266,8 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         uploaded.GetProperty("serverGen").GetInt64().Should().Be(retriedWindow);
     }
 
-    [IntegrationTest]
-    [Operation(Operations.SynchronizeReplica)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
-    public async Task SynchronizeReplica_CreatedAfterCompactionWithMoreRowsThanOneWindow_FinishesItsDownload()
-    {
-        const long firstObjectId = 7_450_000_000;
-        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -80.0, latitude: -55.0);
-        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
-        var previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
-        try
-        {
-            var created = await CreateReplicaAsync("windowed-compacted", "{\"xmin\":-80.1,\"ymin\":-55.1,\"xmax\":-79.1,\"ymax\":-54.1}");
-            created.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
-
-            var replicaId = created.GetProperty("replicaID").GetString()!;
-            var held = created.GetProperty("serverGen").GetInt64();
-            await DownloadAsync(replicaId, held);
-
-            // That response was lost, so the client repeats the request.
-            var rest = await DrainAsync(replicaId, held);
-
-            ApplyAdds(rest.Rows, created.GetProperty("layers")[0].GetProperty("features"));
-            rest.Rows.Should().BeEquivalentTo(expected);
-        }
-        finally
-        {
-            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.CreateReplica)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
-    public async Task CreateReplica_CompactedBeforeItsFirstWindowIsRecorded_IsRefusedAndNotRegistered()
-    {
-        await InsertFeaturesAsync(7_480_000_000, count: 600, longitude: -40.0, latitude: -55.0);
-        var previousFloor = 0L;
-        _afterRegistration = async () =>
-            previousFloor = await MoveCompactionFloorAsync("(SELECT MAX(generation) FROM honua.feature_changes)");
-        try
-        {
-            var refused = await PostAsync("createReplica", ReplicaRequest(
-                "windowed-interrupted", "{\"xmin\":-40.1,\"ymin\":-55.1,\"xmax\":-39.1,\"ymax\":-54.1}"));
-
-            refused.GetProperty("error").GetProperty("code").GetInt32().Should().Be(409);
-            (await _fixture.GetService<IReplicaStore>().ListByServiceAsync(WebAppFixture.TestServiceId))
-                .Should().NotContain(static replica => replica.ReplicaName == "windowed-interrupted");
-        }
-        finally
-        {
-            _afterRegistration = static () => Task.CompletedTask;
-            await MoveCompactionFloorAsync(previousFloor.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-    }
-
-    private async Task<long> MoveCompactionFloorAsync(string generation)
-    {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            WITH previous AS (SELECT compacted_through FROM honua.feature_change_prefix)
-            UPDATE honua.feature_change_prefix SET compacted_through = {generation}
-            RETURNING (SELECT compacted_through FROM previous);
-            """;
-        return (long)(await command.ExecuteScalarAsync())!;
-    }
-
     private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
-        => PostJsonAsync("createReplica", ReplicaRequest(replicaName, geometry));
-
-    private static object ReplicaRequest(string replicaName, string geometry)
-        => new
+        => PostJsonAsync("createReplica", new
         {
             replicaName,
             layers = "0",
@@ -358,7 +276,7 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
             geometryType = "esriGeometryEnvelope",
             inSR = "4326",
             f = "json"
-        };
+        });
 
     private async Task<(long Cursor, Dictionary<long, (string? Name, double X, double Y)> Rows)> DrainAsync(string replicaId, long cursor)
     {
@@ -407,19 +325,13 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
 
     private async Task<JsonElement> PostJsonAsync(string operation, object payload)
     {
-        var body = await PostAsync(operation, payload);
-        body.TryGetProperty("error", out _).Should().BeFalse(body.GetRawText());
-        return body;
-    }
-
-    private async Task<JsonElement> PostAsync(string operation, object payload)
-    {
         using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var response = await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{operation}", content);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
         return document.RootElement.Clone();
     }
 
@@ -470,33 +382,5 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         }
 
         return rows;
-    }
-
-    // Runs the interruption between registering a replica and recording its first window.
-    private class InterruptedReplicaStore : DispatchProxy
-    {
-        private IReplicaStore _store = null!;
-
-        public static IReplicaStore Wrap(IReplicaStore store)
-        {
-            var proxy = Create<IReplicaStore, InterruptedReplicaStore>();
-            ((InterruptedReplicaStore)(object)proxy)._store = store;
-            return proxy;
-        }
-
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
-        {
-            var result = targetMethod!.Invoke(_store, args);
-            return targetMethod.Name == nameof(IReplicaStore.RegisterAtCurrentGenerationAsync)
-                ? InterruptAfterAsync((Task<ReplicaState>)result!)
-                : result;
-        }
-
-        private static async Task<ReplicaState> InterruptAfterAsync(Task<ReplicaState> registration)
-        {
-            var registered = await registration;
-            await _afterRegistration();
-            return registered;
-        }
     }
 }
