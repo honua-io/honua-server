@@ -142,19 +142,19 @@ internal static class BundledGlyphs
             throw new InvalidDataException($"Glyph resource '{resourceName}' does not start with a fontstack.");
         }
 
-        var stackLength = reader.Read7BitEncodedInt();
-        var stackEnd = resource.Position + stackLength;
+        using var stack = new MemoryStream(ReadContent(reader));
+        using var stackReader = new BinaryReader(stack);
         using var records = new MemoryStream();
         using var recordsWriter = new BinaryWriter(records);
-        while (resource.Position < stackEnd)
+        while (stack.Position < stack.Length)
         {
-            var key = reader.Read7BitEncodedInt();
+            var key = stackReader.Read7BitEncodedInt();
             if ((key & 7) != 2)
             {
                 throw new InvalidDataException($"Glyph resource '{resourceName}' has an unexpected fontstack field.");
             }
 
-            var content = reader.ReadBytes(reader.Read7BitEncodedInt());
+            var content = ReadContent(stackReader);
             if (key >> 3 == GlyphsFieldNumber)
             {
                 WriteField(recordsWriter, checked((byte)key), content);
@@ -162,5 +162,13 @@ internal static class BundledGlyphs
         }
 
         return records.ToArray();
+    }
+
+    // Throws when the declared length is negative or runs past the end of the payload.
+    private static byte[] ReadContent(BinaryReader reader)
+    {
+        var content = new byte[reader.Read7BitEncodedInt()];
+        reader.BaseStream.ReadExactly(content);
+        return content;
     }
 }
