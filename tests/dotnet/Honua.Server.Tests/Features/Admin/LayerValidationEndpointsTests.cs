@@ -210,7 +210,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
         var graph = BuildValidationGraph(new ValidationLayerSpec
         {
             LayerId = 9001, Name = "External", Locator = "public.ext_table", Srid = 4326, GeometryField = "geom",
-            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary")],
+            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
             Options = [], ConnectionId = externalConnectionId.ToString("D")
         });
         var serverConnections = Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>();

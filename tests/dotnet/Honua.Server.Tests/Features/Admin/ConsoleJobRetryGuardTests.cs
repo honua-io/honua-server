@@ -229,6 +229,7 @@ public sealed class ConsoleJobRetryGuardTests
         artifactStore.GetAsync(reference, Arg.Any<CancellationToken>())
             .Returns<Task<Artifact?>>(_ => throw new InvalidOperationException("lookup failed"));
         var logger = Substitute.For<ILogger<ConsoleJobService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         using var services = BuildStepServices(job, artifactStore);
 
         var steps = await CreateConsole(services, logger).GetStepsAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
