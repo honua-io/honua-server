@@ -64,6 +64,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture publish-authorization "${PYTHON_BIN}" scripts/ci/check-publish-authorization.py
   run_fixture trivy-release-gate "${PYTHON_BIN}" scripts/ci/trivy-release-gate.test.py
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
+  run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
 fi
 
 run_fixture normalization-consumer-admission node --test scripts/ci/admit-normalization-consumer.test.js scripts/ci/cancel-older-normalization-consumers.test.js

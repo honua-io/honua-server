@@ -47,14 +47,21 @@ class WorkflowEnvBindingTests(unittest.TestCase):
         self.assertIn("^[a-z0-9][a-z0-9._-]{0,63}$", classify["run"])
         self.assertIn("^(preview|rc|ga)$", classify["run"])
 
-        # Off-trunk jobs must depend on release-context so they can gate RELEASE_BUNDLE_TOKEN.
+        # Off-trunk runs must depend on release-context and skip dispatchable evidence jobs
+        # rather than touching RELEASE_BUNDLE_TOKEN or falling back to read-only github.token.
         self.assertIn("release-context", jobs["integration"]["needs"])
         self.assertIn("release-context", jobs["sdk-cut"]["needs"])
+        self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["integration"].get("if", "")))
+        self.assertIn("needs.release-context.outputs.candidate == 'true'", str(jobs["sdk-cut"].get("if", "")))
 
         integ_step = step_by_name(jobs["integration"], "Run integration lanes against the RC image")
-        self.assertIn("candidate == 'true'", str((integ_step.get("env") or {}).get("GH_TOKEN", "")))
+        integ_token = str((integ_step.get("env") or {}).get("GH_TOKEN", ""))
+        self.assertIn("RELEASE_BUNDLE_TOKEN", integ_token)
+        self.assertNotIn("github.token", integ_token)
         sdk_step = step_by_name(jobs["sdk-cut"], "Cut SDKs (dry-run) and collect compat evidence vs the RC image")
-        self.assertIn("candidate == 'true'", str((sdk_step.get("env") or {}).get("GH_TOKEN", "")))
+        sdk_token = str((sdk_step.get("env") or {}).get("GH_TOKEN", ""))
+        self.assertIn("RELEASE_BUNDLE_TOKEN", sdk_token)
+        self.assertNotIn("github.token", sdk_token)
         promote_step = step_by_name(jobs["promote"], "Publish SDKs (real) and retag the RC image as release")
         self.assertIn("RELEASE_BUNDLE_TOKEN", str((promote_step.get("env") or {}).get("GH_TOKEN", "")))
 

@@ -275,7 +275,9 @@ jobs:
   integration:
     name: Integration & conformance evidence
     needs: [release-context, rc-image]
-    if: ${{ github.event.inputs.run_integration != 'false' }}
+    # Off-trunk runs have no candidate dispatch token (actions: read only);
+    # skip dispatchable evidence lanes explicitly instead of emitting missing rows.
+    if: ${{ github.event.inputs.run_integration != 'false' && needs.release-context.outputs.candidate == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -283,7 +285,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run integration lanes against the RC image
         env:
-          GH_TOKEN: ${{ needs.release-context.outputs.candidate == 'true' && (secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN) || github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
           IMAGE_REF: ${{ needs.rc-image.outputs.image_ref }}
           IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
           CURRENT_REPOSITORY: ${{ github.repository }}
@@ -328,7 +330,9 @@ jobs:
   sdk-cut:
     name: SDK cut (dry-run) & compat evidence
     needs: [release-context, rc-image]
-    if: ${{ github.event.inputs.run_sdk != 'false' }}
+    # Off-trunk runs have no candidate dispatch token (actions: read only);
+    # skip dispatchable evidence lanes explicitly instead of emitting missing rows.
+    if: ${{ github.event.inputs.run_sdk != 'false' && needs.release-context.outputs.candidate == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -336,7 +340,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cut SDKs (dry-run) and collect compat evidence vs the RC image
         env:
-          GH_TOKEN: ${{ needs.release-context.outputs.candidate == 'true' && (secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN) || github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
           IMAGE_REF: ${{ needs.rc-image.outputs.image_ref }}
           IMAGE_DIGEST: ${{ needs.rc-image.outputs.image_digest }}
         run: |
