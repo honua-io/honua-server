@@ -34,6 +34,7 @@ public sealed class ImageServerHandlerRegressionTests
     [InlineData("""{"rings":[[[0],[0,0],[1,0],[1,1],[0,0]]]}""")]
     [InlineData("""{"rings":["not-a-ring",[[0,0],[1,0],[1,1],[0,0]]]}""")]
     [InlineData("""{"rings":[[],[[0,0],[1,0],[1,1],[0,0]]]}""")]
+    [InlineData("""{"rings":[[[0,0],[1,0],[1,1],[0,0]],[[2,2],[3,3]]]}""")]
     public async Task MeasureHandler_MalformedPolygonRingsOrVertices_ReturnsBadRequest(string fromGeometry)
     {
         var handler = new ImageServerMeasureHandler(
@@ -79,9 +80,39 @@ public sealed class ImageServerHandlerRegressionTests
             .Should().BeFalse();
     }
 
+    [UnitTheory]
+    [InlineData("esriGeometryPoint", """{"x":1e400,"y":0}""")]
+    [InlineData("esriGeometryPoint", """{"x":0,"y":0,"z":1e400}""")]
+    [InlineData("esriGeometryEnvelope", """{"xmin":0,"ymin":0,"xmax":1e400,"ymax":1}""")]
+    public async Task MeasureHandler_NonFinitePointOrEnvelopeCoordinate_ReturnsBadRequest(
+        string geometryType,
+        string fromGeometry)
+    {
+        var handler = new ImageServerMeasureHandler(
+            CreateMeasureStore(srid: 4326),
+            NullLogger<ImageServerMeasureHandler>.Instance);
+        var context = CreateMeasureContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["measureOperation"] = geometryType == "esriGeometryPoint"
+                ? "esriMensurationPoint"
+                : "esriMensurationAreaAndPerimeter",
+            ["geometryType"] = geometryType,
+            ["fromGeometry"] = fromGeometry,
+        };
+
+        var code = await ExecuteAndReadErrorCodeAsync(
+            await handler.MeasureAsync(context, 1, values, CancellationToken.None),
+            context);
+
+        code.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
     [UnitTest]
     public async Task MeasureHandler_AntimeridianPolygonWithHole_ComputesCentroidNearDateLine()
     {
+        // Exterior [179..181] x [0..2] (area 4, center 180.0); asymmetric hole [179.25..179.75] x [0.5..1.5]
+        // (area 0.5, center 179.5) shifts centroid east to (4*180 - 0.5*179.5) / 3.5 = 180.0714286 => -179.9285714.
         var handler = new ImageServerMeasureHandler(
             CreateMeasureStore(srid: 4326),
             NullLogger<ImageServerMeasureHandler>.Instance);
@@ -94,7 +125,7 @@ public sealed class ImageServerHandlerRegressionTests
             {
                 "rings": [
                     [[179,0],[-179,0],[-179,2],[179,2],[179,0]],
-                    [[179.5,0.5],[-179.5,0.5],[-179.5,1.5],[179.5,1.5],[179.5,0.5]]
+                    [[179.25,0.5],[179.75,0.5],[179.75,1.5],[179.25,1.5],[179.25,0.5]]
                 ],
                 "spatialReference": {"wkid": 4326}
             }
@@ -107,7 +138,7 @@ public sealed class ImageServerHandlerRegressionTests
         using var doc = await JsonDocument.ParseAsync(context.Response.Body);
         var point = doc.RootElement.GetProperty("point").GetProperty("value");
 
-        Math.Abs(point.GetProperty("x").GetDouble()).Should().BeApproximately(180d, 1e-6);
+        point.GetProperty("x").GetDouble().Should().BeApproximately(-179.92857142857142d, 1e-6);
         point.GetProperty("y").GetDouble().Should().BeApproximately(1d, 1e-6);
     }
 
@@ -200,6 +231,41 @@ public sealed class ImageServerHandlerRegressionTests
             context);
 
         code.Should().Be(StatusCodes.Status501NotImplemented);
+    }
+
+    [UnitTest]
+    public async Task MeasureHandler_SameSridPartialPointTransformFailure_FallsBackToPlanar()
+    {
+        var transformService = Substitute.For<ICoordinateTransformService>();
+        transformService.TransformPointAsync(
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                32618,
+                4326,
+                Arg.Any<CancellationToken>())
+            .Returns(((double X, double Y)?)(-74.0, 40.7), ((double X, double Y)?)null);
+
+        var handler = new ImageServerMeasureHandler(
+            CreateMeasureStore(srid: 32618),
+            NullLogger<ImageServerMeasureHandler>.Instance,
+            transformService: transformService);
+        var context = CreateMeasureContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["measureOperation"] = "esriMensurationDistanceAndAngle",
+            ["geometryType"] = "esriGeometryPoint",
+            ["fromGeometry"] = """{"x":500000,"y":4000000,"spatialReference":{"wkid":32618}}""",
+            ["toGeometry"] = """{"x":500100,"y":4000000,"spatialReference":{"wkid":32618}}""",
+            ["linearUnit"] = "esriMeters",
+        };
+
+        var result = await handler.MeasureAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(context.Response.Body);
+
+        doc.RootElement.GetProperty("distance").GetProperty("value").GetDouble()
+            .Should().BeApproximately(100d, 1e-6);
     }
 
     [UnitTest]
