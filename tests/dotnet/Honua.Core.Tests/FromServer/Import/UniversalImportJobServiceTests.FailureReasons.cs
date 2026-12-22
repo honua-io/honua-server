@@ -17,6 +17,7 @@ public sealed partial class UniversalImportJobServiceTests
 
     [UnitTheory]
     [InlineData(ImportFailureCodes.TargetIdsExhausted, KnownReason)]
+    [InlineData(ImportFailureCodes.SourceUnreadable, KnownReason)]
     [InlineData(ImportValidationErrorCodes.DuplicateKey, KnownReason)]
     [InlineData(ImportValidationErrorCodes.TargetSchemaNotOperational, KnownReason)]
     [InlineData("import.something_unexpected", BackgroundImportFailure.GenericMessage)]

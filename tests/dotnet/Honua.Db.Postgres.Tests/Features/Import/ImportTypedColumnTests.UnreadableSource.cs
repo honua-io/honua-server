@@ -50,6 +50,7 @@ public sealed partial class ImportTypedColumnTests
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorMessage.Should().StartWith("The file is not valid XML");
+        imported.Result.ErrorCode.Should().Be(ImportFailureCodes.SourceUnreadable);
         imported.Result.Warnings.Should().Contain(warning => warning.StartsWith("1 feature(s) could not be read", StringComparison.Ordinal));
         imported.Result.ValidationErrors
             .Where(issue => issue.Code == ImportValidationErrorCodes.SourceFeatureUnreadable)
