@@ -85,6 +85,44 @@ public sealed class PrintWebMapLayerTests
 
     [UnitTest]
     [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_VisibleLayersWithNamesAndNumericStrings_PrintsTheNumberedSublayers()
+    {
+        var layers = new[] { new PrintLayer(0, 94_320), new PrintLayer(1, 94_321), new PrintLayer(2, 94_322) };
+
+        await ExecuteAsync(layers, $$"""{"url":"{{ServiceUrl}}","visibleLayers":["roads","1",2.5,null,{"id":0}]}""");
+
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_321);
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_SublayersWithStringIds_FiltersOnlyTheNumberedSublayer()
+    {
+        var layers = new[] { new PrintLayer(0, 94_330), new PrintLayer(1, 94_331) };
+        const string openOnly = """{"definitionExpression":"status = 'Open'"}""";
+
+        await ExecuteAsync(
+            layers,
+            $$"""{"url":"{{ServiceUrl}}","layers":[{"id":"roads","layerDefinition":{{openOnly}}},{"id":"1","layerDefinition":{{openOnly}}}]}""");
+
+        _queries.Single(query => query.StorageLayerId == 94_331).Query.SqlFilter.Should().NotBeNull();
+        _queries.Single(query => query.StorageLayerId == 94_330).Query.SqlFilter.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public void ParseWebMapJson_WmsLayerWithNamedSublayers_KeepsTheOtherOperationalLayers()
+    {
+        var webMap = PrintingToolsRequestHandlers.ParseWebMapJson(
+            $$"""{"operationalLayers":[{"url":"https://wms.example.test/wms","visibleLayers":["ortho"],"layers":[{"id":"ortho"}]},{"url":"{{ServiceUrl}}/0"}]}""");
+
+        webMap!.OperationalLayers.Should().HaveCount(2);
+        webMap.OperationalLayers![0].VisibleLayers.Should().BeEmpty();
+        webMap.OperationalLayers[0].Layers!.Single().Id.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
     public async Task Execute_LayerDefinitionExpression_FiltersThePrintedFeatures()
     {
         var layers = new[] { new PrintLayer(0, 94_410) };
