@@ -21,6 +21,17 @@ internal sealed class SupportTelemetrySnapshotCollector(
     SupportTelemetrySnapshotSources sources,
     IOptionsMonitor<SupportTelemetryPushOptions> optionsMonitor)
 {
+    internal const string FindingsDisabled = "disabled";
+
+    private const string Healthy = "healthy";
+    private const string Unhealthy = "unhealthy";
+    private const string Unknown = "unknown";
+
+    private sealed record OpsFindingsSection(string Status, IReadOnlyList<SupportTelemetryOpsFindingPayload> Findings)
+    {
+        public static OpsFindingsSection Empty(string status) => new(status, []);
+    }
+
     public async Task<SupportTelemetrySnapshotPayload> CollectAsync(CancellationToken cancellationToken)
     {
         var options = optionsMonitor.CurrentValue;
@@ -30,7 +41,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
         var health = await CollectHealthAsync(sp, options, cancellationToken).ConfigureAwait(false);
         var findings = options.IncludeOpsFindings
             ? await CollectOpsFindingsSafeAsync(sp, cancellationToken).ConfigureAwait(false)
-            : [];
+            : OpsFindingsSection.Empty(FindingsDisabled);
 
         return new SupportTelemetrySnapshotPayload
         {
@@ -39,7 +50,8 @@ internal sealed class SupportTelemetrySnapshotCollector(
             Health = health,
             RecentErrors = CollectSanitizedErrors(options.EffectiveMaxRecentErrors),
             Metrics = CollectMetrics(sp),
-            OpsFindings = findings,
+            OpsFindings = findings.Findings,
+            OpsFindingsStatus = findings.Status,
         };
     }
 
@@ -59,13 +71,13 @@ internal sealed class SupportTelemetrySnapshotCollector(
 
         return new SupportTelemetryHealthPayload
         {
-            Readiness = readiness ? "healthy" : "unhealthy",
-            Liveness = "healthy",
+            Readiness = readiness,
+            Liveness = Healthy,
             Version = ServerArtifactMetadata.GetServerVersion(typeof(SupportTelemetrySnapshotCollector).Assembly),
             MetadataSchemaVersion = MetadataV2Constants.SchemaVersion,
-            OverallStatus = readiness ? "healthy" : ResolveNotReadyStatus(migrationState),
+            OverallStatus = readiness == Unhealthy ? ResolveNotReadyStatus(migrationState) : readiness,
             MigrationStatus = migrationState is null
-                ? "unknown"
+                ? Unknown
                 : DeployPreflightProbe.GetMigrationStatusLabel(migrationState.Status),
             ArtifactDigest = ServerArtifactMetadata.ResolveArtifactDigest(configuration, options.ArtifactDigest),
             PlatformLockDigest = ServerArtifactMetadata.ResolvePlatformLockDigest(configuration, options.PlatformLockDigest),
@@ -76,26 +88,26 @@ internal sealed class SupportTelemetrySnapshotCollector(
     {
         if (migrationState?.IsFailed == true)
         {
-            return "unhealthy";
+            return Unhealthy;
         }
 
         return migrationState is not null && (migrationState.IsRunning || !migrationState.IsReady)
             ? "initializing"
-            : "unhealthy";
+            : Unhealthy;
     }
 
-    private static async Task<bool> CheckReadinessSafeAsync(IServiceProvider sp, CancellationToken cancellationToken)
+    private static async Task<string> CheckReadinessSafeAsync(IServiceProvider sp, CancellationToken cancellationToken)
     {
         var readinessCheck = sp.GetService<IReadinessCheckService>();
         if (readinessCheck is null)
         {
-            return true;
+            return Unknown;
         }
 
         try
         {
             var result = await readinessCheck.CheckReadinessAsync(cancellationToken).ConfigureAwait(false);
-            return result.IsReady;
+            return result.IsReady ? Healthy : Unhealthy;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -103,7 +115,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return false;
+            return Unhealthy;
         }
     }
 
@@ -156,20 +168,27 @@ internal sealed class SupportTelemetrySnapshotCollector(
         return results;
     }
 
-    private static async Task<List<SupportTelemetryOpsFindingPayload>> CollectOpsFindingsSafeAsync(
+    private static async Task<OpsFindingsSection> CollectOpsFindingsSafeAsync(
         IServiceProvider sp,
         CancellationToken cancellationToken)
     {
         var findingsService = sp.GetService<IOpsFindingsService>();
         if (findingsService is null)
         {
-            return [];
+            return OpsFindingsSection.Empty(EvidencePostureVocabulary.Completeness.NotConfigured);
         }
 
         try
         {
+            if (findingsService is IOpsFindingsEvidenceSource evidenceSource)
+            {
+                var evaluation = await evidenceSource.EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false);
+                return new(evaluation.Posture.Status, evaluation.Findings.Select(MapFinding).ToArray());
+            }
+
+            // Without evidence nothing shows which sources were read, so the list may be missing findings.
             var findings = await findingsService.EvaluateAsync(cancellationToken).ConfigureAwait(false);
-            return findings.Select(MapFinding).ToList();
+            return new(EvidencePostureVocabulary.Completeness.Partial, findings.Select(MapFinding).ToArray());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -177,7 +196,7 @@ internal sealed class SupportTelemetrySnapshotCollector(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return [];
+            return OpsFindingsSection.Empty(EvidencePostureVocabulary.Completeness.Unavailable);
         }
     }
 
