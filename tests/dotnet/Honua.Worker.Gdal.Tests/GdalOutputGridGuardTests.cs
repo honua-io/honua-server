@@ -158,7 +158,7 @@ public sealed class GdalOutputGridGuardTests
     // --- reproject & mosaic output-grid bounds -----------------------------
 
     [UnitTest]
-    public void EvaluateReproject_GeographicAtExactPoleToWebMercator_AdmitsClampedGrid()
+    public void EvaluateReproject_GeographicAtExactPoleToWebMercator_RequiresProbe()
     {
         var polarTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
         {
@@ -178,11 +178,12 @@ public sealed class GdalOutputGridGuardTests
             Options = Options(),
         });
 
-        decision.IsAdmitted.Should().BeTrue(decision.Error);
+        decision.IsAdmitted.Should().BeFalse();
+        decision.RequiresProbe.Should().BeTrue();
     }
 
     [UnitTest]
-    public void EvaluateReproject_GlobalGeographicExtentToWebMercator_AdmitsClampedGrid()
+    public void EvaluateReproject_GlobalGeographicExtentToWebMercator_RequiresProbe()
     {
         var globalTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
         {
@@ -202,7 +203,8 @@ public sealed class GdalOutputGridGuardTests
             Options = Options(),
         });
 
-        decision.IsAdmitted.Should().BeTrue(decision.Error);
+        decision.IsAdmitted.Should().BeFalse();
+        decision.RequiresProbe.Should().BeTrue();
     }
 
     [UnitTest]

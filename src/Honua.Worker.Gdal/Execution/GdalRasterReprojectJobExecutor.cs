@@ -85,7 +85,8 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            var gridDecision = EvaluateOutputGrid(sourceInput, sourceSrs, targetSrs);
+            var gridCheck = CreateGridCheck(sourceInput, sourceSrs, targetSrs);
+            var gridDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck);
             if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
             {
                 Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
@@ -116,7 +117,20 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
             args.Add(inputPath);
             args.Add(outputPath);
 
-            if (gridDecision.RequiresProbe)
+            var requiresProbe = gridDecision.RequiresProbe;
+            if (!requiresProbe && addedAlpha)
+            {
+                var alphaDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck with { ExtraOutputBands = 1 });
+                if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, alphaDecision.Error);
+                    return JobExecutionResult.InvalidInput($"Invalid reprojection inputs: {alphaDecision.Error}");
+                }
+
+                requiresProbe = alphaDecision.RequiresProbe;
+            }
+
+            if (requiresProbe)
             {
                 var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
                     runner,
@@ -191,11 +205,11 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
         }
     }
 
-    private GdalOutputGridGuard.GridAdmissionDecision EvaluateOutputGrid(
+    private GdalOutputGridGuard.ReprojectGridCheck CreateGridCheck(
         GdalRasterInput sourceInput,
         string? sourceSrs,
         string targetSrs)
-        => GdalOutputGridGuard.EvaluateReproject(new GdalOutputGridGuard.ReprojectGridCheck
+        => new()
         {
             Source = sourceInput,
             SourceSrs = !string.IsNullOrWhiteSpace(sourceSrs) && GdalSrsToken.IsValid(sourceSrs)
@@ -203,7 +217,7 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
                 : null,
             TargetSrs = GdalSrsToken.Normalize(targetSrs),
             Options = options.CurrentValue,
-        });
+        };
 
     private static partial class Log
     {

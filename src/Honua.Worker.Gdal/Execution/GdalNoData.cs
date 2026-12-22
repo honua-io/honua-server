@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.ControlPlane.Abstractions;
 
 namespace Honua.Worker.Gdal.Execution;
 
@@ -260,5 +261,67 @@ internal static class GdalNoData
         }
 
         args.Add($"--NoDataValue={noData.Value.ToString("R", CultureInfo.InvariantCulture)}");
+    }
+
+    internal readonly record struct CalcFallbackNoDataRequest
+    {
+        public required IGdalCommandRunner Runner { get; init; }
+        public required IJobExecutionContext Context { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string Workspace { get; init; }
+        public required IReadOnlyList<string> InputPaths { get; init; }
+        public string? DataType { get; init; }
+    }
+
+    internal readonly record struct CalcFallbackNoDataResult(string? Literal, string? ErrorMessage);
+
+    internal static async Task<CalcFallbackNoDataResult> ResolveCalcFallbackNoDataAsync(
+        CalcFallbackNoDataRequest request,
+        CancellationToken cancellationToken)
+    {
+        const string script = "gdal_calc_nodata.py";
+        var scriptPath = Path.Join(request.Workspace, script);
+        File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", script), scriptPath, overwrite: true);
+        var allowedDrivers = GdalRasterDriverAllowlist.FormatAllowedDriversOption(request.Options);
+        var defaultsArgs = new List<string> { scriptPath, $"--allowed-drivers={allowedDrivers}", request.DataType ?? "Unknown" };
+        defaultsArgs.AddRange(request.InputPaths);
+        await GdalCommandLog.LogCommandAsync(request.Context, "python3", defaultsArgs, request.Workspace, cancellationToken).ConfigureAwait(false);
+        using var defaultsTimeout = new CancellationTokenSource(request.Options.ToolTimeout);
+        using var defaultsLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, defaultsTimeout.Token);
+        GdalCommandResult defaults;
+        try
+        {
+            using var defaultsScope = GdalDriverAllowlistScope.AllowRasterRead(request.Options);
+            defaults = await request.Runner.RunAsync("python3", defaultsArgs, request.Workspace, defaultsLinked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (defaultsTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return new CalcFallbackNoDataResult(null, "Output nodata detection timed out.");
+        }
+
+        var raw = defaults.StandardOutput.Trim();
+        if (!defaults.Succeeded
+            || !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var fallback)
+            || !double.IsFinite(fallback))
+        {
+            return new CalcFallbackNoDataResult(null, "Could not determine the output nodata value.");
+        }
+
+        return new CalcFallbackNoDataResult(raw, null);
+    }
+
+    internal static string WrapNonFiniteSourceMask(string calc, double sourceNoData, string outputNoDataLiteral)
+    {
+        if (double.IsFinite(sourceNoData))
+        {
+            return calc;
+        }
+
+        var maskPredicate = double.IsNaN(sourceNoData)
+            ? "isnan(A)"
+            : double.IsPositiveInfinity(sourceNoData)
+                ? "isposinf(A)"
+                : "isneginf(A)";
+        return $"where({maskPredicate},{outputNoDataLiteral},{calc})";
     }
 }

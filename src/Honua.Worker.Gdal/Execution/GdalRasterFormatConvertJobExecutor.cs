@@ -166,7 +166,7 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
     }
 
     private static List<string> BuildTranslateArguments(
-        GdalRasterOutputDriverAdmission.AdmittedFormat format,
+        GdalRasterOutputDriverAdmission.Target format,
         IReadOnlyDictionary<string, string> parameters)
     {
         var args = new List<string> { "-of", format.Driver };

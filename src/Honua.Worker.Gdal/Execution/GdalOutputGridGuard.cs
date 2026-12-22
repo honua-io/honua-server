@@ -177,6 +177,8 @@ internal static class GdalOutputGridGuard
         public string? GdalInfoJson { get; init; }
 
         public required GdalWorkerOptions Options { get; init; }
+
+        public int ExtraOutputBands { get; init; }
     }
 
     internal static GridAdmissionDecision EvaluateCutlineExtent(CutlineGridCheck check)
@@ -636,7 +638,7 @@ internal static class GdalOutputGridGuard
         };
     }
 
-    internal sealed class ReprojectGridCheck
+    internal sealed record ReprojectGridCheck
     {
         public GdalRasterInput Source { get; init; }
 
@@ -645,6 +647,8 @@ internal static class GdalOutputGridGuard
         public required string TargetSrs { get; init; }
 
         public required GdalWorkerOptions Options { get; init; }
+
+        public int ExtraOutputBands { get; init; }
     }
 
     private sealed class ResolvedReprojectSource
@@ -906,7 +910,11 @@ internal static class GdalOutputGridGuard
                     "referenced raster dimensions and bounds require VRT output-grid verification");
         }
 
-        var bytesPerPixel = ComputeBytesPerPixel(source.Dimensions);
+        var bytesPerSample = source.Dimensions.BitsPerSample > 0
+            ? (source.Dimensions.BitsPerSample + 7L) / 8L
+            : 8L;
+        var bytesPerPixel = ComputeBytesPerPixel(source.Dimensions)
+            + checked((long)Math.Max(0, check.ExtraOutputBands) * bytesPerSample);
         var baseDecision = EvaluateResolution(GridResolutionRequest.ForPixels(source.Dimensions, bytesPerPixel), check.Options);
         if (!baseDecision.IsAdmitted)
         {
@@ -1053,24 +1061,20 @@ internal static class GdalOutputGridGuard
         return ProjectedBoundsOutcome.Unsupported;
     }
 
-    private const double WebMercatorMaxLatitude = 85.05112877980659d;
-
     private static ProjectedBoundsOutcome TransformGeographicToWebMercator(CrsTransformRequest request)
     {
         var bounds = request.SourceBounds;
-        // gdalwarp clamps geographic-to-WebMercator inputs to Web Mercator's
-        // latitude limit (~85.05 degrees), so global extents touching +/-90 are bounded.
-        var clampedMinY = Math.Clamp(bounds.MinY, -WebMercatorMaxLatitude, WebMercatorMaxLatitude);
-        var clampedMaxY = Math.Clamp(bounds.MaxY, -WebMercatorMaxLatitude, WebMercatorMaxLatitude);
-        if (clampedMaxY <= clampedMinY)
+        // Exact poles are unbounded in Web Mercator and cannot be assumed clipped
+        // without constraining gdalwarp; require a VRT output-grid probe instead.
+        if (bounds.MinY <= -90d || bounds.MaxY >= 90d)
         {
             return ProjectedBoundsOutcome.Unsupported;
         }
 
         var minX = MercatorX(bounds.MinX);
         var maxX = MercatorX(bounds.MaxX);
-        var minY = MercatorY(clampedMinY);
-        var maxY = MercatorY(clampedMaxY);
+        var minY = MercatorY(bounds.MinY);
+        var maxY = MercatorY(bounds.MaxY);
         var cellSize = SuggestedDiagonalCellSize(maxX - minX, maxY - minY, request.Dimensions);
         return ProjectedBoundsOutcome.FromBounds(new GeoTiffBounds
         {

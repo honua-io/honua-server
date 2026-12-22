@@ -492,23 +492,9 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         QueryResult<Feature>? sample,
         string? readerFailure)
     {
-        var sourceFields = NormalizeSourceFieldNames(layer);
-
         if (sample is null)
         {
-            return new MigrationReconciliationContentProbe
-            {
-                SourceFieldNames = sourceFields,
-                TargetFieldNames = [],
-                MissingOnTarget = sourceFields,
-                ExtraOnTarget = [],
-                Classification = sourceFields.Length == 0
-                    ? MigrationReconciliationClassifications.Pass
-                    : MigrationReconciliationClassifications.Fail,
-                Reason = sourceFields.Length == 0
-                    ? null
-                    : readerFailure ?? "Target sample query returned no result; cannot inspect attribute keys."
-            };
+            return BuildContentProbeFromFields(layer, targetFields: null, readerFailure);
         }
 
         var targetFields = new HashSet<string>(StringComparer.Ordinal);

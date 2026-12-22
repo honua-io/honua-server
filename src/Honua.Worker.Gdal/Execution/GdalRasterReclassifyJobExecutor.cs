@@ -127,18 +127,23 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
                 args.Add(dataType);
             }
 
-            // Propagate finite NoData: explicit override, else the source's band
-            // NoData from post-open inspection. Non-finite --NoDataValue turns every
-            // masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so omit
-            // the flag when the source declares a non-finite sentinel and let
-            // gdal_calc.py pick its finite type default. --hideNoData is never used.
-            var effectiveNoData = explicitNoData
-                ?? (probe.RawJson is null ? null : GdalNoData.ParseBandNoData(probe.RawJson));
-            if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
+            var noDataFailure = await ApplyReclassifyNoDataAsync(
+                new ReclassifyNoDataRequest
+                {
+                    Args = args,
+                    Context = context,
+                    Options = opts,
+                    Workspace = workspace,
+                    InputPath = inputPath,
+                    DataType = dataType,
+                    ExplicitNoData = explicitNoData,
+                    ProbeJson = probe.RawJson,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (noDataFailure is not null)
             {
-                effectiveNoData = null;
+                return noDataFailure;
             }
-            GdalNoData.AppendNoDataArg(args, effectiveNoData);
 
             args.Add("--overwrite");
             args.Add("--quiet");
@@ -272,6 +277,70 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
 
         calc = builder.ToString();
         return true;
+    }
+
+    private readonly record struct ReclassifyNoDataRequest
+    {
+        public required List<string> Args { get; init; }
+        public required IJobExecutionContext Context { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string Workspace { get; init; }
+        public required string InputPath { get; init; }
+        public string? DataType { get; init; }
+        public double? ExplicitNoData { get; init; }
+        public string? ProbeJson { get; init; }
+    }
+
+    private async Task<JobExecutionResult?> ApplyReclassifyNoDataAsync(
+        ReclassifyNoDataRequest request,
+        CancellationToken cancellationToken)
+    {
+        // gdal_calc.py matches source NoData with `==`, which misses NaN, and
+        // multiplies non-finite --NoDataValue by mask (NaN * 0 == NaN). When the
+        // source declares a non-finite sentinel, pick a finite output sentinel
+        // and explicitly map masked source pixels to that sentinel in --calc.
+        var sourceNoData = request.ProbeJson is null ? null : GdalNoData.ParseBandNoData(request.ProbeJson);
+        var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
+        string? noDataCliLiteral = null;
+        string? noDataCalcLiteral = null;
+        if (effectiveNoData is { } nodata && double.IsFinite(nodata))
+        {
+            noDataCliLiteral = nodata.ToString("R", CultureInfo.InvariantCulture);
+            noDataCalcLiteral = GdalNoData.FormatBareCalcLiteral(nodata);
+        }
+        else if (sourceNoData is { } nonFiniteSource && !double.IsFinite(nonFiniteSource))
+        {
+            var fallback = await GdalNoData.ResolveCalcFallbackNoDataAsync(
+                new GdalNoData.CalcFallbackNoDataRequest
+                {
+                    Runner = runner,
+                    Context = request.Context,
+                    Options = request.Options,
+                    Workspace = request.Workspace,
+                    InputPaths = [request.InputPath],
+                    DataType = request.DataType,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (fallback.Literal is null)
+            {
+                return JobExecutionResult.Failed(fallback.ErrorMessage ?? "Could not determine the reclassify output nodata value.");
+            }
+
+            noDataCliLiteral = fallback.Literal;
+            noDataCalcLiteral = fallback.Literal;
+        }
+
+        if (sourceNoData is { } srcNd && !double.IsFinite(srcNd) && noDataCalcLiteral is not null)
+        {
+            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], srcNd, noDataCalcLiteral);
+        }
+
+        if (noDataCliLiteral is not null)
+        {
+            request.Args.Add($"--NoDataValue={noDataCliLiteral}");
+        }
+
+        return null;
     }
 
     private static bool TryParseNumber(string raw, out double value)

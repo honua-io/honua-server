@@ -130,7 +130,7 @@ public sealed partial class LayerReconciliationService
             CollectFreshFeatures(page.Items, summary.SeenIds, freshFeatures);
             if (freshFeatures.Count == 0)
             {
-                return HandleRepeatedPage(summary, request.KnownPopulation);
+                return HandleRepeatedPage(summary, request.KnownPopulation, total);
             }
 
             await AccumulatePopulationPageAsync(summary, freshFeatures, cancellationToken).ConfigureAwait(false);
@@ -161,10 +161,11 @@ public sealed partial class LayerReconciliationService
 
     private static (PopulationComparisonSummary? Summary, bool PopulationUnread) HandleRepeatedPage(
         PopulationComparisonSummary summary,
-        long? knownPopulation)
-        => knownPopulation is { } expected && summary.SeenIds.Count >= expected
-            ? (summary, false)
-            : (null, true);
+        long? knownPopulation,
+        long total)
+        => knownPopulation is null
+            ? (null, true)
+            : FinalizePopulationScan(summary, knownPopulation, total);
 
     private static bool ShouldContinuePaging(QueryResult<Feature> page, long? knownPopulation, int seenCount)
         => page.HasMoreResults

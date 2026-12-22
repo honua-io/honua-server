@@ -116,7 +116,8 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
             }
 
             var targetSrs = $"EPSG:{targetSrid.ToString(CultureInfo.InvariantCulture)}";
-            var gridDecision = EvaluateOutputGrid(sourceInput, targetSrs);
+            var gridCheck = CreateGridCheck(sourceInput, targetSrs);
+            var gridDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck);
             if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
             {
                 Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
@@ -145,7 +146,20 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
             args.Add(inputPath);
             args.Add(outputPath);
 
-            if (gridDecision.RequiresProbe)
+            var requiresProbe = gridDecision.RequiresProbe;
+            if (!requiresProbe && addedAlpha)
+            {
+                var alphaDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck with { ExtraOutputBands = 1 });
+                if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, alphaDecision.Error);
+                    return JobExecutionResult.InvalidInput($"Invalid reproject inputs: {alphaDecision.Error}");
+                }
+
+                requiresProbe = alphaDecision.RequiresProbe;
+            }
+
+            if (requiresProbe)
             {
                 var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
                     runner,
@@ -219,15 +233,15 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
         }
     }
 
-    private GdalOutputGridGuard.GridAdmissionDecision EvaluateOutputGrid(
+    private GdalOutputGridGuard.ReprojectGridCheck CreateGridCheck(
         GdalRasterInput sourceInput,
         string targetSrs)
-        => GdalOutputGridGuard.EvaluateReproject(new GdalOutputGridGuard.ReprojectGridCheck
+        => new()
         {
             Source = sourceInput,
             TargetSrs = targetSrs,
             Options = options.CurrentValue,
-        });
+        };
 
     private static partial class Log
     {

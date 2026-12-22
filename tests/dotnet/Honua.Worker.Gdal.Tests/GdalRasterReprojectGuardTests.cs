@@ -15,9 +15,25 @@ public sealed class GdalRasterReprojectGuardTests
     private const string ScratchSuite = "honua-gdal-reproject-guard-test";
 
     [UnitTest]
-    public async Task RasterReproject_PolarGeographicToWebMercator_RunsGdalwarpWithClampedBounds()
+    public async Task RasterReproject_PolarGeographicToWebMercator_ProbesVrtBeforeWarp()
     {
-        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("warped-tif"));
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
+            var output = args[^1];
+            if (output.EndsWith(".vrt", StringComparison.Ordinal))
+            {
+                File.WriteAllText(output, """<VRTDataset rasterXSize="100" rasterYSize="100"><VRTRasterBand dataType="Byte" band="1"/><VRTRasterBand dataType="Byte" band="2"/></VRTDataset>""");
+                return new GdalCommandResult { ExitCode = 0 };
+            }
+
+            File.WriteAllBytes(output, Encoding.UTF8.GetBytes("warped-tif"));
+            return new GdalCommandResult { ExitCode = 0 };
+        });
         var scratch = GdalCli.NewScratch(ScratchSuite);
         try
         {
@@ -28,8 +44,39 @@ public sealed class GdalRasterReprojectGuardTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            var warpArgs = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
-            warpArgs.Should().Contain("-dstalpha");
+            var warpCalls = runner.Invocations.Where(i => i.Tool == "gdalwarp").ToList();
+            warpCalls.Should().HaveCount(2);
+            warpCalls[0].Arguments.Should().Contain("VRT");
+            warpCalls[1].Arguments.Should().Contain("-dstalpha");
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task RasterReproject_AddedAlphaBandExceedsDecodedLimit_RejectsBeforeWarp()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("warped-tif"));
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var opts = new GdalWorkerOptions
+            {
+                ScratchRoot = scratch,
+                MaxDecodedRasterBytes = 128L * 128L,
+            };
+            var executor = new GdalRasterReprojectJobExecutor(
+                runner, GdalJobFactory.OptionsMonitor(opts), NullLogger<GdalRasterReprojectJobExecutor>.Instance);
+            var job = BuildReprojectJob(MidLatitudeGeographicTiff());
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("MaxDecodedRasterBytes");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdalwarp");
         }
         finally
         {

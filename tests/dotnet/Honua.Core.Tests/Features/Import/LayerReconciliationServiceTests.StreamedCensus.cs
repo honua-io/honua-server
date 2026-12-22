@@ -26,6 +26,52 @@ public sealed partial class LayerReconciliationServiceTests
         batchValidator.BatchCalls.Should().Be(1);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(3, 2)]
+    [InlineData(2, 4)]
+    public async Task Reconcile_StreamedCensusRepeatedPageWithInconsistentPopulation_FlagsCensusDisagreement(int uniqueCount, long reportedTotal)
+    {
+        byte[] validWkb = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        var firstPage = Enumerable.Range(1, uniqueCount)
+            .Select(id => Feature.Create(id, validWkb, ImmutableDictionary<string, object?>.Empty.Add("NAME", "a").Add("CODE", "b")))
+            .ToImmutableArray();
+        var reader = new StubFeatureReader
+        {
+            Count = 2,
+            Extent = FeatureExtent.Create(0, 0, 10, 10, 4326),
+            QueryByPage = query => query.Offset switch
+            {
+                0 => QueryResult<Feature>.Create(reportedTotal, firstPage, hasMoreResults: true),
+                _ => QueryResult<Feature>.Create(reportedTotal, [firstPage[0]], hasMoreResults: false),
+            },
+        };
+        var request = new LayerReconciliationRequest
+        {
+            RunId = "repeated-page-run",
+            SourceKind = "geoservices-rest",
+            Layers = [new LayerReconciliationLayerInput
+            {
+                SourceLayerId = "svc#0",
+                TargetHonuaLayerId = 1,
+                SourceFeatureCount = 2,
+                SourceHasGeometry = true,
+                SourceExtent = BoundingBox.Create(0, 0, 10, 10, 4326),
+                SourceFieldNames = ["NAME", "CODE"],
+                SourceGeometry = new SourceGeometryCensus
+                {
+                    AbsentTargetFeatureIds = new HashSet<long>(),
+                    InvalidTargetFeatureIds = new HashSet<long>(),
+                },
+            }],
+        };
+
+        var result = await NewService(reader, new RecordingBatchTopologyValidator(false, false)).ReconcileAsync(request);
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+    }
+
     private static StubFeatureReader BuildMultiPageCensusReader()
     {
         byte[] validWkb = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

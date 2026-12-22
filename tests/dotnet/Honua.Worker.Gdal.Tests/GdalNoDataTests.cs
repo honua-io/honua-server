@@ -134,7 +134,7 @@ public sealed class GdalNoDataTests
     }
 
     [UnitTest]
-    public async Task Reclassify_SourceWithStringNaNNoData_OmitsNonFiniteNoDataValue()
+    public async Task Reclassify_SourceWithStringNaNNoData_UsesFiniteFallbackAndPreservesNaNMask()
     {
         var runner = BuildNaNCalcRunner();
         var scratch = GdalCli.NewScratch(ScratchSuite);
@@ -145,13 +145,46 @@ public sealed class GdalNoDataTests
             var job = GdalJobFactory.Job(
                 GdalRasterReclassifyJobExecutor.HandledProcessId,
                 ("source", GdalCli.RasterBase64("float-dem")),
-                ("remap", "0..10:1"));
+                ("remap", "0..10:1"),
+                ("defaultValue", "0"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Should().Contain(i => i.Tool == "python3");
+            var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
+            calcArgs.Should().Contain("--NoDataValue=-3.4028234663852886e+38");
+            calcArgs.Should().NotContain("--NoDataValue=NaN");
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-3.4028234663852886e+38,", StringComparison.Ordinal));
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Reclassify_SourceWithStringNaNNoDataAndExplicitNoData_PreservesNaNMask()
+    {
+        var runner = BuildNaNCalcRunner();
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var executor = new GdalRasterReclassifyJobExecutor(
+                runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterReclassifyJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                GdalRasterReclassifyJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("float-dem")),
+                ("remap", "0..10:1"),
+                ("defaultValue", "0"),
+                ("noData", "-9999"));
 
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
-            calcArgs.Should().NotContain(a => a.StartsWith("--NoDataValue=", StringComparison.Ordinal));
+            calcArgs.Should().Contain("--NoDataValue=-9999");
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-9999,", StringComparison.Ordinal));
         }
         finally
         {

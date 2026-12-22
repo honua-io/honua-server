@@ -1047,7 +1047,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalRasterConversionExecutorTests.cs",
           "test": "RasterReproject_ConversionId_RunsGdalwarp_WithTargetSrs",
           "assertion": "Fake-runner target-SRS argument only.",
-          "bodyDigest": "sha256:7b596c715e18a2518da6c21429b0ba0e95c87a3f77198a1942412c10cd7ef637"
+          "bodyDigest": "sha256:6efa02f46d5cc9829dae00c4af5ad73bb6534b94a2e0330174884d024e0abc80"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.cs",
