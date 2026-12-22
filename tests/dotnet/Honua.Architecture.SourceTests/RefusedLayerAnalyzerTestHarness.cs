@@ -35,7 +35,18 @@ internal static class RefusedLayerAnalyzerTestHarness
 
         namespace Grpc.Core
         {
-            public sealed class RpcException : System.Exception { public RpcException(string msg) : base(msg) { } }
+            public enum StatusCode { Internal = 13, PermissionDenied = 7 }
+            public readonly struct Status
+            {
+                public Status(StatusCode statusCode, string detail) { StatusCode = statusCode; Detail = detail; }
+                public StatusCode StatusCode { get; }
+                public string Detail { get; }
+            }
+            public sealed class RpcException : System.Exception
+            {
+                public RpcException(Status status) : base(status.Detail) { }
+                public RpcException(string msg) : base(msg) { }
+            }
         }
 
         public static class Results

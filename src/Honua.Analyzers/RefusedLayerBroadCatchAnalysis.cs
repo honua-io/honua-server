@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -382,7 +383,8 @@ internal static class RefusedLayerBroadCatchAnalysis
         }
 
         if (current is ThrowStatementSyntax { Expression: { } thrown } throwStmt
-            && IsRpcExceptionExpression(thrown, context))
+            && IsRpcExceptionExpression(thrown, context)
+            && IsStatusCodePropagatedToRpcException(thrown, memberAccess, context))
         {
             consumer = throwStmt;
             return true;
@@ -477,7 +479,7 @@ internal static class RefusedLayerBroadCatchAnalysis
 
             if (node is ThrowStatementSyntax { Expression: { } thrownExpr } throwStmt
                 && IsRpcExceptionExpression(thrownExpr, context)
-                && FindUnconditionalStatusCodeAccess(thrownExpr, local, throwStmt, context) is not null)
+                && ExpressionPropagatesStatusCodeToRpcException(thrownExpr, local, throwStmt, context))
             {
                 return throwStmt;
             }
@@ -492,11 +494,97 @@ internal static class RefusedLayerBroadCatchAnalysis
         SyntaxNodeAnalysisContext context)
     {
         var statement = expression.FirstAncestorOrSelf<StatementSyntax>();
-        var statusAccess = FindUnconditionalStatusCodeAccess(expression, local, statement, context);
-        return statusAccess is not null && IsStatusCodePropagatedToResponse(expression, statusAccess, context);
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(expression, local, statement, context))
+        {
+            if (IsStatusCodePropagatedToResponse(expression, statusAccess, context))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private static MemberAccessExpressionSyntax? FindUnconditionalStatusCodeAccess(
+    private static bool ExpressionPropagatesStatusCodeToRpcException(
+        ExpressionSyntax thrownExpression,
+        ILocalSymbol local,
+        StatementSyntax consumerStatement,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(thrownExpression, local, consumerStatement, context))
+        {
+            if (IsStatusCodePropagatedToRpcException(thrownExpression, statusAccess, context))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsStatusCodePropagatedToRpcException(
+        ExpressionSyntax thrownExpression,
+        MemberAccessExpressionSyntax statusAccess,
+        SyntaxNodeAnalysisContext context)
+    {
+        if (UnwrapTransparentWrappers(thrownExpression) is not BaseObjectCreationExpressionSyntax
+            {
+                ArgumentList: { Arguments.Count: > 0 } rpcArgs
+            } rpcCreation)
+        {
+            return false;
+        }
+
+        var rpcCtor = context.SemanticModel.GetSymbolInfo(rpcCreation, context.CancellationToken).Symbol as IMethodSymbol;
+        var statusArgExpr = FindArgumentByOrdinalOrName(rpcArgs, rpcCtor, ordinal: 0, name: "status");
+        if (statusArgExpr is null
+            || UnwrapTransparentWrappers(statusArgExpr) is not BaseObjectCreationExpressionSyntax
+            {
+                ArgumentList: { Arguments.Count: > 0 } statusArgs
+            } statusCreation)
+        {
+            return false;
+        }
+
+        var statusType = context.SemanticModel.GetTypeInfo(statusCreation, context.CancellationToken).Type;
+        if (!string.Equals(statusType?.ToDisplayString(FullTypeNameFormat), "Grpc.Core.Status", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var statusCtor = context.SemanticModel.GetSymbolInfo(statusCreation, context.CancellationToken).Symbol as IMethodSymbol;
+        var statusCodeArgExpr = FindArgumentByOrdinalOrName(statusArgs, statusCtor, ordinal: 0, name: "statusCode");
+        return statusCodeArgExpr is not null
+            && statusCodeArgExpr.DescendantNodesAndSelf(IsStrictUnconditionalNode).Contains(statusAccess);
+    }
+
+    private static ExpressionSyntax? FindArgumentByOrdinalOrName(
+        ArgumentListSyntax arguments,
+        IMethodSymbol? method,
+        int ordinal,
+        string name)
+    {
+        for (var i = 0; i < arguments.Arguments.Count; i++)
+        {
+            var arg = arguments.Arguments[i];
+            if (arg.NameColon is not null)
+            {
+                if (string.Equals(arg.NameColon.Name.Identifier.Text, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return arg.Expression;
+                }
+            }
+            else if (i == ordinal)
+            {
+                return arg.Expression;
+            }
+        }
+
+        _ = method;
+        return null;
+    }
+
+    private static IEnumerable<MemberAccessExpressionSyntax> FindUnconditionalStatusCodeAccesses(
         ExpressionSyntax expression,
         ILocalSymbol local,
         StatementSyntax? consumerStatement,
@@ -525,11 +613,9 @@ internal static class RefusedLayerBroadCatchAnalysis
 
             if (unconditional)
             {
-                return memberAccess;
+                yield return memberAccess;
             }
         }
-
-        return null;
     }
 
     private static bool IsStatusCodePropagatedToResponse(
@@ -660,7 +746,12 @@ internal static class RefusedLayerBroadCatchAnalysis
             {
                 if (returnStmt.Expression is null)
                 {
-                    return true;
+                    if (!IsPrecededByAllowedConsumer(returnStmt, allowedConsumer))
+                    {
+                        return true;
+                    }
+
+                    continue;
                 }
 
                 if (IsErrorReturnExpression(returnStmt.Expression, context))
@@ -674,7 +765,19 @@ internal static class RefusedLayerBroadCatchAnalysis
                 }
             }
 
-            if (node is GotoStatementSyntax)
+            if (node is GotoStatementSyntax or YieldStatementSyntax { ReturnOrBreakKeyword.RawKind: (int)SyntaxKind.BreakKeyword })
+            {
+                return true;
+            }
+
+            if (node is ContinueStatementSyntax continueStmt
+                && !HasEnclosingLoopInsideCatch(continueStmt, catchClause.Block))
+            {
+                return true;
+            }
+
+            if (node is BreakStatementSyntax breakStmt
+                && !HasEnclosingLoopOrSwitchInsideCatch(breakStmt, catchClause.Block))
             {
                 return true;
             }
@@ -684,7 +787,7 @@ internal static class RefusedLayerBroadCatchAnalysis
             {
                 if (isExceptionMapperMap
                     && local is not null
-                    && FindUnconditionalStatusCodeAccess(thrown, local, throwStmt, context) is not null)
+                    && ExpressionPropagatesStatusCodeToRpcException(thrown, local, throwStmt, context))
                 {
                     continue;
                 }
@@ -696,6 +799,54 @@ internal static class RefusedLayerBroadCatchAnalysis
             {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    private static bool IsPrecededByAllowedConsumer(ReturnStatementSyntax bareReturn, StatementSyntax allowedConsumer)
+    {
+        if (bareReturn.Parent is not BlockSyntax block || allowedConsumer.Parent != block)
+        {
+            return false;
+        }
+
+        var consumerIndex = block.Statements.IndexOf(allowedConsumer);
+        var returnIndex = block.Statements.IndexOf(bareReturn);
+        return consumerIndex >= 0 && returnIndex > consumerIndex;
+    }
+
+    private static bool HasEnclosingLoopInsideCatch(SyntaxNode node, BlockSyntax catchBlock)
+    {
+        var current = node.Parent;
+        while (current is not null && current != catchBlock)
+        {
+            if (current is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax)
+            {
+                return true;
+            }
+
+            current = current.Parent;
+        }
+
+        return false;
+    }
+
+    private static bool HasEnclosingLoopOrSwitchInsideCatch(SyntaxNode node, BlockSyntax catchBlock)
+    {
+        var current = node.Parent;
+        while (current is not null && current != catchBlock)
+        {
+            if (current is ForStatementSyntax
+                or ForEachStatementSyntax
+                or WhileStatementSyntax
+                or DoStatementSyntax
+                or SwitchStatementSyntax)
+            {
+                return true;
+            }
+
+            current = current.Parent;
         }
 
         return false;
