@@ -49,7 +49,8 @@ public sealed class McpRefusalNextActionTests
     {
         var next = McpRefusalNextAction.For(new McpErrorData { Code = code });
 
-        next.Should().Contain("tools/list");
+        next.Should().Contain("tools/list").And.Contain("a listed tool can still be refused");
+        next.Should().NotContain("tools you can call", "tools/list does not filter by what the caller may call");
         next.Should().NotContain("honua_admin_", "a scoped key is refused every admin tool");
     }
 
