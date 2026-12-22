@@ -145,6 +145,25 @@ public sealed class SubtypeDomainValidatorTests
         (await RejectedRowsAsync(resource, new Dictionary<string, object?> { ["diameter"] = 5d })).Should().HaveCount(rejectedRows);
     }
 
+    [UnitTest]
+    public void AttributeRules_CalculatedOnInsertWithAnOwnerStampedSubtype_IsJudgedByTheFieldsOwnDomain()
+        => RejectedInserts(new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = true })
+            .Should().ContainSingle();
+
+    [UnitTest]
+    public void AttributeRules_CalculatedOnInsertWithAnUnstampedOwnerSubtype_IsJudgedByTheSubtypesDomain()
+        => RejectedInserts(new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = false })
+            .Should().BeEmpty();
+
+    private static IReadOnlyList<FeatureEditHookRejection> RejectedInserts(MetadataV2OwnerEditPolicy policy)
+    {
+        var resource = CalculatingResource("material", "'Y'") with { OwnerEditPolicy = policy };
+        var insert = Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty.Add("pipe_type", 2L));
+
+        return FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
+            resource, new FeatureEditHookScope("pipes", 0), FeatureEditBatch.Create(creates: [insert]))).Rejections;
+    }
+
     private static MetadataV2Object CalculatingResource(string field, string expression)
     {
         var resource = PipeResource();
@@ -196,16 +215,10 @@ public sealed class SubtypeDomainValidatorTests
         return row;
     }
 
-    public static TheoryData<MetadataV2Object> ServerStampedSubtypes() =>
-    [
-        PipeResource() with { Editing = new MetadataV2ObjectEditing { EditorField = "pipe_type" } },
-        PipeResource() with { OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type" } },
-    ];
-
-    [UnitTheory]
-    [MemberData(nameof(ServerStampedSubtypes))]
-    public void FieldsWithSubtypeDomain_SubtypeStampedByTheServer_ExcusesNoField(MetadataV2Object resource)
+    [UnitTest]
+    public void FieldsWithSubtypeDomain_EditorTrackedSubtype_ExcusesNoField()
     {
+        var resource = PipeResource() with { Editing = new MetadataV2ObjectEditing { EditorField = "pipe_type" } };
         var stored = new Dictionary<string, object?> { ["pipe_type"] = 2L };
         var update = new AttributeUpdate(new Dictionary<string, object?> { ["material"] = "Y" }, stored);
 

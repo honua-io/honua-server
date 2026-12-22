@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -70,11 +71,19 @@ public static partial class FeatureEditGate
             .Where(field => !subtypeDomainFields.Contains(field) &&
                 row.Feature!.Value.Attributes.Keys.Contains(field, StringComparer.OrdinalIgnoreCase));
 
+    // The owner is stamped on inserts after this check, so the calculated subtype would not be the written one.
+    private static bool IsSubtypeReplacedByTheOwner(MetadataV2Object resource, FeatureEditRow row)
+        => row.Kind == FeatureEditOperationKind.Create &&
+           OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy) &&
+           string.Equals(resource.OwnerEditPolicy!.OwnerField, resource.Subtypes?.SubtypeField, StringComparison.OrdinalIgnoreCase);
+
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateCalculatedFields(
         FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
         var resource = check.Resource;
-        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
+        var subtypeDomainFields = IsSubtypeReplacedByTheOwner(resource, row)
+            ? FrozenSet<string>.Empty
+            : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
