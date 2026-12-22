@@ -123,15 +123,14 @@ internal static class OpsExternalEventMapper
             var family => (family, finding.Subject.TargetId, null),
         };
 
-    // Findings without a state family, minus those whose resource later reported the condition fixed.
+    // Findings without a state family, minus those a later report on the same resource closed.
     private static IEnumerable<OpsFinding> OpenConditions(OpsFinding[] mapped)
     {
-        var fixedAt = mapped.Where(f => ConditionFixedRules.ContainsValue(f.Rule))
-            .GroupBy(f => (f.Rule, f.Subject.TargetId))
+        var latest = mapped.GroupBy(f => (f.Rule, f.Subject.TargetId))
             .ToDictionary(reports => reports.Key, reports => reports.Max(f => f.DetectedAt));
-        return mapped.Where(f => StateFamily(f) is null && !ConditionFixedRules.ContainsValue(f.Rule))
-            .Where(f => !(ConditionFixedRules.TryGetValue(f.Rule, out var fixedRule)
-                && fixedAt.TryGetValue((fixedRule, f.Subject.TargetId), out var at) && at >= f.DetectedAt));
+        return mapped.Where(f => StateFamily(f) is null && !ConditionFixedRules.Contains(f.Rule))
+            .Where(f => !ClosingRules.GetValueOrDefault(f.Rule, []).Any(closing =>
+                latest.TryGetValue((closing, f.Subject.TargetId), out var closedAt) && closedAt >= f.DetectedAt));
     }
 
     // Repeated reports of one source event are one finding: the latest detail, dated from the first report
@@ -173,12 +172,19 @@ internal static class OpsExternalEventMapper
         "certificate-expired",
     };
 
-    private static readonly Dictionary<string, string> ConditionFixedRules = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> ConditionFixedRules = new(StringComparer.Ordinal)
     {
-        ["rds-storage"] = "rds-storage-extended",
-        ["certificate-expiring"] = "certificate-available",
-        ["certificate-renewal-action-required"] = "certificate-available",
-        ["certificate-expired"] = "certificate-available",
+        "rds-storage-extended",
+        "certificate-available",
+    };
+
+    // The later reports on the same resource that close a condition: it was fixed, or it became the worse one.
+    private static readonly Dictionary<string, string[]> ClosingRules = new(StringComparer.Ordinal)
+    {
+        ["rds-storage"] = ["rds-storage-extended"],
+        ["certificate-expiring"] = ["certificate-available", "certificate-expired"],
+        ["certificate-renewal-action-required"] = ["certificate-available", "certificate-expired"],
+        ["certificate-expired"] = ["certificate-available"],
     };
 
     private static readonly HashSet<string> OneTimeRules = new(StringComparer.Ordinal)

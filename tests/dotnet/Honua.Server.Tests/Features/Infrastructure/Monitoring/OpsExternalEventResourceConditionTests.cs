@@ -68,6 +68,18 @@ public sealed class OpsExternalEventResourceConditionTests
             .Should().ContainSingle().Which.DetectedAt.Should().Be(Start.AddHours(2));
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CertificateThatExpired_ReplacesItsEarlierWarnings()
+    {
+        var expiring = Report("aws.acm", "ACM Certificate Approaching Expiration", "{}") with { Resource = Certificate };
+        var renewalBlocked = expiring with { Type = "ACM Certificate Renewal Action Required", After = TimeSpan.FromHours(1) };
+        var expired = expiring with { Type = "ACM Certificate Expired", After = TimeSpan.FromHours(2) };
+
+        Findings(Start.AddHours(3), expiring, renewalBlocked, expired)
+            .Should().ContainSingle().Which.Rule.Should().Be("certificate-expired");
+    }
+
     [UnitTheory]
     [InlineData("RDS-EVENT-0017")]
     [InlineData("RDS-EVENT-0218")]
