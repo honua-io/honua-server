@@ -1,0 +1,152 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using Amazon.Runtime;
+using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+
+public sealed partial class AwsEcsAlbDeployBackendTests
+{
+    [UnitTest]
+    public async Task StartAsync_ThrottledTaskDefinitionRampStep_DefersWithoutMovingTraffic()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 10);
+        albClient.UpdateException = ThrottledElbError();
+        var backend = CreateBackend(albClient, new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) });
+
+        var act = () => backend.StartAsync(TaskDefinitionRampStep());
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        CanaryShare(albClient).Should().Be(10);
+    }
+
+    [UnitTest]
+    public async Task StartAsync_TaskDefinitionRampStep_MovesOnlyTraffic()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+
+        var step = await CreateBackend(albClient, ecsClient).StartAsync(TaskDefinitionRampStep());
+
+        step.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        CanaryShare(albClient).Should().Be(50);
+        ecsClient.LastUpdateTaskDefinitionArn.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_TaskDefinitionDeployWithUnhealthyTargets_RecommendsRollbackInsteadOfPromotion()
+    {
+        var albClient = new StubAwsAlbClient { TargetHealth = OneUnhealthyTarget() };
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+
+        var observation = await CreateBackend(albClient, ecsClient).ObserveAsync(
+            CreateOperation(currentRevision: PreviousTaskDefArn, parameters: CanaryParameters()));
+
+        observation.PromotionRecommended.Should().BeFalse();
+        observation.RollbackRecommended.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task PromoteAsync_UnhealthyCanaryTargets_HoldsTheTrafficShift()
+    {
+        var albClient = new StubAwsAlbClient { TargetHealth = OneUnhealthyTarget() };
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+        var backend = CreateBackend(albClient, ecsClient);
+
+        var act = () => backend.PromoteAsync(CreateOperation(currentRevision: PreviousTaskDefArn, parameters: CanaryParameters()));
+
+        await act.Should().ThrowAsync<DeployAdmissionBlockedException>();
+        CanaryShare(albClient).Should().Be(10);
+        ecsClient.LastUpdateTaskDefinitionArn.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task PromoteAsync_HealthyTargetsOfThePriorRevision_HoldsTheTrafficShift()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient
+        {
+            ServiceState = ServiceWithRollouts(("PRIMARY", TaskDefArn, "IN_PROGRESS"), ("ACTIVE", PreviousTaskDefArn, "COMPLETED"))
+        };
+        var backend = CreateBackend(albClient, ecsClient);
+
+        var act = () => backend.PromoteAsync(CreateOperation(currentRevision: PreviousTaskDefArn, parameters: CanaryParameters()));
+
+        await act.Should().ThrowAsync<DeployAdmissionBlockedException>();
+        CanaryShare(albClient).Should().Be(10);
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_TaskDefinitionRolloutUnsettledForLongerThanTheLimit_RecommendsRollback()
+        => (await ObserveRolloutUnsettledForAsync(minutes: 31)).RollbackRecommended.Should().BeTrue();
+
+    [UnitTest]
+    public async Task ObserveAsync_TaskDefinitionRolloutUnsettledForLessThanTheLimit_KeepsTheReplacementStart()
+    {
+        var observation = await ObserveRolloutUnsettledForAsync(minutes: 29);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.UpdatedDeployParameters.Should().ContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    private static async Task<DeployObservation> ObserveRolloutUnsettledForAsync(int minutes)
+    {
+        var parameters = CanaryParameters();
+        parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
+            DateTimeOffset.UtcNow.AddMinutes(-minutes).ToString("O", CultureInfo.InvariantCulture);
+        parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey] =
+            DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O", CultureInfo.InvariantCulture);
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ServiceWithRollouts(("PRIMARY", TaskDefArn, "IN_PROGRESS")) };
+        var operation = CreateOperation(
+            currentRevision: PreviousTaskDefArn, parameters: parameters, status: WorkflowOperationStatus.Reconciling);
+
+        return await CreateBackend(albClient, ecsClient).ObserveAsync(
+            operation with { Deploy = operation.Deploy! with { TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-minutes) } });
+    }
+
+    private static WorkflowOperationRecord TaskDefinitionRampStep()
+    {
+        var parameters = CanaryParameters();
+        parameters["deployment.canary_weight_percentage"] = "50";
+        var operation = CreateOperation(
+            currentRevision: PreviousTaskDefArn, parameters: parameters, status: WorkflowOperationStatus.Reconciling);
+        return operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                CanaryRamp = new CanaryRampSpec
+                {
+                    StepWeights = [10, 50, 100],
+                    CurrentStepIndex = 1,
+                    StepBakeDuration = TimeSpan.FromMinutes(5)
+                }
+            }
+        };
+    }
+
+    private static AmazonServiceException ThrottledElbError()
+        => new("Rate exceeded") { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable, ErrorCode = "ThrottlingException" };
+
+    private static AwsAlbTargetHealthState OneUnhealthyTarget()
+        => new()
+        {
+            Targets =
+            [
+                new AwsAlbTargetHealth { TargetId = "target-0", State = "healthy" },
+                new AwsAlbTargetHealth { TargetId = "target-1", State = "unhealthy" }
+            ]
+        };
+}

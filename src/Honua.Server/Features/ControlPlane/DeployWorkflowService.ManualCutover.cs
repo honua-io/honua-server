@@ -8,6 +8,21 @@ namespace Honua.ControlPlane;
 
 internal sealed partial class DeployWorkflowService
 {
+    // A saved canary step that has not reached the provider is found by its phase, so a refused promotion keeps it.
+    private static WorkflowOperationRecord WithRefusedPromotion(
+        WorkflowOperationRecord operation, string? phaseBeforePromotion, Exception refusal)
+        => operation with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CurrentPhase = phaseBeforePromotion == ICheckpointedDeployBackend.RampPhase
+                ? phaseBeforePromotion
+                : refusal is DeployAdmissionBlockedException
+                    ? "Manual promotion blocked by deployment admission policy."
+                    : "Manual promotion hit a transient provider error; promote again.",
+            ErrorMessage = refusal.Message,
+            Deploy = operation.Deploy! with { ManualPromotionPending = false }
+        };
+
     private static async Task<string?> DescribeCutoverBlockerAsync(
         WorkflowOperationRecord operation, IDeployBackend backend, CancellationToken cancellationToken)
     {

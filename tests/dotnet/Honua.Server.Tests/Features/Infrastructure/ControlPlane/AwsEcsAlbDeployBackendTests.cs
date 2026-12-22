@@ -1084,15 +1084,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
 
     private sealed class StubAwsEcsClient : IAwsEcsClient
     {
-        public AwsEcsServiceState ServiceState { get; set; } = new()
-        {
-            ServiceName = CanaryService,
-            TaskDefinitionArn = TaskDefArn,
-            RunningCount = 2,
-            DesiredCount = 2,
-            PendingCount = 0,
-            Status = "ACTIVE"
-        };
+        public AwsEcsServiceState ServiceState { get; set; } = ConvergedServiceState(TaskDefArn);
 
         public string? LastUpdateTaskDefinitionArn { get; private set; }
 

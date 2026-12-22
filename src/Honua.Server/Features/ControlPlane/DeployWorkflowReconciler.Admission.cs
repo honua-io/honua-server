@@ -23,8 +23,8 @@ internal sealed partial class DeployWorkflowReconciler
         }
         if (step.Status == WorkflowOperationStatus.Failed)
         {
-            await RollBackFailedStepAsync(
-                operation, backend, step.Message ?? "Canary ramp failed; rollback requested.", cancellationToken).ConfigureAwait(false);
+            var failed = operation with { ErrorMessage = step.Message ?? "Canary ramp failed; rollback requested." };
+            await RollBackFailedStepAsync(failed, backend, cancellationToken).ConfigureAwait(false);
             return;
         }
 

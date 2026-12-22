@@ -63,7 +63,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     [UnitTest]
     public async Task PromoteAsync_EarlierRevisionOfServiceFamily_Succeeds()
     {
-        var ecsClient = new StubAwsEcsClient();
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(PreviousTaskDefArn) };
         var backend = CreateBackend(ecsClient: ecsClient);
 
         var observation = await backend.PromoteAsync(

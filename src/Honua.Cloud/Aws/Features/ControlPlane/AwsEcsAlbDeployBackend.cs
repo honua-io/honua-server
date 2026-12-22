@@ -1266,25 +1266,15 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
             if (!singleServiceImageRollout)
             {
-                await EnsureCanaryTargetsHealthyAsync(target, cancellationToken).ConfigureAwait(false);
+                await EnsureCandidateReadyForAllTrafficAsync(operation, target, cancellationToken).ConfigureAwait(false);
             }
 
-            await EcsClient.UpdateServiceTaskDefinitionAsync(
-                    target.Cluster!,
-                    target.CanaryService!,
-                    ReleaseImageDigest.IsImmutable(spec.DesiredRevision) ? operation.ProviderOperationId! : spec.DesiredRevision,
-                    target.Region,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, target.CanaryService!,
+                CandidateTaskDefinition(operation)!, target.Region, cancellationToken).ConfigureAwait(false);
 
             if (!singleServiceImageRollout || HasDualTargetGroupRouting(target))
             {
-                await AlbClient.UpdateListenerRuleWeightsAsync(
-                        target.ListenerRuleArn!,
-                        BuildWeights(target.CanaryTargetGroupArn!, 100, target.StableTargetGroupArn!, 0),
-                        target.Region,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                await SetCanaryShareAsync(target, 100, cancellationToken).ConfigureAwait(false);
             }
 
             Log.PromotionCompleted(logger, operation.OperationId, spec.TargetId, target.Cluster!, target.CanaryService!, spec.DesiredRevision);

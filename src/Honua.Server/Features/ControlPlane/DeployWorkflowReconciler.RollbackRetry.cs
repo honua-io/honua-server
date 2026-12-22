@@ -47,10 +47,10 @@ internal sealed partial class DeployWorkflowReconciler
     // Traffic is on a candidate that failed, so a throttled rollback call is retried on the next pass like any other
     // automatic rollback.
     private async Task RollBackFailedStepAsync(
-        WorkflowOperationRecord operation, IDeployBackend backend, string reason, CancellationToken cancellationToken)
+        WorkflowOperationRecord failed, IDeployBackend backend, CancellationToken cancellationToken)
     {
         var recovering = await ApplyRollbackSignalsAsync(
-            operation, operation, backend, false, false, true, reason, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
+            failed, failed, backend, false, false, true, failed.ErrorMessage, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
         await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

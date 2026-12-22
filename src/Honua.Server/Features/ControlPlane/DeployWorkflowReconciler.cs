@@ -57,12 +57,12 @@ internal sealed partial class DeployWorkflowReconciler(
             var cutover = await ((IDeployBackend)backend).PromoteAsync(operation, cancellationToken).ConfigureAwait(false);
             if (cutover.RollbackRecommended)
             {
-                var routed = operation with
+                var failed = operation with
                 {
+                    ErrorMessage = cutover.Message ?? "Cutover failed; rollback requested.",
                     Deploy = operation.Deploy! with { TrafficExposedAt = operation.Deploy.TrafficExposedAt ?? DateTimeOffset.UtcNow }
                 };
-                await RollBackFailedStepAsync(
-                    routed, (IDeployBackend)backend, cutover.Message ?? "Cutover failed; rollback requested.", cancellationToken).ConfigureAwait(false);
+                await RollBackFailedStepAsync(failed, (IDeployBackend)backend, cancellationToken).ConfigureAwait(false);
                 return;
             }
 

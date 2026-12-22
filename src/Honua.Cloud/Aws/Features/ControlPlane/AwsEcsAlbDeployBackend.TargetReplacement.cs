@@ -20,6 +20,9 @@ internal sealed partial class AwsEcsAlbDeployBackend
     // Longer than the replacement grace period, because adding capacity also takes the service out of steady state.
     internal static readonly TimeSpan UnsettledServiceLimit = TimeSpan.FromMinutes(15);
 
+    // A task definition deploy carries traffic during its whole first rollout, which also drains the replaced tasks.
+    internal static readonly TimeSpan UnsettledTaskDefinitionRolloutLimit = TimeSpan.FromMinutes(30);
+
     private static DeployObservation ObserveTargetReplacement(
         WorkflowOperationRecord operation,
         string? observedRevision,
@@ -60,12 +63,11 @@ internal sealed partial class AwsEcsAlbDeployBackend
         return observation with { UpdatedDeployParameters = parameters };
     }
 
-    // An exposed image candidate had already settled, so leaving steady state means that ECS is replacing or adding
-    // tasks. Carrying the parameters also keeps the start time of a target replacement that spans this reading.
+    // Carrying the parameters also keeps the start time of a target replacement that spans this reading.
     private DeployObservation ObserveUnsettledService(WorkflowOperationRecord operation, DeployObservation observation)
     {
         var spec = operation.Deploy!;
-        if (!RequiresCheckpoint(operation) || spec.TrafficExposedAt is null)
+        if (spec.TrafficExposedAt is null)
         {
             return observation;
         }
@@ -81,7 +83,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
             };
         }
 
-        return DateTimeOffset.UtcNow - unsettledSince > UnsettledServiceLimit
+        var limit = RequiresCheckpoint(operation) ? UnsettledServiceLimit : UnsettledTaskDefinitionRolloutLimit;
+        return DateTimeOffset.UtcNow - unsettledSince > limit
             ? observation with { RollbackRecommended = true, Message = "The ECS service did not return to steady state in time; rollback is required." }
             : observation with { UpdatedDeployParameters = spec.Parameters };
     }
@@ -120,13 +123,15 @@ internal sealed partial class AwsEcsAlbDeployBackend
         return health is { IsReplacingTargets: true } ? CandidateReadiness.Replacing : CandidateReadiness.Unhealthy;
     }
 
-    private async Task EnsureCanaryTargetsHealthyAsync(AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+    private async Task EnsureCandidateReadyForAllTrafficAsync(
+        WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
     {
         var service = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken).ConfigureAwait(false);
         var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
-        if (service.DesiredCount <= 0 || health.HealthyCount < service.DesiredCount)
+        if (EvaluateCandidateReadiness(service, CandidateTaskDefinition(operation)!, health) != CandidateReadiness.Ready)
         {
-            throw new DeployAdmissionBlockedException("Promotion is held until every canary task has a healthy load balancer target.");
+            throw new DeployAdmissionBlockedException(
+                "Promotion is held until the canary service runs only the candidate and every task has a healthy load balancer target.");
         }
     }
 

@@ -882,6 +882,7 @@ internal sealed partial class DeployWorkflowService
             return new DeployPromotionResult(DeployPromotionOutcome.Promoted, saved, null);
         }
 
+        var phaseBeforePromotion = operation.CurrentPhase;
         var pending = operation with
         {
             UpdatedAt = DateTimeOffset.UtcNow,
@@ -900,14 +901,7 @@ internal sealed partial class DeployWorkflowService
         }
         catch (Exception ex) when (ex is DeployAdmissionBlockedException or DeployProviderTransientException)
         {
-            var cleared = operation with
-            {
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = ex is DeployAdmissionBlockedException
-                    ? "Manual promotion blocked by deployment admission policy."
-                    : "Manual promotion hit a transient provider error; promote again.",
-                Deploy = operation.Deploy with { ManualPromotionPending = false }
-            };
+            var cleared = WithRefusedPromotion(operation, phaseBeforePromotion, ex);
             await _workflowStore.TrySetAsync(cleared, cancellationToken: cancellationToken).ConfigureAwait(false);
             var latest = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false) ?? cleared;
             return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, latest, ex.Message);

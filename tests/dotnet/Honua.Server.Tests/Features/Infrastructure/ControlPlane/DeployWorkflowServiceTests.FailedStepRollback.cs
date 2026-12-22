@@ -101,6 +101,31 @@ public sealed partial class DeployWorkflowServiceTests
         (await store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
+    [UnitTest]
+    public async Task PromoteAsync_RefusedWhileACanaryStepIsUnsent_StillSendsTheStep()
+    {
+        var store = new TestWorkflowOperationStore();
+        var backend = CreateCheckpointedBackend();
+        backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<DeployObservation>>(_ => throw new DeployAdmissionBlockedException("Targets are not healthy."));
+        backend.StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeploySubmissionResult { Status = WorkflowOperationStatus.Submitted });
+        await store.TryCreateAsync(CreateRampingOperation());
+        using var host = new OperationHumanApprovalTestHost();
+        var human = await host.CreateHumanAsync();
+        var operation = (await store.GetAsync(CreateRampingOperation().OperationId))!;
+        host.DeployReviewRequest(human, operation, "promote");
+        var review = await host.Authority.OpenDeployReviewAsync(operation, "promote", host.Context);
+        host.DeployApproveRequest(human, operation, "promote", review);
+
+        var refused = await CreateService(store, backend, humanApprovalAuthority: host.Authority).PromoteAsync(
+            operation.OperationId, OperationHumanApprovalTestHost.Approval(human).ApprovedBy, "promote");
+        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        refused.Outcome.Should().Be(DeployWorkflowService.DeployPromotionOutcome.PreconditionFailed);
+        await backend.Received(1).StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
+
     private static WorkflowOperationRecord CreateBakedCanary()
     {
         var operation = CreateRampingOperation();
