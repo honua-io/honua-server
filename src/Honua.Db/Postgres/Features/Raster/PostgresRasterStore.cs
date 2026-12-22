@@ -556,7 +556,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (ShouldCapDisplayBands(query))
         {
             sourceExpr = BuildDisplayBandCapExpression(
-                sourceExpr, FourthBandAlphaSql(query.OutputFormat, "id = @referenceRasterId"));
+                sourceExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @referenceRasterId"));
         }
 
         if (query.BandArithmetic is { } bandArithmetic)
@@ -812,7 +812,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (!framedGray && ShouldCapDisplayBands(query))
         {
             rasterExpr = BuildDisplayBandCapExpression(
-                rasterExpr, FourthBandAlphaSql(query.OutputFormat, "id = @rasterId"));
+                rasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @rasterId"));
         }
 
         // 1a-i. Apply band arithmetic (renderingRule BandArithmetic) BETWEEN the band
@@ -1976,7 +1976,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (ShouldCapDisplayBands(query))
         {
             sourceRasterExpr = BuildDisplayBandCapExpression(
-                sourceRasterExpr, FourthBandAlphaSql(query.OutputFormat, "id = ANY(@rasterIds)"));
+                sourceRasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = ANY(@rasterIds)"));
         }
 
         // Covering the clip envelope (GSR exportImage bbox) replaces the in-place
@@ -2615,7 +2615,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source
                 WHERE rast IS NOT NULL
             )
-            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
+            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "layer_id = @layerId AND id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
             FROM merged
             WHERE rast IS NOT NULL
             """;
@@ -2747,7 +2747,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source
                 WHERE rast IS NOT NULL
             )
-            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
+            SELECT ST_AsGDALRaster({BuildTileDisplayRasterExpression(plan.TileExpression, "(SELECT rast FROM tile_ref)", format, plan.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "layer_id = @layerId AND id = ANY(@rasterIds)"))}, '{plan.TileFormat}'{plan.TileCreationOptions}) AS data
             FROM merged
             WHERE rast IS NOT NULL
             """;
@@ -2798,7 +2798,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return $"""
             {tile.TileCtes}
             SELECT ST_AsGDALRaster(
-                {BuildTileDisplayRasterExpression(sampled, "tile_ref.rast", tile.Format, tile.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "id = @rasterId"))},
+                {BuildTileDisplayRasterExpression(sampled, "tile_ref.rast", tile.Format, tile.StretchBounds, RecordedAlphaSql.For(_rasterDataTable, "layer_id = @layerId AND id = @rasterId"))},
                 '{tile.TileFormat}'{tile.TileCreationOptions}
             ) AS data
             FROM {_rasterDataTable} rd, tile_bounds tb, tile_ref,
@@ -2968,7 +2968,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
         // Another request may have computed and committed while we waited on the lock.
-        var persisted = await ReadPersistedRasterStatisticsAsync(connection, transaction, rasterId, cancellationToken).ConfigureAwait(false);
+        var persisted = await ReadPersistedRasterStatisticsAsync(connection, transaction, layerId, rasterId, cancellationToken).ConfigureAwait(false);
         if (persisted.Count > 0)
         {
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -2999,7 +2999,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            var stats = await ReadPersistedRasterStatisticsAsync(connection, transaction, rasterId, cancellationToken).ConfigureAwait(false);
+            var stats = await ReadPersistedRasterStatisticsAsync(connection, transaction, layerId, rasterId, cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
             PostgresRasterLog.RasterStatisticsBackfilled(_logger, layerId, rasterId, stats.Count);
             return stats;
@@ -3111,18 +3111,22 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     private async Task<List<RasterStatistics>> ReadPersistedRasterStatisticsAsync(
         DbConnection connection,
         DbTransaction? transaction,
+        int layerId,
         long rasterId,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
-            SELECT band_number, min_value, max_value, mean_value, std_dev,
-                   valid_pixel_count, nodata_pixel_count
-            FROM {_rasterStatisticsTable}
-            WHERE raster_data_id = @rasterId
-            ORDER BY band_number
+            SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
+                   rs.valid_pixel_count, rs.nodata_pixel_count
+            FROM {_rasterStatisticsTable} rs
+            INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+            WHERE rs.raster_data_id = @rasterId
+              AND rd.layer_id = @layerId
+            ORDER BY rs.band_number
             """;
+        AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@rasterId", rasterId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

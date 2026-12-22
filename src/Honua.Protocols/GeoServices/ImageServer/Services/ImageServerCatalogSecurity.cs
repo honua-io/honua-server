@@ -146,6 +146,13 @@ internal static class ImageServerCatalogSecurity
             return;
         }
 
+        if (mosaicRule.Method == MosaicMethod.LockRaster &&
+            mosaicRule.LockRasterIds is { Length: > 0 } &&
+            IsMasked(maskedFields, "OBJECTID"))
+        {
+            throw MaskedFieldReference();
+        }
+
         var orderBy = new List<ImageServerCatalogOrderBy>(2);
         var canonicalSortField = mosaicRule.ResolveCanonicalSortField();
         if (!string.IsNullOrWhiteSpace(canonicalSortField))

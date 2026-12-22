@@ -131,6 +131,7 @@ internal static partial class ImageServerSoapEndpoints
                     CreateSoapFault("Image service was not found or is not accessible.", statusCode, soapNamespace));
             }
 
+            ImageServerV2Lookups.RecordRouteBinding(context, resolution, authorizationOperation.Value);
             scope.WithTag(HonuaTelemetry.Tags.LayerId, resolution.LayerId);
             var rasterRequest = new SoapRasterRequestContext(
                 soapNamespace,

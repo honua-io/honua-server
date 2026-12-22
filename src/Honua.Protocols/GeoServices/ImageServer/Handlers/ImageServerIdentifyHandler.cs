@@ -270,10 +270,13 @@ internal sealed class ImageServerIdentifyHandler
             // raster: the store reports the id the same union kept, and a NoData neighbor stays
             // at visibility 0.
             var winner = WinningCatalogRaster(selectedRasters, pixelResult.ContributingRasterIds);
+            var objectIdMasked = ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID");
             var nameMasked = ImageServerCatalogSecurity.IsMasked(maskedFields, "Name");
             var response = new IdentifyResponse
             {
-                ObjectId = winner?.Id ?? (selectedRasters.Length == 1 ? selectedRasters[0].Id : null),
+                ObjectId = objectIdMasked
+                    ? null
+                    : winner?.Id ?? (selectedRasters.Length == 1 ? selectedRasters[0].Id : null),
                 Name = nameMasked
                     ? null
                     : winner?.Name
