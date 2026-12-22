@@ -51,6 +51,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         HttpContext context,
         [FromServices] IResourceValidator resourceValidator,
         [FromServices] ILayerFieldConfigurationStore fieldConfigurationStore,
+        [FromServices] IMetadataV2GraphStore graphStore,
         CancellationToken cancellationToken)
     {
         var layerResult = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, cancellationToken).ConfigureAwait(false);
@@ -61,7 +62,10 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
         var configurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
             .ConfigureAwait(false);
-        var response = BuildResponse(storageLayerId, layerResult.Resource, configurations);
+        var current = AdminLayerConfigurationTargets.Resolve(
+            await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false),
+            storageLayerId);
+        var response = BuildResponse(storageLayerId, current.Resource ?? layerResult.Resource, configurations);
         return Results.Json(
             ApiResponse<LayerFieldConfigurationResponse>.CreateSuccess(response),
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
@@ -94,13 +98,14 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
                 preview.ConflictDetail ?? "The layer id is published by more than one resource.");
         }
 
-        var validationError = ValidateRequest(storageLayerId, layerResult.Resource, request);
+        var resource = preview.Resource ?? layerResult.Resource;
+        var validationError = ValidateRequest(storageLayerId, resource, request);
         if (validationError != null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, validationError);
         }
 
-        var layerFields = SchemaFieldsByName(layerResult.Resource);
+        var layerFields = SchemaFieldsByName(resource);
         var updates = request.Fields
             .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()]))
             .ToArray();
@@ -118,10 +123,9 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
                 applied.ConflictDetail ?? "The layer id is published by more than one resource.");
         }
 
-        var configurations = applied.Configurations;
         await cacheInvalidator.InvalidateServiceCatalogAsync(null, [storageLayerId], cancellationToken).ConfigureAwait(false);
 
-        var response = BuildResponse(storageLayerId, layerResult.Resource, configurations);
+        var response = BuildResponse(storageLayerId, applied.SavedResource ?? resource, applied.Configurations);
         return Results.Json(
             ApiResponse<LayerFieldConfigurationResponse>.CreateSuccess(response),
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFieldConfigurationResponse);
@@ -206,22 +210,14 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfiguration> configurations)
     {
-        var configurationMap = configurations.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
-        // MetadataV2Field has no Domain/IsHidden — those are operator-only overrides held
-        // in the configuration store. When no override row exists the response falls back
-        // to Description for alias, null Domain, and Hidden=false (the V2 baseline).
-        var fields = resource.SchemaFields
-            .Select(field =>
+        var fields = CarryLegacyConfigurations(resource, configurations).SchemaFields
+            .Select(field => new LayerFieldConfigurationItem
             {
-                configurationMap.TryGetValue(field.Name, out var configuration);
-                return new LayerFieldConfigurationItem
-                {
-                    Name = field.Name,
-                    Type = field.Type.ToString(),
-                    Alias = configuration is null ? field.Description : configuration.Alias,
-                    Domain = configuration?.Domain,
-                    Hidden = configuration?.Hidden ?? false
-                };
+                Name = field.Name,
+                Type = field.Type.ToString(),
+                Alias = field.Alias,
+                Domain = field.Domain,
+                Hidden = field.Hidden
             })
             .ToArray();
 
@@ -270,10 +266,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
 
         var legacyConfigurations = await fieldConfigurationStore.GetFieldConfigurationsAsync(storageLayerId, cancellationToken)
             .ConfigureAwait(false);
+        MetadataV2Object? savedResource = null;
         var written = await AdminLayerConfigurationTargets.WriteAsync(
             graphStore,
             storageLayerId,
-            resource => ApplyFieldConfigurationUpdates(CarryLegacyConfigurations(resource, legacyConfigurations), updates),
+            resource => savedResource = ApplyFieldConfigurationUpdates(CarryLegacyConfigurations(resource, legacyConfigurations), updates),
             cancellationToken).ConfigureAwait(false);
         if (written.IsAmbiguous)
         {
@@ -285,11 +282,12 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
                 updates,
                 cancellationToken)
             .ConfigureAwait(false);
-        return new AdminLayerFieldApplyResult(false, null, stored);
+        return new AdminLayerFieldApplyResult(false, null, stored) { SavedResource = savedResource };
     }
 
-    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so a save copies the
-    // field store's settings into the fields the graph has not configured. Configured graph fields are never overwritten.
+    // A graph projected from the V1 catalog carries no alias, domain or visibility settings, so the field store's settings
+    // stand in for the fields the graph has not configured, both when read and when saved. Configured graph fields always win:
+    // they are what the protocols serve, and a published domain or source alias is recorded only there.
     private static MetadataV2Object CarryLegacyConfigurations(
         MetadataV2Object resource,
         IReadOnlyList<LayerFieldConfiguration> legacyConfigurations)
@@ -346,6 +344,8 @@ internal readonly record struct AdminLayerFieldApplyResult(
     string? ConflictDetail,
     IReadOnlyList<LayerFieldConfiguration> Configurations)
 {
+    public MetadataV2Object? SavedResource { get; init; }
+
     public static AdminLayerFieldApplyResult Busy { get; } = new(
         false,
         "Another field-configuration save for this layer is in progress. Reload and try again.",

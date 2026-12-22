@@ -125,7 +125,16 @@ internal static class LayerFieldDomainRules
         => field.Domain is { } current
            && domain.CodedValues.All(value => value.Code.ValueKind != JsonValueKind.Undefined)
            && (domain.Range ?? []).All(bound => bound.ValueKind != JsonValueKind.Undefined)
-           && Serialize(current) == Serialize(domain);
+           && HasSameBounds(current.Range ?? [], domain.Range ?? [])
+           && Serialize(current with { Range = null }) == Serialize(domain with { Range = null });
+
+    // Clients may respell a bound (0.0 as 0) when they send back the range they read.
+    private static bool HasSameBounds(IReadOnlyList<JsonElement> current, IReadOnlyList<JsonElement> sent)
+        => current.Count == sent.Count && current.Zip(sent).All(pair => IsSameBound(pair.First, pair.Second));
+
+    private static bool IsSameBound(JsonElement current, JsonElement sent)
+        => current.GetRawText() == sent.GetRawText()
+           || (ReadDecimal(current) is { } number && ReadDecimal(sent) == number);
 
     private static string Serialize(MetadataV2FieldDomain domain)
         => JsonSerializer.Serialize(domain, LayerFieldConfigurationJsonContext.Default.MetadataV2FieldDomain);
