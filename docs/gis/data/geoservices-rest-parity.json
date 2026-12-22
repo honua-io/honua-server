@@ -2618,13 +2618,12 @@
           "src/Honua.Protocols/GeoServices/VectorTileServer/VectorTileServerEndpoints.Resources.cs",
           "src/Honua.Protocols/GeoServices/VectorTileServer/Services/VectorTileStyleComposer.cs",
           "src/Honua.Protocols/GeoServices/VectorTileServer/Services/VectorTileEmbeddedAssets.cs",
-          "src/Honua.Hosting/Features/Rendering/BundledGlyphs.cs",
           "src/Honua.Server/EndpointRegistry.VectorTileServer.cs"
         ],
         "tests": [
           "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/VectorTileServer/VectorTileServerEndpointTests.cs",
           "tests/dotnet/Honua.Protocols.GeoServices.UnitTests/Source/VectorTileServer/VectorTileStyleComposerTests.cs",
-          "tests/dotnet/Honua.Hosting.UnitTests/Source/Features/Infrastructure/Rendering/BundledGlyphsTests.cs"
+          "tests/dotnet/Honua.Protocols.GeoServices.UnitTests/Source/VectorTileServer/VectorTileEmbeddedAssetsTests.cs"
         ]
       },
       "operations": {
