@@ -73,7 +73,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     {
         var output = await fixture.InvokeToolAsync(new RenderMapTool(NullLogger<RenderMapTool>.Instance), new
         {
-            layers = new[] { new { serviceId = WebAppFixture.TestServiceId, serviceLayerIndex = 0 } },
+            layers = new[] { new { serviceId = WebAppFixture.TestServiceId, serviceLayerIndex = PublishedLayerReadFixture.RelatedLayerId } },
             bbox = new[] { -123, 37, -122, 38 },
             width = 64,
             height = 64,
