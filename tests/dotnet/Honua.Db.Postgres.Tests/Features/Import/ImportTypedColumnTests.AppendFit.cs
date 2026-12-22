@@ -141,23 +141,38 @@ public sealed partial class ImportTypedColumnTests
     {
         public string PhysicalTable { get; set; } = string.Empty;
 
-        public Task<ImportResult> AppendAsync(string fileName, string content)
-            => LoadAsync(ImportLoadMode.Append, fileName, content);
+        public Task<ImportResult> AppendAsync(string fileName, string content, string? appendOnceId = null)
+            => LoadAsync(new LoadInput { Mode = ImportLoadMode.Append, FileName = fileName, Content = content, AppendOnceId = appendOnceId });
 
-        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
+        public Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
+            => LoadAsync(new LoadInput { Mode = mode, FileName = fileName, Content = content });
+
+        private async Task<ImportResult> LoadAsync(LoadInput input)
         {
-            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(input.Content));
             return await Service.ImportFileAsync(new ImportRequest
             {
                 FileStream = stream,
-                FileName = fileName,
+                FileName = input.FileName,
                 TableName = LogicalName,
                 TargetSchema = Schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = mode,
-                KeyColumns = mode == ImportLoadMode.Upsert ? ["name"] : []
+                LoadMode = input.Mode,
+                AppendOnceId = input.AppendOnceId,
+                KeyColumns = input.Mode == ImportLoadMode.Upsert ? ["name"] : []
             });
+        }
+
+        private sealed record LoadInput
+        {
+            public required ImportLoadMode Mode { get; init; }
+
+            public required string FileName { get; init; }
+
+            public required string Content { get; init; }
+
+            public string? AppendOnceId { get; init; }
         }
     }
 }

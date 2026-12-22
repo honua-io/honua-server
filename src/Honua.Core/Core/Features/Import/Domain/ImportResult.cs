@@ -147,6 +147,8 @@ public static class ImportValidationErrorCodes
 
     public const string InvalidGeoJson = "import.geojson_invalid";
 
+    public const string FeatureLimitExceeded = "import.feature_limit_exceeded";
+
     public const string SourceSridRequired = "import.source_srid_required";
 
     public const string SourceSridHeterogeneous = "import.source_srid_heterogeneous";
