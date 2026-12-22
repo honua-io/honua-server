@@ -23,7 +23,7 @@ internal static class CoreSchemaMigrationManifests
             "Honua.Server.Migrations.215_AddConsoleAccessEnvironmentOwnership.sql",
             "rbac_role_permissions"),
         new HonuaResidentTableBinding(
-            "Honua.Server.Migrations.288_PrefixLegacyOperatorRolePermissions.sql",
+            "Honua.Server.Migrations.290_PrefixLegacyOperatorRolePermissions.sql",
             "rbac_role_permissions")
     ];
 
