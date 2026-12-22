@@ -16,9 +16,19 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
+        command.CommandText = MinimumAoiPixelCountSql(aoi.ClipSrid);
+        AddParameter(command, "@layerId", aoi.LayerId);
+        AddParameter(command, "@rasterIds", aoi.RasterIds);
+        AddClipParameters(command, aoi.ClipGeometry, aoi.ClipSrid, bands: null);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return (reader.GetInt64(0), reader.GetInt32(1));
+    }
+
+    private string MinimumAoiPixelCountSql(int? clipSrid)
+        => $"""
             WITH clipped AS (
-                SELECT ST_ClipByBox2D({AoiGeometry(aoi.ClipSrid)}, Box2D(rd.envelope)) AS shape,
+                SELECT ST_ClipByBox2D({AoiGeometry(clipSrid)}, Box2D(rd.envelope)) AS shape,
                        abs(rd.scale_x) AS cell_width,
                        abs(rd.scale_y) AS cell_height,
                        rd.band_count
@@ -40,11 +50,4 @@ internal sealed partial class PostgresRasterStore
                 COALESCE(band_count, 0)::int
             FROM mosaic
             """;
-        AddParameter(command, "@layerId", aoi.LayerId);
-        AddParameter(command, "@rasterIds", aoi.RasterIds);
-        AddClipParameters(command, aoi.ClipGeometry, aoi.ClipSrid, bands: null);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        return (reader.GetInt64(0), reader.GetInt32(1));
-    }
 }
