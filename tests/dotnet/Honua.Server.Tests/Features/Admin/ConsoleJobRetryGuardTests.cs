@@ -3,18 +3,23 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Infrastructure.Authentication;
 using Honua.Migration;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Jobs;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -137,7 +142,7 @@ public sealed class ConsoleJobRetryGuardTests
             ManualRetryGeneration = job.ManualRetryGeneration + 1
         };
         var store = Substitute.For<IExecutionJobStore>();
-        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(job, admittedElsewhere);
+        store.GetAsync(job.OperationId, Arg.Any<CancellationToken>()).Returns(job, job, admittedElsewhere);
         store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
             .Returns(false);
         using var services = BuildServices(store, progressStore);
@@ -150,7 +155,60 @@ public sealed class ConsoleJobRetryGuardTests
         progress!.WorkflowStatus.Should().Be(GeoprocessingWorkflowStatus.AwaitingExecution);
     }
 
-    private static GeoprocessingProgress FailedAttemptProgress(string jobId)
+    [UnitTest]
+    public async Task RetryAsync_LayerPublishFailedBefore_StaysRunningAndCanRecordItsNextResult()
+    {
+        const string jobId = "publish-job-1";
+        var job = LayerPublishJob(jobId);
+        var progressStore = new UniversalProgressStore();
+        await progressStore.SetProgressAsync(jobId, FailedPublishProgress(jobId));
+        ExecutionJobRecord? retried = null;
+        using var services = BuildServices(CreateJobStore(job, updated => retried = updated), progressStore);
+
+        await CreateConsole(services).RetryAsync(new DefaultHttpContext(), jobId, CancellationToken.None);
+
+        var reopened = (await progressStore.GetProgressAsync<LayerPublishJobProgress>(jobId))!;
+        reopened.Status.Should().Be(OperationStatus.Queued);
+        reopened.ErrorMessage.Should().BeNull();
+        reopened.CompletedAt.Should().BeNull();
+        reopened.RowsMaterialized.Should().Be(0);
+        reopened.RowsTotal.Should().Be(100);
+
+        var claimed = retried! with { Status = ExecutionJobStatus.Running, ClaimedBy = "worker" };
+        var observed = await new LocalBatchComputeBackend(progressStore, []).ObserveAsync(claimed);
+        observed.Status.Should().Be(ExecutionJobStatus.Running, "the failure belongs to the previous attempt");
+
+        await LayerPublishJobWork.WritePhaseAsync(progressStore, jobId, OperationStatus.Processing, "Materializing", null);
+        (await progressStore.GetProgressAsync(jobId))!.Status.Should().Be(OperationStatus.Processing);
+    }
+
+    private static ExecutionJobRecord LayerPublishJob(string jobId)
+        => CustomCodeJob([]) with
+        {
+            OperationId = jobId,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.LayerPublish,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
+                Backend = "local",
+                WorkloadName = "layer-publish",
+            },
+        };
+
+    private static LayerPublishJobProgress FailedPublishProgress(string jobId)
+        => new()
+        {
+            OperationId = jobId,
+            Status = OperationStatus.Failed,
+            RowsMaterialized = 40,
+            RowsTotal = 100,
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "previous attempt failed",
+            CurrentPhase = "Failed",
+        };
+
+    internal static GeoprocessingProgress FailedAttemptProgress(string jobId)
         => GeoprocessingProgress.CreateForSubmittedJob(jobId) with
         {
             WorkflowStatus = GeoprocessingWorkflowStatus.Failed,
@@ -183,6 +241,7 @@ public sealed class ConsoleJobRetryGuardTests
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(queue);
+        services.AddSingleton<ILeaseStore>(new InMemoryLeaseStore());
         foreach (var guard in guards)
         {
             services.AddSingleton(guard);
@@ -196,9 +255,10 @@ public sealed class ConsoleJobRetryGuardTests
             .AddSingleton(store)
             .AddSingleton(Substitute.For<IJobQueue>())
             .AddSingleton(progressStore)
+            .AddSingleton<ILeaseStore>(new InMemoryLeaseStore())
             .BuildServiceProvider();
 
-    private static ConsoleJobService CreateConsole(IServiceProvider services)
+    internal static ConsoleJobService CreateConsole(IServiceProvider services)
     {
         var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
         authorization.EvaluateAsync(
@@ -227,7 +287,7 @@ public sealed class ConsoleJobRetryGuardTests
         State = "available",
     }.Serialize();
 
-    private static ExecutionJobRecord CustomCodeJob(IReadOnlyList<string> references) => new()
+    internal static ExecutionJobRecord CustomCodeJob(IReadOnlyList<string> references) => new()
     {
         OperationId = "custom-job-1",
         Status = ExecutionJobStatus.Failed,
