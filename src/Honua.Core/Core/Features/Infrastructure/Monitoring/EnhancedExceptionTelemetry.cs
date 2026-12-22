@@ -555,7 +555,7 @@ public sealed partial class EnhancedExceptionTelemetry : IDisposable
         _cleanupTimer?.Dispose();
         _rateLimiters.Clear();
         _exceptionTypeCounts.Clear();
-        while (_recentExceptions.TryDequeue(out _)) { }
+        _recentExceptions.Clear();
     }
 
     private sealed class ExceptionTypeCounter

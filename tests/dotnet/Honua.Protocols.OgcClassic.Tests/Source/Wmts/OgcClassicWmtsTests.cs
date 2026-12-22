@@ -925,7 +925,17 @@ public sealed class OgcClassicWmtsTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS/{WebAppFixture.TestOgcLayerName}/default/WebMercatorQuad/0/0/0.png?bad=%25E0%25A4%25A");
 
-        response.StatusCode.Should().NotBe(HttpStatusCode.InternalServerError);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            (await response.Content.ReadAsByteArrayAsync()).Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        }
+        else
+        {
+            content.Should().Contain("ExceptionReport");
+        }
     }
 
     [IntegrationTest]

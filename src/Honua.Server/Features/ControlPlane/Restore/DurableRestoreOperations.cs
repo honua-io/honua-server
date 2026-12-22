@@ -260,7 +260,11 @@ internal sealed partial class DurableRestoreWorker(
             else
                 await FailAsync(latest, completion.Code ?? PreMigrationRestoreCodes.RestoreIncomplete, lostLease.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (lostLease.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (lostLease.IsCancellationRequested)
+        {
+            Log.ReconcileCancelled(logger, id);
+            return;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.ReconcileFailed(logger, ex.GetType().Name);
@@ -269,10 +273,22 @@ internal sealed partial class DurableRestoreWorker(
         }
         finally
         {
-            await lostLease.CancelAsync().ConfigureAwait(false);
-            try { await renewal.ConfigureAwait(false); } catch (OperationCanceledException) { }
-            await store.ReleaseLeaseAsync(id, _owner, CancellationToken.None).ConfigureAwait(false);
+            await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
         }
+    }
+
+    private async Task ReleaseLeaseAsync(string id, CancellationTokenSource lostLease, Task renewal)
+    {
+        await lostLease.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await renewal.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Log.RenewalCancelled(logger, id);
+        }
+        await store.ReleaseLeaseAsync(id, _owner, CancellationToken.None).ConfigureAwait(false);
     }
 
     private static bool MatchesQueuedApproval(OperationProposal proposal, WorkflowOperationRecord record) =>
@@ -563,7 +579,11 @@ internal sealed partial class DurableRestoreWorker(
                 }
             }
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Log.LeaseRenewalCancelled(logger, id);
+            return;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.LeaseFailed(logger, ex.GetType().Name);
@@ -604,6 +624,15 @@ internal sealed partial class DurableRestoreWorker(
 
         [LoggerMessage(9582, LogLevel.Warning, "Restore lease renewal failed ({ExceptionType}).")]
         internal static partial void LeaseFailed(ILogger logger, string exceptionType);
+
+        [LoggerMessage(9584, LogLevel.Debug, "Restore reconciliation cancelled after lease loss for {OperationId}.")]
+        internal static partial void ReconcileCancelled(ILogger logger, string operationId);
+
+        [LoggerMessage(9585, LogLevel.Debug, "Restore lease renewal cancelled during cleanup for {OperationId}.")]
+        internal static partial void RenewalCancelled(ILogger logger, string operationId);
+
+        [LoggerMessage(9586, LogLevel.Debug, "Restore lease renewal stopped on cancellation for {OperationId}.")]
+        internal static partial void LeaseRenewalCancelled(ILogger logger, string operationId);
     }
 
     internal sealed class CheckpointStarter(IWorkflowOperationStore store, DeployOperationExecutor deploy, DurableRestoreCompletionVerifier verifier, WorkflowOperationRecord record) : IPriorImageStarter

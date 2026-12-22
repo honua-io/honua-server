@@ -44,6 +44,9 @@ jobs:
       - name: Release-bundle ref-policy regression check
         run: python3 scripts/release/validate-release-bundle-ref-policy.py
 
+      - name: Release tooling unit tests
+        run: python3 -m unittest discover -v -s scripts/release -p 'test_*.py'
+
       - name: Manifest generator smoke
         run: ./scripts/release/smoke-build-release-manifest.sh
 
