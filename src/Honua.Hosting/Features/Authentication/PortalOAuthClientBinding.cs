@@ -34,7 +34,7 @@ internal readonly record struct PortalOAuthClientCheckResult(
     PortalOAuthClientRegistrationKind RegistrationKind);
 
 // The named-user flow (authorize, code exchange, refresh) honours a registered
-// client's own redirect URIs, grant types, expiry and deletion. A client_id
+// client's own redirect URIs, grant types, scopes, expiry and deletion. A client_id
 // with no registration is a client-chosen label (desktop and mobile apps send
 // their own app id) and keeps the deployment redirect allow-list alone.
 internal sealed class PortalOAuthClientBinding(IOAuthClientStore clients, TimeProvider timeProvider)
@@ -82,10 +82,13 @@ internal sealed class PortalOAuthClientBinding(IOAuthClientStore clients, TimePr
             return PortalOAuthClientDecision.RedirectNotRegistered;
         }
 
-        return AllowsGrant(client, check.Step)
+        return !IsLimitedToItsOwnScopes(client) && AllowsGrant(client, check.Step)
             ? PortalOAuthClientDecision.Allowed
             : PortalOAuthClientDecision.GrantNotAllowed;
     }
+
+    // A named-user token carries the person's own access, which a client's scopes cannot bound.
+    private static bool IsLimitedToItsOwnScopes(OAuthClientRecord client) => client.AllowedScopes.Count > 0;
 
     // No registered grant types means unrestricted (as for client_credentials).
     // Authorize and code exchange need authorization_code; refresh accepts either.

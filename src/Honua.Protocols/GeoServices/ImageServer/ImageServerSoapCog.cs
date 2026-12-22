@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using static Honua.Protocols.GeoServices.Soap.GeoServicesSoapProtocol;
 
@@ -53,20 +54,32 @@ internal static partial class ImageServerSoapEndpoints
             : await ReadCogServiceRastersAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
-    // GetServiceInfo statistics and histograms of a COG-only service from its COGs' coarsest
-    // overviews. A COG the statistics reader cannot read leaves them empty rather than failing the
-    // service description, as raster_data services without cached statistics do.
+    // Statistics and histograms of a COG-only service from its COGs' coarsest overviews. A COG the
+    // statistics reader cannot read leaves them empty rather than failing the service description,
+    // as raster_data services without cached statistics do.
+    private static async Task<(RasterStatistics[] Statistics, BandHistogram[] Histograms)> ReadCogStatisticsAsync(
+        SoapRasterRequestContext request, ImageServerCogStatisticsRequest statistics, CancellationToken cancellationToken)
+    {
+        var cogs = await ImageServerCogStatistics.TryComputeAsync(
+            request.HttpContext, statistics, cancellationToken).ConfigureAwait(false);
+        return cogs is { Refusal: null }
+            ? (cogs.Statistics, [.. cogs.Histograms.Select(ImageServerHistogramProjection.Project)])
+            : ([], []);
+    }
+
+    private static ImageServerCogStatisticsRequest CogStatisticsOf(ImageServerCogLayer layer, int[]? bands)
+        => new(layer, bands, CogServiceHistogramBins);
+
     private static async Task<(RasterStatistics[] Statistics, ServiceInfoExtras Extras)> ReadCogServiceInfoAsync(
         SoapRasterRequestContext request, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
-        var cogs = await ImageServerCogStatistics.TryComputeAsync(
-            request.HttpContext, new ImageServerCogStatisticsRequest(layer, null, CogServiceHistogramBins), cancellationToken).ConfigureAwait(false);
-        var computed = cogs is { Refusal: null } ? cogs : new ImageServerCogStatisticsResult([], [], null);
+        var computed = await ReadCogStatisticsAsync(
+            request, CogStatisticsOf(layer, bands: null), cancellationToken).ConfigureAwait(false);
         XNamespace xsi = XmlSchemaInstanceNamespace;
         var histograms = new XElement(
             "Histograms",
             new XAttribute(xsi + "type", "tns:ArrayOfRasterHistogram"),
-            computed.Histograms.Select(ImageServerHistogramProjection.Project).Select(BuildRasterHistogram));
+            computed.Histograms.Select(BuildRasterHistogram));
         return (computed.Statistics, new ServiceInfoExtras(false, null, null, null, histograms, null));
     }
 

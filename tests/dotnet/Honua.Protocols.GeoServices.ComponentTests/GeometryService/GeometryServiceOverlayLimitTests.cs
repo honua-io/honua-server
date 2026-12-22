@@ -205,7 +205,10 @@ public sealed class GeometryServiceOverlayLimitTests(GeometryServiceComponentFix
         """;
 
         using var response = await PostAsync("buffer", body);
+
         response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("geometries")[0].GetProperty("rings").GetArrayLength().Should().BePositive();
     }
 
     [IntegrationTest]

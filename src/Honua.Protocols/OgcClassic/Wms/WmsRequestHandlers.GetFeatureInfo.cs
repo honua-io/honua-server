@@ -220,16 +220,17 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "LayerNotDefined", $"Layer '{layerLabel}' is not defined.");
         }
 
-        // Query each storage layer once: repeated QUERY_LAYERS tokens would otherwise repeat
-        // the temporal resolution and the identify scan per token.
-        queryLayers = [.. queryLayers.DistinctBy(layer => layer.StorageLayerId)];
+        // Query each published layer once: repeated QUERY_LAYERS tokens would otherwise repeat
+        // the temporal resolution and the identify scan per token. Layers that publish the same
+        // dataset stay apart, because each has its own name and filter.
+        queryLayers = [.. queryLayers.DistinctBy(layer => layer.Publication.Metadata.Id)];
         if (queryLayers.Length == 1)
         {
             SharedCacheResponse.UsePublication(context, service, queryLayers[0].Publication);
         }
 
-        var mapLayerStorageIds = new HashSet<int>(mapLayers.Select(layer => layer.StorageLayerId));
-        if (queryLayers.Any(layer => !mapLayerStorageIds.Contains(layer.StorageLayerId)))
+        var mapPublicationIds = mapLayers.Select(layer => layer.Publication.Metadata.Id).ToHashSet(StringComparer.Ordinal);
+        if (queryLayers.Any(layer => !mapPublicationIds.Contains(layer.Publication.Metadata.Id)))
         {
             return CreateWmsServiceException(context, "LayerNotDefined", "QUERY_LAYERS must be a subset of LAYERS.");
         }
@@ -249,17 +250,14 @@ internal static partial class WmsRequestHandlers
         {
             return filterResult.Error;
         }
-        // BH5-007: use GroupBy before ToDictionary to handle duplicate LAYERS tokens (e.g.
-        // LAYERS=X,X) without throwing ArgumentException on the duplicate StorageLayerId key.
-        // The temporal filter path below has always used this pattern; the spatial path is now
-        // consistent with it.
-        var filtersByStorageLayerId = filterResult.Filters is null
+        // LAYERS may repeat a layer; the first occurrence supplies its filter.
+        var filtersByPublicationId = filterResult.Filters is null
             ? null
             : mapLayers
-                .Select((layer, index) => (layer.StorageLayerId, Filter: filterResult.Filters[index]))
+                .Select((layer, index) => (PublicationId: layer.Publication.Metadata.Id, Filter: filterResult.Filters[index]))
                 .Where(item => item.Filter is not null)
-                .GroupBy(item => item.StorageLayerId)
-                .ToDictionary(group => group.Key, group => group.First().Filter);
+                .GroupBy(item => item.PublicationId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First().Filter, StringComparer.Ordinal);
 
         // Apply the TIME dimension to identify, mirroring GetMap. Ignoring TIME here would
         // make identify on a time-enabled layer return features across all times while GetMap
@@ -280,13 +278,13 @@ internal static partial class WmsRequestHandlers
         }
         AppendWmsWarnings(context, temporalResult.Warnings);
 
-        var temporalFiltersByStorageLayerId = temporalResult.Filters is null
+        var temporalFiltersByPublicationId = temporalResult.Filters is null
             ? null
             : queryLayers
-                .Select((layer, index) => (layer.StorageLayerId, Filter: temporalResult.Filters[index]))
+                .Select((layer, index) => (PublicationId: layer.Publication.Metadata.Id, Filter: temporalResult.Filters[index]))
                 .Where(item => item.Filter is not null)
-                .GroupBy(item => item.StorageLayerId)
-                .ToDictionary(group => group.Key, group => group.First().Filter);
+                .GroupBy(item => item.PublicationId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First().Filter, StringComparer.Ordinal);
 
         var featureCount = DefaultFeatureInfoCount;
         var featureCountRaw = GetQueryValue(query, "FEATURE_COUNT");
@@ -360,11 +358,11 @@ internal static partial class WmsRequestHandlers
             var featureQuery = new FeatureQuery
             {
                 SpatialFilter = spatialFilter,
-                SqlFilter = filtersByStorageLayerId != null && filtersByStorageLayerId.TryGetValue(layer.StorageLayerId, out var sqlFilter)
+                SqlFilter = filtersByPublicationId != null && filtersByPublicationId.TryGetValue(layer.Publication.Metadata.Id, out var sqlFilter)
                     ? sqlFilter
                     : null,
-                TemporalFilter = temporalFiltersByStorageLayerId != null
-                    && temporalFiltersByStorageLayerId.TryGetValue(layer.StorageLayerId, out var temporalFilter)
+                TemporalFilter = temporalFiltersByPublicationId != null
+                    && temporalFiltersByPublicationId.TryGetValue(layer.Publication.Metadata.Id, out var temporalFilter)
                     ? temporalFilter
                     : null,
                 SpatialReferenceSrid = serviceSrid,
