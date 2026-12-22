@@ -61,7 +61,13 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
 
         var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var weights = SummarizeAlbWeights(rule, target);
-        var progress = new SubmissionProgress(spec.DesiredRevision, share, canary, weights);
+        var progress = new SubmissionProgress
+        {
+            CandidateRevision = spec.DesiredRevision,
+            RunningRevision = canary.TaskDefinitionArn,
+            TargetShare = share,
+            Weights = weights
+        };
         if (!progress.IsComplete)
         {
             await EnsureResumedChangeAdmittedAsync(operation, cancellationToken).ConfigureAwait(false);
@@ -73,10 +79,17 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
             $"ECS canary service '{target.CanaryService}' is routing {share}% of traffic to task definition '{spec.DesiredRevision}'.");
     }
 
-    private sealed record SubmissionProgress(
-        string CandidateRevision, int TargetShare, AwsEcsServiceState Canary, AwsAlbWeightSummary Weights)
+    private sealed record SubmissionProgress
     {
-        public bool RunsCandidate => string.Equals(Canary.TaskDefinitionArn, CandidateRevision, StringComparison.Ordinal);
+        public required string CandidateRevision { get; init; }
+
+        public required string? RunningRevision { get; init; }
+
+        public required int TargetShare { get; init; }
+
+        public required AwsAlbWeightSummary Weights { get; init; }
+
+        public bool RunsCandidate => string.Equals(RunningRevision, CandidateRevision, StringComparison.Ordinal);
 
         public bool IsRouted => Weights.MatchesExpectedShare(TargetShare);
 

@@ -71,7 +71,8 @@ internal sealed partial class DeployWorkflowReconciler
             operation, observed, backend, false, false,
             observation.RollbackRecommended || observation.Status == WorkflowOperationStatus.Failed,
             observation.Message, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
-        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering)
+        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering &&
+            !HasPendingRollbackRetry(monitored))
         {
             monitored = monitored with
             {
