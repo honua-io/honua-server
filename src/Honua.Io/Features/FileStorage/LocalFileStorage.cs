@@ -439,8 +439,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         }
         // Intentionally generic: the try block spans two independent failure domains
         // (local filesystem deletes and the external progress store), and any failure from
-        // either must roll back the in-memory index consistently and report a single bool
-        // result rather than throwing out of a best-effort delete.
+        // either must roll back the in-memory index consistently before propagating.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
@@ -458,7 +457,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            // Logged by DeleteRemovedFileAsync; keep batch deletes best-effort.
+            FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
             return false;
         }
     }
@@ -612,7 +611,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {
-                // Logged by DeleteRemovedFileAsync; continue cleaning remaining expired files.
+                FileStorageLog.FileDeleteFailed(Logger, ex, file.FileId);
             }
         }
 
