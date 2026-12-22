@@ -176,7 +176,18 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         ClaimsPrincipal principal,
         IReadOnlyDictionary<string, string>? metadata = null,
         CancellationToken cancellationToken = default)
+        => await StartRunAsync(
+            definition,
+            new WorkflowRunRequest { TriggerKind = triggerKind, Principal = principal, Metadata = metadata },
+            cancellationToken).ConfigureAwait(false);
+
+    private async Task<WorkflowRun> StartRunAsync(
+        WorkflowDefinition definition,
+        WorkflowRunRequest request,
+        CancellationToken cancellationToken)
     {
+        var (runId, triggerKind) = (request.RunId, request.TriggerKind);
+        var (principal, metadata) = (request.Principal, request.Metadata);
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(principal);
 
@@ -244,7 +255,6 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         }
 
         var now = _clock.GetUtcNow();
-        var runId = $"wf-{Guid.NewGuid():N}";
         var stepStates = expanded.Steps
             .Select(step => new WorkflowStepState
             {
@@ -282,9 +292,15 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         };
 
         var created = await _runStore.TryCreateAsync(run, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!created && request.RefusesStoredRun)
+        {
+            throw new GeoprocessingIdempotencyConflictException();
+        }
+
         if (!created)
         {
-            throw new InvalidOperationException($"Failed to persist workflow run '{runId}'.");
+            return await _runStore.GetAsync(runId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Failed to persist workflow run '{runId}'.");
         }
 
         try
@@ -898,7 +914,8 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         // under the orchestrator identity below.
         var basePlan = state.AuthorizedPlan ?? stepDefinition.Plan;
         var planForAttempt = WorkflowBindingResolver.ApplyBindings(basePlan, bindingResolution);
-        var idempotencyKey = $"{run.RunId}:{state.StepId}:{attemptNumber}";
+        // An expired run's id can be used again, and the earlier run's jobs may outlive it.
+        var idempotencyKey = $"{run.RunId}:{run.CreatedAt.ToUnixTimeMilliseconds()}:{state.StepId}:{attemptNumber}";
         var principal = OrchestrationSystemPrincipal.ForRun(run.Audit);
         var protocolMetadata = BuildOrchestrationMetadata(run, state.StepId, attemptNumber, stepDefinition.TimeoutSeconds);
 

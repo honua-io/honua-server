@@ -1583,6 +1583,100 @@ jobs:
             const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
             await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
 
+  previous-image-compatibility:
+    # ADR-0093: the previous server image must keep working on this pull request's schema. The job
+    # always reports, and does the work only when the diff touches a migration or the code this proof runs, so a
+    # skipped or crashed step can never read as "not applicable".
+    name: PR Gate / Previous image compatibility
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - *job-temp
+      - name: Await exact-head review
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt == 1
+        run: |
+          echo "Admission passed; exact-head review has not released previous image compatibility yet."
+          exit 1
+
+      # fetch-depth 2: the merge commit's first parent is the trunk commit this change is measured against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Test the gate's verdicts
+        run: python3 scripts/ci/previous-image-compat.test.py
+
+      - name: Look for schema changes
+        id: schema
+        run: |
+          set -euo pipefail
+          applies="$(python3 scripts/ci/previous-image-compat.py applies --base-ref HEAD^1)"
+          if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then applies=true; fi
+          echo "applies=${applies}" | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Setup .NET
+        if: steps.schema.outputs.applies != 'false'
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Build the candidate server
+        if: steps.schema.outputs.applies != 'false'
+        run: |
+          scripts/ci/dotnet-restore-retry.sh src/Honua.Server/Honua.Server.csproj
+          dotnet build src/Honua.Server/Honua.Server.csproj --no-restore --configuration Release
+
+      - name: Prepare the PostGIS image
+        if: steps.schema.outputs.applies != 'false'
+        timeout-minutes: 8
+        run: scripts/ci/prepare-testcontainer-images.sh postgis18
+
+      - name: Run the previous image on the new schema
+        if: steps.schema.outputs.applies != 'false'
+        timeout-minutes: 25
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${GHCR_TOKEN}"
+          framework="$(scripts/ci/honua-target-framework.sh)"
+          python3 scripts/ci/previous-image-compat.py run --base-ref HEAD^1 \
+            --candidate-dll "src/Honua.Server/bin/Release/${framework}/Honua.Server.dll" \
+            --output artifacts/previous-image-compat | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the compatibility receipt
+        if: always() && steps.schema.outputs.applies != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-gate-previous-image-compat-${{ github.run_attempt }}
+          path: artifacts/previous-image-compat
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Require a completed compatibility proof
+        if: always()
+        env:
+          APPLIES: ${{ steps.schema.outputs.applies }}
+        run: |
+          if [[ "${APPLIES}" == false ]]; then
+            echo "No migration changed."
+          elif ! jq -e '.outcome == "compatible"' artifacts/previous-image-compat/receipt.json; then
+            echo "::error::The previous server image was not shown to work on this schema (docs/adr/0093-two-step-schema-migrations.md)."
+            exit 1
+          fi
+
+      - name: Revalidate exact-head review before success
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
+            await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
+
   aot-publish-smoke:
     # ci.yml's AOT Build Verification without the image: a native publish with
     # docker/Dockerfile.aot's default profile, for the project, package, JSON-context and host
