@@ -187,7 +187,10 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
                     ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" }),
                 LayerId,
                 (IFeatureDataProvider)store,
-                Connection: null) { NamedLayer = services.BoundLayer })));
+                Connection: null)
+            {
+                NamedLayer = services.BoundLayer,
+            })));
     }
 
     private IAdoNetDatabaseConnectionProvider CreateConnections()
