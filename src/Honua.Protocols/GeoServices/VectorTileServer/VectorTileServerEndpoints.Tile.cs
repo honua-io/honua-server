@@ -150,6 +150,7 @@ internal static partial class VectorTileServerEndpoints
                 context, new TileGenerationTarget(snapshot, publication, storageLayerId.Value), cancellationToken).ConfigureAwait(false);
 
             // GSR tile/{z}/{y}/{x} -> canonical (tileCol=x, tileRow=y, zoom=z); same top-left origin.
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var result = await VectorTileExecution.ExecuteAsync(
                 context,
                 providerResolution.Provider,
@@ -160,7 +161,9 @@ internal static partial class VectorTileServerEndpoints
                 await VectorTileQuery.ForLayerAsync(context, resource, query).ConfigureAwait(false),
                 tileOptions,
                 tileLimits,
-                cancellationToken);
+                cancellationToken,
+                serviceId: serviceId,
+                layerId: (publication.LayerIndex ?? storageLayerId.Value).ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             stopwatch.Stop();
             scope.SetSuccess();
@@ -234,6 +237,7 @@ internal static partial class VectorTileServerEndpoints
                 Provider = provider,
                 StorageLayerId = storageLayerId,
                 Query = await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false),
+                Publication = layer.Descriptor.Publication,
             });
         }
 
