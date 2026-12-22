@@ -210,8 +210,9 @@ internal sealed partial class GeometryFormatConvertJobExecutor : IProcessExecuto
         MultiPolygon multi => geometry.Factory.CreateMultiPolygon(
             multi.Geometries.Cast<Polygon>()
                 .Select(polygon => (Polygon)EnforceRightHandRule(polygon)).ToArray()),
-        GeometryCollection collection and not MultiPolygon => geometry.Factory.CreateGeometryCollection(
-            collection.Geometries.Select(EnforceRightHandRule).ToArray()),
+        GeometryCollection collection when collection.GetType() == typeof(GeometryCollection) =>
+            geometry.Factory.CreateGeometryCollection(
+                collection.Geometries.Select(EnforceRightHandRule).ToArray()),
         _ => geometry
     };
 

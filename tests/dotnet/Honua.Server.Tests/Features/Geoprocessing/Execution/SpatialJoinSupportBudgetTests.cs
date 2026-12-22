@@ -95,6 +95,24 @@ public sealed class SpatialJoinSupportBudgetTests
         act.Should().Throw<OperationCanceledException>();
     }
 
+    [UnitTest]
+    public void Join_DuplicateCarryFields_AppendsAndChargesOncePerMatch()
+    {
+        var target = new Feature(Factory.CreatePoint(new Coordinate(0, 0)), new AttributesTable());
+        var matchAttrs = new AttributesTable { { "tag", "alpha" } };
+        var joinFeature = new Feature(Factory.CreatePoint(new Coordinate(0, 0)), matchAttrs);
+        var index = SpatialJoinSupport.BuildIndex([joinFeature], CancellationToken.None);
+        var budget = new SpatialJoinSupport.MatchBudget(limit: 1);
+
+        var result = SpatialJoinSupport.Join(
+            target, index, SpatialJoinPredicate.Intersects, distance: 0,
+            carryFields: ["tag", "tag"], stats: [], budget: budget);
+
+        result.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute).Should().Be(1L);
+        var carried = result.Attributes.GetOptionalValue("tag").Should().BeAssignableTo<object?[]>().Subject;
+        carried.Should().Equal("alpha");
+    }
+
     private static (IFeature Target, NetTopologySuite.Index.Strtree.STRtree<IFeature> Index) BuildOffDiagonalCase(
         int candidateCount)
     {

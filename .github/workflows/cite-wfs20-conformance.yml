@@ -220,13 +220,27 @@ jobs:
           fi
         fi
 
-        # Store results for the summary step
-        echo "COMPLIANCE_STATUS=$COMPLIANCE_STATUS" >> $GITHUB_ENV
-        echo "PASSED_TESTS=$PASSED_TESTS" >> $GITHUB_ENV
-        echo "TOTAL_TESTS=$TOTAL_TESTS" >> $GITHUB_ENV
+        # Validate XML-extracted values before writing to GITHUB_ENV.
+        if [[ ! "${COMPLIANCE_STATUS}" =~ ^(COMPLIANT|PARTIAL|NON_COMPLIANT|UNKNOWN)$ ]]; then
+          echo "::warning::Unexpected compliance status value; treating as UNKNOWN."
+          COMPLIANCE_STATUS="UNKNOWN"
+        fi
+        if [[ ! "${PASSED_TESTS}" =~ ^[0-9]+$ ]]; then
+          echo "::warning::Unexpected testsPassed value; treating as 0."
+          PASSED_TESTS="0"
+        fi
+        if [[ ! "${TOTAL_TESTS}" =~ ^[0-9]+$ ]]; then
+          echo "::warning::Unexpected testsRun value; treating as 0."
+          TOTAL_TESTS="0"
+        fi
 
-        echo "Compliance Status: $COMPLIANCE_STATUS"
-        echo "Tests Passed: $PASSED_TESTS/$TOTAL_TESTS"
+        # Store results for the summary step
+        echo "COMPLIANCE_STATUS=${COMPLIANCE_STATUS}" >> "$GITHUB_ENV"
+        echo "PASSED_TESTS=${PASSED_TESTS}" >> "$GITHUB_ENV"
+        echo "TOTAL_TESTS=${TOTAL_TESTS}" >> "$GITHUB_ENV"
+
+        echo "Compliance Status: ${COMPLIANCE_STATUS}"
+        echo "Tests Passed: ${PASSED_TESTS}/${TOTAL_TESTS}"
 
     - name: Upload CITE test artifacts
       if: always()
@@ -239,33 +253,38 @@ jobs:
 
     - name: Generate compliance report comment
       if: always()
+      env:
+        PROFILE: ${{ matrix.profile }}
+        COMPLIANCE_STATUS: ${{ env.COMPLIANCE_STATUS }}
+        PASSED_TESTS: ${{ env.PASSED_TESTS }}
+        TOTAL_TESTS: ${{ env.TOTAL_TESTS }}
       run: |
         echo "Generating WFS 2.0 CITE compliance report for PR comments..."
+
+        if [[ "${COMPLIANCE_STATUS}" == "COMPLIANT" ]]; then
+          STATUS_LINE="🎉 **FULL CITE COMPLIANCE ACHIEVED!**"
+        elif [[ "${COMPLIANCE_STATUS}" == "PARTIAL" ]]; then
+          STATUS_LINE="⚠️ **Partial Compliance** - Core functionality works"
+        elif [[ "${COMPLIANCE_STATUS}" == "NON_COMPLIANT" ]]; then
+          STATUS_LINE="❌ **Non-Compliant** - Implementation issues detected"
+        else
+          STATUS_LINE="⚙️ **Status Unknown** - Test execution may have failed"
+        fi
 
         # Create a summary for PR comments
         cat > cite-comment-summary.md << EOF
         ## 🧪 WFS 2.0 CITE Conformance Results
 
-        **Profile:** ${{ matrix.profile }}
-        **Status:** ${{ env.COMPLIANCE_STATUS }}
-        **Tests:** ${{ env.PASSED_TESTS }}/${{ env.TOTAL_TESTS }} passed
+        **Profile:** ${PROFILE}
+        **Status:** ${COMPLIANCE_STATUS}
+        **Tests:** ${PASSED_TESTS}/${TOTAL_TESTS} passed
 
-        $(
-        if [[ "${{ env.COMPLIANCE_STATUS }}" == "COMPLIANT" ]]; then
-          echo "🎉 **FULL CITE COMPLIANCE ACHIEVED!**"
-        elif [[ "${{ env.COMPLIANCE_STATUS }}" == "PARTIAL" ]]; then
-          echo "⚠️ **Partial Compliance** - Core functionality works"
-        elif [[ "${{ env.COMPLIANCE_STATUS }}" == "NON_COMPLIANT" ]]; then
-          echo "❌ **Non-Compliant** - Implementation issues detected"
-        else
-          echo "⚙️ **Status Unknown** - Test execution may have failed"
-        fi
-        )
+        ${STATUS_LINE}
 
         **Test Environment:**
         - OGC CITE Team Engine: ets-wfs20
         - Test Data: PostGIS with sample geometries
-        - Profile: ${{ matrix.profile }}
+        - Profile: ${PROFILE}
 
         **Artifacts:** Test results and logs available in workflow artifacts.
 
@@ -275,20 +294,25 @@ jobs:
 
     - name: Determine workflow success
       if: always()
+      env:
+        PROFILE: ${{ matrix.profile }}
+        COMPLIANCE_STATUS: ${{ env.COMPLIANCE_STATUS }}
+        PASSED_TESTS: ${{ env.PASSED_TESTS }}
+        TOTAL_TESTS: ${{ env.TOTAL_TESTS }}
       run: |
         echo "=== WFS 2.0 CITE Conformance Final Status ==="
-        echo "Profile: ${{ matrix.profile }}"
-        echo "Compliance: ${{ env.COMPLIANCE_STATUS }}"
-        echo "Tests: ${{ env.PASSED_TESTS }}/${{ env.TOTAL_TESTS }}"
+        echo "Profile: ${PROFILE}"
+        echo "Compliance: ${COMPLIANCE_STATUS}"
+        echo "Tests: ${PASSED_TESTS}/${TOTAL_TESTS}"
 
         # Success criteria for CI
-        case "${{ env.COMPLIANCE_STATUS }}" in
+        case "${COMPLIANCE_STATUS}" in
           "COMPLIANT")
             echo "🎉 WFS 2.0 CITE compliance achieved!"
             exit 0
             ;;
           "PARTIAL")
-            if [ "${{ env.PASSED_TESTS }}" -gt 0 ]; then
+            if [ "${PASSED_TESTS:-0}" -gt 0 ]; then
               echo "❌ Partial WFS 2.0 compliance is not sufficient for this conformance gate"
               exit 1
             else

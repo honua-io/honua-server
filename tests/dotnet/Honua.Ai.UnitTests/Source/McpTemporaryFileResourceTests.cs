@@ -182,20 +182,15 @@ public sealed class McpTemporaryFileResourceTests
 
     [UnitTest]
     [Endpoint("POST /mcp resources/read")]
-    public async Task Read_AuthorizationDenialCannotReachArtifactStore()
+    public async Task Read_TokenWithoutReadScope_CannotReachArtifactStore()
     {
-        var jobs = Substitute.For<IGeoprocessingJobService>();
-        jobs.EnsureCallerAuthorizedAsync(Arg.Any<ClaimsPrincipal>(), OperatorResourceType.Process,
-                OperatorOperation.Read, Arg.Any<CancellationToken>())
-            .Returns(Task.FromException(new GeoprocessingAuthorizationException(
-                false, "Read scope required.", OperatorResourceType.Process,
-                OperatorOperation.Read, AuthorizationDenialReason.InsufficientScope)));
         var store = Substitute.For<ITemporaryFileService>();
         using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
-        var resource = new TemporaryFileResource(jobs, Options.Create(new TemporaryFileOptions()),
-            NullLogger<TemporaryFileResource>.Instance);
-        var surface = new McpDataAccessSurface([], [resource], NullLogger<McpDataAccessSurface>.Instance);
+        var surface = Surface(Substitute.For<IGeoprocessingJobService>(), new TemporaryFileOptions());
         var context = Context(services, "owner");
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "owner"), new Claim(OperatorScopeCatalog.ScopeClaimType, "honua.mcp.create")],
+            "test"));
 
         foreach (var uri in new[] { "/temp/known.png", "honua://temporary-files/unknown.png" })
         {
@@ -204,9 +199,82 @@ public sealed class McpTemporaryFileResourceTests
             response.Error.Should().NotBeNull();
             response.Error!.Data!.Code.Should().Be("insufficient_scope");
         }
-        await jobs.Received(2).EnsureCallerAuthorizedAsync(context.User, OperatorResourceType.Process,
-            OperatorOperation.Read, Arg.Any<CancellationToken>());
+
         await store.DidNotReceive().GetTemporaryFileAsync(Arg.Any<string>(), Arg.Any<ClaimsPrincipal?>(), Arg.Any<CancellationToken>());
+        await store.DidNotReceive().GetOwnedTemporaryFileAsync(Arg.Any<string>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Endpoint("POST /mcp resources/read")]
+    public async Task Read_OwnershipNotProven_NeedsTheOperatorGrantBeforeTheFileIsRead()
+    {
+        var store = Substitute.For<ITemporaryFileService>();
+        store.GetTemporaryFileAsync(Arg.Any<string>(), Arg.Any<ClaimsPrincipal?>(), Arg.Any<CancellationToken>())
+            .Returns((Png, "image/png"));
+        using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+
+        var response = await Read(
+            Surface(JobServiceRefusingProcessRead(), new TemporaryFileOptions()),
+            Context(services, "layer-reader"),
+            "/temp/0123456789abcdef0123456789abcdef.png");
+
+        response.Result.Should().BeNull();
+        response.Error!.Data!.Code.Should().Be("permission_denied");
+        await store.DidNotReceive().GetTemporaryFileAsync(Arg.Any<string>(), Arg.Any<ClaimsPrincipal?>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Endpoint("POST /mcp resources/read")]
+    public async Task Read_CallerWithoutOperatorGrant_ReadsOnlyTheArtifactItRendered()
+    {
+        var directory = Path.Join(Path.GetTempPath(), "honua-mcp-resource-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var options = new TemporaryFileOptions { StorageDirectory = directory };
+            using var store = new FileSystemTemporaryFileService(
+                Options.Create(options), NullLogger<FileSystemTemporaryFileService>.Instance);
+            using var services = new ServiceCollection().AddSingleton<ITemporaryFileService>(store).BuildServiceProvider();
+            var surface = Surface(JobServiceRefusingProcessRead(), options);
+            var layerReader = Context(services, "layer-reader");
+            var rendered = await store.StoreTemporaryFileAsync(Png, "image/png", principal: layerReader.User);
+            var renderedByAnother = await store.StoreTemporaryFileAsync(
+                Png, "image/png", principal: Context(services, "another-reader").User);
+            var exportedAnonymously = await store.StoreTemporaryFileAsync(Png, "image/png");
+
+            var own = await Read(surface, layerReader, rendered);
+            var another = await Read(surface, layerReader, renderedByAnother);
+            var anonymous = await Read(surface, layerReader, exportedAnonymously);
+
+            own.Error.Should().BeNull();
+            Convert.FromBase64String(own.Result!.Value.GetProperty("contents")[1].GetProperty("blob").GetString()!)
+                .Should().Equal(Png);
+            another.Result.Should().BeNull();
+            another.Error!.Data!.Code.Should().Be("permission_denied");
+            anonymous.Result.Should().BeNull();
+            anonymous.Error!.Data!.Code.Should().Be("permission_denied");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    private static McpDataAccessSurface Surface(IGeoprocessingJobService jobs, TemporaryFileOptions options) => new(
+        [],
+        [new TemporaryFileResource(jobs, Options.Create(options), NullLogger<TemporaryFileResource>.Instance)],
+        NullLogger<McpDataAccessSurface>.Instance);
+
+    private static IGeoprocessingJobService JobServiceRefusingProcessRead()
+    {
+        var jobs = Substitute.For<IGeoprocessingJobService>();
+        jobs.EnsureCallerAuthorizedAsync(Arg.Any<ClaimsPrincipal>(), OperatorResourceType.Process,
+                OperatorOperation.Read, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new GeoprocessingAuthorizationException(
+                false, "Operator grant required.", OperatorResourceType.Process, OperatorOperation.Read)));
+        return jobs;
     }
 
     private static DefaultHttpContext Context(IServiceProvider services, string owner) => new()
