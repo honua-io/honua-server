@@ -1991,17 +1991,6 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributesToValidate,
                 useGlobalIds ? ClientGlobalIdHandling.Preserve : ClientGlobalIdHandling.Omit);
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
-            resource,
-            attributesToValidate,
-            ValidationExtensions.AttributeValidationMode.GeoServices,
-            isUpdate: existingFeature is not null);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(
-                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
-        }
-
         var attributes = existingFeature is not null && !feature.ReplaceAttributes
             ? existingFeature.Value.Attributes.ToBuilder()
             : ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -2014,6 +2003,26 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributes[field.Name] = currentAttributes[field.Name];
             }
         }
+
+        // A masked subtype field is missing from the visible attributes but still decides the domains.
+        var carriedOver = existingFeature is { } stored && !feature.ReplaceAttributes
+            ? FeatureEditGate.ValidationSnapshot(stored).Attributes
+            : attributes.ToImmutable();
+        var attributesResult = existingFeature is null
+            ? _mutationValidator.ValidateAttributes(
+                resource,
+                attributesToValidate,
+                ValidationExtensions.AttributeValidationMode.GeoServices)
+            : _mutationValidator.ValidateUpdate(
+                resource,
+                new AttributeUpdate(attributesToValidate, carriedOver),
+                ValidationExtensions.AttributeValidationMode.GeoServices);
+        if (!attributesResult.IsValid)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
+        }
+
         foreach (var (key, value) in attributesResult.Value!)
         {
             attributes[key] = value;
@@ -2126,7 +2135,7 @@ internal sealed partial class FeatureServerEditsHandler(
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
-            .Concat(FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch))
+            .Concat(ValidateStoredSubtypeDomains(resource, rowBatch, carriedOver))
             .ToList();
         if (rowRejections.Count > 0)
         {
@@ -2145,6 +2154,24 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         return edited;
+    }
+
+    private static IEnumerable<FeatureEditHookRejection> ValidateStoredSubtypeDomains(
+        MetadataV2Object resource,
+        FeatureEditBatch rowBatch,
+        ImmutableDictionary<string, object?> carriedOver)
+    {
+        var visibleRejections = FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch);
+        if (visibleRejections.Count > 0)
+        {
+            return visibleRejections;
+        }
+
+        // The usual message can name the subtype or a stored value, which a caller who cannot read that field must not learn.
+        var storedRows = rowBatch.Updates.ToDictionary(row => row.Id, row => Feature.Create(row.Id, null, carriedOver));
+        return FeatureEditGate
+            .ValidateSubtypeDomains(resource, rowBatch, row => FeatureEditGate.EffectiveAttributes(row, storedRows))
+            .Select(rejection => rejection with { Message = "A field value is outside the domain that applies to this feature." });
     }
 
     internal static Feature MarkPartialGeoServicesUpdate(Feature edited, bool isPartialUpdate)

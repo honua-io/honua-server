@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -161,6 +162,65 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
         openReader.QueryCount.Should().Be(0);
         openWriter.LastBatch.Creates[0].Attributes.ContainsKey("owner").Should().BeFalse();
     }
+
+    [UnitTheory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    public async Task Update_OmittedSubtypeField_UsesTheStoredSubtypeDomainUnlessTheRowIsReplaced(
+        bool replace, bool kindIsMasked, bool accepted)
+    {
+        var stored = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", 2L));
+        if (kindIsMasked)
+        {
+            stored = stored with { Attributes = stored.Attributes.Remove("kind"), EditValidationAttributes = stored.Attributes };
+        }
+
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(default, default, default).ReturnsForAnyArgs((Feature?)stored);
+        reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [stored]));
+        var writer = new CapturingWriter();
+        var service = CreateService(reader, writer, Principal("alice", admin: false));
+
+        var updated = await service.UpdateFeatureAsync(new ODataUpdateRequest(
+            RouteLayerId, 42, Payload("Y"), "https://example.test", null, null, StorageLayerId, replace, SubtypedResource(), reader), CancellationToken.None);
+
+        updated.IsSuccess.Should().Be(accepted);
+        writer.ApplyCount.Should().Be(accepted ? 1 : 0);
+    }
+
+    private static MetadataV2Object SubtypedResource()
+        => Resource(null) with
+        {
+            SchemaFields =
+            [
+                new() { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Domain = Codes("X") },
+                new() { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true }
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonElement.Parse("2"),
+                        Name = "Service",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = Codes("Y") }
+                        }
+                    }
+                ]
+            }
+        };
+
+    private static MetadataV2FieldDomain Codes(string code)
+        => new()
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code }]
+        };
 
     private static ParsedFeaturePayload Payload(string name)
         => new() { Attributes = new Dictionary<string, object?> { ["name"] = name } };

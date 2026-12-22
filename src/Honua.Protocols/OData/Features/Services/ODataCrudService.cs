@@ -342,10 +342,11 @@ internal sealed partial class ODataCrudService
             var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
-                var attributesResult = resource.ValidateAttributesV2(
-                    submittedAttributes,
-                    ValidationExtensions.AttributeValidationMode.Strict,
-                    isUpdate: true);
+                var attributesResult = resource.ValidateUpdateV2(
+                    new AttributeUpdate(
+                        submittedAttributes,
+                        replace ? mergedAttributes : FeatureEditGate.ValidationSnapshot(existingFeatureValue).Attributes),
+                    ValidationExtensions.AttributeValidationMode.Strict);
                 if (!attributesResult.IsValid)
                 {
                     return ODataCrudResult<Dictionary<string, object?>>.BadRequest(

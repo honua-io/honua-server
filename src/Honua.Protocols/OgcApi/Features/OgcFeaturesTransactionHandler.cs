@@ -841,12 +841,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 }
                 removals.Add(field?.Name ?? name);
             }
-            var submittedAttributes = _mutationValidator.ValidateAttributes(
+            var submittedAttributes = _mutationValidator.ValidateUpdate(
                 resource,
-                properties?.Where(property => property.Value is not null)
-                    .ToImmutableDictionary(property => property.Key, property => property.Value, StringComparer.OrdinalIgnoreCase),
-                ValidationExtensions.AttributeValidationMode.Json,
-                isUpdate: true);
+                new AttributeUpdate(
+                    (properties ?? ImmutableDictionary<string, object?>.Empty)
+                        .Where(property => property.Value is not null)
+                        .ToImmutableDictionary(property => property.Key, property => property.Value, StringComparer.OrdinalIgnoreCase),
+                    FeatureEditGate.ValidationSnapshot(existing).Attributes.RemoveRange(removals)),
+                ValidationExtensions.AttributeValidationMode.Json);
             if (!submittedAttributes.IsValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(

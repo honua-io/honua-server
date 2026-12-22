@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Edit;
@@ -140,6 +141,68 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         updated.Attributes["name"].Should().Be("after");
         updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
     }
+
+    [UnitTheory]
+    [InlineData(2L, false, true)]
+    [InlineData(2L, true, true)]
+    [InlineData(null, false, false)]
+    public async Task BuildTransactionUpdatedFeatureAsync_OmittedSubtypeField_UsesTheStoredSubtypeDomain(
+        long? storedKind, bool kindIsMasked, bool accepted)
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var resource = SubtypedResource();
+        var existing = Feature.Create(
+            1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", storedKind));
+        if (kindIsMasked)
+        {
+            existing = existing with { Attributes = existing.Attributes.Remove("kind"), EditValidationAttributes = existing.Attributes };
+        }
+
+        var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
+            existing, resource, Changes("name", "Y"), CancellationToken.None);
+
+        if (accepted)
+        {
+            (await update()).Attributes["name"].Should().Be("Y");
+        }
+        else
+        {
+            await update.Should().ThrowAsync<Exception>().WithMessage("*'name'*");
+        }
+    }
+
+    private static MetadataV2Object SubtypedResource()
+        => Resource() with
+        {
+            SchemaFields =
+            [
+                .. Resource().SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Codes("X") } : field),
+                new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true }
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonElement.Parse("2"),
+                        Name = "Service",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = Codes("Y") }
+                        }
+                    }
+                ]
+            }
+        };
+
+    private static MetadataV2FieldDomain Codes(string code)
+        => new()
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code }]
+        };
 
     [UnitTest]
     public async Task BuildTransactionUpdatedFeatureAsync_InvalidSubmittedValue_NamesTheField()

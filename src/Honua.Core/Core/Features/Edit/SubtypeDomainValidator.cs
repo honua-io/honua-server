@@ -8,6 +8,11 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Edit;
 
+// CarriedOver holds the stored values the written row keeps, masked ones included; a replaced row keeps few or none.
+public readonly record struct AttributeUpdate(
+    IReadOnlyDictionary<string, object?> Submitted,
+    IReadOnlyDictionary<string, object?> CarriedOver);
+
 // A subtype's field override replaces the field's own domain for rows of that subtype.
 public static class SubtypeDomainValidator
 {
@@ -58,6 +63,13 @@ public static class SubtypeDomainValidator
             .Select(pair => pair.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    // A partial update that omits the subtype field keeps the subtype of the row it updates.
+    public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, AttributeUpdate update)
+        => resource.Subtypes is { SubtypeField.Length: > 0 } subtypes &&
+           !update.Submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
+            ? FieldsWithSubtypeDomain(resource, update.CarriedOver)
+            : FieldsWithSubtypeDomain(resource, update.Submitted);
 
     private static MetadataV2Subtype? FindSubtype(MetadataV2Subtypes subtypes, object code)
         => subtypes.Subtypes.FirstOrDefault(candidate => CodeMatches(code, candidate.Code));

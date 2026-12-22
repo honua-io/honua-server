@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -90,6 +91,60 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
     }
 
     [UnitTheory]
+    [InlineData("""{"properties":{"name":"Y"}}""", null, StatusCodes.Status200OK)]
+    [InlineData("""{"properties":{"name":"Y"}}""", "kind", StatusCodes.Status200OK)]
+    [InlineData("""{"properties":{"name":"Z"}}""", null, StatusCodes.Status400BadRequest)]
+    [InlineData("""{"properties":{"name":"Y","kind":null}}""", null, StatusCodes.Status400BadRequest)]
+    public async Task HandlePatchFeatureAsync_OmittedSubtypeField_UsesTheStoredSubtypeDomain(
+        string payload, string? maskedAttribute, int expectedStatus)
+    {
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", 2L);
+        var existing = Feature.Create(42, null, attributes);
+        if (maskedAttribute is not null)
+        {
+            existing = existing with { Attributes = attributes.Remove(maskedAttribute), EditValidationAttributes = attributes };
+        }
+
+        var result = await ExecuteProtectedPatchAsync(payload, existing, ProtectedPatchProvider(tracking: null, WithNameSubtypes));
+
+        result.Status.Should().Be(expectedStatus);
+        result.Batch.HasValue.Should().Be(expectedStatus == StatusCodes.Status200OK);
+    }
+
+    private static MetadataV2Object WithNameSubtypes(MetadataV2Object resource)
+        => resource with
+        {
+            SchemaFields =
+            [
+                .. resource.SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Codes("X") } : field),
+                new() { Name = "kind", Type = MetadataV2FieldType.Integer, Nullable = true, Editable = true }
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonElement.Parse("2"),
+                        Name = "Service",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = Codes("Y") }
+                        }
+                    }
+                ]
+            }
+        };
+
+    private static MetadataV2FieldDomain Codes(string code)
+        => new()
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = code }]
+        };
+
+    [UnitTheory]
     [InlineData("null")]
     [InlineData("\"invalid timestamp\"")]
     public async Task HandlePatchFeatureAsync_ClientTrackingValues_AreIgnoredBeforeValidation(string value)
@@ -126,7 +181,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [existing]));
         var writer = Substitute.For<IFeatureWriter>();
         var (_, handler) = CreateHandlers(reader, writer);
-        var context = ProtectedPatchContext(string.Empty, tracking: null);
+        var context = ProtectedPatchContext(string.Empty, ProtectedPatchProvider(tracking: null));
         context.Request.ContentType = string.IsNullOrEmpty(contentType) ? null : contentType;
         context.Request.ContentLength = 0;
 
@@ -187,7 +242,8 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
 
         foreach (var ifNoneMatch in new[] { "*", currentEtag })
         {
-            var context = ProtectedPatchContext("""{"type":"Feature","id":42,"geometry":null,"properties":{"name":"after"}}""", tracking: null);
+            var context = ProtectedPatchContext(
+                """{"type":"Feature","id":42,"geometry":null,"properties":{"name":"after"}}""", ProtectedPatchProvider(tracking: null));
             context.Request.Method = method;
             context.Request.ContentType = method == "PATCH" ? "application/merge-patch+json" : "application/geo+json";
             context.Request.Headers.IfNoneMatch = ifNoneMatch;
@@ -204,11 +260,14 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         }
     }
 
-    private static async Task<(int Status, FeatureEditBatch? Batch)> ExecuteProtectedPatchAsync(
+    private static Task<(int Status, FeatureEditBatch? Batch)> ExecuteProtectedPatchAsync(
         string payload, ImmutableDictionary<string, object?> attributes, MetadataV2ObjectEditing? tracking = null)
+        => ExecuteProtectedPatchAsync(payload, Feature.Create(42, null, attributes), ProtectedPatchProvider(tracking));
+
+    private static async Task<(int Status, FeatureEditBatch? Batch)> ExecuteProtectedPatchAsync(
+        string payload, Feature existing, IMetadataV2GraphProvider metadata)
     {
         var reader = Substitute.For<IFeatureReader>();
-        var existing = Feature.Create(42, null, attributes);
         reader.GetAsync(default, default, default).ReturnsForAnyArgs((Feature?)existing);
         reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [existing]));
         var writer = Substitute.For<IFeatureWriter>();
@@ -217,7 +276,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         var logger = Substitute.For<ILogger<OgcFeaturesTransactionHandler>>();
         logger.IsEnabled(default).ReturnsForAnyArgs(true);
         var (_, handler) = CreateHandlers(reader, writer, logger);
-        var context = ProtectedPatchContext(payload, tracking);
+        var context = ProtectedPatchContext(payload, metadata);
 
         var result = await handler.HandlePatchFeatureAsync("pub-cities", "42", null, context, CancellationToken.None);
         await result.ExecuteAsync(context);
@@ -228,12 +287,12 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         return (context.Response.StatusCode, calls.Length == 0 ? null : (FeatureEditBatch)calls[0].GetArguments()[1]!);
     }
 
-    private static DefaultHttpContext ProtectedPatchContext(string payload, MetadataV2ObjectEditing? tracking)
+    private static DefaultHttpContext ProtectedPatchContext(string payload, IMetadataV2GraphProvider metadata)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton<IMetadataV2GraphProvider>(ProtectedPatchProvider(tracking));
+        services.AddSingleton(metadata);
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
         var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
@@ -250,7 +309,8 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
         return context;
     }
 
-    private static TestMetadataV2GraphProvider ProtectedPatchProvider(MetadataV2ObjectEditing? tracking)
+    private static TestMetadataV2GraphProvider ProtectedPatchProvider(
+        MetadataV2ObjectEditing? tracking, Func<MetadataV2Object, MetadataV2Object>? customize = null)
     {
         MetadataV2Field[] fields =
         [
@@ -277,7 +337,7 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
             .Build();
         return new TestMetadataV2GraphProvider(graph with
         {
-            Resources = graph.Resources.Select(resource => resource with
+            Resources = graph.Resources.Select(resource => (customize?.Invoke(resource) ?? resource) with
             {
                 Editing = tracking ?? new MetadataV2ObjectEditing { GlobalIdField = "globalid" }
             }).ToArray()

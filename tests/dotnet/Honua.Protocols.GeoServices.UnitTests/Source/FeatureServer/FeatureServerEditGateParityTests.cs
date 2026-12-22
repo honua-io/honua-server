@@ -124,6 +124,105 @@ public sealed class FeatureServerEditGateParityTests
         context.AddResults![0]!.Error!.Description.Should().Contain("Subtype 'Red'");
     }
 
+    [UnitTheory]
+    [InlineData("red", "S", false, true)]
+    [InlineData("red", "S", true, true)]
+    [InlineData("red", "L", false, false)]
+    [InlineData("red", "L", true, false)]
+    [InlineData("red", "M", true, false)]
+    [InlineData("blue", "S", false, false)]
+    [InlineData(null, "S", false, false)]
+    [InlineData("blue", "L", false, true)]
+    public async Task ProcessEditOperations_PartialUpdate_UsesTheStoredRowsSubtypeDomain(
+        string? storedColor, string size, bool colorIsMasked, bool accepted)
+    {
+        var governed = GovernedResource();
+        var largeOnly = new MetadataV2FieldDomain
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonElement.Parse("\"L\""), Name = "Large" }]
+        };
+        var subtypes = RedSmallOnlySubtypes();
+        var resource = governed with
+        {
+            SchemaFields = [.. governed.SchemaFields.Select(field => field.Name == "size" ? field with { Domain = largeOnly } : field)],
+            Subtypes = subtypes with
+            {
+                Subtypes = [.. subtypes.Subtypes, new MetadataV2Subtype { Code = JsonElement.Parse("\"blue\""), Name = "Blue" }]
+            }
+        };
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", storedColor));
+        if (colorIsMasked)
+        {
+            stored = stored with { Attributes = stored.Attributes.Remove("color"), EditValidationAttributes = stored.Attributes };
+        }
+
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates =
+                [
+                    new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = size } }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().Be(!accepted);
+        context.UpdateFeatures.Should().HaveCount(accepted ? 1 : 0);
+        if (colorIsMasked && !accepted)
+        {
+            context.UpdateResults![0]!.Error!.Description.Should().NotContainEquivalentOf("red");
+        }
+    }
+
+    [UnitTheory]
+    [InlineData("S")]
+    [InlineData("L")]
+    public async Task ProcessEditOperations_MaskedStoredValueOutsideItsDomain_IsNotNamedInTheRefusal(string size)
+    {
+        var governed = GovernedResource();
+        var red = RedSmallOnlySubtypes().Subtypes[0];
+        var salaryRange = new MetadataV2FieldDomain { Type = "range", Range = [JsonElement.Parse("0"), JsonElement.Parse("100")] };
+        var resource = governed with
+        {
+            SchemaFields = [.. governed.SchemaFields, new MetadataV2Field { Name = "salary", Type = MetadataV2FieldType.Integer, Editable = true }],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "color",
+                Subtypes =
+                [
+                    red with
+                    {
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["salary"] = new() { Domain = salaryRange },
+                            ["size"] = red.FieldOverrides["size"]
+                        }
+                    }
+                ]
+            }
+        };
+        var visible = ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", "red");
+        var stored = Feature.Create(11, null, visible) with { EditValidationAttributes = visible.Add("salary", 250L) };
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = size } }]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.UpdateResults![0]!.Error!.Description.Should().NotContain("250").And.NotContain("salary");
+    }
+
     private static MetadataV2Subtypes RedSmallOnlySubtypes()
         => new()
         {
