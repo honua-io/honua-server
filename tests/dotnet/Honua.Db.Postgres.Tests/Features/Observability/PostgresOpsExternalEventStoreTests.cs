@@ -22,19 +22,19 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             await ApplyMigrationAsync(schema);
             var provider = new TestDatabaseConnectionProvider(fixture.DataSource, () => schema);
             var now = DateTimeOffset.UtcNow;
-            var original = new OpsExternalEvent("event-1", now, "{\"original\":true}");
+            var original = new OpsExternalEvent("event-1", now, """{"source":"test","original":true}""");
             await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
                 new PostgresOpsExternalEventStore(provider, schema).AppendAsync(original)));
             var restarted = new PostgresOpsExternalEventStore(provider, schema);
-            var replayed = await restarted.AppendAsync(original with { Body = "{\"replacement\":true}", OccurredAt = now.AddHours(1) });
+            var replayed = await restarted.AppendAsync(original with { Body = """{"source":"test","replacement":true}""", OccurredAt = now.AddHours(1) });
             replayed.Id.Should().Be(original.Id);
             replayed.OccurredAt.Should().BeCloseTo(original.OccurredAt, TimeSpan.FromMilliseconds(1));
             replayed.Body.Should().Contain("original").And.NotContain("replacement");
-            var events = await restarted.ReadRecentAsync(now.AddMinutes(-1));
+            var events = await restarted.ReadRecentAsync(TestEventsSince(now.AddMinutes(-1)));
             events.Should().ContainSingle();
             events[0].Id.Should().Be(original.Id);
             events[0].Body.Should().Contain("original").And.NotContain("replacement");
-            (await restarted.ReadRecentAsync(now.AddMinutes(1))).Should().BeEmpty();
+            (await restarted.ReadRecentAsync(TestEventsSince(now.AddMinutes(1)))).Should().BeEmpty();
         }
         finally
         {
@@ -51,7 +51,7 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             await ApplyMigrationAsync(schema);
             var store = new PostgresOpsExternalEventStore(new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
             var now = DateTimeOffset.UtcNow;
-            await store.AppendAsync(new OpsExternalEvent("expired", now, "{}"));
+            await store.AppendAsync(new OpsExternalEvent("expired", now, """{"source":"test"}"""));
             await using (var connection = await fixture.DataSource.OpenConnectionAsync())
             await using (var command = connection.CreateCommand())
             {
@@ -59,14 +59,59 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
                 await command.ExecuteNonQueryAsync();
             }
 
-            await store.AppendAsync(new OpsExternalEvent("current", now, "{}"));
-            (await store.ReadRecentAsync(now.AddMinutes(-1))).Should().ContainSingle().Which.Id.Should().Be("current");
+            await store.AppendAsync(new OpsExternalEvent("current", now, """{"source":"test"}"""));
+            (await store.ReadRecentAsync(TestEventsSince(now.AddMinutes(-1)))).Should().ContainSingle().Which.Id.Should().Be("current");
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    [IntegrationTest]
+    public async Task ReadRecentAsync_PagesThroughTheRequestedKinds_InOrderWithoutGapsOrRepeats()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsExternalEventStoreTests));
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresOpsExternalEventStore(new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var (id, age, body) in new[]
+            {
+                ("d-oldest", 3, """{"source":"any-type","detail-type":"whatever"}"""),
+                ("a-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+                ("b-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+                ("c-other-type", 1, """{"source":"one-type","detail-type":"unwanted"}"""),
+                ("e-other-source", 1, """{"source":"unlisted","detail-type":"wanted"}"""),
+                ("f-newest", 0, """{"source":"one-type","detail-type":"wanted"}"""),
+            })
+            {
+                await store.AppendAsync(new OpsExternalEvent(id, now.AddMinutes(-age), body));
+            }
+
+            var query = new OpsExternalEventQuery
+            {
+                Since = now.AddHours(-1),
+                Kinds = [new("one-type", "wanted"), new("any-type")],
+                PageSize = 2,
+            };
+            var first = await store.ReadRecentAsync(query);
+            var second = await store.ReadRecentAsync(query with { After = first[^1] });
+            var third = await store.ReadRecentAsync(query with { After = second[^1] });
+
+            first.Select(e => e.Id).Should().Equal("f-newest", "a-same-time");
+            second.Select(e => e.Id).Should().Equal("b-same-time", "d-oldest");
+            third.Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static OpsExternalEventQuery TestEventsSince(DateTimeOffset since)
+        => new() { Since = since, Kinds = [new OpsExternalEventKind("test")] };
 
     private async Task ApplyMigrationAsync(string schema)
     {

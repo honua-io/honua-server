@@ -17,6 +17,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
@@ -88,5 +89,30 @@ public sealed partial class OpsFindingsServiceTests
             item => item.SourceId == OpsFindingsService.CatalogRollbackSourceId);
         Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, source.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.SourceUnavailable, source.ReasonCodes);
+    }
+
+    [UnitTheory]
+    [InlineData(ICatalogActivationWatchStore.ReadLimit, EvidencePostureVocabulary.Completeness.Partial)]
+    [InlineData(ICatalogActivationWatchStore.ReadLimit - 1, EvidencePostureVocabulary.Completeness.Complete)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_CatalogRollbackReadAtItsLimit_PublishesPartialEvidence(int rollbacks, string expected)
+    {
+        var store = Substitute.For<ICatalogActivationWatchStore>();
+        store.ReadRecentRollbacksAsync(default).ReturnsForAnyArgs(Enumerable.Range(1, rollbacks)
+            .Select(id => new CatalogActivationWatch
+            {
+                Id = id, Revision = id, ExpectedEtag = "etag", ActivatedAt = DateTimeOffset.UtcNow, ChangeId = $"catalog-watch-{id}",
+            }).ToArray());
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(), new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            extendedSignals: new OpsFindingsExtendedSignals { CatalogActivationWatches = store });
+
+        var evaluation = await service.EvaluateWithEvidenceAsync();
+
+        var source = Assert.Single(evaluation.Posture.Sources,
+            item => item.SourceId == OpsFindingsService.CatalogRollbackSourceId);
+        Assert.Equal(expected, source.Completeness);
     }
 }

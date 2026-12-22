@@ -42,7 +42,7 @@ internal static class OpsExternalEventMapper
         var externalEvent = ParseEnvelope(body);
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
-        if (Text(root, "source") == "honua.watchdog")
+        if (IsOfKind(root, OpsWatchdogEventMapper.IncidentKind))
         {
             return OpsWatchdogEventMapper.Map(root);
         }
@@ -76,9 +76,14 @@ internal static class OpsExternalEventMapper
     }
 
     internal static IReadOnlyList<OpsFinding> MapRecent(IReadOnlyList<OpsExternalEvent> events, DateTimeOffset now)
+        => Consolidate(MapEach(events.DistinctBy(e => e.Id), now).ToArray(), now);
+
+    internal static IEnumerable<OpsFinding> MapEach(IEnumerable<OpsExternalEvent> events, DateTimeOffset now)
+        => events.Where(e => e.OccurredAt <= now).Select(e => Map(e.Body)).OfType<OpsFinding>();
+
+    // Turns the finding of each event into one finding per open condition.
+    internal static IReadOnlyList<OpsFinding> Consolidate(IReadOnlyList<OpsFinding> mapped, DateTimeOffset now)
     {
-        var mapped = events.DistinctBy(e => e.Id).Where(e => e.OccurredAt <= now)
-            .Select(e => Map(e.Body)).OfType<OpsFinding>().ToArray();
         var findings = mapped.Where(f => StateFamily(f) is null)
             .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
@@ -167,33 +172,45 @@ internal static class OpsExternalEventMapper
         _ => null,
     };
 
-    private static Template? SelectTemplate(JsonElement root, JsonElement detail)
-    {
-        var source = Text(root, "source");
-        var type = Text(root, "detail-type");
-        return source switch
-        {
-            "aws.ecs" when type == "ECS Task State Change" => TaskTemplate(detail),
-            "aws.ecs" when type == "ECS Deployment State Change" => DeploymentTemplate(detail),
-            "aws.backup" when IsFailure(Text(detail, "state")) => type switch
-            {
-                "Backup Job State Change" => Warning("backup-job-failed", "A backup did not finish", "AWS Backup reported a failed, expired or aborted backup. Check the backup job and verify that a recent recovery point exists."),
-                "Copy Job State Change" => Warning("backup-copy-failed", "A backup copy did not finish", "The backup copy failed. The source recovery point may still exist; check the destination vault and copy-job permissions."),
-                _ => null,
-            },
-            "aws.batch" when type == "Batch Job State Change" && Text(detail, "status") == "FAILED" =>
-                Warning("gp-job-failed", "A processing job failed", "AWS Batch reported a failed job. Check the job's stopped reason and input before retrying; no automatic retry was requested."),
-            "aws.rds" => RdsTemplate(detail),
-            "aws.acm" => CertificateTemplate(type),
-            "aws.health" when type == "AWS Health Event" => Text(detail, "statusCode") == "closed"
-                ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
-                : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action."),
-            "aws.ce" when type.Contains("Anomaly", StringComparison.OrdinalIgnoreCase) =>
-                Warning(OpsCostAnomaly.Rule, "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes."),
-            "aws.cloudwatch" when type == "CloudWatch Alarm State Change" => AlarmTemplate(detail),
-            _ => null,
-        };
-    }
+    private sealed record TemplateSelector(OpsExternalEventKind Kind, Func<JsonElement, Template?> Select);
+
+    private static readonly TemplateSelector[] TemplateSelectors =
+    [
+        new(new("aws.ecs", "ECS Task State Change"), TaskTemplate),
+        new(new("aws.ecs", "ECS Deployment State Change"), DeploymentTemplate),
+        new(new("aws.backup", "Backup Job State Change"), detail => IsFailure(Text(detail, "state"))
+            ? Warning("backup-job-failed", "A backup did not finish", "AWS Backup reported a failed, expired or aborted backup. Check the backup job and verify that a recent recovery point exists.")
+            : null),
+        new(new("aws.backup", "Copy Job State Change"), detail => IsFailure(Text(detail, "state"))
+            ? Warning("backup-copy-failed", "A backup copy did not finish", "The backup copy failed. The source recovery point may still exist; check the destination vault and copy-job permissions.")
+            : null),
+        new(new("aws.batch", "Batch Job State Change"), detail => Text(detail, "status") == "FAILED"
+            ? Warning("gp-job-failed", "A processing job failed", "AWS Batch reported a failed job. Check the job's stopped reason and input before retrying; no automatic retry was requested.")
+            : null),
+        new(new("aws.rds"), RdsTemplate),
+        new(new("aws.acm", "ACM Certificate Approaching Expiration"), _ =>
+            Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM.")),
+        new(new("aws.acm", "ACM Certificate Renewal Action Required"), _ =>
+            Warning("certificate-renewal-action-required", "A TLS certificate cannot renew without action", "ACM could not renew the certificate on its own. Check its DNS validation records or reimport the customer-supplied certificate before it expires.")),
+        new(new("aws.acm", "ACM Certificate Expired"), _ =>
+            new("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.") { Severity = OpsFindingSeverity.Critical }),
+        new(new("aws.health", "AWS Health Event"), detail => Text(detail, "statusCode") == "closed"
+            ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
+            : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action.")),
+        new(new("aws.ce", "Anomaly Detected"), _ =>
+            Warning(OpsCostAnomaly.Rule, "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes.")),
+        new(new("aws.cloudwatch", "CloudWatch Alarm State Change"), AlarmTemplate),
+    ];
+
+    internal static readonly IReadOnlyList<OpsExternalEventKind> FindingKinds =
+        [OpsWatchdogEventMapper.IncidentKind, .. TemplateSelectors.Select(static selector => selector.Kind)];
+
+    internal static bool IsOfKind(JsonElement envelope, OpsExternalEventKind kind)
+        => Text(envelope, "source") == kind.Source
+            && (kind.DetailType is null || Text(envelope, "detail-type") == kind.DetailType);
+
+    private static Template? SelectTemplate(JsonElement envelope, JsonElement detail)
+        => TemplateSelectors.FirstOrDefault(selector => IsOfKind(envelope, selector.Kind))?.Select(detail);
 
     private static Template? TaskTemplate(JsonElement detail)
     {
@@ -221,14 +238,6 @@ internal static class OpsExternalEventMapper
             ? Warning("ecs-task-stopped", "A server task stopped with an error", "Inspect the stopped-task reason and active deployment. Repeated failures may indicate a crash loop.")
             : null;
     }
-
-    private static Template? CertificateTemplate(string type) => type switch
-    {
-        "ACM Certificate Approaching Expiration" => Warning("certificate-expiring", "A TLS certificate is approaching expiration", "Check the certificate's renewal status and DNS validation. Imported or customer-supplied certificates do not automatically renew through ACM."),
-        "ACM Certificate Renewal Action Required" => Warning("certificate-renewal-action-required", "A TLS certificate cannot renew without action", "ACM could not renew the certificate on its own. Check its DNS validation records or reimport the customer-supplied certificate before it expires."),
-        "ACM Certificate Expired" => new("certificate-expired", "A TLS certificate has expired", "Clients reject connections that use this certificate. Renew or reimport it and attach the new certificate to the load balancer or distribution.") { Severity = OpsFindingSeverity.Critical },
-        _ => null,
-    };
 
     private static Template? DeploymentTemplate(JsonElement detail) => Text(detail, "eventName") switch
     {

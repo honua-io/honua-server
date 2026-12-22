@@ -17,11 +17,16 @@ internal sealed partial class OpsFindingsService
     // Long-queued or long-running jobs can fail days after they were created.
     private static readonly TimeSpan FailedJobCreatedWindow = TimeSpan.FromDays(7);
 
+    private const string JobStoreBackendId = "execution-job-store";
+
     private const int FailedJobPageSize = 200;
 
     private const int FailedJobPageLimit = 10;
 
-    internal static async Task<List<ExecutionJobRecord>> QueryRecentFailedJobsAsync(
+    // Truncated when the page limit was reached with failed jobs still unread.
+    internal sealed record RecentFailedJobs(List<ExecutionJobRecord> Jobs, bool Truncated);
+
+    internal static async Task<RecentFailedJobs> QueryRecentFailedJobsAsync(
         IExecutionJobStore jobStore,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -39,32 +44,37 @@ internal sealed partial class OpsFindingsService
             }, cancellationToken).ConfigureAwait(false);
             if (page?.Items is null)
             {
-                break;
+                return new(recentFailures, Truncated: false);
             }
 
             recentFailures.AddRange(page.Items.Where(job => job.UpdatedAt >= now - FailedJobWindow));
             cursor = page.NextCursor;
             if (cursor is null)
             {
-                break;
+                return new(recentFailures, Truncated: false);
             }
         }
 
-        return recentFailures;
+        return new(recentFailures, Truncated: true);
     }
 
-    private async Task EvaluateFailedJobsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
+    private async Task<EvidenceSourceEnvelope> EvaluateFailedJobsAsync(
+        DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
         if (_jobStore is null)
         {
-            return;
+            return BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, configured: false, now);
         }
 
         var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
 
-        findings.AddRange(recentFailures
+        findings.AddRange(recentFailures.Jobs
             .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
+
+        return recentFailures.Truncated
+            ? BuildTruncatedStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, now)
+            : BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, JobStoreBackendId, configured: true, now);
     }
 
     private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures)

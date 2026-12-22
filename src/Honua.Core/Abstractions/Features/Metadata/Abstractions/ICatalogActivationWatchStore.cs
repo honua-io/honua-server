@@ -18,6 +18,9 @@ public sealed record CatalogRollbackRequest(long ActivationId, string Reason);
 
 public interface ICatalogActivationWatchStore
 {
+    // The most watches one read returns.
+    const int ReadLimit = 128;
+
     Task<IReadOnlyList<CatalogActivationWatch>> ReadPendingAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<CatalogActivationWatch>> ReadRecentRollbacksAsync(CancellationToken cancellationToken = default);

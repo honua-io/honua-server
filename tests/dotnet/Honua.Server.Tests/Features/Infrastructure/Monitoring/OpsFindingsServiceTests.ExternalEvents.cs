@@ -1,0 +1,114 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.ControlPlane;
+using Honua.Core.Features.Observability.Abstractions;
+using Honua.Db.Postgres.Features.Observability;
+using Honua.Infrastructure.Monitoring;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
+
+namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
+
+public sealed partial class OpsFindingsServiceTests
+{
+    private const string WatchdogObservation =
+        """{"source":"honua.watchdog","detail-type":"Honua watchdog observation","detail":{"schemaVersion":1}}""";
+
+    private const string FinishedBatchJob =
+        """{"source":"aws.batch","detail-type":"Batch Job State Change","detail":{"status":"SUCCEEDED"}}""";
+
+    private const string FailedBatchJob =
+        """{"source":"aws.batch","detail-type":"Batch Job State Change","detail":{"status":"FAILED"}}""";
+
+    private const string ActiveAlarm =
+        """{"source":"aws.cloudwatch","detail-type":"CloudWatch Alarm State Change","detail":{"state":{"value":"ALARM"}}}""";
+
+    [IntegrationTheory]
+    [InlineData(WatchdogObservation)]
+    [InlineData(FinishedBatchJob)]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_AlarmOlderThanManyEventsWithoutFindings_KeepsTheAlarmAndCompleteEvidence(string laterEvent)
+        => WithExternalEventStoreAsync(async database =>
+        {
+            await database.SeedAsync(ActiveAlarm, count: 1, age: TimeSpan.FromDays(5));
+            await database.SeedAsync(laterEvent, count: 2500, age: TimeSpan.FromDays(4));
+
+            var evaluation = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Contains(evaluation.Findings, finding => finding.Rule == "cloudwatch-alarm");
+            Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, ExternalEventCompleteness(evaluation));
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_MoreReportableEventsThanOnePassKeeps_PublishesPartialEvidence()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            await database.SeedAsync(ActiveAlarm, count: 1, age: TimeSpan.FromDays(5));
+            await database.SeedAsync(FailedBatchJob, count: 10_000, age: TimeSpan.FromDays(4));
+
+            var evaluation = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, ExternalEventCompleteness(evaluation));
+        });
+
+    private static Task<OpsFindingsEvaluation> EvaluateExternalEventsAsync(IOpsExternalEventStore store)
+        => new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(), new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            extendedSignals: new OpsFindingsExtendedSignals { ExternalEventStore = store }).EvaluateWithEvidenceAsync();
+
+    private static string ExternalEventCompleteness(OpsFindingsEvaluation evaluation)
+        => Assert.Single(evaluation.Posture.Sources,
+            source => source.SourceId == EvidencePostureVocabulary.SourceIds.FindingsExternalEvents).Completeness;
+
+    private static async Task WithExternalEventStoreAsync(Func<ExternalEventDatabase, Task> test)
+    {
+        var fixture = new PostgresFixture();
+        await fixture.InitializeAsync();
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(OpsFindingsServiceTests));
+        try
+        {
+            var migration = await File.ReadAllTextAsync(
+                RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "161_CreateOpsExternalEvents.sql"));
+            await using (var command = fixture.DataSource.CreateCommand(
+                migration.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal)))
+            {
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await test(new ExternalEventDatabase(fixture, schema));
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private sealed class ExternalEventDatabase(PostgresFixture fixture, string schema)
+    {
+        public IOpsExternalEventStore Store { get; } = new PostgresOpsExternalEventStore(
+            new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
+
+        public async Task SeedAsync(string envelope, int count, TimeSpan age)
+        {
+            await using var command = fixture.DataSource.CreateCommand($"""
+                INSERT INTO "{schema}".ops_external_events (event_id, occurred_at, body)
+                SELECT id, occurred_at, @envelope::jsonb || jsonb_build_object('id', id, 'time', occurred_at, 'resources', jsonb_build_array('arn:test'))
+                FROM (
+                    SELECT gen_random_uuid()::text AS id, now() - @age + make_interval(secs => number) AS occurred_at
+                    FROM generate_series(1, @count) AS number
+                ) AS seeded
+                """);
+            command.Parameters.AddWithValue("envelope", envelope);
+            command.Parameters.AddWithValue("age", age);
+            command.Parameters.AddWithValue("count", count);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+}

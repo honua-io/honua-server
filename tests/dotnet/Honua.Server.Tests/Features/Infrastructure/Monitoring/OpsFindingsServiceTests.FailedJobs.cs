@@ -83,6 +83,27 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Contains(jobFindings, f => f.Subject.WorkloadId == "test-workload");
     }
 
+    [UnitTheory]
+    [InlineData(true, EvidencePostureVocabulary.Completeness.Partial)]
+    [InlineData(false, EvidencePostureVocabulary.Completeness.Complete)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_FailedJobPages_PublishPartialEvidenceOnlyWhenPagesRemainUnread(bool hasMorePages, string expected)
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage
+            {
+                Items = [BuildJob("failed", ExecutionJobStatus.Failed, "aws-batch")],
+                NextCursor = hasMorePages ? "next" : null,
+            });
+
+        var evaluation = await CreateService(jobStore: jobStore).EvaluateWithEvidenceAsync();
+
+        var source = Assert.Single(evaluation.Posture.Sources,
+            item => item.SourceId == EvidencePostureVocabulary.SourceIds.FindingsGpQueue);
+        Assert.Equal(expected, source.Completeness);
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task OpsHealthSnapshot_WithFailedFileImportInLast24h_ReportsFailedCountsAndDegradesOverallStatus()

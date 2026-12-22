@@ -30,7 +30,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
             SELECT id, revision, expected_etag, activated_at, rollback_revision, rollback_change_id, rollback_reason
               FROM {ActivationWatchesTable}
              WHERE environment = @environment AND {statePredicate}
-             ORDER BY id DESC LIMIT 128
+             ORDER BY id DESC LIMIT {ICatalogActivationWatchStore.ReadLimit}
             """, connection);
         command.Parameters.AddWithValue("environment", _environment);
         var watches = new List<CatalogActivationWatch>();
