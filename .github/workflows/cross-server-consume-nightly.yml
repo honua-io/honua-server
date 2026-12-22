@@ -79,3 +79,11 @@ jobs:
       - name: Fail on consume test failure
         if: steps.consume-tests.outcome == 'failure'
         run: exit 1
+
+      - name: Assert cross-server consume tests executed
+        if: steps.consume-tests.outcome == 'success'
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Cross-server consume nightly" \
+            --trx artifacts/cross-server-consume/cross-server-consume.trx \
+            --min-passed 1

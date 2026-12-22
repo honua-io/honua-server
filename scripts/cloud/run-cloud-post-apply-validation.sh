@@ -192,6 +192,8 @@ if [[ -n "$TF_OUTPUT_JSON" ]]; then
     set_from_tf_candidates HONUA_SCALE_TEST_SERVICE_ID scale_test_service_id
 fi
 
+apply_platform_capability_defaults
+
 if [[ -z "${HONUA_CLOUD_TEST_BASE_URL:-}" ]]; then
     echo "HONUA_CLOUD_TEST_BASE_URL is required." >&2
     usage

@@ -36,9 +36,24 @@ def image_labels(reference, label):
                              '--format', '{{json .Image}}'], capture_output=True, text=True, check=True)
     found = set()
 
+    def is_attestation(entry):
+        if not isinstance(entry, dict):
+            return False
+        annotations = entry.get('annotations') or {}
+        if isinstance(annotations, dict) and annotations.get('vnd.docker.reference.type') == 'attestation-manifest':
+            return True
+        platform = entry.get('platform')
+        if isinstance(platform, dict) and platform.get('os') == 'unknown' and platform.get('architecture') == 'unknown':
+            return True
+        return False
+
     def visit(value):
         if isinstance(value, dict):
+            if is_attestation(value):
+                return
             for key, child in value.items():
+                if key.lower() == 'unknown/unknown' or is_attestation(child):
+                    continue
                 if key.lower() == 'config' and isinstance(child, dict):
                     labels = child.get('Labels') or child.get('labels') or {}
                     found.add(labels.get(label))

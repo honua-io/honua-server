@@ -196,7 +196,13 @@ else
 fi
 
 # Cleanup function
+TEST_PARAMS_FILE="docker/cite/ogc-api-features/config/test-params.xml"
+TEST_PARAMS_BACKUP=""
 cleanup() {
+    if [[ -n "$TEST_PARAMS_BACKUP" && -f "$TEST_PARAMS_BACKUP" ]]; then
+        mv "$TEST_PARAMS_BACKUP" "$TEST_PARAMS_FILE"
+        TEST_PARAMS_BACKUP=""
+    fi
     if [[ "$CLEANUP" == "true" && "$INTERACTIVE" == "false" ]]; then
         echo -e "\n${YELLOW}🧹 Cleaning up containers and networks...${NC}"
         $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" down --remove-orphans --volumes 2>/dev/null || true
@@ -340,11 +346,29 @@ if ! curl -s -f "$HONUA_BASE_URL/ogc/features/conformance" > "$CITE_RESULTS_DIR/
     exit 1
 fi
 
-# Update test parameters with current profile
+# Update test parameters with current profile without mutating the tracked copy permanently.
 if [[ "$PROFILE" != "default" ]]; then
     echo -e "${YELLOW}Using CITE profile: $PROFILE${NC}"
-    # Update test-params.xml with the specified profile
-    sed -i "s/<parsers:profile>.*<\/parsers:profile>/<parsers:profile>$PROFILE<\/parsers:profile>/" docker/cite/ogc-api-features/config/test-params.xml
+    TEST_PARAMS_BACKUP="$(mktemp)"
+    cp "$TEST_PARAMS_FILE" "$TEST_PARAMS_BACKUP"
+    python3 - "$TEST_PARAMS_FILE" "$PROFILE" <<'PY'
+import re, sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+path = Path(sys.argv[1])
+profile = escape(sys.argv[2])
+text = path.read_text(encoding="utf-8")
+updated, count = re.subn(
+    r"<parsers:profile>.*?</parsers:profile>",
+    lambda _: f"<parsers:profile>{profile}</parsers:profile>",
+    text,
+    flags=re.DOTALL,
+)
+if count == 0:
+    raise SystemExit(f"Missing <parsers:profile> element in {path}")
+path.write_text(updated, encoding="utf-8")
+PY
 fi
 
 # Run CITE tests

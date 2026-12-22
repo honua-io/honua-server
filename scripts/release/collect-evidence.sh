@@ -104,15 +104,25 @@ jq -n \
       + [ $reg.sdk[] | merge(.; $sdkById[.id]) ]
       + [ $reg.repositoryLanes[] | merge(.; null) ]
     ),
-    releaseLaneCriteria: [
-      { id: "release-candidate-image-compatibility",
-        requirement: "Cross-repo compatibility train passes against the release-candidate image.",
-        conclusion: (if ([ $reg.integration[] | select(.id|startswith("server-")) | $intByeId[.id].conclusion ]
-                          | all(. == "success")) then "success" else "missing" end) },
-      { id: "release-evidence-pack",
-        requirement: "Release manifest, smoke results, and source-backed feature map are attached.",
-        conclusion: "success" }
-    ]
+    releaseLaneCriteria: (
+      [ $reg.integration[] | select(.id|startswith("server-")) | $intByeId[.id].conclusion ] as $server_conclusions |
+      [
+        ($reg.integration[] | select(.refactorPending != true and .mode != "manual") | $intByeId[.id].conclusion),
+        ($reg.sdk[] | select(.refactorPending != true and .mode != "manual") | $sdkById[.id].conclusion)
+      ] as $required_conclusions |
+      [
+        { id: "release-candidate-image-compatibility",
+          requirement: "Cross-repo compatibility train passes against the release-candidate image.",
+          conclusion: (if ($server_conclusions | length) > 0 and ($server_conclusions | all(. == "success"))
+                       then "success" else "missing" end) },
+        { id: "release-evidence-pack",
+          requirement: "Release manifest, smoke results, and source-backed feature map are attached.",
+          conclusion: (if ($server_conclusions | length) > 0
+                          and ($required_conclusions | all(. != null))
+                          and ($server_conclusions | all(. == "success"))
+                       then "success" else "missing" end) }
+      ]
+    )
   }
 ' >"$OUTPUT"
 

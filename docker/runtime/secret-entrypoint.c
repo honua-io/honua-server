@@ -38,7 +38,7 @@ static char *read_secret(const char *path)
     }
     fclose(file);
     if (value != NULL) {
-        while (length > 0 && value[length - 1] == '\n')
+        while (length > 0 && (value[length - 1] == '\n' || value[length - 1] == '\r'))
             --length;
         value[length] = '\0';
     }
@@ -99,13 +99,35 @@ static int load_database_password(void)
     const char *connection = getenv("ConnectionStrings__DefaultConnection");
     if (connection == NULL)
         connection = "";
-    size_t capacity = strlen(connection) + strlen(password) + sizeof(";Password=");
+    size_t pw_len = strlen(password);
+    size_t quotes = 0;
+    int needs_quote = (password[0] == ' ' || password[0] == '\t' || password[pw_len - 1] == ' ' || password[pw_len - 1] == '\t');
+    for (size_t i = 0; i < pw_len; ++i) {
+        if (password[i] == '\'') {
+            ++quotes;
+            needs_quote = 1;
+        } else if (password[i] == ';' || password[i] == '"' || password[i] == '=') {
+            needs_quote = 1;
+        }
+    }
+    size_t formatted_len = pw_len + quotes + (needs_quote ? 2 : 0);
+    size_t capacity = strlen(connection) + sizeof(";Password=") + formatted_len;
     char *value = malloc(capacity);
     if (value == NULL) {
         free(password);
         return 1;
     }
-    snprintf(value, capacity, "%s;Password=%s", connection, password);
+    size_t offset = (size_t)snprintf(value, capacity, "%s;Password=", connection);
+    if (needs_quote)
+        value[offset++] = '\'';
+    for (size_t i = 0; i < pw_len; ++i) {
+        if (password[i] == '\'')
+            value[offset++] = '\'';
+        value[offset++] = password[i];
+    }
+    if (needs_quote)
+        value[offset++] = '\'';
+    value[offset] = '\0';
     int result = setenv("ConnectionStrings__DefaultConnection", value, 1);
     free(value);
     free(password);

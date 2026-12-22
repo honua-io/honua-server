@@ -581,7 +581,21 @@ class SoakDriver:
         injected_at = utcnow()
         command = ["docker", "compose", "-f", self.args.compose_file, "restart", self.args.compose_service]
         start = time.monotonic()
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=self.args.recovery_timeout,
+            )
+        except subprocess.TimeoutExpired:
+            self.recovery = {
+                "status": "failed",
+                "reason": f"{' '.join(command)} timed out after {self.args.recovery_timeout}s",
+                "injectedAt": iso(injected_at),
+            }
+            return
         if result.returncode != 0:
             self.recovery = {
                 "status": "failed",

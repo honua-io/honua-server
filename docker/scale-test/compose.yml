@@ -48,7 +48,6 @@ services:
       # Database connection (shared)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"
       # Scale-out specific configuration
-      HONUA_INSTANCE_ID: "${HOSTNAME:-scale-test}"
       HONUA_ENABLE_METRICS: "true"
       HONUA_ENABLE_TRACING: "true"
       # The fixture launcher supplies an explicit admin credential.
@@ -100,7 +99,6 @@ services:
       # Database connection (shared unless overridden for negative canary rehearsal)
       ConnectionStrings__DefaultConnection: "Host=postgres;Database=honua_scale_test;Username=honua_user;Password=honua_password"
       # Scale-out specific configuration
-      HONUA_INSTANCE_ID: "${HOSTNAME:-scale-test-canary}"
       HONUA_ENABLE_METRICS: "true"
       HONUA_ENABLE_TRACING: "true"
       # The fixture launcher supplies an explicit admin credential.
@@ -186,6 +184,7 @@ services:
     volumes:
       - ./prometheus/scale-test.yml:/etc/prometheus/prometheus.yml:ro
       - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts/alerts.yml:ro
+      - ${HONUA_SCALE_TEST_SCRAPE_KEY_FILE:-/dev/null}:/etc/prometheus/secrets/honua-scrape-key:ro
       - prometheus_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'

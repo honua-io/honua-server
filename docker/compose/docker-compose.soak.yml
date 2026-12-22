@@ -46,7 +46,6 @@ services:
       - kms
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ASPNETCORE_URLS: "http://+:8080"
       PUBLIC_BASE_URL: "http://localhost:${SOAK_SERVER_PORT:-5000}"
       AllowedHosts: "localhost;127.0.0.1"
       HostValidation__AllowedHosts__0: "localhost"

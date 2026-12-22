@@ -7,7 +7,19 @@ import re
 from pathlib import Path
 
 
-def verify(report: dict, *, transport: str, base_url: str, sdk_source: str) -> None:
+DEFAULT_MAX_CONTRACTS_SKIPPED = 2
+
+
+def verify(
+    report: dict,
+    *,
+    transport: str,
+    base_url: str,
+    sdk_source: str,
+    max_skipped: int = DEFAULT_MAX_CONTRACTS_SKIPPED,
+) -> None:
+    if max_skipped < 0:
+        raise ValueError("max_skipped must be non-negative")
     if transport not in {"rest", "grpc-web"} or not re.fullmatch(r"[0-9a-f]{40}", sdk_source):
         raise ValueError("Expected a supported transport and exact SDK source SHA")
     expected_surface = f"honua-mcp standalone → {base_url} (live public FeatureServer, no Honua surfaces)"
@@ -34,6 +46,14 @@ def verify(report: dict, *, transport: str, base_url: str, sdk_source: str) -> N
 
     if summary["contractsPassed"] != summary["contractsChecked"]:
         raise ValueError("MCP checked contracts must all pass; skipped contracts are counted separately")
+    skipped = summary.get("contractsSkipped", 0)
+    if type(skipped) is not int or skipped < 0:
+        raise ValueError("MCP report contractsSkipped must be a non-negative integer")
+    if skipped > max_skipped or skipped >= summary["contractsChecked"]:
+        raise ValueError(
+            f"MCP report skipped {skipped} contract(s), exceeding allowed bound "
+            f"(max {max_skipped}, strictly below {summary['contractsChecked']} checked)"
+        )
 
 
 def main() -> None:
@@ -42,8 +62,15 @@ def main() -> None:
     parser.add_argument("--transport", required=True, choices=["rest", "grpc-web"])
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--sdk-source", required=True)
+    parser.add_argument("--max-skipped", type=int, default=DEFAULT_MAX_CONTRACTS_SKIPPED)
     args = parser.parse_args()
-    verify(json.loads(args.report.read_text()), transport=args.transport, base_url=args.base_url, sdk_source=args.sdk_source)
+    verify(
+        json.loads(args.report.read_text()),
+        transport=args.transport,
+        base_url=args.base_url,
+        sdk_source=args.sdk_source,
+        max_skipped=args.max_skipped,
+    )
     print(f"Verified live {args.transport} MCP certification at SDK {args.sdk_source}")
 
 

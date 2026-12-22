@@ -204,7 +204,7 @@ def main():
     package(args.output, images, args.version)
     if console is not None:
         add_console_bundle(args.output, console)
-    with tarfile.open(args.output.with_suffix('.tar.gz'), 'w:gz') as archive:
+    with tarfile.open(args.output.parent / f"{args.output.name}.tar.gz", 'w:gz') as archive:
         for file in sorted(args.output.iterdir()):
             archive.add(file, arcname=file.name)
 
