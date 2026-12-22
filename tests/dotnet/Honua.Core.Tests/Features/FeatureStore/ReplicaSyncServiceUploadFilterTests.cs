@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.FeatureStore;
 
@@ -94,6 +95,97 @@ public sealed class ReplicaSyncServiceUploadFilterTests
         applier.LastRollbackOnFailure.Should().BeFalse("rollbackOnFailure defaults to false (best-effort per-row)");
     }
 
+    [UnitTest]
+    public async Task ApplyUpload_PassesExcludeOriginReplicaId_SoOwnLaterWriteDoesNotHidePeerEdit()
+    {
+        var (tracker, capturedExclude) = CreateOriginAwareTracker(
+            PeerChange(11, "replica-2"),
+            PeerChange(12, "replica-1"));
+        var service = new ReplicaSyncService(tracker, new NoReviewConflictRepository(), NullLogger<ReplicaSyncService>.Instance);
+        var edits = ImmutableArray.Create(
+            new ReplicaUploadEdit(FeatureEditOperationKind.Update, ObjectId: 42, Payload: null));
+
+        var report = await service.ApplyUploadAsync(CreateRequest(edits), new CountingEditApplier());
+
+        capturedExclude().Should().Be("replica-1");
+        report.Conflicts.Should().ContainSingle(c => c.ObjectId == 42 && c.ServerOperation == FeatureChangeOperation.Update);
+    }
+
+    [UnitTest]
+    public async Task ApplyUpload_ManualReviewRequestedWithoutReviewSupport_UsesLwwAttributionAndSnapshotPreconditions()
+    {
+        var (tracker, _) = CreateOriginAwareTracker(PeerChange(11, "replica-2"));
+        var capturer = CreateSplitTokenCapturer();
+        var service = new ReplicaSyncService(tracker, new NoReviewConflictRepository(), NullLogger<ReplicaSyncService>.Instance);
+        var applier = new CountingEditApplier();
+        var edits = ImmutableArray.Create(
+            new ReplicaUploadEdit(FeatureEditOperationKind.Update, ObjectId: 99, Payload: null),
+            new ReplicaUploadEdit(FeatureEditOperationKind.Update, ObjectId: 42, Payload: null));
+        var request = new ReplicaSyncRequest(
+            ReplicaId: "replica-1",
+            ServiceId: "svc-1",
+            Direction: ReplicaSyncDirection.Upload,
+            BaseGeneration: 10,
+            LayerEdits: ImmutableArray.Create(new ReplicaUploadLayerEdits(PublicLayerId: 0, StorageLayerId: 10, edits)),
+            LastWriteWins: false);
+
+        var report = await service.ApplyUploadAsync(request, applier, serverStateCapturer: capturer);
+
+        applier.LastDispatchedObjectIds.Should().Equal([99L, 42L]);
+        applier.LastPreconditions.Should().ContainSingle(p => p.ObjectId == 42 && p.ExpectedStateToken == "tok-live");
+        report.Conflicts.Should().ContainSingle(c => c.ObjectId == 42 && c.Applied);
+    }
+
+    private static FeatureChange PeerChange(long generation, string originReplicaId) => new()
+    {
+        ChangeId = generation,
+        Generation = generation,
+        LayerId = 10,
+        ObjectId = 42,
+        Operation = FeatureChangeOperation.Update,
+        OriginReplicaId = originReplicaId,
+        ChangedAt = DateTimeOffset.UtcNow
+    };
+
+    private static (IChangeTracker Tracker, Func<string?> LastExclude) CreateOriginAwareTracker(params FeatureChange[] changes)
+    {
+        string? excludeSeen = null;
+        var tracker = Substitute.For<IChangeTracker>();
+        tracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>()).Returns(99L);
+        tracker.GetChangesSinceAsync(
+                Arg.Any<long>(),
+                Arg.Any<int[]>(),
+                Arg.Any<IReadOnlySet<long>?>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var since = call.ArgAt<long>(0);
+                var ids = call.ArgAt<IReadOnlySet<long>?>(2);
+                var exclude = call.ArgAt<string?>(3);
+                excludeSeen = exclude;
+                IReadOnlyList<FeatureChange> collapsed = changes
+                    .Where(c => c.Generation > since)
+                    .Where(c => exclude is null || !string.Equals(c.OriginReplicaId, exclude, StringComparison.Ordinal))
+                    .Where(c => ids is null || ids.Contains(c.ObjectId))
+                    .GroupBy(c => (c.LayerId, c.ObjectId))
+                    .Select(g => g.OrderByDescending(c => c.Generation).First())
+                    .ToArray();
+                return Task.FromResult(collapsed);
+            });
+        return (tracker, () => excludeSeen);
+    }
+
+    private static SplitTokenStateCapturer CreateSplitTokenCapturer() => new(
+        earlyTokens: new Dictionary<long, ReplicaConflictStateTokenCapture>
+        {
+            [42] = new("tok-early", 42),
+        },
+        capturedStates: new Dictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture>
+        {
+            [(0, 42)] = new("{\"name\":\"live\"}", "tok-live"),
+        });
+
     private static ReplicaSyncService CreateService(RecordingChangeTracker tracker)
         => new(tracker, new NoReviewConflictRepository(), NullLogger<ReplicaSyncService>.Instance);
 
@@ -145,11 +237,17 @@ public sealed class ReplicaSyncServiceUploadFilterTests
     {
         public bool? LastRollbackOnFailure { get; private set; }
 
+        public ImmutableArray<long?> LastDispatchedObjectIds { get; private set; } = ImmutableArray<long?>.Empty;
+
+        public ImmutableArray<FeatureEditPrecondition> LastPreconditions { get; private set; } = ImmutableArray<FeatureEditPrecondition>.Empty;
+
         public Task<ReplicaLayerApplyResult> ApplyAsync(
             ReplicaLayerEditBatch batch,
             CancellationToken cancellationToken = default)
         {
             LastRollbackOnFailure = batch.RollbackOnFailure;
+            LastDispatchedObjectIds = batch.Edits.Select(e => e.ObjectId).ToImmutableArray();
+            LastPreconditions = batch.Preconditions;
             var edits = batch.Edits;
             var result = new ReplicaLayerApplyResult(
                 batch.PublicLayerId,
@@ -212,5 +310,21 @@ public sealed class ReplicaSyncServiceUploadFilterTests
             ReplicaConflictResolution resolution,
             CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictResolutionOutcome(null, false));
+    }
+
+    private sealed class SplitTokenStateCapturer(
+        IReadOnlyDictionary<long, ReplicaConflictStateTokenCapture> earlyTokens,
+        IReadOnlyDictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture> capturedStates)
+        : IReplicaServerStateCapturer
+    {
+        public Task<IReadOnlyDictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture>> CaptureAsync(
+            ImmutableArray<ReplicaConflictCaptureTarget> targets,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(capturedStates);
+
+        public Task<IReadOnlyDictionary<long, ReplicaConflictStateTokenCapture>> CaptureTokensAsync(
+            ImmutableArray<ReplicaConflictCaptureTarget> targets,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(earlyTokens);
     }
 }
