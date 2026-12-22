@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -20,7 +21,11 @@ internal sealed partial class PostgresVersionManager
     {
         ValidateDifferencesRequest(request);
 
-        var version = await LoadVersionAsync(request.VersionId, cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
+
+        var scope = new VersionCommandScope(connection, transaction);
+        var version = await LoadVersionAsync(scope, request.VersionId, cancellationToken).ConfigureAwait(false);
         if (version is null || version.Value.State == VersionState.Deleted)
         {
             throw new InvalidOperationException($"Version {request.VersionId} does not exist.");
@@ -43,66 +48,82 @@ internal sealed partial class PostgresVersionManager
             Offset = request.Offset,
             Limit = request.Limit,
         };
-        return await QueryDifferencesPageAsync(filter, (fromMoment, toMoment), cancellationToken).ConfigureAwait(false);
+        var page = new DifferencesPageContext(filter, fromMoment, toMoment);
+        return await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<NpgsqlTransaction> BeginReadOnlySnapshotAsync(
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var transaction = await connection
+            .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+            .ConfigureAwait(false);
+        try
+        {
+            await using var readOnlyCommand = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
+            await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
-        DifferencesQueryFilter filter,
-        (long FromMoment, long ToMoment) moments,
+        NpgsqlTransaction transaction,
+        DifferencesPageContext page,
         CancellationToken cancellationToken)
     {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var layerFilters = await ResolveDifferenceLayerFiltersAsync(connection, filter, cancellationToken)
+        var layerFilters = await ResolveDifferenceLayerFiltersAsync(transaction, page.Filter, cancellationToken)
             .ConfigureAwait(false);
-        var querySpec = new ScopedDifferencesQuery(filter, layerFilters);
-        var totalCount = await CountDifferencesAsync(connection, querySpec, cancellationToken).ConfigureAwait(false);
-        var (items, exceeded) = await ReadDifferencePageAsync(connection, querySpec, cancellationToken)
+        var querySpec = new ScopedDifferencesQuery(page.Filter, layerFilters);
+        var totalCount = await CountDifferencesAsync(transaction, querySpec, cancellationToken).ConfigureAwait(false);
+        var (items, exceeded) = await ReadDifferencePageAsync(transaction, querySpec, cancellationToken)
             .ConfigureAwait(false);
 
         return new VersionDifferencesResult
         {
-            FromMoment = moments.FromMoment,
-            ToMoment = moments.ToMoment,
+            FromMoment = page.FromMoment,
+            ToMoment = page.ToMoment,
             Differences = items,
             ExceededTransferLimit = exceeded,
             TotalCount = totalCount,
         };
     }
 
-    private async Task<Dictionary<int, SqlFragment>> ResolveDifferenceLayerFiltersAsync(
-        NpgsqlConnection connection,
+    private async Task<Dictionary<int, SqlFragment?>?> ResolveDifferenceLayerFiltersAsync(
+        NpgsqlTransaction transaction,
         DifferencesQueryFilter filter,
         CancellationToken cancellationToken)
     {
-        var resolved = new Dictionary<int, SqlFragment>();
         if (_readSecurity is null)
         {
-            return resolved;
+            return null;
         }
 
+        var resolved = new Dictionary<int, SqlFragment?>();
         var layerIds = filter.LayerIds is { Count: > 0 }
             ? filter.LayerIds.Distinct().ToArray()
-            : await LoadOverlayLayerIdsAsync(connection, filter.VersionId, cancellationToken).ConfigureAwait(false);
+            : await LoadOverlayLayerIdsAsync(transaction, filter.VersionId, cancellationToken).ConfigureAwait(false);
         foreach (var layerId in layerIds)
         {
-            var enforced = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken)
+            resolved[layerId] = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken)
                 .ConfigureAwait(false);
-            if (enforced is not null)
-            {
-                resolved[layerId] = enforced;
-            }
         }
 
         return resolved;
     }
 
     private static async Task<int[]> LoadOverlayLayerIdsAsync(
-        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
         Guid versionId,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT DISTINCT layer_id FROM honua.version_edits WHERE version_id = $1", connection);
+            "SELECT DISTINCT layer_id FROM honua.version_edits WHERE version_id = $1", transaction.Connection, transaction);
         command.Parameters.AddWithValue(versionId);
         var ids = new List<int>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -154,20 +175,20 @@ internal sealed partial class PostgresVersionManager
     }
 
     private static async Task<int> CountDifferencesAsync(
-        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
         ScopedDifferencesQuery query,
         CancellationToken cancellationToken)
     {
         var (cteSql, parameters) = BuildScoredDifferencesSql(query.Filter, query.LayerFilters);
         await using var command = new NpgsqlCommand(
-            $"{cteSql} SELECT COUNT(*) FROM scored WHERE current_visible OR base_visible", connection);
+            $"{cteSql} SELECT COUNT(*) FROM scored WHERE current_visible OR base_visible", transaction.Connection, transaction);
         BindPositionalParameters(command, parameters);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long count ? (int)Math.Min(count, int.MaxValue) : 0;
     }
 
     private static async Task<(ImmutableArray<VersionDifferenceFeature> Items, bool Exceeded)> ReadDifferencePageAsync(
-        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
         ScopedDifferencesQuery query,
         CancellationToken cancellationToken)
     {
@@ -190,7 +211,7 @@ internal sealed partial class PostgresVersionManager
             LIMIT ${fetchIdx} OFFSET ${offsetIdx}
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         BindPositionalParameters(command, parameters);
         return await ExecuteDifferenceReaderAsync(command, query.Filter.Limit, cancellationToken).ConfigureAwait(false);
     }
@@ -218,7 +239,7 @@ internal sealed partial class PostgresVersionManager
 
     private static (string Sql, List<object> Parameters) BuildScoredDifferencesSql(
         DifferencesQueryFilter filter,
-        Dictionary<int, SqlFragment> layerFilters)
+        Dictionary<int, SqlFragment?>? layerFilters)
     {
         var parameters = new List<object> { filter.VersionId, filter.Operations };
         var clauses = new List<string>(4) { "ve.version_id = $1", "ve.operation = ANY($2)" };
@@ -251,14 +272,19 @@ internal sealed partial class PostgresVersionManager
         return (sql, parameters);
     }
 
-    private static string BuildImageVisibilitySql(
-        Dictionary<int, SqlFragment> layerFilters,
+    internal static string BuildImageVisibilitySql(
+        Dictionary<int, SqlFragment?>? layerFilters,
         OverlayImageKind image,
         List<object> parameters)
     {
-        if (layerFilters.Count == 0)
+        if (layerFilters is null)
         {
             return "TRUE";
+        }
+
+        if (layerFilters.Count == 0)
+        {
+            return "FALSE";
         }
 
         var branches = new List<string>(layerFilters.Count + 1);
@@ -266,11 +292,17 @@ internal sealed partial class PostgresVersionManager
         {
             parameters.Add(layerId);
             var layerIdx = parameters.Count;
+            if (fragment is null)
+            {
+                branches.Add($"WHEN ve.layer_id = ${layerIdx} THEN TRUE");
+                continue;
+            }
+
             var predicate = VersionOverlayRlsSql.BuildPredicateExpression(fragment, image, parameters);
             branches.Add($"WHEN ve.layer_id = ${layerIdx} THEN ({predicate})");
         }
 
-        return $"CASE {string.Join(' ', branches)} ELSE TRUE END";
+        return $"CASE {string.Join(' ', branches)} ELSE FALSE END";
     }
 
     private static void BindPositionalParameters(NpgsqlCommand command, List<object> parameters)
@@ -308,9 +340,14 @@ internal sealed partial class PostgresVersionManager
         TotalCount = 0,
     };
 
+    private readonly record struct DifferencesPageContext(
+        DifferencesQueryFilter Filter,
+        long FromMoment,
+        long ToMoment);
+
     private readonly record struct ScopedDifferencesQuery(
         DifferencesQueryFilter Filter,
-        Dictionary<int, SqlFragment> LayerFilters);
+        Dictionary<int, SqlFragment?>? LayerFilters);
 
     private readonly record struct DifferencesQueryFilter
     {
