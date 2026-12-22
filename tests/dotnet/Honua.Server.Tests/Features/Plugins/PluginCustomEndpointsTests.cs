@@ -15,6 +15,7 @@ using Honua.Server.Features.Plugins;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -60,6 +61,9 @@ public sealed class PluginCustomEndpointsTests
                             p.Add<SplitHeadEndpointPlugin>();
                             p.Add<HeadOnlyEndpointPlugin>();
                             p.Add<HeadOnlyPostEndpointPlugin>();
+                            p.Add<AuthorizedEndpointPlugin>();
+                            p.Add<AuthorizedHeadOnlyEndpointPlugin>();
+                            p.Add<CancellableEndpointPlugin>();
                         });
                     })
                     .Configure(app =>
@@ -209,6 +213,43 @@ public sealed class PluginCustomEndpointsTests
             "the selector policy owns this hidden candidate for every request method");
     }
 
+    [IntegrationTest]
+    [SecurityTest("Ensures plugin custom endpoints with RequiresAuthorization=true attach IAuthorizeData on both public and HEAD-fallback endpoints.")]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /plugins/secure")]
+    [Endpoint("HEAD /plugins/secure-head")]
+    public void CustomEndpoint_RequiresAuthorizationTrue_AttachesAuthorizeMetadataToPublicAndFallback()
+    {
+        using var server = CreateServer(HonuaEdition.Enterprise);
+        var endpoints = server.Services.GetServices<EndpointDataSource>()
+            .SelectMany(static source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(static endpoint => endpoint.RoutePattern.RawText is "/plugins/secure" or "/plugins/secure-head")
+            .ToArray();
+
+        endpoints.Should().HaveCount(3, "one GET endpoint, one HEAD endpoint, and one hidden HEAD fallback");
+        foreach (var endpoint in endpoints)
+        {
+            endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().NotBeEmpty(
+                $"'{endpoint.DisplayName}' must enforce authorization when RequiresAuthorization=true");
+        }
+    }
+
+    [IntegrationTest]
+    [SecurityTest("Ensures caller cancellation propagates cooperatively into plugin custom endpoint handlers.")]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /plugins/cancellable")]
+    public async Task CustomEndpoint_CallerCancellation_PropagatesToHandler()
+    {
+        using var server = CreateServer(HonuaEdition.Enterprise);
+        using var client = server.CreateClient();
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        var act = () => client.GetAsync("/plugins/cancellable", cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Plugin("split-get", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
     public sealed class SplitGetEndpointPlugin : ICustomEndpoint
     {
@@ -267,5 +308,53 @@ public sealed class PluginCustomEndpointsTests
             PluginEndpointRequest request,
             CancellationToken cancellationToken)
             => ValueTask.FromResult(PluginEndpointResponse.Status(StatusCodes.Status202Accepted));
+    }
+
+    [Plugin("secure-get", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
+    public sealed class AuthorizedEndpointPlugin : ICustomEndpoint
+    {
+        public IReadOnlyList<string> Methods { get; } = ["GET"];
+
+        public string Pattern => "secure";
+
+        public bool RequiresAuthorization => true;
+
+        public ValueTask<PluginEndpointResponse> HandleAsync(
+            PluginEndpointRequest request,
+            CancellationToken cancellationToken)
+            => ValueTask.FromResult(PluginEndpointResponse.Json("{\"ok\":true}"));
+    }
+
+    [Plugin("secure-head", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
+    public sealed class AuthorizedHeadOnlyEndpointPlugin : ICustomEndpoint
+    {
+        public IReadOnlyList<string> Methods { get; } = ["HEAD"];
+
+        public string Pattern => "secure-head";
+
+        public bool RequiresAuthorization => true;
+
+        public ValueTask<PluginEndpointResponse> HandleAsync(
+            PluginEndpointRequest request,
+            CancellationToken cancellationToken)
+            => ValueTask.FromResult(PluginEndpointResponse.Status(StatusCodes.Status204NoContent));
+    }
+
+    [Plugin("cancellable", "1.0.0", Capabilities = PluginCapability.CustomEndpoints)]
+    public sealed class CancellableEndpointPlugin : ICustomEndpoint
+    {
+        public IReadOnlyList<string> Methods { get; } = ["GET"];
+
+        public string Pattern => "cancellable";
+
+        public bool RequiresAuthorization => false;
+
+        public async ValueTask<PluginEndpointResponse> HandleAsync(
+            PluginEndpointRequest request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return PluginEndpointResponse.Status(StatusCodes.Status200OK);
+        }
     }
 }

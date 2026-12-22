@@ -126,6 +126,43 @@ public sealed class CsvExportFidelityTests
         cells[6].Should().BeEmpty("a null attribute is an empty cell, not the text \"null\"");
     }
 
+    [Fact]
+    public async Task WriteAsync_FormulaInjectionStrings_AreNeutralizedWhileSignedNumbersRemainUnchanged()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("eq", "=SUM(A1:A2)")
+            .Add("plus", "+cmd|' /C calc'!A0")
+            .Add("minus", "-1+1")
+            .Add("at", "@SUM(1+1)")
+            .Add("tab_eq", "\t=cmd")
+            .Add("signed_neg", "-42.5")
+            .Add("signed_pos", "+3.14");
+
+        var csv = await ExportAsync(
+            [Row(factory.CreatePoint(new Coordinate(1, 2)), attributes)],
+            [
+                new ExportField("eq", ExportFieldType.String, true),
+                new ExportField("plus", ExportFieldType.String, true),
+                new ExportField("minus", ExportFieldType.String, true),
+                new ExportField("at", ExportFieldType.String, true),
+                new ExportField("tab_eq", ExportFieldType.String, true),
+                new ExportField("signed_neg", ExportFieldType.String, true),
+                new ExportField("signed_pos", ExportFieldType.String, true)
+            ]);
+
+        var row = csv.TrimStart('\uFEFF').Split('\n', StringSplitOptions.RemoveEmptyEntries)[1];
+        var cells = SplitCsvRow(row);
+
+        cells[0].Should().Be("'=SUM(A1:A2)");
+        cells[1].Should().Be("'+cmd|' /C calc'!A0");
+        cells[2].Should().Be("'-1+1");
+        cells[3].Should().Be("'@SUM(1+1)");
+        cells[4].Should().Be("'\t=cmd");
+        cells[5].Should().Be("-42.5");
+        cells[6].Should().Be("+3.14");
+    }
+
     private static Feature Row(Geometry geometry, ImmutableDictionary<string, object?> attributes)
         => Feature.Create(1, new WKBWriter(ByteOrder.LittleEndian, false, true, true).Write(geometry), attributes);
 
