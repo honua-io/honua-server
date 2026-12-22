@@ -599,7 +599,17 @@ internal static partial class DeployControlEndpoints
         RollbackDeployOperationRequest? request;
         try
         {
-            request = await ReadRollbackRequestAsync(context).ConfigureAwait(false);
+            var readResult = await ReadRollbackRequestAsync(context).ConfigureAwait(false);
+            if (readResult.UnsupportedMediaType)
+            {
+                return Results.Problem(
+                    title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status415UnsupportedMediaType),
+                    detail: "Rollback request bodies must use the 'application/json' content type.",
+                    statusCode: StatusCodes.Status415UnsupportedMediaType,
+                    extensions: new Dictionary<string, object?> { ["code"] = "unsupported-media-type" });
+            }
+
+            request = readResult.Request;
         }
         catch (JsonException exception)
         {
@@ -826,7 +836,6 @@ internal static partial class DeployControlEndpoints
             : request!.Reason!;
 
         var outcomes = new List<PlatformReleaseConvergeTargetOutcome>();
-        var actuated = false;
         var observer = context.RequestServices.GetService<IManagedComposeObserver>();
         var liveTargets = observer is null ? [] : await observer.ReadAsync(context.RequestAborted).ConfigureAwait(false);
 
@@ -898,17 +907,14 @@ internal static partial class DeployControlEndpoints
                     context.RequestAborted)
                 .ConfigureAwait(false);
             outcomes.Add(outcome);
-            if (outcome.OperationId != null || outcome.ProposalId != null)
-            {
-                actuated = true;
-            }
         }
 
         var response = new PlatformReleaseConvergeResponse
         {
             ReleaseVersion = declaredVersion,
             ServingArtifactReference = declaredServing,
-            Converged = !actuated,
+            Converged = outcomes.All(outcome =>
+                string.Equals(outcome.Outcome, ConvergeOutcomes.AlreadyConverged, StringComparison.Ordinal)),
             WorkersDeferred = true,
             WorkerConvergenceNote = PlatformReleaseWorkerNote,
             Targets = outcomes,
@@ -1154,16 +1160,42 @@ internal static partial class DeployControlEndpoints
             && Enum.IsDefined(priority);
     }
 
-    private static async Task<RollbackDeployOperationRequest?> ReadRollbackRequestAsync(HttpContext context)
+    private readonly record struct RollbackRequestReadResult(
+        RollbackDeployOperationRequest? Request,
+        bool UnsupportedMediaType);
+
+    private static async Task<RollbackRequestReadResult> ReadRollbackRequestAsync(HttpContext context)
     {
-        if (context.Request.ContentLength == 0 || !context.Request.HasJsonContentType())
+        if (context.Request.ContentLength == 0)
         {
-            return null;
+            return new RollbackRequestReadResult(null, UnsupportedMediaType: false);
         }
 
-        return await context.Request
+        if (!context.Request.HasJsonContentType())
+        {
+            if (await HasNonEmptyBodyAsync(context.Request, context.RequestAborted).ConfigureAwait(false))
+            {
+                return new RollbackRequestReadResult(null, UnsupportedMediaType: true);
+            }
+
+            return new RollbackRequestReadResult(null, UnsupportedMediaType: false);
+        }
+
+        var parsed = await context.Request
             .ReadFromJsonAsync(DeployControlJsonContext.Default.RollbackDeployOperationRequest, context.RequestAborted)
             .ConfigureAwait(false);
+        return new RollbackRequestReadResult(parsed, UnsupportedMediaType: false);
+    }
+
+    private static async Task<bool> HasNonEmptyBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is { } length)
+        {
+            return length > 0;
+        }
+
+        var probe = new byte[1];
+        return await request.Body.ReadAsync(probe, cancellationToken).ConfigureAwait(false) > 0;
     }
 
     // The rejected rollback detail echoes the JSON path because that path is the property the server refused to drop.
