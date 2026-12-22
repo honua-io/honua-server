@@ -38,7 +38,7 @@ internal sealed class ManagedSpatialJoinExecutor(
             LayerComputationBudget.CountVertices(source) + LayerComputationBudget.CountVertices(joinFeatures),
             opts.MaxTopologyWork);
         var index = BuildIndex(joinFeatures, cancellationToken);
-        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
 
         var output = new List<IFeature>(source.Count);
         foreach (var target in source)
@@ -74,7 +74,7 @@ internal sealed class ManagedSpatialJoinExecutor(
         STRtree<IFeature> index,
         SpatialJoinPredicate predicate,
         IReadOnlyList<StatSpec> stats,
-        SpatialJoinSupport.MatchBudget? budget = null,
+        SpatialCandidateBudget? budget = null,
         CancellationToken cancellationToken = default)
     {
         var merged = new AttributesTable();

@@ -363,7 +363,7 @@ public sealed class GpReproduceCommandTests : IDisposable
         var path = Path.Join(_root, "oversized.json");
         using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            fs.SetLength(GpDiagnosticBundleDocument.MaxDocumentChars + 1L);
+            fs.SetLength(GpDiagnosticBundleDocument.MaxDocumentBytes + 1L);
         }
 
         var (exit, _, stderr) = await InvokeAsync("reproduce", path);

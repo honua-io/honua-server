@@ -112,7 +112,7 @@ internal sealed class ManagedClusterExecutor(
         }
 
         var index = BuildIndex(points, cancellationToken);
-        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
 
         var queue = new Queue<int>();
         var nextClusterId = 0;
@@ -292,7 +292,7 @@ internal sealed class ManagedClusterExecutor(
         List<MaterializedPoint> points,
         int origin,
         double eps,
-        SpatialJoinSupport.MatchBudget? budget = null,
+        SpatialCandidateBudget? budget = null,
         CancellationToken cancellationToken = default)
     {
         var envelope = EnvelopeAround(points[origin], eps);

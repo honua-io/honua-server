@@ -51,7 +51,7 @@ internal static class GpExportBundleCommand
     private const string ApiKeyHeader = "X-API-Key";
     private const string CorrelationHeader = "X-Correlation-Id";
     private const int MaxErrorDetailLength = 300;
-    private const int MaxBundleBytes = GpDiagnosticBundleDocument.MaxDocumentChars;
+    private const int MaxBundleBytes = GpDiagnosticBundleDocument.MaxDocumentBytes;
     private const int MaxErrorResponseBytes = 64 * 1024;
 
     public static async Task<int> RunAsync(

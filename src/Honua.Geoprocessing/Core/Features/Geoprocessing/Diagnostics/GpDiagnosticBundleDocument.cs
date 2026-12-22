@@ -12,7 +12,10 @@ internal sealed class GpDiagnosticBundleDocument
 
     public const string EvidencePropertyName = "gpEvidence";
 
-    internal const int MaxDocumentChars = 48 * 1024 * 1024;
+    private const int MaxDocumentChars = 48 * 1024 * 1024;
+
+    // Byte ceiling aligned with MaxDocumentChars so accepted UTF-8 input always fits within the parser limit.
+    internal const int MaxDocumentBytes = MaxDocumentChars;
 
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 

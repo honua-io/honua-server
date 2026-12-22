@@ -67,7 +67,7 @@ internal sealed class ManagedHotSpotExecutor(
         var standardDeviation = Math.Sqrt(variance);
 
         var index = BuildIndex(points, cancellationToken);
-        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
 
         var output = new List<IFeature>(n);
         for (var i = 0; i < n; i++)
@@ -162,7 +162,7 @@ internal sealed class ManagedHotSpotExecutor(
         List<MaterializedPoint> points,
         int origin,
         double distanceBand,
-        SpatialJoinSupport.MatchBudget? budget = null,
+        SpatialCandidateBudget? budget = null,
         CancellationToken cancellationToken = default)
     {
         var originPoint = points[origin];

@@ -28,7 +28,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         };
 
         var index = ManagedHotSpotExecutor.BuildIndex(points, CancellationToken.None);
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 1);
+        var budget = new SpatialCandidateBudget(ManagedHotSpotExecutor.HandledProcessId, limit: 1);
 
         var (valueSum, count) = ManagedHotSpotExecutor.SumNeighbours(index, points, origin: 0, distanceBand: 10, budget);
 
@@ -44,9 +44,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             .ToList();
         var index = ManagedHotSpotExecutor.BuildIndex(points, CancellationToken.None);
 
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 2);
+        var budget = new SpatialCandidateBudget(ManagedHotSpotExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedHotSpotExecutor.SumNeighbours(index, points, origin: 0, distanceBand: 10, budget);
-        actBudget.Should().Throw<TransformInputException>().WithMessage("*candidate budget*");
+        actBudget.Should().Throw<TransformInputException>()
+            .WithMessage($"*{ManagedHotSpotExecutor.HandledProcessId}*candidate budget*");
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -64,7 +65,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         };
 
         var index = ManagedClusterExecutor.BuildIndex(points, CancellationToken.None);
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 1);
+        var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 1);
 
         var neighbors = ManagedClusterExecutor.QueryNeighbors(index, points, origin: 0, eps: 10, budget);
 
@@ -79,9 +80,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             .ToList();
         var index = ManagedClusterExecutor.BuildIndex(points, CancellationToken.None);
 
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 2);
+        var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedClusterExecutor.QueryNeighbors(index, points, origin: 0, eps: 10, budget);
-        actBudget.Should().Throw<TransformInputException>().WithMessage("*candidate budget*");
+        actBudget.Should().Throw<TransformInputException>()
+            .WithMessage($"*{ManagedClusterExecutor.HandledProcessId}*candidate budget*");
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -98,14 +100,15 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             .ToList();
         var index = SpatialJoinSupport.BuildIndex(joins, CancellationToken.None);
 
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 2);
+        var budget = new SpatialCandidateBudget(ManagedSpatialJoinExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedSpatialJoinExecutor.Summarize(
             target,
             index,
             SpatialJoinPredicate.Intersects,
             [],
             budget);
-        actBudget.Should().Throw<TransformInputException>().WithMessage("*candidate budget*");
+        actBudget.Should().Throw<TransformInputException>()
+            .WithMessage($"*{ManagedSpatialJoinExecutor.HandledProcessId}*candidate budget*");
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -172,7 +175,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         }
 
         var split = new FeatureCollection { Feature(Box(0, 0, 5, 5), ("zone", "a")) };
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 2);
+        var budget = new SpatialCandidateBudget(OverlaySplitExecutor.HandledProcessId, limit: 2);
 
         var actBudget = () => OverlaySplitExecutor.SplitByFeatures(
             source,
@@ -180,12 +183,34 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             "zone",
             CancellationToken.None,
             budget);
-        actBudget.Should().Throw<TransformInputException>().WithMessage("*candidate budget*");
+        actBudget.Should().Throw<TransformInputException>()
+            .WithMessage($"*{OverlaySplitExecutor.HandledProcessId}*candidate budget*");
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         var actCancel = () => OverlaySplitExecutor.SplitByFeatures(source, split, "zone", cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
+    }
+
+    [UnitTest]
+    public void OverlaySplit_SplitByFeatures_PreservesSourceOrderWithinZone()
+    {
+        var expectedIds = new[] { 9, 2, 7, 1, 5, 8, 3, 6, 4, 0 };
+        var source = new FeatureCollection();
+        foreach (var id in expectedIds)
+        {
+            source.Add(Feature(Box(id * 0.5, 0, (id * 0.5) + 1, 5), ("id", id)));
+        }
+
+        var split = new FeatureCollection { Feature(Box(-1, -1, 10, 10), ("zone", "all")) };
+        var output = OverlaySplitExecutor.SplitByFeatures(
+            source,
+            split,
+            "zone",
+            CancellationToken.None,
+            new SpatialCandidateBudget(OverlaySplitExecutor.HandledProcessId, limit: expectedIds.Length));
+
+        output.Select(f => f.Attributes.GetOptionalValue("id")).Should().Equal(expectedIds.Cast<object>());
     }
 
     [UnitTest]
@@ -198,18 +223,48 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             overlays.Add(Feature(Box(1, 1, 5, 5)));
         }
 
-        var index = SpatialJoinSupport.BuildIndex(overlays, CancellationToken.None);
+        var index = SpatialCandidateBudget.BuildIndexedOrdinals(overlays, CancellationToken.None);
         var union = OverlayExecutorSupport.UnionGeometry(overlays);
-        var budget = new SpatialJoinSupport.MatchBudget(limit: 1_000_000, candidateLimit: 2);
-        var side = new OverlayUnionExecutor.OverlaySide(index, union, new Dictionary<string, string>(StringComparer.Ordinal), budget);
+        var budget = new SpatialCandidateBudget(OverlayUnionExecutor.HandledProcessId, limit: 2);
+        var side = new OverlayUnionExecutor.OverlaySide(overlays, index, union, new Dictionary<string, string>(StringComparer.Ordinal), budget);
 
         var actBudget = () => OverlayUnionExecutor.AddInputPieces([], inputFeature, side, CancellationToken.None);
-        actBudget.Should().Throw<TransformInputException>().WithMessage("*candidate budget*");
+        actBudget.Should().Throw<TransformInputException>()
+            .WithMessage($"*{OverlayUnionExecutor.HandledProcessId}*candidate budget*");
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         var actCancel = () => OverlayUnionExecutor.AddInputPieces([], inputFeature, side, cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
+    }
+
+    [UnitTest]
+    public void OverlayUnion_AddInputPieces_PreservesOverlayOrder()
+    {
+        var expectedIds = new[] { 9, 2, 7, 1, 5, 8, 3, 6, 4, 0 };
+        var inputFeature = Feature(Box(-1, -1, 10, 10));
+        var overlays = new FeatureCollection();
+        foreach (var id in expectedIds)
+        {
+            overlays.Add(Feature(Box(id * 0.5, 0, (id * 0.5) + 1, 5), ("id", id)));
+        }
+
+        var index = SpatialCandidateBudget.BuildIndexedOrdinals(overlays, CancellationToken.None);
+        var union = OverlayExecutorSupport.UnionGeometry(overlays);
+        var fieldNames = new Dictionary<string, string>(StringComparer.Ordinal) { ["id"] = "OVERLAY_id" };
+        var side = new OverlayUnionExecutor.OverlaySide(
+            overlays,
+            index,
+            union,
+            fieldNames,
+            new SpatialCandidateBudget(OverlayUnionExecutor.HandledProcessId, limit: expectedIds.Length));
+        var output = new List<IFeature>();
+
+        OverlayUnionExecutor.AddInputPieces(output, inputFeature, side, CancellationToken.None);
+
+        output.Where(f => f.Attributes.Exists("OVERLAY_id"))
+            .Select(f => f.Attributes.GetOptionalValue("OVERLAY_id"))
+            .Should().Equal(expectedIds.Cast<object>());
     }
 
     [UnitTest]

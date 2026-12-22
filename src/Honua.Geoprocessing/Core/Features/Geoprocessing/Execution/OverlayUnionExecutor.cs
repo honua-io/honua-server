@@ -34,10 +34,10 @@ internal sealed class OverlayUnionExecutor(
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);
         var overlayUnion = OverlayExecutorSupport.UnionGeometry(overlayLayer);
 
-        var overlayIndex = SpatialJoinSupport.BuildIndex(overlayLayer, cancellationToken);
-        var budget = new SpatialJoinSupport.MatchBudget(SpatialJoinSupport.DefaultMaxCarriedMatchValues);
+        var overlayIndex = SpatialCandidateBudget.BuildIndexedOrdinals(overlayLayer, cancellationToken);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
         var output = new List<IFeature>();
-        var overlay = new OverlaySide(overlayIndex, overlayUnion, overlayNames, budget);
+        var overlay = new OverlaySide(overlayLayer, overlayIndex, overlayUnion, overlayNames, budget);
 
         // Input-only remainder + intersection pieces.
         foreach (var feature in source)
@@ -92,10 +92,13 @@ internal sealed class OverlayUnionExecutor(
             return;
         }
 
-        foreach (var other in overlay.Index.Query(geometry.EnvelopeInternal))
+        var candidateIndices = overlay.Index.Query(geometry.EnvelopeInternal);
+        overlay.Budget.ChargeCandidates(candidateIndices.Count);
+        var orderedIndices = candidateIndices.Order().ToArray();
+        foreach (var otherIndex in orderedIndices)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            overlay.Budget.ChargeCandidate();
+            var other = overlay.Layer[otherIndex];
             var otherGeometry = other.Geometry;
             if (otherGeometry is null || otherGeometry.IsEmpty || !geometry.Intersects(otherGeometry))
             {
@@ -115,8 +118,9 @@ internal sealed class OverlayUnionExecutor(
     }
 
     internal sealed record OverlaySide(
-        STRtree<IFeature> Index,
+        FeatureCollection Layer,
+        STRtree<int> Index,
         NtsGeometry? Union,
         IReadOnlyDictionary<string, string> FieldNames,
-        SpatialJoinSupport.MatchBudget Budget);
+        SpatialCandidateBudget Budget);
 }

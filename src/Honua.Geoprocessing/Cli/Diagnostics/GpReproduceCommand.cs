@@ -54,20 +54,20 @@ internal static partial class GpReproduceCommand
                 FileShare.Read,
                 bufferSize: 81920,
                 useAsync: true);
-            if (stream.CanSeek && stream.Length > GpDiagnosticBundleDocument.MaxDocumentChars)
+            if (stream.CanSeek && stream.Length > GpDiagnosticBundleDocument.MaxDocumentBytes)
             {
                 error.WriteLine(
-                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentChars}-byte size limit.");
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
                 return 1;
             }
 
             var (bytes, truncated) = await GpDiagnosticBundleDocument
-                .ReadBoundedAsync(stream, GpDiagnosticBundleDocument.MaxDocumentChars, cancellationToken)
+                .ReadBoundedAsync(stream, GpDiagnosticBundleDocument.MaxDocumentBytes, cancellationToken)
                 .ConfigureAwait(false);
             if (truncated)
             {
                 error.WriteLine(
-                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentChars}-byte size limit.");
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
                 return 1;
             }
 

@@ -171,7 +171,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
             new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new CountingHttpContent(
-                    contentLength: GpDiagnosticBundleDocument.MaxDocumentChars + 1L,
+                    contentLength: GpDiagnosticBundleDocument.MaxDocumentBytes + 1L,
                     onRead: _ => bodyRead = true,
                     totalBytes: 1024),
             });
@@ -193,7 +193,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
     {
         var output = Path.Join(_root, "bundle.json");
         long bytesPulled = 0;
-        var limit = GpDiagnosticBundleDocument.MaxDocumentChars;
+        var limit = GpDiagnosticBundleDocument.MaxDocumentBytes;
         using var outputWriter = new StringWriter();
         using var errorWriter = new StringWriter();
         using var handler = new DelegateHttpMessageHandler(_ =>
