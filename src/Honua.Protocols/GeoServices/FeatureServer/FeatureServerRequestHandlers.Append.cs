@@ -4,9 +4,9 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -189,6 +189,8 @@ internal static partial class FeatureServerEndpoints
         internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
 
         internal required string MatchingField { get; init; }
+
+        internal required MetadataV2Object UnmaskedResource { get; init; }
     }
 
     internal static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveAppendUpsertMatchesAsync(
@@ -219,10 +221,11 @@ internal static partial class FeatureServerEndpoints
             VersionContext = target.VersionContext is { IsDefault: false } version ? version : null,
         };
         var unmatched = CollectAppendMatchKeys(target.Features, field).Keys.Where(key => !matches.ContainsKey(key)).ToArray();
-        var rowSecurity = context.RequestServices.GetService<IRowLevelSecurityFilterSource>() is { } source && unmatched.Length > 0
-            ? await source.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false)
+        var resourceFilter = unmatched.Length > 0
+            ? await LayerReadSecurityResolver.FromServices(context.RequestServices)
+                .ResolveResourceFilterAsync(target.UnmaskedResource, cancellationToken).ConfigureAwait(false)
             : null;
-        return await lookup.IsStoredOutsideTheLayerAsync(unmatched, rowSecurity, cancellationToken).ConfigureAwait(false)
+        return await lookup.IsStoredOutsideTheLayerAsync(unmatched, resourceFilter, cancellationToken).ConfigureAwait(false)
             ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.")
             : (matches, null);
     }
@@ -287,15 +290,16 @@ internal static partial class FeatureServerEndpoints
             return rows;
         }
 
-        // A layer filter decides which rows can be updated, but a key is unique among all rows of the resource.
-        // Row security still applies, so the answer never tells a caller about a row withheld from that caller.
+        // A layer filter decides which rows can be updated, but a key is unique among the rows any layer can serve.
+        // The resource's own filter and row security still apply, so the answer never tells a caller about a row
+        // that no layer would serve them.
         internal async Task<bool> IsStoredOutsideTheLayerAsync(
-            string[] unmatchedKeys, SqlFragment? rowSecurity, CancellationToken cancellationToken)
+            string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
         {
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {
                 if (QueryFor(batch).Query is { } query &&
-                    (await ReadRowsAsync(query with { EnforcedSqlFilter = rowSecurity ?? EveryRow }, cancellationToken).ConfigureAwait(false))
+                    (await ReadRowsAsync(query with { EnforcedSqlFilter = resourceFilter ?? EveryRow }, cancellationToken).ConfigureAwait(false))
                         .Exists(stored => batch.Contains(stored.Key)))
                 {
                     return true;

@@ -367,6 +367,7 @@ internal static partial class FeatureServerEndpoints
                     {
                         Features = features,
                         MatchingField = appendOptions.UpsertMatchingField!,
+                        UnmaskedResource = resource,
                     },
                     cancellationToken).ConfigureAwait(false);
                 if (matchError is not null)
