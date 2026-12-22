@@ -390,6 +390,39 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [SecurityTest]
+    [Endpoint("POST /scim/v2/Groups")]
+    [Endpoint("DELETE /scim/v2/Groups/{id}")]
+    public async Task CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate()
+    {
+        await CreateUserAsync("scim-admin-boundary@example.com");
+
+        var created = await _client.PostAsJsonAsync("/scim/v2/Groups", new
+        {
+            displayName = "admin",
+            members = new[] { new { value = "scim-admin-boundary@example.com" } },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var groupId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+        var duplicate = await _client.PostAsJsonAsync("/scim/v2/Groups", new
+        {
+            displayName = "ADMIN",
+            members = Array.Empty<object>(),
+        });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        var store = _fixture.Services.GetRequiredService<IUserStore>();
+        var granted = await store.GetUserAsync("scim-admin-boundary@example.com");
+        Assert.Contains("admin", granted!.Roles, StringComparer.OrdinalIgnoreCase);
+
+        var deleted = await _client.DeleteAsync($"/scim/v2/Groups/{groupId}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        var revoked = await store.GetUserAsync("scim-admin-boundary@example.com");
+        Assert.DoesNotContain("admin", revoked!.Roles, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /scim/v2/Groups")]
     [Endpoint("PUT /scim/v2/Groups/{id}")]
     [Endpoint("PATCH /scim/v2/Groups/{id}")]

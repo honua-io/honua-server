@@ -5,25 +5,6 @@ using Honua.Core.Features.Publishing.Domain;
 
 namespace Honua.Core.Features.Publishing.Abstractions;
 
-public interface IPublishIntentStore
-{
-    Task<bool> TryCreateAsync(
-        PublishIntent intent,
-        CancellationToken cancellationToken = default);
-
-    Task<PublishIntent?> GetAsync(
-        string intentId,
-        CancellationToken cancellationToken = default);
-
-    Task SetAsync(
-        PublishIntent intent,
-        CancellationToken cancellationToken = default);
-
-    Task<IReadOnlyList<PublishIntent>> ListBySourceAsync(
-        string sourceId,
-        CancellationToken cancellationToken = default);
-}
-
 public interface IPublishedServiceStore
 {
     Task<bool> TryCreateAsync(

@@ -29,7 +29,6 @@
       "workflows": {
         "nightly-container-build.yml": { "lane": "s-net11", "area": "area/infrastructure" },
         "load-soak-nightly.yml": { "lane": "s-perf-wkb", "area": "area/server" },
-        "release-migration-performance.yml": { "lane": "s-perf-wkb", "area": "area/migration" },
         "cloud-integration-harness.yml": { "lane": "s-aws-marketplace", "area": "area/infrastructure" },
         "cloud-post-apply-validation-nightly.yml": { "lane": "s-aws-marketplace", "area": "area/infrastructure" },
         "shipped-quickstart.yml": { "lane": "s-aws-marketplace", "area": "area/infrastructure" },
@@ -44,8 +43,7 @@
         "codeql.yml": { "lane": "s-sec-server", "area": "area/server" },
         "gdal-driver-e2e.yml": { "lane": "s-image-trim", "area": "area/server" },
         "multidim-raster-fixture.yml": { "lane": "s-image-trim", "area": "area/server" },
-        "gp-buffer-canary.yml": { "lane": "s-image-trim", "area": "area/server" },
-        "nightly-migration-evidence.yml": { "lane": "s-metadata", "area": "area/migration" }
+        "gp-buffer-canary.yml": { "lane": "s-image-trim", "area": "area/server" }
       }
     },
     "honua-console": {
