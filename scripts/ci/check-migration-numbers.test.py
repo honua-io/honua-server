@@ -290,10 +290,10 @@ class MigrationNumberTests(unittest.TestCase):
 
     def test_baseline_cannot_exempt_a_new_migration(self):
         baseline = "eng/schema/expand-contract-baseline.txt"
-        self.write(baseline, f"{SERVER}/001_Initial.sql\n")
+        self.write(baseline, f"{SERVER}/001\n")
         self.land_on_trunk()
         self.assertEqual(self.check().returncode, 0)
-        self.write(baseline, f"{SERVER}/001_Initial.sql\n{SERVER}/002_Drop.sql\n")
+        self.write(baseline, f"{SERVER}/001\n{SERVER}/002\n")
         self.commit()
         self.assertIn("is frozen", self.check().stdout)
 

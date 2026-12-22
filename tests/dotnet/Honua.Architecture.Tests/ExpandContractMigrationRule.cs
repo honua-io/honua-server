@@ -9,9 +9,12 @@ namespace Honua.Architecture.Tests;
 // ADR-0093. scripts/ci/check-migration-numbers.py, run from trunk, checks that the named expand migration has been released.
 internal sealed partial class ExpandContractMigrationRule(IReadOnlySet<string> baseline)
 {
+    // A baseline entry is a directory and number. Number admission keeps a new migration from reusing one.
+    internal static string BaselineEntry(string path) => path[..path.IndexOf('_', StringComparison.Ordinal)];
+
     internal IReadOnlyList<string> FindViolations(string path, string sql)
     {
-        if (baseline.Contains(path))
+        if (baseline.Contains(BaselineEntry(path)))
         {
             return [];
         }

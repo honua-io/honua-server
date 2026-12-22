@@ -14,7 +14,7 @@ public sealed class ExpandContractMigrationTests
     private const string NewMigration = "src/Honua.Server/Migrations/900_New.sql";
 
     private static readonly string[] _migrationRoots = ["src/Honua.Server/Migrations", "src/Honua.Db/Postgres/Migrations"];
-    private static readonly ExpandContractMigrationRule _rule = new(new HashSet<string> { BaselineMigration });
+    private static readonly ExpandContractMigrationRule _rule = new(new HashSet<string> { "src/Honua.Server/Migrations/001" });
 
     [ArchitectureTest]
     public void MigrationsAfterTheBaseline_AreExpandStepsOrMarkedContractSteps()
@@ -24,7 +24,7 @@ public sealed class ExpandContractMigrationTests
         var migrations = _migrationRoots
             .SelectMany(directory => Directory.EnumerateFiles(Path.Join(root, directory), "*.sql"))
             .ToDictionary(file => Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
-        baseline.Should().NotBeEmpty().And.BeSubsetOf(migrations.Keys);
+        baseline.Should().NotBeEmpty().And.BeSubsetOf(migrations.Keys.Select(ExpandContractMigrationRule.BaselineEntry));
 
         var rule = new ExpandContractMigrationRule(baseline);
         var violations = migrations
