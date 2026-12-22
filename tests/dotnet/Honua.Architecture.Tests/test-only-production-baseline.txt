@@ -2,12 +2,8 @@
 # Each line is a src/ file whose declared types only tests use. Delete a line
 # only when the file is gone or production calls it. The architecture test
 # rejects a new line against trunk.
-src/Honua.Core/Core/Features/Migration/Services/MigrationEvidencePackBuilder.cs
-src/Honua.Core/Core/Features/Migration/Services/MigrationPerformanceEvidenceBuilder.cs
-src/Honua.Core/Core/Features/Migration/Services/MigrationRunMetricsBaselineEvaluator.cs
 src/Honua.Core/Core/Features/Observability/Services/InMemoryOpsAutonomyPolicyStore.cs
 src/Honua.Core/Core/Features/Raster/Services/RasterCatalogQueryEvaluator.cs
-src/Honua.Geoprocessing/Core/Features/Geoprocessing/ProcessMigrationEvidenceClassifier.cs
 src/Honua.Hosting/Features/Caching/MemoryResponseCache.cs
 src/Honua.Hosting/Features/Events/ChangeLogOnlyFeatureChangeEventPublisher.cs
 src/Honua.Hosting/Features/Rendering/MapLibreExpressionParser.cs

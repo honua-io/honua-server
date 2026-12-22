@@ -96,6 +96,28 @@ public sealed class CacheServiceResponseCacheTests
     }
 
     [UnitTest]
+    public async Task SetAsync_BackingCacheFailure_ReleasesReservationSoRecoveryWriteSucceeds()
+    {
+        var cache = new RecordingCacheService { FailNextSet = true };
+        var responseCache = new CacheServiceResponseCache(cache, new CacheOptions
+        {
+            ResponseCacheMaxEntryBytes = 1000,
+            ResponseCacheMaxBytes = 1500
+        });
+        var payload = new CachedResponse(new byte[1000], "application/json");
+        const string failedKey = "response:query:featureserver:service:alpha:layer:1:outage";
+        const string recoveryKey = "response:query:featureserver:service:alpha:layer:1:recovery";
+
+        var act = () => responseCache.SetAsync(failedKey, payload, TimeSpan.FromMinutes(5));
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        cache.ValueWrites.Should().BeEmpty();
+
+        cache.FailNextSet = false;
+        await responseCache.SetAsync(recoveryKey, payload, TimeSpan.FromMinutes(5));
+        cache.ValueWrites.Should().ContainSingle();
+    }
+
+    [UnitTest]
     public async Task SetAsync_ExpiredReservation_DoesNotCountAgainstTheBudget()
     {
         var cache = new RecordingCacheService();
@@ -226,6 +248,7 @@ public sealed class CacheServiceResponseCacheTests
         public List<string> ValueWrites { get; } = [];
         public List<string> RemovedKeys { get; } = [];
         public List<string> PatternRemovals { get; } = [];
+        public bool FailNextSet { get; set; }
 
         public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default) where T : class
         {
@@ -246,6 +269,11 @@ public sealed class CacheServiceResponseCacheTests
 
         public Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken cancellationToken = default) where T : class
         {
+            if (FailNextSet && !key.StartsWith("response-version:", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Simulated backing cache outage.");
+            }
+
             if (key.StartsWith("response-version:", StringComparison.Ordinal))
             {
                 VersionWrites.Add(key);

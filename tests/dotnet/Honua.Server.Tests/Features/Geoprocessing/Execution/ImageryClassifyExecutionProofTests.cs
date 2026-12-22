@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Server.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text;
@@ -406,8 +407,7 @@ public sealed class ImageryClassifyExecutionProofTests : IAsyncLifetime
             process.Start();
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            await process.WaitForExitAsync(timeout.Token);
+            await TestProcessWait.WaitForExitOrKillAsync(process, TimeSpan.FromMinutes(5), string.Join(' ', command));
 
             var output = await stdout;
             process.ExitCode.Should().Be(0,

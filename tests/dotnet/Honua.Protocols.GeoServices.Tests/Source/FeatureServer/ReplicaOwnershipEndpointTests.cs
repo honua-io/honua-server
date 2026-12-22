@@ -101,7 +101,12 @@ public sealed class ReplicaOwnershipEndpointTests : IAsyncLifetime
         var owned = await _alice.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
             JsonBody(new { replicaID = aliceReplica, syncDirection = "download", f = "json" }));
-        owned.StatusCode.Should().Be(HttpStatusCode.OK);
+        var ownedBody = await owned.Content.ReadAsStringAsync();
+        owned.StatusCode.Should().Be(HttpStatusCode.OK, ownedBody);
+        using var ownedDoc = JsonDocument.Parse(ownedBody);
+        ownedDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {ownedBody}");
+        ownedDoc.RootElement.TryGetProperty("replicaID", out var ownedId).Should().BeTrue(ownedBody);
+        ownedId.GetString().Should().Be(aliceReplica);
     }
 
     [IntegrationTest]
@@ -141,7 +146,12 @@ public sealed class ReplicaOwnershipEndpointTests : IAsyncLifetime
 
         var ownDetail = await _alice.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/replicas/{aliceReplica}");
-        ownDetail.StatusCode.Should().Be(HttpStatusCode.OK);
+        var ownDetailBody = await ownDetail.Content.ReadAsStringAsync();
+        ownDetail.StatusCode.Should().Be(HttpStatusCode.OK, ownDetailBody);
+        using var ownDetailDoc = JsonDocument.Parse(ownDetailBody);
+        ownDetailDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {ownDetailBody}");
+        ownDetailDoc.RootElement.TryGetProperty("replicaID", out var detailId).Should().BeTrue(ownDetailBody);
+        detailId.GetString().Should().Be(aliceReplica);
     }
 
     [IntegrationTest]
@@ -179,7 +189,12 @@ public sealed class ReplicaOwnershipEndpointTests : IAsyncLifetime
                 returnAttachments = false,
                 f = "json"
             }));
-        accepted.StatusCode.Should().Be(HttpStatusCode.OK);
+        var acceptedBody = await accepted.Content.ReadAsStringAsync();
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, acceptedBody);
+        using var acceptedDoc = JsonDocument.Parse(acceptedBody);
+        acceptedDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {acceptedBody}");
+        acceptedDoc.RootElement.TryGetProperty("replicaID", out var acceptedId).Should().BeTrue(acceptedBody);
+        acceptedId.GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
