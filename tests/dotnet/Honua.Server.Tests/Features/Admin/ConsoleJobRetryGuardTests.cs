@@ -387,6 +387,26 @@ public sealed class ConsoleJobRetryGuardTests
     }
 
     [UnitTest]
+    public async Task RetryAsync_NoWorkerForTheRuntimeProfile_ConflictsWithoutRequeueing()
+    {
+        var job = CustomCodeJob([]);
+        ExecutionJobRecord? saved = null;
+        var queue = Substitute.For<IJobQueue>();
+        using var services = new ServiceCollection()
+            .AddSingleton(CreateJobStore(job, record => saved = record))
+            .AddSingleton(queue)
+            .AddSingleton<ILeaseStore>(new InMemoryLeaseStore())
+            .AddSingleton(new RuntimeProfileAvailability(presence: new StubJobWorkerPresence(RuntimeProfiles.Native)))
+            .BuildServiceProvider();
+
+        var retry = () => CreateConsole(services).RetryAsync(new DefaultHttpContext(), job.OperationId, CancellationToken.None);
+
+        await retry.Should().ThrowAsync<ConsoleJobConflictException>().WithMessage("*runtime profile*");
+        saved.Should().BeNull();
+        queue.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [UnitTest]
     public async Task RetryAsync_LayerPublishFailedBefore_StaysRunningAndCanRecordItsNextResult()
     {
         const string jobId = "publish-job-1";
