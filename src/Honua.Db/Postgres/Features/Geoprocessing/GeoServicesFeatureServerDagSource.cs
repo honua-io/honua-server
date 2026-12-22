@@ -61,13 +61,6 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (page >= maxPages)
-            {
-                Log.PageCapReached(_logger, SourceId, maxPages);
-                throw new InvalidOperationException(
-                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
-            }
-
             page++;
 
             // REUSE: the migration GeoServices REST client owns the query URL build, retry,
@@ -88,6 +81,14 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
             if (result.Features.Length == 0)
             {
                 yield break;
+            }
+
+            // The request after the last allowed page tells a complete result from a truncated one.
+            if (page > maxPages)
+            {
+                Log.PageCapReached(_logger, SourceId, maxPages);
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 
             foreach (var feature in result.Features)

@@ -183,12 +183,13 @@ public sealed class GeometryExecutorSupportTests
             .Should().Be("{\"v\":{\"tags\":[\"a\",2,null],\"meta\":{\"active\":true}}}");
         SerializeAttribute(nested, NonFiniteMode.AsString)
             .Should().Be("{\"v\":{\"tags\":[\"a\",2,\"NaN\"],\"meta\":{\"active\":true}}}");
+        SerializeAttribute(new[] { 0.1f }, NonFiniteMode.AsNull).Should().Be("{\"v\":[0.1]}");
         SerializeAttribute(new byte[] { 1, 2, 3 }, NonFiniteMode.AsNull)
             .Should().Be("{\"v\":\"AQID\"}");
     }
 
     [UnitTheory]
-    [InlineData("source.esri-featureserver")]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId)]
     [InlineData("source.ogc-features")]
     [InlineData("source.wfs")]
     public void BuiltInProcessCatalog_RemoteSources_DeclareMaxPages(string processId)

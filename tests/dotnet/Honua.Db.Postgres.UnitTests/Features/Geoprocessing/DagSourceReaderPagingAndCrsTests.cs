@@ -99,17 +99,11 @@ public sealed class DagSourceReaderPagingAndCrsTests
           {"geometry":{"x":1,"y":2},"attributes":{"OBJECTID":1}}
         ]}
         """;
-        var restClient = new GeoServicesRestClient(
-            new HttpClient(new StaticJsonHandler(page1)),
-            NullLogger<GeoServicesRestClient>.Instance,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") }));
-        var reader = new GeoServicesFeatureServerDagSource(
-            restClient,
-            NullLogger<GeoServicesFeatureServerDagSource>.Instance);
+        var reader = CreateFeatureServerReader(new StaticJsonHandler(page1));
 
         var act = async () => await CollectAsync(reader.ReadAsync(new DagSourceRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/test/FeatureServer",
+            ServiceUrl = "https://example.com/rest/services/test/FeatureServer",
             GeoServicesLayerId = 0,
             PageSize = 1,
             MaxPages = 1,
@@ -117,6 +111,54 @@ public sealed class DagSourceReaderPagingAndCrsTests
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*maxPages=1*");
     }
+
+    [UnitTheory]
+    [InlineData(""","exceededTransferLimit":false""")]
+    [InlineData("")]
+    public async Task GeoServicesFeatureServer_ReadsCompleteResultThatExactlyFillsMaxPages(string transferLimitMember)
+    {
+        var lastPage = """{"features":[{"geometry":{"x":1,"y":2},"attributes":{"OBJECTID":1}}]"""
+            + transferLimitMember + "}";
+        var reader = CreateFeatureServerReader(new PagedJsonHandler(lastPage, """{"features":[]}"""));
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/rest/services/test/FeatureServer",
+            GeoServicesLayerId = 0,
+            PageSize = 1,
+            MaxPages = 1,
+        }));
+
+        features.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task Wfs_ReadsCompleteResultWithoutNumberMatchedThatExactlyFillsMaxPages()
+    {
+        var reader = new WfsDagSource(
+            new HttpClient(new PagedJsonHandler(
+                """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":null,"properties":{"gid":1}}]}""",
+                """{"type":"FeatureCollection","features":[]}""")),
+            NullLogger<WfsDagSource>.Instance);
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/wfs",
+            CollectionId = "topp:states",
+            PageSize = 1,
+            MaxPages = 1,
+        }));
+
+        features.Should().ContainSingle();
+    }
+
+    private static GeoServicesFeatureServerDagSource CreateFeatureServerReader(HttpMessageHandler handler)
+        => new(
+            new GeoServicesRestClient(
+                new HttpClient(handler),
+                NullLogger<GeoServicesRestClient>.Instance,
+                (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") })),
+            NullLogger<GeoServicesFeatureServerDagSource>.Instance);
 
     [UnitTheory]
     [InlineData("EPSG:3857", 3857)]
@@ -155,5 +197,16 @@ public sealed class DagSourceReaderPagingAndCrsTests
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             });
         }
+    }
+
+    private sealed class PagedJsonHandler(params string[] pages) : HttpMessageHandler
+    {
+        private int _requestCount;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult<HttpResponseMessage>(new CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(pages[_requestCount++], Encoding.UTF8, "application/json"),
+            });
     }
 }

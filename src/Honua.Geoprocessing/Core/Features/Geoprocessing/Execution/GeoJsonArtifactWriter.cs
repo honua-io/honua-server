@@ -126,18 +126,25 @@ internal sealed class GeoJsonArtifactWriter
             return;
         }
 
-        WriteNestedAttributes(writer, attributes);
+        WriteNestedAttributes(writer, attributes, static (_, _) => false);
     }
 
     internal static void WriteAttributeValue(Utf8JsonWriter writer, object? value)
+        => WriteAttributeValue(writer, value, static (_, _) => false);
+
+    // tryWriteReal decides how floating-point values are written, at every nesting level.
+    internal static void WriteAttributeValue(
+        Utf8JsonWriter writer,
+        object? value,
+        Func<Utf8JsonWriter, object, bool> tryWriteReal)
     {
-        if (value is null)
+        if (value is null or DBNull)
         {
             writer.WriteNullValue();
             return;
         }
 
-        if (TryWritePrimitiveAttribute(writer, value))
+        if (tryWriteReal(writer, value) || TryWritePrimitiveAttribute(writer, value))
         {
             return;
         }
@@ -146,9 +153,9 @@ internal sealed class GeoJsonArtifactWriter
         {
             case JsonElement jsonElement: jsonElement.WriteTo(writer); break;
             case JsonNode jsonNode: jsonNode.WriteTo(writer); break;
-            case IAttributesTable nestedTable: WriteNestedAttributes(writer, nestedTable); break;
-            case IDictionary dictionary: WriteDictionary(writer, dictionary); break;
-            case IEnumerable enumerable: WriteEnumerable(writer, enumerable); break;
+            case IAttributesTable nestedTable: WriteNestedAttributes(writer, nestedTable, tryWriteReal); break;
+            case IDictionary dictionary: WriteDictionary(writer, dictionary, tryWriteReal); break;
+            case IEnumerable enumerable: WriteEnumerable(writer, enumerable, tryWriteReal); break;
             default: writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty); break;
         }
     }
@@ -191,37 +198,46 @@ internal sealed class GeoJsonArtifactWriter
         writer.WriteNullValue();
     }
 
-    private static void WriteNestedAttributes(Utf8JsonWriter writer, IAttributesTable table)
+    private static void WriteNestedAttributes(
+        Utf8JsonWriter writer,
+        IAttributesTable table,
+        Func<Utf8JsonWriter, object, bool> tryWriteReal)
     {
         writer.WriteStartObject();
         foreach (var name in table.GetNames())
         {
             writer.WritePropertyName(name);
-            WriteAttributeValue(writer, table.GetOptionalValue(name));
+            WriteAttributeValue(writer, table.GetOptionalValue(name), tryWriteReal);
         }
 
         writer.WriteEndObject();
     }
 
-    private static void WriteDictionary(Utf8JsonWriter writer, IDictionary dictionary)
+    private static void WriteDictionary(
+        Utf8JsonWriter writer,
+        IDictionary dictionary,
+        Func<Utf8JsonWriter, object, bool> tryWriteReal)
     {
         writer.WriteStartObject();
         foreach (DictionaryEntry entry in dictionary)
         {
             var key = Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty;
             writer.WritePropertyName(key);
-            WriteAttributeValue(writer, entry.Value);
+            WriteAttributeValue(writer, entry.Value, tryWriteReal);
         }
 
         writer.WriteEndObject();
     }
 
-    private static void WriteEnumerable(Utf8JsonWriter writer, IEnumerable enumerable)
+    private static void WriteEnumerable(
+        Utf8JsonWriter writer,
+        IEnumerable enumerable,
+        Func<Utf8JsonWriter, object, bool> tryWriteReal)
     {
         writer.WriteStartArray();
         foreach (var item in enumerable)
         {
-            WriteAttributeValue(writer, item);
+            WriteAttributeValue(writer, item, tryWriteReal);
         }
 
         writer.WriteEndArray();

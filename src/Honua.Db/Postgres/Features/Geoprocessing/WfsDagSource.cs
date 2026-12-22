@@ -55,13 +55,6 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (page >= maxPages)
-            {
-                Log.PageCapReached(_logger, SourceId, maxPages);
-                throw new InvalidOperationException(
-                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
-            }
-
             page++;
             var url = BuildGetFeatureUri(request, startIndex, pageSize);
             var fetched = await GeoJsonPageReader
@@ -71,6 +64,14 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             if (fetched.Features.Count == 0)
             {
                 yield break;
+            }
+
+            // The request after the last allowed page tells a complete result from a truncated one.
+            if (page > maxPages)
+            {
+                Log.PageCapReached(_logger, SourceId, maxPages);
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 
             if (page > 1 && fetched.FirstFeatureRaw is not null

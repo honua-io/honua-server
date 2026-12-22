@@ -409,6 +409,32 @@ public sealed class FileSinkExecutorTests
         }
     }
 
+    [UnitTheory]
+    [InlineData("sink.geojson-file")]
+    [InlineData("sink.quarantine")]
+    public async Task FileSink_LeaseLostDuringStagingUpload_CommitsNoFile(string processId)
+    {
+        var root = CreateOutputRoot();
+        try
+        {
+            IJobExecutor executor = processId == "sink.quarantine"
+                ? new QuarantineSinkExecutor(Options(root)) : new GeoJsonFileSinkExecutor(Options(root));
+            var (store, getUploaded) = CreateRecordingObjectStore();
+            var (context, recorded) = CreateStagedContext(processId, store, leaseLost: () => getUploaded() is not null);
+
+            var act = () => executor.ExecuteAsync(context.Job, context, CancellationToken.None);
+
+            await act.Should().ThrowAsync<OperationCanceledException>();
+            getUploaded().Should().NotBeNull();
+            recorded.Should().BeEmpty();
+            Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static (IGeoprocessingOutputObjectStore Store, Func<byte[]?> GetUploaded) CreateRecordingObjectStore()
     {
         byte[]? uploaded = null;
@@ -434,9 +460,14 @@ public sealed class FileSinkExecutorTests
 
     private static (ManagedFeatureStreamContext Context, List<string> Recorded) CreateStagedContext(
         string processId,
-        IGeoprocessingOutputObjectStore store)
+        IGeoprocessingOutputObjectStore store,
+        Func<bool>? leaseLost = null)
     {
         var inner = Substitute.For<IJobExecutionContext>();
+        inner.ThrowIfExecutionLeaseLostAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => leaseLost?.Invoke() == true
+                ? Task.FromException(new OperationCanceledException("Execution lease lost."))
+                : Task.CompletedTask);
         inner.OperationId.Returns("op-staged");
         var recorded = new List<string>();
         inner.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))

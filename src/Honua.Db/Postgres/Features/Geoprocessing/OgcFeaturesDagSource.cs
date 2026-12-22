@@ -51,13 +51,6 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (page >= maxPages)
-            {
-                Log.PageCapReached(_logger, SourceId, maxPages);
-                throw new InvalidOperationException(
-                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
-            }
-
             page++;
             var fetched = await GeoJsonPageReader
                 .FetchPageAsync(_httpClient, nextUri, (request.Username, request.Password), cancellationToken)
@@ -66,6 +59,14 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
             if (fetched.Features.Count == 0)
             {
                 yield break;
+            }
+
+            // The request after the last allowed page tells a complete result from a truncated one.
+            if (page > maxPages)
+            {
+                Log.PageCapReached(_logger, SourceId, maxPages);
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 
             // Guard against a non-advancing server returning the same first page.

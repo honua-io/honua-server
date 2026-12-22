@@ -38,9 +38,10 @@ internal static class AtomicGeoJsonFeatureCollectionWriter
             var target = new TempWriteTarget(request, tempPath, ndjsonTempPath);
             var staged = await WriteTempFilesAsync(target, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            await request.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
             var stagedReference = await StageIfEnabledAsync(managed, staged, cancellationToken)
                 .ConfigureAwait(false);
+            // Another attempt can take over the job during the upload, so ownership is checked after it.
+            await request.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, request.ResolvedPath, overwrite: false);
             committed = true;
