@@ -272,27 +272,49 @@ internal sealed class CoordinatedMetadataStepExecutor(
             return;
         }
 
-        var metadata = await _workflowStore.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
-        if (metadata is null || metadata.MetadataRelease is null)
+        if (!await TryClaimRollbackAsync(childOperationId, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
-        // Flip the metadata operation into RollbackRequested and drive its reconciler so it reactivates
-        // the prior revision and executes the reversible inverse script. Idempotent.
-        if (metadata.Status is not (WorkflowOperationStatus.RolledBack or WorkflowOperationStatus.RollbackRequested))
+        await metadataReconciler.ReconcileMetadataReleaseAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryClaimRollbackAsync(string childOperationId, CancellationToken cancellationToken)
+    {
+        // Flip the metadata operation into RollbackRequested using optimistic concurrency so it
+        // reactivates the prior revision and executes the inverse script without clobbering updates.
+        // A failed child is claimed too: settling it as rolled back is what lets the container unwind.
+        const int maxClaimAttempts = 5;
+        for (var attempt = 0; attempt < maxClaimAttempts; attempt++)
         {
+            var metadata = await _workflowStore!.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+            if (metadata is null || metadata.MetadataRelease is null
+                || metadata.Status == WorkflowOperationStatus.ManualInterventionRequired)
+            {
+                return false;
+            }
+
+            if (metadata.Status is WorkflowOperationStatus.RolledBack or WorkflowOperationStatus.RollbackRequested)
+            {
+                return true;
+            }
+
             var rollbackRequested = metadata with
             {
                 Status = WorkflowOperationStatus.RollbackRequested,
                 UpdatedAt = DateTimeOffset.UtcNow,
+                CompletedAt = null,
                 CurrentPhase = "Coordinated rollback unwinding the metadata/schema step.",
                 MetadataRelease = metadata.MetadataRelease with { CurrentStage = MetadataReleaseStage.RollbackRequested }
             };
-            await _workflowStore.SetAsync(rollbackRequested, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (await _workflowStore.TrySetAsync(rollbackRequested, cancellationToken: cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
         }
 
-        await metadataReconciler.ReconcileMetadataReleaseAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+        throw new TimeoutException($"Timed out requesting rollback on metadata release '{childOperationId}' after {maxClaimAttempts} version conflicts.");
     }
 
     private static CoordinatedStepOutcome MapOutcome(WorkflowOperationStatus status) => status switch

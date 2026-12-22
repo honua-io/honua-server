@@ -47,7 +47,9 @@ public sealed class OidcAuthenticationOptions
 
     public string[] AdminRoles { get; set; } = ["admin", "administrator"];
 
-    // JWT audiences that identify an autonomous or MCP agent credential on every route.
+    // JWT audiences that identify an autonomous or MCP agent credential on every route. A token is
+    // accepted on one of these alone only while all configured providers share one authority;
+    // otherwise its audience must be one of its own provider's, and AgentClientIds can mark it.
     public string[] AgentAudiences { get; set; } = [];
 
     // OAuth/OIDC client identifiers (azp or client_id) that identify an agent credential on every route.

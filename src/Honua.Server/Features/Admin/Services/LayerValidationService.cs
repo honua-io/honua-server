@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -172,7 +173,7 @@ internal sealed class LayerValidationService(
                 : await connectionResolver.ResolveConnectionStringAsync(rawConnectionId, cancellationToken).ConfigureAwait(false);
             return (connectionString, null);
         }
-        catch (Exception ex) when (ex is ArgumentException or ResourceNotFoundException or UnauthorizedAccessException or InvalidOperationException or ServiceUnavailableException)
+        catch (Exception ex) when (ex is ArgumentException or ResourceNotFoundException or UnauthorizedAccessException or InvalidOperationException or ServiceUnavailableException or DataConnectionInactiveException)
         {
             return (null, "Mapped external storage connection could not be resolved.");
         }
@@ -378,8 +379,8 @@ internal sealed class LayerValidationService(
         FieldValidationInput input,
         List<LayerValidationCheck> checks)
     {
-        var hasAttributesColumn = input.Mapping.IsManagedStore
-            && ValidateManagedColumns(input.Mapping, input.Table, checks);
+        var hasAttributesColumn = ValidateAttributesColumn(input.Mapping, input.Table, checks);
+        ValidateLayerDiscriminatorColumn(input.Mapping, input.Table, checks);
 
         foreach (var field in input.Resource.SchemaFields)
         {
@@ -401,21 +402,36 @@ internal sealed class LayerValidationService(
         }
     }
 
-    private static bool ValidateManagedColumns(
+    private static bool ValidateAttributesColumn(
         StorageValidationMapping storageMapping,
         TableInfo table,
         List<LayerValidationCheck> checks)
     {
-        var hasAttributesColumn = FindColumn(table, storageMapping.AttributesColumn!) is not null;
-        checks.Add(hasAttributesColumn
-            ? Pass("attributes-column", $"Managed attributes column '{storageMapping.AttributesColumn}' exists.")
-            : Error("attributes-column", "Managed attributes column is missing from the storage table.", storageMapping.AttributesColumn, null));
+        if (string.IsNullOrWhiteSpace(storageMapping.AttributesColumn))
+        {
+            return false;
+        }
 
-        var hasDiscriminator = FindColumn(table, storageMapping.LayerDiscriminatorColumn!) is not null;
-        checks.Add(hasDiscriminator
-            ? Pass("layer-discriminator-column", $"Managed layer discriminator column '{storageMapping.LayerDiscriminatorColumn}' exists.")
-            : Error("layer-discriminator-column", "Managed layer discriminator column is missing from the storage table.", storageMapping.LayerDiscriminatorColumn, null));
-        return hasAttributesColumn;
+        var exists = FindColumn(table, storageMapping.AttributesColumn) is not null;
+        checks.Add(exists
+            ? Pass("attributes-column", $"Attributes column '{storageMapping.AttributesColumn}' exists.")
+            : Error("attributes-column", "Mapped attributes column is missing from the storage table.", storageMapping.AttributesColumn, null));
+        return exists;
+    }
+
+    private static void ValidateLayerDiscriminatorColumn(
+        StorageValidationMapping storageMapping,
+        TableInfo table,
+        List<LayerValidationCheck> checks)
+    {
+        if (string.IsNullOrWhiteSpace(storageMapping.LayerDiscriminatorColumn))
+        {
+            return;
+        }
+
+        checks.Add(FindColumn(table, storageMapping.LayerDiscriminatorColumn) is not null
+            ? Pass("layer-discriminator-column", $"Layer discriminator column '{storageMapping.LayerDiscriminatorColumn}' exists.")
+            : Error("layer-discriminator-column", "Mapped layer discriminator column is missing from the storage table.", storageMapping.LayerDiscriminatorColumn, null));
     }
 
     private void ValidatePermanentFilter(
@@ -485,13 +501,11 @@ internal sealed class LayerValidationService(
             return null;
         }
 
-        var (schemaName, tableName) = storageBinding.ResolveRelationalTable();
+        var (_, tableName) = storageBinding.ResolveRelationalTable();
 
         var primaryKeyColumn = storageBinding.ReadStringOption("primaryKeyColumn")
             ?? resource.FindPrimaryIdField()?.Name
             ?? FieldNames.ObjectId;
-        var geometryColumn = storageBinding.ReadStringOption("geometryColumn")
-            ?? resource.FindPrimaryGeometryField()?.Name;
         var storageSrid = storageBinding.ReadIntOption("storageSrid")
             ?? storageBinding.ReadIntOption("srid")
             ?? resource.Spatial?.StorageCrs?.ResolveSrid()
@@ -507,35 +521,28 @@ internal sealed class LayerValidationService(
             return null;
         }
 
-        return BuildStorageValidationMapping(storageBinding, schemaName, new StorageColumnMapping(tableName!, primaryKeyColumn, geometryColumn, storageSrid));
+        return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
     }
-
-    private sealed record StorageColumnMapping(string TableName, string PrimaryKeyColumn, string? GeometryColumn, int? StorageSrid);
 
     private static StorageValidationMapping BuildStorageValidationMapping(
         MetadataV2StorageBinding storageBinding,
-        string? schemaName,
-        StorageColumnMapping columns)
+        FeatureStorageMapping storage)
     {
-        var attributesColumn = storageBinding.ReadStringOption("attributesColumn");
-        var layerDiscriminatorColumn = storageBinding.ReadStringOption("layerDiscriminatorColumn");
-        var bindingKind = string.IsNullOrWhiteSpace(storageBinding.ConnectionId)
-            && !string.IsNullOrWhiteSpace(attributesColumn)
-            && !string.IsNullOrWhiteSpace(layerDiscriminatorColumn)
-            ? StorageBindingKind.ManagedFeatureStore
-            : StorageBindingKind.Source;
+        var usesServerFeatureTable = string.IsNullOrWhiteSpace(storageBinding.ConnectionId)
+            && storage.IsManagedFeatureTable
+            && !storage.IsSourceBacked;
 
         return new StorageValidationMapping
         {
-            TableName = columns.TableName,
-            SchemaName = schemaName,
-            PrimaryKeyColumn = columns.PrimaryKeyColumn,
-            GeometryColumn = columns.GeometryColumn,
-            StorageSrid = columns.StorageSrid,
+            TableName = storage.TableName,
+            SchemaName = storage.SchemaName,
+            PrimaryKeyColumn = storage.PrimaryKeyColumn,
+            GeometryColumn = storage.GeometryColumn,
+            StorageSrid = storage.StorageSrid,
             ConnectionId = storageBinding.ConnectionId,
-            AttributesColumn = attributesColumn,
-            LayerDiscriminatorColumn = layerDiscriminatorColumn,
-            BindingKind = bindingKind
+            AttributesColumn = storage.AttributesColumn,
+            LayerDiscriminatorColumn = storage.LayerDiscriminatorColumn,
+            BindingKind = usesServerFeatureTable ? StorageBindingKind.ManagedFeatureStore : StorageBindingKind.Source
         };
     }
 

@@ -173,6 +173,7 @@ public sealed partial class SupportTelemetryPushTests
         using var doc = JsonDocument.Parse(handler.Requests[0].Body);
         doc.RootElement.GetProperty("health").GetProperty("readiness").GetString().Should().Be("unhealthy");
         doc.RootElement.GetProperty("opsFindings").GetArrayLength().Should().Be(0);
+        doc.RootElement.GetProperty("opsFindingsStatus").GetString().Should().Be("unavailable");
     }
 
     [UnitTest]

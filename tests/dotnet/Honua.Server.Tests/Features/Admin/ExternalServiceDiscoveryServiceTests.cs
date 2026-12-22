@@ -382,19 +382,19 @@ public sealed class ExternalServiceDiscoveryServiceTests
     {
         var responses = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["https://services.example.test/arcgis/rest/services?f=json"] = """
+            ["https://services.example.test/gis/rest/services?f=json"] = """
             {"folders":[],"services":[{"name":"SlowSvc","type":"FeatureServer"},{"name":"FastSvc","type":"FeatureServer"}]}
             """,
-            ["https://services.example.test/arcgis/rest/services/FastSvc/FeatureServer?f=json"] = """
+            ["https://services.example.test/gis/rest/services/FastSvc/FeatureServer?f=json"] = """
             {"serviceDescription":"FastSvc","spatialReference":{"wkid":4326},"layers":[{"id":0,"name":"Points"}]}
             """,
-            ["https://services.example.test/arcgis/rest/services/FastSvc/FeatureServer/0?f=json"] = """
+            ["https://services.example.test/gis/rest/services/FastSvc/FeatureServer/0?f=json"] = """
             {"id":0,"name":"Points","type":"Feature Layer","geometryType":"esriGeometryPoint","fields":[]}
             """
         };
         using var handler = new DelayingHttpMessageHandler(
             responses,
-            "https://services.example.test/arcgis/rest/services/SlowSvc/FeatureServer?f=json");
+            "https://services.example.test/gis/rest/services/SlowSvc/FeatureServer?f=json");
         using var client = new HttpClient(handler);
         var factory = new SingleClientFactory(client);
         var service = new ExternalServiceDiscoveryService(
@@ -404,7 +404,7 @@ public sealed class ExternalServiceDiscoveryServiceTests
 
         var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
         {
-            Url = "https://services.example.test/arcgis/rest/services",
+            Url = "https://services.example.test/gis/rest/services",
             TimeoutSeconds = 1
         });
 
@@ -417,16 +417,16 @@ public sealed class ExternalServiceDiscoveryServiceTests
     {
         var responses = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["https://services.example.test/arcgis/rest/services/Planning/FeatureServer?f=json"] = """
+            ["https://services.example.test/gis/rest/services/Planning/FeatureServer?f=json"] = """
             {"serviceDescription":"Planning","spatialReference":{"wkid":4326},"layers":[{"id":0,"name":"Slow"},{"id":1,"name":"Fast"}]}
             """,
-            ["https://services.example.test/arcgis/rest/services/Planning/FeatureServer/1?f=json"] = """
+            ["https://services.example.test/gis/rest/services/Planning/FeatureServer/1?f=json"] = """
             {"id":1,"name":"Fast","type":"Feature Layer","geometryType":"esriGeometryPoint","featureCount":5,"fields":[]}
             """
         };
         using var handler = new DelayingHttpMessageHandler(
             responses,
-            "https://services.example.test/arcgis/rest/services/Planning/FeatureServer/0?f=json");
+            "https://services.example.test/gis/rest/services/Planning/FeatureServer/0?f=json");
         using var client = new HttpClient(handler);
         var factory = new SingleClientFactory(client);
         var service = new ExternalServiceDiscoveryService(
@@ -436,7 +436,7 @@ public sealed class ExternalServiceDiscoveryServiceTests
 
         var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
         {
-            Url = "https://services.example.test/arcgis/rest/services/Planning/FeatureServer",
+            Url = "https://services.example.test/gis/rest/services/Planning/FeatureServer",
             TimeoutSeconds = 1
         });
 

@@ -13,6 +13,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Geoprocessing;
 using Honua.Infrastructure;
 using Honua.Infrastructure.Authentication;
@@ -394,6 +395,23 @@ internal sealed partial class ConsoleJobService(
     }
 
     public async Task<ConsoleJobControlResponse?> RetryAsync(
+        HttpContext context,
+        string jobId,
+        CancellationToken cancellationToken)
+    {
+        if (await GetAuthorizedJobAsync(context, jobId, cancellationToken).ConfigureAwait(false) == null)
+        {
+            return null;
+        }
+
+        // A retry reopens the job's progress, admits the job and undoes both when it fails. Another retry must see all or none of that.
+        await using var hold = await ResourceHold.TryTakeAsync(
+                new(serviceProvider.GetRequiredService<ILeaseStore>(), $"job-retry:{jobId}"), cancellationToken).ConfigureAwait(false)
+            ?? throw new ConsoleJobConflictException("Another retry of this job is in progress.");
+        return await RetryHeldJobAsync(context, jobId, hold.WorkToken).ConfigureAwait(false);
+    }
+
+    private async Task<ConsoleJobControlResponse?> RetryHeldJobAsync(
         HttpContext context,
         string jobId,
         CancellationToken cancellationToken)
