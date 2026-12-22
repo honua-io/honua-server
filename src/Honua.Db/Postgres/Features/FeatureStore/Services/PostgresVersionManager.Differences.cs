@@ -22,13 +22,7 @@ internal sealed partial class PostgresVersionManager
         ValidateDifferencesRequest(request);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection
-            .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
-            .ConfigureAwait(false);
-        await using (var readOnlyCommand = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction))
-        {
-            await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+        await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
 
         var scope = new VersionCommandScope(connection, transaction);
         var version = await LoadVersionAsync(scope, request.VersionId, cancellationToken).ConfigureAwait(false);
@@ -56,6 +50,26 @@ internal sealed partial class PostgresVersionManager
         };
         var page = new DifferencesPageContext(filter, fromMoment, toMoment);
         return await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<NpgsqlTransaction> BeginReadOnlySnapshotAsync(
+        NpgsqlConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var transaction = await connection
+            .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+            .ConfigureAwait(false);
+        try
+        {
+            await using var readOnlyCommand = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
+            await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
