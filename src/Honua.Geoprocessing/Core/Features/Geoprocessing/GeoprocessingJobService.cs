@@ -1199,7 +1199,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 Vcpus = gpuRes.Vcpus,
                 MemoryMib = gpuRes.MemoryMib,
                 TimeoutSeconds = gpuRes.MaxTimeoutSeconds,
-                RetryAttempts = 1,
+                RetryAttempts = gpuRes.MaxRetryAttempts,
             };
             var estimatedGpuMinutes = managedPackEstimate?.EstimatedGpuMinutes ?? 1.0;
             var gpuCostPerMinute = _admissionOptions?.CurrentValue.GpuCostWeightPerGpuMinute ?? 2.0;
@@ -1220,7 +1220,6 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 Vcpus = cpuFallbackProfile.Vcpus ?? 4,
                 MemoryMib = cpuFallbackProfile.MemoryMib ?? 14_336,
                 TimeoutSeconds = clampedGpuTimeout,
-                RetryAttempts = 1,
             };
             costWeight = Math.Max(4.0, cpuFallbackCostWeight);
             isGpuJob = true;
@@ -1380,6 +1379,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     // record. Workers and reconciliation then share the same deadline after
                     // claiming, restart, or a serving-node handoff.
                     TimeoutPolicy = GpResourceProfile.ResolveTimeoutPolicy(spec.Parameters),
+                    // The provider runs a brokered harness job once per submission, so the attempt
+                    // limit is enforced only by the retry policy on the job record.
+                    RetryPolicy = ownerScope is not null && RuntimeProfiles.UsesBrokeredLane(spec.RuntimeProfile)
+                        ? GpResourceProfile.ResolveRetryPolicy(spec.Parameters)
+                        : null,
                     AdmissionRatePrincipal = admission is null
                         ? null
                         : ExecutionAdmissionIdentity.ResolveRatePrincipal(ownerId, partitionKey)

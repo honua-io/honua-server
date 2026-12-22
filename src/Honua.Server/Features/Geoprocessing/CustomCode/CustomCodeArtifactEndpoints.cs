@@ -578,7 +578,7 @@ internal static class CustomCodeArtifactEndpoints
 
     private static bool LiveAttempt(ExecutionJobRecord? job, int attempt, string credential)
         => job is not null && job.Spec.Kind == ExecutionJobKind.Geoprocessing
-            && CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
+            && RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile)
             && job.AttemptCount == attempt
             && (job.Status == ExecutionJobStatus.Running
                 || (job.Status == ExecutionJobStatus.Queued

@@ -100,7 +100,9 @@ public enum MigrationFeatureCopyStatus
 
     AlreadyApplied,
 
-    SourceMissing
+    SourceMissing,
+
+    TargetHoldsOtherData
 }
 
 public sealed record MigrationStyleRequest

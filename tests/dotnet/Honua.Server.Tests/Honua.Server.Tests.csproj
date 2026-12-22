@@ -33,10 +33,6 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="coverlet.collector">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
@@ -56,7 +52,6 @@
   <ItemGroup>
     <Compile Include="..\Honua.TestKit.Postgres.Hosting\MemoryResponseCache.cs" Link="Infrastructure\Caching\MemoryResponseCache.cs" />
     <Compile Include="..\Honua.Hosting.UnitTests\Source\Features\Infrastructure\Rendering\MapLibreExpressionParser.cs" Link="Features\Styling\MapLibreExpressionParser.cs" />
-    <Compile Include="..\Honua.Geoprocessing.UnitTests\Source\Features\Geoprocessing\ProcessMigrationEvidenceClassifier.cs" Link="Features\Geoprocessing\ProcessMigrationEvidenceClassifier.cs" />
   </ItemGroup>
 
   <ItemGroup>

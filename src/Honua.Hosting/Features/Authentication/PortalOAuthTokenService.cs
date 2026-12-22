@@ -164,18 +164,17 @@ internal sealed partial class PortalOAuthTokenService(
             }
 
             return await MintClientCredentialsTokenAsync(
-                principalId: validation.Record.Name,
-                roles: roles,
-                clientIp: keyIp,
-                grantedScope: null,
-                cancellationToken,
-                // Same managed key, same rule as the generateToken bridge: the minted token is
-                // clamped to the key's expiry and stops when the key is revoked or rotated.
-                source: new PortalCredentialSource(
-                    PortalCredentialSourceKind.ManagedApiKey,
-                    Reference: validation.Record.Id.ToString("D"),
-                    Version: PortalCredentialSourceVersion.ForManagedKey(validation.Record),
-                    ExpiresAt: validation.Record.ExpiresAt)).ConfigureAwait(false);
+                new ClientCredentialsMint(validation.Record.Name, roles, keyIp)
+                {
+                    // Same managed key, same rule as the generateToken bridge: the minted token is
+                    // clamped to the key's expiry and stops when the key is revoked or rotated.
+                    Source = new PortalCredentialSource(
+                        PortalCredentialSourceKind.ManagedApiKey,
+                        Reference: validation.Record.Id.ToString("D"),
+                        Version: PortalCredentialSourceVersion.ForManagedKey(validation.Record),
+                        ExpiresAt: validation.Record.ExpiresAt),
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         // Increment 3 (ADR-0053): optional IdP federation, only for a credential
@@ -195,11 +194,12 @@ internal sealed partial class PortalOAuthTokenService(
                     return PortalOAuthTokenResult.Failure("invalid_request", "Client IP could not be determined for token binding.");
                 }
 
+                var federatedPrincipalId = string.IsNullOrWhiteSpace(request.ClientId) ? "federated-client" : request.ClientId!;
                 return await MintClientCredentialsTokenAsync(
-                    principalId: string.IsNullOrWhiteSpace(request.ClientId) ? "federated-client" : request.ClientId!,
-                    roles: federatedRoles,
-                    clientIp: federatedIp,
-                    grantedScope: request.Scope,
+                    new ClientCredentialsMint(federatedPrincipalId, federatedRoles, federatedIp)
+                    {
+                        GrantedScope = request.Scope,
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -233,31 +233,47 @@ internal sealed partial class PortalOAuthTokenService(
             .ResolveGrantAsync(requestedScope, client.AllowedScopes, cancellationToken)
             .ConfigureAwait(false);
 
+        if (!OAuthClientScopeAuthority.IsGrantable(grant.GrantedPermissions))
+        {
+            return PortalOAuthTokenResult.Failure("invalid_scope", "The requested scope cannot be granted to a client.");
+        }
+
         var grantedScope = grant.GrantedScopes.Count > 0
             ? string.Join(' ', grant.GrantedScopes)
             : null;
 
         return await MintClientCredentialsTokenAsync(
-            principalId: client.ClientId,
-            roles: grant.GrantedPermissions,
-            clientIp: clientIp,
-            grantedScope: grantedScope,
-            cancellationToken,
-            source: new PortalCredentialSource(
-                PortalCredentialSourceKind.OAuthClient,
-                Reference: client.Id.ToString("D"),
-                Version: PortalCredentialSourceVersion.ForOAuthClient(client),
-                ExpiresAt: client.ExpiresAt)).ConfigureAwait(false);
+            new ClientCredentialsMint(
+                client.ClientId,
+                OAuthClientScopeAuthority.ResolveRoles(grant.GrantedPermissions),
+                clientIp)
+            {
+                GrantedScope = grantedScope,
+                Permissions = grant.GrantedPermissions,
+                Source = new PortalCredentialSource(
+                    PortalCredentialSourceKind.OAuthClient,
+                    Reference: client.Id.ToString("D"),
+                    Version: PortalCredentialSourceVersion.ForOAuthClient(client),
+                    ExpiresAt: client.ExpiresAt),
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record ClientCredentialsMint(string PrincipalId, IReadOnlyList<string> Roles, string ClientIp)
+    {
+        public string? GrantedScope { get; init; }
+
+        public PortalCredentialSource? Source { get; init; }
+
+        public IReadOnlyList<string> Permissions { get; init; } = [];
     }
 
     private async Task<PortalOAuthTokenResult> MintClientCredentialsTokenAsync(
-        string principalId,
-        IReadOnlyList<string> roles,
-        string clientIp,
-        string? grantedScope,
-        CancellationToken cancellationToken,
-        PortalCredentialSource? source = null)
+        ClientCredentialsMint mint,
+        CancellationToken cancellationToken)
     {
+        var (principalId, roles, clientIp) = mint;
+        var source = mint.Source;
         var ttlMinutes = ResolveExpirationMinutes(requested: null);
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(ttlMinutes);
         if (source?.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt < expiresAt)
@@ -275,14 +291,17 @@ internal sealed partial class PortalOAuthTokenService(
                 BindingValue: clientIp,
                 ExpiresAt: expiresAt,
                 IsClientCredentials: true,
-                Source: source),
+                Source: source)
+            {
+                Permissions = mint.Permissions,
+            },
             cancellationToken).ConfigureAwait(false);
 
         var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds);
 
         // No refresh token for client_credentials (RFC 6749 §4.4.3): the client simply
         // re-requests with its own secret, avoiding a long-lived secondary credential.
-        return PortalOAuthTokenResult.Success(issuance.Token, expiresInSeconds, refreshToken: null, scope: grantedScope);
+        return PortalOAuthTokenResult.Success(issuance.Token, expiresInSeconds, refreshToken: null, scope: mint.GrantedScope);
     }
 
     private static string? RequireClientIp(PortalOAuthTokenRequest request)

@@ -103,8 +103,7 @@ public sealed class CustomCodeJobContractDriftTests
         {
             RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
             RepoAllowlist = ["github.com"],
-            ApiBaseUrl = "https://api.honua.test",
-            OutputPrefixRoot = "s3://honua-customcode/outputs"
+            ApiBaseUrl = "https://api.honua.test"
         };
 
         var specParams = new Dictionary<string, string>
@@ -153,8 +152,7 @@ public sealed class CustomCodeJobContractDriftTests
         {
             RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
             RepoAllowlist = ["github.com"],
-            ApiBaseUrl = "https://api.honua.test",
-            OutputPrefixRoot = "s3://honua-customcode/outputs"
+            ApiBaseUrl = "https://api.honua.test"
         };
 
         // No declared_scope supplied.

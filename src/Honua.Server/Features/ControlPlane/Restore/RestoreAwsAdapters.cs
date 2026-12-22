@@ -59,11 +59,14 @@ internal sealed class AwsRdsSnapshotRestoreAdapter : IRdsSnapshotRestore, IDispo
     public async Task<RdsRestoreSubmission> BeginAsync(RdsRestoreRequest request, CancellationToken cancellationToken)
     {
         if (!BackupEvidenceVerifier.InstanceInCell(request.NewInstanceId, request.CellPrefix))
-            return new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ScopeViolation);
-        var resourceId = await _client.BeginAsync(new AwsRdsRestoreCommand(request.SnapshotId, request.NewInstanceId,
+            return new RdsRestoreSubmission(false, null, PreMigrationRestoreCodes.ScopeViolation) { RefusedBeforeCreation = true };
+        var start = await _client.BeginAsync(new AwsRdsRestoreCommand(request.SnapshotId, request.NewInstanceId,
             request.CellPrefix, request.SubnetGroupName, request.EnvironmentTag, request.WaitSeconds, request.SecurityGroupIds), cancellationToken).ConfigureAwait(false);
-        return new RdsRestoreSubmission(!string.IsNullOrWhiteSpace(resourceId), resourceId,
-            string.IsNullOrWhiteSpace(resourceId) ? PreMigrationRestoreCodes.ProviderFailed : null);
+        var accepted = !string.IsNullOrWhiteSpace(start.ResourceId);
+        return new RdsRestoreSubmission(accepted, start.ResourceId, accepted ? null : PreMigrationRestoreCodes.ProviderFailed)
+        {
+            RefusedBeforeCreation = start.RefusedBeforeCreation
+        };
     }
 
     public async Task<RdsNewInstance> ObserveAsync(string instanceId, string resourceId, CancellationToken cancellationToken)

@@ -2,14 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.Extensions.Options;
+using Polly.CircuitBreaker;
 
 namespace Honua.Server.Features.Admin;
 
@@ -18,8 +22,14 @@ namespace Honua.Server.Features.Admin;
 internal sealed class AdminOidcSessionRefresher(
     AdminAuthSessionStore sessionStore,
     IOptions<OidcAuthenticationOptions> oidcOptions,
-    IHttpClientFactory httpClientFactory) : IAdminOidcSessionRefresher
+    IHttpClientFactory httpClientFactory,
+    ILeaseStore? leases = null) : IAdminOidcSessionRefresher
 {
+    // The exchange ends before its lease can expire, so a refresh token is never in use on two nodes.
+    private static readonly TimeSpan ExchangeTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LeasePollInterval = TimeSpan.FromMilliseconds(100);
+
     private readonly ConcurrentDictionary<string, LockEntry> _sessionLocks = new(StringComparer.Ordinal);
 
     private static DateTimeOffset UtcNow(HttpContext context)
@@ -41,7 +51,7 @@ internal sealed class AdminOidcSessionRefresher(
         {
             await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
-            return await RefreshLockedAsync(request, cancellationToken).ConfigureAwait(false);
+            return await RefreshAcrossNodesAsync(request, lockKey, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -51,6 +61,43 @@ internal sealed class AdminOidcSessionRefresher(
             }
 
             ReleaseLockEntry(lockKey, entry);
+        }
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> RefreshAcrossNodesAsync(
+        AdminOidcSessionRefreshRequest request,
+        string lockKey,
+        CancellationToken cancellationToken)
+    {
+        if (leases is null)
+        {
+            return await RefreshLockedAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var lease = new LeaseHolder(leases, $"admin-session-refresh:{lockKey}", LeaseDuration);
+        await WaitForLeaseAsync(lease, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await RefreshLockedAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await lease.ReleaseAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WaitForLeaseAsync(LeaseHolder lease, CancellationToken cancellationToken)
+    {
+        var waitingSince = Stopwatch.GetTimestamp();
+        while (!await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (Stopwatch.GetElapsedTime(waitingSince) >= LeaseDuration)
+            {
+                throw new AdminSessionVerificationUnavailableException(
+                    "The admin session refresh lease could not be acquired.");
+            }
+
+            await Task.Delay(LeasePollInterval, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -79,21 +126,38 @@ internal sealed class AdminOidcSessionRefresher(
             return null;
         }
 
+        return await ExchangeWithinTimeoutAsync(new RefreshExecutionContext(request, current, provider), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> ExchangeWithinTimeoutAsync(
+        RefreshExecutionContext execution,
+        CancellationToken cancellationToken)
+    {
+        using var exchangeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        exchangeTimeout.CancelAfter(ExchangeTimeout);
         try
         {
-            return await ExchangeAndPersistAsync(new RefreshExecutionContext(request, current, provider), cancellationToken)
-                .ConfigureAwait(false);
+            return await ExchangeAndPersistAsync(execution, exchangeTimeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (IsProviderFault(ex))
         {
-            AdminAuthLog.RequestTokenFailed(ResolveLogger(request.Context), provider.Key, ex);
-            return null;
+            AdminAuthLog.RequestTokenFailed(ResolveLogger(execution.Request.Context), execution.Provider.Key, ex);
+            throw new AdminSessionVerificationUnavailableException(
+                "The identity provider could not verify the admin session.", ex);
         }
     }
+
+    private static bool IsProviderFault(Exception exception)
+        => exception is HttpRequestException or IOException or OperationCanceledException or JsonException
+            or InvalidOperationException or BrokenCircuitException;
+
+    private static bool IsTemporaryRefusal(HttpStatusCode status)
+        => (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
     private async Task<AdminAuthAuthenticatedSession?> ExchangeAndPersistAsync(
         RefreshExecutionContext execution,
@@ -207,6 +271,11 @@ internal sealed class AdminOidcSessionRefresher(
         if (!response.IsSuccessStatusCode)
         {
             AdminAuthLog.TokenRequestFailed(ResolveLogger(execution.Request.Context), provider.Key, (int)response.StatusCode);
+            if (IsTemporaryRefusal(response.StatusCode))
+            {
+                response.EnsureSuccessStatusCode();
+            }
+
             return null;
         }
 

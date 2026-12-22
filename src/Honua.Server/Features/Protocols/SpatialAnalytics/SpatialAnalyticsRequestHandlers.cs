@@ -315,7 +315,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         var triple = resourceResult.Resource;
-        if (!IsProtocolEnabled(triple.Service, FeatureServerProtocolName))
+        if (!ServiceProtocols.IsProtocolEnabled(triple.Service, triple.Publication, FeatureServerProtocolName))
         {
             return (0, null, null, StandardErrorHelpers.CreateNotFound(
                 context,
@@ -381,10 +381,6 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         return (storageLayerId.Value, layerValidation.Resource!, null);
     }
-
-    private static bool IsProtocolEnabled(MetadataV2Service service, string protocol)
-        => service.Protocols.Any(enabled =>
-            string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase));
 
     private static Activity? StartAnalyticsActivity(string operation, string protocol, string? serviceId, int layerId)
     {

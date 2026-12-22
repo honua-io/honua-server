@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Db.DuckDB.Tests;
 
-public class DuckDBFeatureStoreIntegrationTests : IAsyncLifetime
+public partial class DuckDBFeatureStoreIntegrationTests : IAsyncLifetime
 {
     private string _dbPath = null!;
     private DuckDBFeatureStore _store = null!;

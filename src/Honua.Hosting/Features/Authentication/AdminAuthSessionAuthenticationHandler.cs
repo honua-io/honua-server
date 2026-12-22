@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Encodings.Web;
+using Honua.Core.Features.Security.Abstractions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -15,6 +16,8 @@ internal sealed record AdminOidcSessionRefreshRequest(
 
 internal interface IAdminOidcSessionRefresher
 {
+    // Returns null only when the session has ended; an identity provider that cannot answer throws
+    // AdminSessionVerificationUnavailableException.
     Task<AdminAuthAuthenticatedSession?> TryRefreshAsync(
         AdminOidcSessionRefreshRequest request,
         CancellationToken cancellationToken);
@@ -42,7 +45,18 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return AuthenticateResult.Fail("Cross-site admin session requests are not allowed.");
         }
 
-        var session = await ResolveActiveSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        AdminAuthAuthenticatedSession? session;
+        try
+        {
+            session = await ResolveActiveSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (AdminSessionVerificationUnavailableException outage)
+        {
+            AdminAuthSessionLog.SessionVerificationUnavailable(Logger, outage);
+            AdminSessionVerificationOutage.Mark(Context);
+            return AuthenticateResult.Fail("The admin session could not be verified.");
+        }
+
         if (session is null)
         {
             await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
@@ -63,8 +77,14 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return null;
         }
 
-        if (session.Origin != AdminAuthSessionOrigin.Builtin
-            && await _sessionStore.IsPrincipalRevokedAsync(
+        if (session.Origin == AdminAuthSessionOrigin.Builtin)
+        {
+            return await IsAdminPasswordCurrentAsync(session.AdminPasswordVersion, cancellationToken).ConfigureAwait(false)
+                ? session
+                : null;
+        }
+
+        if (await _sessionStore.IsPrincipalRevokedAsync(
                 new PrincipalRevocationCheck
                 {
                     Claims = session.Claims,
@@ -75,6 +95,14 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return null;
         }
 
+        return await RefreshWhenDueAsync(sessionId, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> RefreshWhenDueAsync(
+        string sessionId,
+        AdminAuthAuthenticatedSession session,
+        CancellationToken cancellationToken)
+    {
         var now = (Context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         if (!session.RequiresIdpRefresh(now))
         {
@@ -88,6 +116,31 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
                 new AdminOidcSessionRefreshRequest(Context, sessionId, session),
                 cancellationToken).ConfigureAwait(false);
         return refreshed is { Claims.Length: > 0 } ? refreshed : null;
+    }
+
+    private async Task<bool> IsAdminPasswordCurrentAsync(string? version, CancellationToken cancellationToken)
+    {
+        var apiKeyOptions = Context.RequestServices?.GetService<IOptions<ApiKeyAuthenticationOptions>>();
+        if (apiKeyOptions is null || version is null)
+        {
+            return false;
+        }
+
+        string? password;
+        try
+        {
+            password = await PortalCredentialSourceVersion.ResolveAdminPasswordAsync(
+                apiKeyOptions.Value,
+                Context.RequestServices!.GetService<IConnectionSecretResolver>(),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception unreadable) when (unreadable is not OutOfMemoryException and not OperationCanceledException)
+        {
+            throw new AdminSessionVerificationUnavailableException("The administrator password could not be read.", unreadable);
+        }
+
+        return !string.IsNullOrEmpty(password)
+            && string.Equals(version, PortalCredentialSourceVersion.ForAdminPassword(password), StringComparison.Ordinal);
     }
 
     private async Task<AuthenticateResult> ProjectTicketAsync(string sessionId, AdminAuthAuthenticatedSession session)

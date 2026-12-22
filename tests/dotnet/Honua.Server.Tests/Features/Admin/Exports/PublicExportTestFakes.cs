@@ -108,6 +108,9 @@ internal sealed class InMemoryPublicExportStateStore : IPublicExportStateStore
         return Task.CompletedTask;
     }
 
+    public Task<PublicExportRevocationRecord?> GetRevocationAsync(string revocationId, CancellationToken cancellationToken)
+        => Task.FromResult(Revocations.GetValueOrDefault(revocationId));
+
     public Task<IReadOnlyList<PublicExportRevocationRecord>> ListPendingRevocationsAsync(CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<PublicExportRevocationRecord>>(
             [.. Revocations.Values.Where(r => r.State != PublicExportRevocationState.Completed)]);

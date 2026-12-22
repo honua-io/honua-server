@@ -75,10 +75,11 @@ internal static class ServiceCollectionExtensions
             new Features.Infrastructure.Session.MySqlDatabaseSessionFactory(
                 sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>()));
 
-        services.AddScoped<IFeatureQueryBuilder>(sp =>
+        services.AddScoped(sp =>
             new MySqlFeatureQueryBuilder(
                 sp.GetRequiredService<MySqlLayerMappingRegistry>(),
                 sp.GetRequiredService<MySqlEngineFlavorHolder>().Flavor));
+        services.AddScoped<IFeatureQueryBuilder>(sp => sp.GetRequiredService<MySqlFeatureQueryBuilder>());
 
         services.AddScoped<IFeatureDataAccess>(sp =>
             new MySqlFeatureDataAccess(
@@ -99,7 +100,7 @@ internal static class ServiceCollectionExtensions
         // Register the main feature store composition, wiring optional permanent-filter
         // dependencies so row-visibility filters are enforced on MySQL/MariaDB reads.
         services.AddScoped<MySqlFeatureStore>(sp => new MySqlFeatureStore(
-            sp.GetRequiredService<IFeatureQueryBuilder>(),
+            sp.GetRequiredService<MySqlFeatureQueryBuilder>(),
             sp.GetRequiredService<IFeatureDataAccess>(),
             Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver.FromServices(sp),
             sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>(),

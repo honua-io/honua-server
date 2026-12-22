@@ -134,17 +134,17 @@ public class MySqlFeatureStoreTests
     }
 
     [Fact]
-    public async Task StreamFeatureBatchesAsync_WithCallerOrderBy_PreservesCallerSort()
+    public async Task StreamFeatureBatchesAsync_WithCallerOrderBy_BreaksTiesOnPrimaryKey()
     {
-        // Caller-supplied OrderBy is honored as-is — the caller already accepts responsibility
-        // for stable ordering across pages, and overriding it would change query semantics.
+        // The store pages the stream itself, so rows sharing a sort value must keep one order
+        // across its page queries.
         var dataAccess = new RecordingFeatureDataAccess(
             pages: [ImmutableArray.Create(Feature.Create(1, null))]);
         var store = CreateStore(dataAccess);
 
         var query = new FeatureQuery
         {
-            OrderBy = ImmutableArray.Create(OrderByClause.Asc("name"))
+            OrderBy = ImmutableArray.Create(OrderByClause.Desc("name"))
         };
 
         await foreach (var _ in store.StreamFeatureBatchesAsync(LayerId, query, batchSize: 1))
@@ -154,8 +154,29 @@ public class MySqlFeatureStoreTests
         }
 
         Assert.NotNull(dataAccess.LastSql);
-        Assert.Contains("ORDER BY `name` ASC", dataAccess.LastSql, StringComparison.Ordinal);
-        Assert.DoesNotContain("`id` ASC", dataAccess.LastSql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY `name` DESC, `id` ASC", dataAccess.LastSql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StreamFeatureBatchesAsync_WithPrimaryKeyInCallerOrderBy_KeepsCallerSort()
+    {
+        var dataAccess = new RecordingFeatureDataAccess(
+            pages: [ImmutableArray.Create(Feature.Create(1, null))]);
+        var store = CreateStore(dataAccess);
+
+        var query = new FeatureQuery
+        {
+            OrderBy = ImmutableArray.Create(OrderByClause.Desc("id"), OrderByClause.Asc("name"))
+        };
+
+        await foreach (var _ in store.StreamFeatureBatchesAsync(LayerId, query, batchSize: 1))
+        {
+            // Intentionally empty: draining the stream is only needed to trigger the SQL
+            // build captured in dataAccess.LastSql, asserted below.
+        }
+
+        Assert.NotNull(dataAccess.LastSql);
+        Assert.EndsWith("ORDER BY `id` DESC, `name` ASC", dataAccess.LastSql!.Split(" LIMIT ")[0], StringComparison.Ordinal);
     }
 
     public static TheoryData<string> ReadOperations => new() { "get", "query", "ids", "count", "extent", "estimates", "page", "stream" };

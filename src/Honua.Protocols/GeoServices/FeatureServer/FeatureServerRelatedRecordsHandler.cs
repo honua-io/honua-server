@@ -188,7 +188,8 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 GlobalIdField = sourceGlobalIdField,
                 QueryParams = queryParams
             };
-            var objectIds = await ResolveSourceObjectIdsAsync(httpContext, lookup, cancellationToken).ConfigureAwait(false);
+            var sources = await ResolveSourceFeaturesAsync(httpContext, lookup, cancellationToken).ConfigureAwait(false);
+            var sourceStorageIds = sources.Select(static source => source.StorageId).OfType<long>().Distinct().ToArray();
             var outputSrid = await _queryServices.ResolveSridAsync(validatedParams.OutSr, null, cancellationToken);
             if (!string.IsNullOrWhiteSpace(validatedParams.OutSr) && !outputSrid.HasValue)
             {
@@ -230,15 +231,15 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             // Build related query from validated parameters
             RelatedQuery relatedQuery = _relatedRecordsService.BuildRelatedQuery(
                 validatedParams,
-                objectIds,
+                sourceStorageIds,
                 relationship,
                 relatedStorageLayerId.Value,
                 sqlFilter)
                 with
             { OrderBy = relatedOrderBy };
 
-            // Execute related query (skip storage call when globalIds matched no visible source rows)
-            QueryResult<Feature> result = objectIds.Length == 0
+            // Execute related query (skip storage call when no visible source row matched)
+            QueryResult<Feature> result = sourceStorageIds.Length == 0
                 ? QueryResult<Feature>.Empty()
                 : await _relatedRecordsService.ExecuteRelatedQueryAsync(sourceStorageLayerId.Value, relatedQuery, cancellationToken);
 
@@ -279,7 +280,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resolvedRelatedResource);
             var grouped = _relatedRecordsService.GroupRelatedRecords(
                 result,
-                objectIds,
+                sourceStorageIds,
                 relationship,
                 objectIdFieldName,
                 validatedParams.ReturnGeometry,
@@ -292,7 +293,9 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 resolvedRelatedResource,
                 validatedParams.ReturnCountOnly);
 
-            var relatedRecordGroups = grouped.Groups;
+            var relatedRecordGroups = validatedParams.ReturnCountOnly
+                ? CountRelatedRecordsBySource(sources, grouped.Groups)
+                : ListRelatedRecordsBySource(sources, grouped.Groups);
 
             // Build response. Per the GSR queryRelatedRecords contract, the field
             // schema / object-id field / geometry metadata are emitted once at the
@@ -500,56 +503,97 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         return (field, null);
     }
 
-    private async Task<long[]> ResolveSourceObjectIdsAsync(
+    // ObjectId is the id the layer publishes; StorageId is null when no visible row carries it.
+    private readonly record struct SourceFeature(long ObjectId, long? StorageId);
+
+    private async Task<SourceFeature[]> ResolveSourceFeaturesAsync(
         HttpContext httpContext,
         SourceGlobalIdLookup lookup,
         CancellationToken cancellationToken)
     {
-        if (lookup.QueryParams.GlobalIds is not { Length: > 0 } || lookup.GlobalIdField is null)
+        var reader = await LayerFeatureReaders.ResolveAsync(httpContext.RequestServices, lookup.Layer, cancellationToken)
+            .ConfigureAwait(false);
+        var sources = await ResolveObjectIdSourcesAsync(reader, lookup, cancellationToken).ConfigureAwait(false);
+        if (lookup.QueryParams.GlobalIds is not { Length: > 0 } globalIds || lookup.GlobalIdField is null)
         {
-            return lookup.QueryParams.ObjectIds;
+            return sources;
         }
 
         var lookupContext = new GlobalIdLookupContext
         {
-            Reader = await LayerFeatureReaders.ResolveAsync(httpContext.RequestServices, lookup.Layer, cancellationToken)
-                .ConfigureAwait(false),
+            Reader = reader,
             FilterExpressionService = _filterExpressionService,
             Resource = lookup.Layer.Resource,
             Field = lookup.GlobalIdField,
             StorageLayerId = lookup.Layer.StorageLayerId!.Value
         };
-        var matched = await FeatureServerGlobalIds.ResolveFeaturesByGlobalIdsAsync(
-            lookupContext,
-            lookup.QueryParams.GlobalIds,
-            cancellationToken).ConfigureAwait(false);
-
-        return CombineResolvedObjectIds(lookup.QueryParams.ObjectIds, lookup.QueryParams.GlobalIds, matched);
+        var globalIdSources = await ResolveGlobalIdSourcesAsync(lookupContext, globalIds, cancellationToken).ConfigureAwait(false);
+        return [.. sources.Concat(globalIdSources).DistinctBy(static source => source.ObjectId)];
     }
 
-    private static long[] CombineResolvedObjectIds(
-        long[] objectIds,
-        string[] globalIds,
-        IReadOnlyDictionary<string, Feature> matched)
+    private async Task<SourceFeature[]> ResolveObjectIdSourcesAsync(
+        IFeatureReader reader,
+        SourceGlobalIdLookup lookup,
+        CancellationToken cancellationToken)
     {
-        var combined = new List<long>(objectIds.Length + globalIds.Length);
-        var seen = new HashSet<long>();
-        foreach (var objectId in objectIds)
-        {
-            if (seen.Add(objectId))
-            {
-                combined.Add(objectId);
-            }
-        }
+        var storageIds = await GeoServicesFeatureObjectIdResolver.ResolveStorageIdsAsync(
+            reader,
+            _filterExpressionService,
+            lookup.Layer.Resource,
+            lookup.Layer.StorageLayerId!.Value,
+            lookup.QueryParams.ObjectIds,
+            cancellationToken).ConfigureAwait(false);
+        return [.. lookup.QueryParams.ObjectIds
+            .Select(objectId => new SourceFeature(
+                objectId,
+                storageIds.TryGetValue(objectId, out var storageId) ? storageId : null))];
+    }
 
-        foreach (var globalId in globalIds)
-        {
-            if (matched.TryGetValue(globalId, out var feature) && seen.Add(feature.Id))
-            {
-                combined.Add(feature.Id);
-            }
-        }
+    private static async Task<IEnumerable<SourceFeature>> ResolveGlobalIdSourcesAsync(
+        GlobalIdLookupContext lookupContext,
+        string[] globalIds,
+        CancellationToken cancellationToken)
+    {
+        var matched = await FeatureServerGlobalIds.ResolveFeaturesByGlobalIdsAsync(
+            lookupContext,
+            globalIds,
+            cancellationToken).ConfigureAwait(false);
+        return globalIds
+            .Where(matched.ContainsKey)
+            .Select(globalId => matched[globalId])
+            .Select(feature => new SourceFeature(
+                FeatureServerGlobalIds.ResolvePublicObjectId(feature, lookupContext.Resource),
+                feature.Id));
+    }
 
-        return combined.ToArray();
+    private static RelatedRecordGroup[] CountRelatedRecordsBySource(
+        SourceFeature[] sources,
+        RelatedRecordGroup[] storageGroups)
+        => RegroupBySource(sources, storageGroups, static (objectId, group) => new RelatedRecordGroup
+        {
+            ObjectId = objectId,
+            Count = group?.Count ?? 0,
+            RelatedRecords = null
+        });
+
+    private static RelatedRecordGroup[] ListRelatedRecordsBySource(
+        SourceFeature[] sources,
+        RelatedRecordGroup[] storageGroups)
+        => RegroupBySource(sources, storageGroups, static (objectId, group) => new RelatedRecordGroup
+        {
+            ObjectId = objectId,
+            Count = null,
+            RelatedRecords = group?.RelatedRecords ?? []
+        });
+
+    private static RelatedRecordGroup[] RegroupBySource(
+        SourceFeature[] sources,
+        RelatedRecordGroup[] storageGroups,
+        Func<long, RelatedRecordGroup?, RelatedRecordGroup> regroup)
+    {
+        var groupsByStorageId = storageGroups.ToDictionary(static group => group.ObjectId);
+        return [.. sources.Select(source => regroup(
+            source.ObjectId,
+            source.StorageId is { } storageId ? groupsByStorageId.GetValueOrDefault(storageId) : null))];
     }
 }

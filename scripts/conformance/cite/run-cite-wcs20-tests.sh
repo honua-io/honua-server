@@ -12,6 +12,7 @@ NC='\033[0m'
 
 CITE_COMPOSE_FILE="docker/cite/wcs20/compose.yml"
 source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-wcs20-results"
 CITE_TIMEOUT=2700
@@ -101,6 +102,8 @@ if ! command -v docker &> /dev/null; then
     echo -e "${RED}Docker not found. Please install Docker${NC}"
     exit 1
 fi
+
+cite_require_python3
 
 if command -v docker-compose &> /dev/null; then
     COMPOSE_CMD="docker-compose"
@@ -277,9 +280,9 @@ $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" rm -f -s cite-runner >/dev/null 2>&1 || tru
 TEST_START_TIME=$(date +%s)
 CITE_RUNNER_EXIT_CODE=0
 if [[ "$VERBOSE" == "true" ]]; then
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate cite-runner || CITE_RUNNER_EXIT_CODE=$?
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
 else
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate cite-runner > /dev/null 2>&1 || CITE_RUNNER_EXIT_CODE=$?
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner > /dev/null 2>&1 || CITE_RUNNER_EXIT_CODE=$?
 fi
 
 TEST_END_TIME=$(date +%s)
@@ -295,26 +298,7 @@ $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-engine > "$CITE_RESULTS_DIR/cite-
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-runner > "$CITE_RESULTS_DIR/cite-runner.log" 2>&1 || true
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs postgres > "$CITE_RESULTS_DIR/postgres.log" 2>&1 || true
 
-RESULTS_XML="$CITE_RESULTS_DIR/testng-results.xml"
-if [[ -f "$RESULTS_XML" ]]; then
-    TOTAL_TESTS=$(sed -n 's/.*total="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-    PASSED_TESTS=$(sed -n 's/.*passed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-    FAILED_TESTS=$(sed -n 's/.*failed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-    SKIPPED_TESTS=$(sed -n 's/.*skipped="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-    CANTTELL_TESTS=0
-elif [[ -f "$CITE_RESULTS_DIR/cite-compliance-report.xml" ]]; then
-    TOTAL_TESTS=$(sed -n 's/.*<testsRun>\([0-9]\+\)<\/testsRun>.*/\1/p' "$CITE_RESULTS_DIR/cite-compliance-report.xml" | head -n 1)
-    PASSED_TESTS=$(sed -n 's/.*<testsPassed>\([0-9]\+\)<\/testsPassed>.*/\1/p' "$CITE_RESULTS_DIR/cite-compliance-report.xml" | head -n 1)
-    FAILED_TESTS=$(sed -n 's/.*<testsFailed>\([0-9]\+\)<\/testsFailed>.*/\1/p' "$CITE_RESULTS_DIR/cite-compliance-report.xml" | head -n 1)
-    SKIPPED_TESTS=$(sed -n 's/.*<testsSkipped>\([0-9]\+\)<\/testsSkipped>.*/\1/p' "$CITE_RESULTS_DIR/cite-compliance-report.xml" | head -n 1)
-    CANTTELL_TESTS=$(sed -n 's/.*<testsCantTell>\([0-9]\+\)<\/testsCantTell>.*/\1/p' "$CITE_RESULTS_DIR/cite-compliance-report.xml" | head -n 1)
-fi
-
-TOTAL_TESTS=${TOTAL_TESTS:-0}
-PASSED_TESTS=${PASSED_TESTS:-0}
-FAILED_TESTS=${FAILED_TESTS:-0}
-SKIPPED_TESTS=${SKIPPED_TESTS:-0}
-CANTTELL_TESTS=${CANTTELL_TESTS:-0}
+cite_parse_legacy_results "$CITE_RESULTS_DIR" wcs20
 
 SUCCESS_RATE=0
 if [[ $TOTAL_TESTS -gt 0 ]]; then
@@ -374,16 +358,4 @@ if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 || $CITE_RUNNER_EXIT_CODE -ne 
     $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" logs cite-runner || true
 fi
 
-if [[ $TOTAL_TESTS -eq 0 ]]; then
-    echo -e "${RED}CITE testing produced no executable tests.${NC}"
-    exit 2
-elif [[ $CITE_RUNNER_EXIT_CODE -eq 124 ]]; then
-    echo -e "${RED}CITE testing timed out.${NC}"
-    exit 2
-elif [[ $FAILED_TESTS -gt 0 || $SKIPPED_TESTS -gt 0 || $CANTTELL_TESTS -gt 0 ]]; then
-    echo -e "${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
-    exit 1
-else
-    echo -e "${GREEN}CITE conformance testing completed successfully!${NC}"
-    exit 0
-fi
+cite_exit_with_verdict

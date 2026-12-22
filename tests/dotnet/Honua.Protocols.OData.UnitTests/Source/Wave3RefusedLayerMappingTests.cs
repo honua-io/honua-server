@@ -135,7 +135,7 @@ public sealed class Wave3RefusedLayerMappingTests
     [Operation(Operations.ODataBatch)]
     [InterfaceOperation(TestProtocols.ODataV4, "Batch")]
     [Endpoint("POST /odata/$batch")]
-    public async Task ODataBatchAtomicGroup_PatchWithDeniedReadback_Returns403()
+    public async Task ODataBatchAtomicGroup_PatchWithDeniedReadback_AcknowledgesTheCommittedUpdate()
     {
         var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "orig"));
         var reader = Substitute.For<IFeatureReader>();
@@ -155,7 +155,7 @@ public sealed class Wave3RefusedLayerMappingTests
 
         var sub = await ExecuteAtomicBatchAsync(reader, writer, PatchBatchJson());
 
-        sub.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status403Forbidden, "sub={0}", sub.GetRawText());
+        sub.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status204NoContent, "sub={0}", sub.GetRawText());
     }
 
     private static string PatchBatchJson() => """

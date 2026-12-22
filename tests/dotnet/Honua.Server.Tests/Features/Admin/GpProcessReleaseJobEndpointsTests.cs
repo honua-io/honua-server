@@ -94,7 +94,6 @@ public sealed class GpProcessReleaseJobEndpointsTests : IAsyncLifetime
                 RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
                 RepoAllowlist = ["github.com"],
                 ApiBaseUrl = "https://api.honua.test",
-                OutputPrefixRoot = "s3://honua-customcode/outputs",
             }),
             releaseAdmission: new GpProcessReleaseAdmission(_releases, NullLogger<GpProcessReleaseAdmission>.Instance));
         _fixture = new WebAppFixture()

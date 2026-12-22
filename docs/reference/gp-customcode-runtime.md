@@ -31,6 +31,12 @@ past it. The token expires after that start deadline plus the explicit execution
 timeout and five minutes of upload grace, giving every admitted start its full
 execution budget. Provider retries are disabled; canonical retries mint the next attempt's token.
 
+The job's attempt limit is `gp.resource.retry_attempts` on the request, otherwise
+`batch.retry_attempts` on the workload, otherwise 3; 3 is also the maximum. A GPU pack
+uses `managedPack.gpuResources.maxRetryAttempts` from its release lock. Automatic retries
+cover lost or reclaimed hosts. An attempt whose harness exits `1` (tool failure) or `2`
+(setup error) is final, because running the tool again could repeat its effects.
+
 The token itself is never placed in the AWS Batch job. Container overrides are
 readable by any principal allowed `batch:DescribeJobs`, so the job receives
 `HONUA_JOB_REDEMPTION_CODE`, a single-use code bound to the job and attempt.

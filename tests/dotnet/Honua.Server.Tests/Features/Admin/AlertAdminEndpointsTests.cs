@@ -11,6 +11,7 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Server.Tests.Features.Alerts;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -938,6 +939,8 @@ public sealed class AlertAdminEndpointsTests(AlertAdminEndpointsTests.WebhookHos
         }
 
         public bool IsRuleAllowed(AlertRuleDefinition rule) => true;
+
+        public AlertEvaluationScope? GetEvaluationScope() => AlertEvaluationScopes.EveryRule;
 
         public bool IsTriggerAllowed(AlertTriggerType triggerType) => true;
 

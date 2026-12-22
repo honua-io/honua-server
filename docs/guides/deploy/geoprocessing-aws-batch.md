@@ -154,7 +154,7 @@ path. Each GP job carries a resource profile that is mapped onto the
 | Memory (MiB) | `batch.memory_mib` | `SubmitJob` resource override |
 | GPU count | `batch.gpu_count` | `SubmitJob` resource override |
 | Attempt timeout (s) | `batch.timeout_seconds` | `SubmitJob` timeout override |
-| Retry attempts | `batch.retry_attempts` | `SubmitJob` retry override |
+| Retry attempts | `batch.retry_attempts` | `SubmitJob` retry override; for custom-code and GPU jobs, the total attempts Honua makes (at most 3) |
 | Ephemeral (GiB) | `batch.ephemeral_gib` | selects the job-definition **tier** |
 | CPU architecture | `batch.arch` | reserved for the iac arch/image tier set |
 

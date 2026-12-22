@@ -198,7 +198,7 @@ internal sealed partial class Wcs20Handler
         }
 
         service = serviceResult.Resource!;
-        return IsProtocolEnabled(service, WcsProtocolName)
+        return ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName)
             ? new ServiceResolutionResult(service, null)
             : new ServiceResolutionResult(
                 null,
@@ -216,6 +216,7 @@ internal sealed partial class Wcs20Handler
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             if (!snapshot.IsRoutable(publication) ||
+                !ServiceProtocols.IsProtocolEnabled(service, publication, WcsProtocolName) ||
                 snapshot.ResolveResource(publication) is not { } candidateResource ||
                 !snapshot.ResolveStorageLayerId(publication, candidateResource).HasValue ||
                 !TenantScopeHelpers.IsPublicationVisible(context, publication, candidateResource, service))

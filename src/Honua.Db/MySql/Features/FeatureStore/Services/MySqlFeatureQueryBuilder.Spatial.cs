@@ -56,6 +56,8 @@ internal sealed partial class MySqlFeatureQueryBuilder
             // matches zero rows while MBRIntersects windows correctly.
             SpatialRelationship.Intersects when CanUseEnvelopeOnlyPointIntersects(query, mapping, filter) =>
                 $"MBRIntersects({geomCol}, {filterGeom})",
+            SpatialRelationship.Intersects when IsGeographicEnvelopeOnMySql(mapping, filter) =>
+                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects(ST_SRID({geomCol}, 0), ST_SRID({filterGeom}, 0))",
             // MBRIntersects is index-eligible (uses SPATIAL index when available); ST_Intersects
             // refines the candidates to exact intersection. MySQL/MariaDB plan this combo well.
             SpatialRelationship.Intersects =>
@@ -99,6 +101,13 @@ internal sealed partial class MySqlFeatureQueryBuilder
            && filter.AllowEnvelopeOnly
            && mapping.GeometryType == GeometryType.Point
            && !query.IncludeNullGeometry;
+
+    // A bounding box has straight parallels for edges, but MySQL joins the vertices of a
+    // geographic polygon by geodesics, which bow towards the pole across a wide box. The exact
+    // test therefore runs on planar coordinates; the MBR prefilter still uses the index.
+    // MariaDB is planar for every SRID.
+    private bool IsGeographicEnvelopeOnMySql(MySqlLayerMapping mapping, SpatialFilter filter)
+        => filter.IsSimpleEnvelope && UseGeographicAxes(mapping);
 
     private static string AppendFilterGeometryParam(
         SpatialFilter filter,

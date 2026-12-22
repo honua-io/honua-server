@@ -1400,7 +1400,10 @@ internal static partial class FeatureStreamEndpoints
             attributeFilter: attributeFilter,
             temporalFilter: temporalFilter,
             routabilityGuard: deps.RoutabilityGuard,
-            subscriberSecurity: subscriberSecurity);
+            subscriberSecurity: subscriberSecurity)
+        {
+            MetadataAtSubscribe = snapshot,
+        };
         return DescribeMaskedFilterField(filter) is { } maskedFieldError
             ? (null, maskedFieldError)
             : (filter, null);

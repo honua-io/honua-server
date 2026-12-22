@@ -11,6 +11,9 @@ internal static partial class AdminAuthSessionLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Refused to authenticate a cross-site unsafe request with the admin session cookie.")]
     public static partial void CrossSiteUnsafeRequestRefused(ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The admin session could not be verified and was kept for a retry.")]
+    public static partial void SessionVerificationUnavailable(ILogger logger, Exception exception);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Admin auth session store could not persist distributed cache entry {KeyFamily} {SessionHash}.")]
     public static partial void DistributedCachePersistFailed(ILogger logger, string keyFamily, string sessionHash, Exception exception);
 

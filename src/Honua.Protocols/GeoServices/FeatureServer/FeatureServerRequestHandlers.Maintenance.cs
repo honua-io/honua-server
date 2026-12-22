@@ -240,6 +240,11 @@ internal static partial class FeatureServerEndpoints
                 [$"Omit {unsupported}. Append applies the edits array directly."]);
         }
 
+        if (GeoServicesEditInputSpatialReference.Apply(GetValueString(values, "inSR"), features) is { } inSrError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid append request", [inSrError]);
+        }
+
         // Resolve gdbVersion before the upsert match read: matches must be found within
         // the named version and the resulting adds/updates must be written there, never DEFAULT.
         var gdbVersion = GetValueString(values, "gdbVersion");
@@ -1750,7 +1755,7 @@ internal static partial class FeatureServerEndpoints
         private static bool TryGetDecimal(object? value, out decimal number)
         {
             number = 0;
-            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out number);
+            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
         }
 
         private bool Expect(TokenKind kind, out string? error)

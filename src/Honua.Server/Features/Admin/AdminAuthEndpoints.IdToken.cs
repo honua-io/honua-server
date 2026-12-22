@@ -257,10 +257,7 @@ internal static partial class AdminAuthEndpoints
         using var response = await client
             .GetAsync(jwksUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            return [];
-        }
+        response.EnsureSuccessStatusCode();
 
         var body = await OidcBackchannelHttpHandler
             .ReadBoundedBytesAsync(response.Content, OidcBackchannelHttpHandler.MaxMetadataDocumentBytes, cancellationToken)

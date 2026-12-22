@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Honua.Architecture.Tests;
@@ -11,63 +12,77 @@ public sealed class InfrastructureProtocolBackEdgeRatchetTests
 {
     private static readonly string[] ODataRequiredSubAreas =
     {
-        "Authentication",
-        "Caching",
-        "Events",
-        "Helpers",
-        "Models",
-        "Validation",
+        "src/Honua.Server/Features/Infrastructure/Authentication",
+        "src/Honua.Server/Features/Infrastructure/Caching",
+        "src/Honua.Server/Features/Infrastructure/Validation",
+        "src/Honua.Hosting/Features/Authentication",
+        "src/Honua.Hosting/Features/Caching",
+        "src/Honua.Hosting/Features/Events",
+        "src/Honua.Hosting/Features/Helpers",
+        "src/Honua.Hosting/Features/Models",
+        "src/Honua.Hosting/Features/Validation",
     };
 
-    private const string ProtocolsNamespacePrefix = "using Honua.Server.Features.Protocols";
+    private static readonly string[] ForbiddenNamespacePrefixes =
+    {
+        "Honua.Server.Features.Protocols",
+        "Honua.Protocols",
+    };
 
     [ArchitectureTest]
     public void ODataRequiredInfrastructureSubAreas_ShouldNotUsing_AnyProtocolNamespace()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var infrastructureRoot = ArchitectureTestHelpers.CombinePath(
-            repositoryRoot,
-            "src",
-            "Honua.Server",
-            "Features",
-            "Infrastructure");
-
-        Directory
-            .Exists(infrastructureRoot)
-            .Should()
-            .BeTrue("the Infrastructure root must exist for the ratchet to scan");
-
         var violations = new List<string>();
+        var scannedFiles = 0;
 
-        foreach (var subAreaDir in ODataRequiredSubAreas
-            .Select(subArea => ArchitectureTestHelpers.CombinePath(infrastructureRoot, subArea)))
+        foreach (var relativeSubArea in ODataRequiredSubAreas)
         {
-            if (!Directory.Exists(subAreaDir))
-            {
-                // A sibling test checks extracted sub-areas at their new assembly
-                // locations; this scan covers sub-areas remaining in this root.
-                continue;
-            }
+            var subAreaDir = ArchitectureTestHelpers.CombinePath(
+                [repositoryRoot, .. relativeSubArea.Split('/')]);
 
-            foreach (var file in Directory.EnumerateFiles(subAreaDir, "*.cs", SearchOption.AllDirectories))
+            Directory.Exists(subAreaDir).Should().BeTrue(
+                "listed Infrastructure sub-area '{0}' must exist so this ratchet cannot silently skip moved or deleted directories",
+                relativeSubArea);
+
+            var files = Directory.EnumerateFiles(subAreaDir, "*.cs", SearchOption.AllDirectories)
+                .Where(path => !ArchitectureTestHelpers.IsBuildOutputPath(path))
+                .ToArray();
+
+            files.Should().NotBeEmpty(
+                "listed Infrastructure sub-area '{0}' must contain C# source files",
+                relativeSubArea);
+
+            foreach (var file in files)
             {
-                // FirstOrDefault (not Where+foreach) intentionally preserves the original
-                // break-after-first-match behavior: only the first offending line per file is
-                // recorded, and File.ReadLines' lazy enumeration still stops there.
-                var offendingLine = File.ReadLines(file)
-                    .FirstOrDefault(line => line.StartsWith(ProtocolsNamespacePrefix, StringComparison.Ordinal));
-                if (offendingLine is not null)
+                scannedFiles++;
+                var root = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
+                foreach (var usingDirective in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
                 {
-                    violations.Add($"{Path.GetRelativePath(repositoryRoot, file)}: {offendingLine.Trim()}");
+                    var ns = usingDirective.Name?.ToString();
+                    if (ns is null)
+                    {
+                        continue;
+                    }
+
+                    if (ForbiddenNamespacePrefixes.Any(prefix =>
+                        string.Equals(ns, prefix, StringComparison.Ordinal) ||
+                        ns.StartsWith(prefix + ".", StringComparison.Ordinal)))
+                    {
+                        violations.Add(
+                            $"{Path.GetRelativePath(repositoryRoot, file)}:{ArchitectureTestHelpers.GetLineNumber(usingDirective)}: {usingDirective}");
+                    }
                 }
             }
         }
+
+        scannedFiles.Should().BeGreaterThan(0, "the ratchet must scan Infrastructure C# files");
 
         violations
             .Should()
             .BeEmpty(
                 "no file under the audit-A1 OData-required Infrastructure sub-areas may take a "
-                + "using-clause dependency on a Honua.Server.Features.Protocols.* namespace. "
+                + "using-clause dependency on a Honua.Server.Features.Protocols.* or Honua.Protocols.* namespace. "
                 + "Use the delegate-override pattern (see StandardErrorResponseFormatter or "
                 + "LayerValidationHelpers) so the protocol assembly registers behaviour at "
                 + "startup instead.");

@@ -55,10 +55,7 @@ internal sealed partial class OperationHumanApprovalAuthority
 
     private HumanApprovalTarget DeployTarget(WorkflowOperationRecord operation, string action)
     {
-        if (operation.Kind != WorkflowOperationKind.Deploy || operation.Deploy is null
-            || action is not ("submit" or "promote")
-            || (action == "submit" && operation.Status is not (WorkflowOperationStatus.Planned or WorkflowOperationStatus.AwaitingApproval))
-            || (action == "promote" && operation.Status is not (WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling)))
+        if (!AwaitsAction(operation, action))
             throw new HumanApprovalRefusedException(OperationApprovalDenialReason.NotAwaitingApproval);
 
         var tenantOptions = requestContext.HttpContext?.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
@@ -71,4 +68,15 @@ internal sealed partial class OperationHumanApprovalAuthority
                 && OperationApprovalAuthorization.PermitsOperationScope(principal, new OperationApprovalScopeRequest(OperationClass.Deploy)),
             requestedBy);
     }
+
+    private static bool AwaitsAction(WorkflowOperationRecord operation, string action) => action switch
+    {
+        "submit" => operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null }
+            && operation.Status is WorkflowOperationStatus.Planned or WorkflowOperationStatus.AwaitingApproval,
+        "promote" => operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null }
+            && operation.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling,
+        RestoreDeployAdmission.ReleaseCellAction => operation is { Kind: WorkflowOperationKind.PreMigrationRestore, Status: WorkflowOperationStatus.Failed }
+            && !RestoreDeployAdmission.IsReleasedByOperator(operation),
+        _ => false
+    };
 }

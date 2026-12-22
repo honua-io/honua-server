@@ -212,6 +212,11 @@ public sealed class JobSpec
             throw new JobSpecException("repo_url has an unsupported scheme.");
         }
 
+        if (repoUrl!.Any(static c => c == '\\' || char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new JobSpecException("repo_url must not contain backslashes, whitespace or control characters.");
+        }
+
         // The URL is logged and echoed in git errors, so credentials must never travel in it.
         if (EmbedsCredentials(repoUrl!))
         {

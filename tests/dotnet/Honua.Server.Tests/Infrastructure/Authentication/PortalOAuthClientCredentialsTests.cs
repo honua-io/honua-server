@@ -7,10 +7,13 @@ using System.Security.Claims;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -28,8 +31,8 @@ public sealed class PortalOAuthClientCredentialsTests
     private static readonly string[] AuthorizationCodeGrantTypes = ["authorization_code"];
     private static readonly string[] ReadOnlyScopes = ["features:read"];
     private static readonly string[] ReadWriteScopes = ["features:read", "features:write"];
-    private static readonly string[] ServicesRead = ["services:read"];
-    private static readonly string[] ServicesWrite = ["services:write"];
+    private static readonly string[] ParcelsRead = ["read:parcels"];
+    private static readonly string[] ParcelsWrite = ["write:parcels"];
     private static readonly string[] AdminAll = ["admin:*"];
 
     [UnitTest]
@@ -226,8 +229,8 @@ public sealed class PortalOAuthClientCredentialsTests
             allowedScopes: ReadWriteScopes,
             scopeDefinitions:
             [
-                ("features:read", ServicesRead),
-                ("features:write", ServicesWrite),
+                ("features:read", ParcelsRead),
+                ("features:write", ParcelsWrite),
             ]);
 
         var request = FirstClassRequest(clientId, secret) with { Scope = "features:read" };
@@ -245,9 +248,83 @@ public sealed class PortalOAuthClientCredentialsTests
         validation.Should().NotBeNull();
         // The granted scope maps to its catalogue permission; the unrequested scope's
         // permission is absent (scope narrowing through the catalogue).
-        validation!.Principal.IsInRole("services:read").Should().BeTrue();
-        validation.Principal.IsInRole("services:write").Should().BeFalse();
+        LayerScopedWriteKey.AllowsRead(validation!.Principal, "parcels", "1").Should().BeTrue();
+        LayerScopedWriteKey.AllowsWrite(validation.Principal, "parcels", "1").Should().BeFalse();
     }
+
+    [UnitTest]
+    public async Task Exchange_FirstClassClientWithWriteScope_EditsOnlyTheGrantedService()
+    {
+        var (service, issuer, clientId, secret) = await CreateFirstClassServiceAsync(
+            allowedGrantTypes: ClientCredentialsGrantTypes,
+            allowedScopes: ReadWriteScopes,
+            scopeDefinitions: [("features:write", ParcelsWrite)]);
+
+        var principal = await ExchangeForPrincipalAsync(
+            service, issuer, FirstClassRequest(clientId, secret) with { Scope = "features:write" });
+
+        var context = new DefaultHttpContext
+        {
+            User = principal,
+            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+        };
+        (await ServiceDataEditorAuthorization.RequireServiceDataEditorAsync(context, NamedService("parcels")))
+            .Should().BeNull("a null result allows the edit");
+        (await ServiceDataEditorAuthorization.RequireServiceDataEditorAsync(context, NamedService("zoning")))
+            .Should().NotBeNull();
+        principal.HasClaim(static claim => claim.Type == "api_key_id").Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task Exchange_FirstClassClientGrantedNoScope_HoldsNoResourceAuthority()
+    {
+        var (service, issuer, clientId, secret) = await CreateFirstClassServiceAsync(
+            allowedGrantTypes: ClientCredentialsGrantTypes,
+            allowedScopes: ReadOnlyScopes,
+            scopeDefinitions: [("features:read", ParcelsRead)]);
+
+        var principal = await ExchangeForPrincipalAsync(
+            service, issuer, FirstClassRequest(clientId, secret) with { Scope = "features:unknown" });
+
+        principal.IsInRole("admin").Should().BeFalse();
+        var read = AccessPolicyHelpers.EvaluateScopedKeyAccess(principal, "parcels", "1", AuthorizationOperation.Query);
+        read.Should().NotBeNull("the token is governed by its grants");
+        read!.Value.IsAllowed.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task Exchange_FirstClassClientWithApprovedOperationScope_ReturnsInvalidScope()
+    {
+        var (service, _, clientId, secret) = await CreateFirstClassServiceAsync(
+            allowedGrantTypes: ClientCredentialsGrantTypes,
+            allowedScopes: ReadOnlyScopes,
+            scopeDefinitions:
+            [
+                ("features:read", [AdminApiKeyPermission.CreateApprovedOperationGrant("PUT", "/api/v1/admin/layers/1")]),
+            ]);
+
+        var result = await service.ExchangeAsync(
+            FirstClassRequest(clientId, secret), requestBinding: "x", CancellationToken.None);
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Be("invalid_scope");
+    }
+
+    private static async Task<ClaimsPrincipal> ExchangeForPrincipalAsync(
+        PortalOAuthTokenService service, IPortalTokenIssuer issuer, PortalOAuthTokenRequest request)
+    {
+        var result = await service.ExchangeAsync(request, requestBinding: "x", CancellationToken.None);
+        result.Succeeded.Should().BeTrue();
+        var validation = await issuer.ValidateAsync(
+            result.AccessToken!, new PortalTokenBinding(Referer: null, ClientIp: ClientIp), CancellationToken.None);
+        validation.Should().NotBeNull();
+        return validation!.Principal;
+    }
+
+    private static MetadataV2Service NamedService(string name) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = name, Name = name },
+    };
 
     [UnitTest]
     public async Task Exchange_FirstClassClient_RequestedScopeOutsideAllowList_IsDropped()
@@ -257,7 +334,7 @@ public sealed class PortalOAuthClientCredentialsTests
             allowedScopes: ReadOnlyScopes,
             scopeDefinitions:
             [
-                ("features:read", ServicesRead),
+                ("features:read", ParcelsRead),
                 ("admin:all", AdminAll),
             ]);
 
@@ -271,7 +348,7 @@ public sealed class PortalOAuthClientCredentialsTests
             result.AccessToken!,
             new PortalTokenBinding(Referer: null, ClientIp: ClientIp),
             CancellationToken.None);
-        validation!.Principal.IsInRole("services:read").Should().BeTrue();
+        LayerScopedWriteKey.AllowsRead(validation!.Principal, "parcels", "1").Should().BeTrue();
         validation.Principal.IsInRole("admin:*").Should().BeFalse("a scope outside the client allow-list is never escalated");
     }
 
@@ -434,7 +511,7 @@ public sealed class PortalOAuthClientCredentialsTests
         var (service, _, clientId, secret) = await CreateFirstClassServiceAsync(
             allowedGrantTypes: ClientCredentialsGrantTypes,
             allowedScopes: ReadOnlyScopes,
-            scopeDefinitions: [("features:read", ServicesRead)],
+            scopeDefinitions: [("features:read", ParcelsRead)],
             httpClientFactory: new RecordingHttpClientFactory(handler),
             federationOptions: FederationOn());
 
@@ -563,7 +640,7 @@ public sealed class PortalOAuthClientCredentialsTests
             new OAuthClientRegistration("etl-worker", OAuthClientType.Confidential, ClientCredentialsGrantTypes, [], ReadOnlyScopes, null, "test"),
             CancellationToken.None);
         var scopeCatalogue = new InMemoryOAuthScopeCatalogue();
-        await scopeCatalogue.DefineAsync(new OAuthScopeDefinition("features:read", "features:read", ServicesRead), CancellationToken.None);
+        await scopeCatalogue.DefineAsync(new OAuthScopeDefinition("features:read", "features:read", ParcelsRead), CancellationToken.None);
         var options = Options.Create(new PortalTokenAuthenticationOptions
         {
             OAuth2 = new PortalOAuth2Options { EnableClientCredentials = false, ClientCredentialsFederation = FederationOn() },

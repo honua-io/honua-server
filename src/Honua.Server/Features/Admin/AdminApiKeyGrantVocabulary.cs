@@ -6,7 +6,7 @@ using Honua.Infrastructure.Authentication;
 
 namespace Honua.Server.Features.Admin;
 
-// The grants an API key may be issued with. A grant outside this vocabulary would authenticate but
+// The grants an API key may be issued with and an OAuth scope may confer. A grant outside this vocabulary would authenticate but
 // match nothing, so the operator learns of the mistake only when the key is refused in use.
 internal static class AdminApiKeyGrantVocabulary
 {
@@ -33,10 +33,40 @@ internal static class AdminApiKeyGrantVocabulary
         LayerScopedWriteKey.ExecutePermissionPrefix,
     ];
 
+    private const int MaxGrantLength = 200;
+
     private const string ValidGrants =
         "admin, admin:read, admin:write, admin:manage, admin:approve, ops:read, ops:propose, agent, " +
         "read:{service}, read:{service}/{layer}, read:{service}/*, read:*, write:{service}, " +
         "write:{service}/{layer}, execute:{service}/{process-id}";
+
+    public static string? FormRefusal(IReadOnlyList<string> grants)
+    {
+        if (grants.Any(string.IsNullOrWhiteSpace))
+        {
+            return "Validation failed: permission labels are required";
+        }
+
+        if (grants.Any(static grant => grant.Length > MaxGrantLength))
+        {
+            return $"Validation failed: permission labels must be {MaxGrantLength} characters or fewer";
+        }
+
+        if (grants.Any(AdminApiKeyPermission.IsApprovedOperationGrant))
+        {
+            return "Validation failed: approved-operation grants are minted internally";
+        }
+
+        // Resource grants must name a target. Reject a bare "write:"/"read:" (or
+        // "{prefix}{service}/" / "{prefix}/{layer}") so an operator cannot mint a credential
+        // that authenticates but matches no resource. Only read grants accept the
+        // "read:*" and "read:{service}/*" wildcards; write grants never do.
+        return grants.Any(LayerScopedWriteKey.IsMalformedResourceGrant)
+            ? "Validation failed: resource grants must be 'write:{service}', 'write:{service}/{layer}', " +
+              "'read:{service}', 'read:{service}/{layer}', 'read:{service}/*', 'read:*' or " +
+              "'execute:{service}/{canonical-process-id}' (no execution wildcards)"
+            : null;
+    }
 
     // Resource grants must already be well formed (LayerScopedWriteKey.IsMalformedResourceGrant). Enforcement
     // matches a grant's service and layer by name, so a grant naming a service Id or an absent layer is refused.

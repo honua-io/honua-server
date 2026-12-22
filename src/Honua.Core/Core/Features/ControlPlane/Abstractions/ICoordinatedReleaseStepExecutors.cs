@@ -13,7 +13,10 @@ public enum CoordinatedStepOutcome
 
     RolledBack,
 
-    Failed
+    Failed,
+
+    // Serving, but its own post-activation observation window can still roll it back.
+    Observing
 }
 
 public sealed record CoordinatedStepResult
