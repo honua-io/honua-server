@@ -17,9 +17,28 @@ namespace Honua.Server.Tests.Features.Licensing;
 
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.LicenseManagement)]
-public sealed class FileBackedLicenseServiceTests
+public sealed class FileBackedLicenseServiceTests : IDisposable
 {
     private const int MaxLicenseFileBytes = 64 * 1024;
+    private readonly List<DirectoryInfo> _tempDirectories = [];
+
+    private DirectoryInfo CreateTempDirectory()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        _tempDirectories.Add(directory);
+        return directory;
+    }
+
+    public void Dispose()
+    {
+        foreach (var directory in _tempDirectories)
+        {
+            if (directory.Exists)
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+    }
 
     [UnitTest]
     public async Task StartAsync_NoLicensePath_PublishesCommunitySnapshot()
@@ -41,7 +60,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_MissingLicenseFile_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "missing.honua-license.json");
         var logger = new RecordingLogger<FileBackedLicenseService>();
@@ -60,7 +79,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_ValidSignedLicense_LoadsEditionAndEntitlements()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         var license = LicenseTestSupport.CreateSignedLicense(
@@ -132,7 +151,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_InlineLicenseContent_TakesPrecedenceOverLicensePath()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "missing.honua-license.json");
         var license = LicenseTestSupport.CreateSignedLicense(
@@ -163,7 +182,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_MalformedLicenseFile_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         await File.WriteAllTextAsync(licensePath, "not json");
@@ -182,7 +201,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_OversizedLicenseFile_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         await File.WriteAllBytesAsync(licensePath, new byte[MaxLicenseFileBytes + 1]);
@@ -204,7 +223,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_UnknownSigningKey_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, keyId: "unknown-key");
@@ -224,7 +243,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_InvalidSignature_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         var license = LicenseTestSupport.CreateSignedLicense(HonuaEdition.Pro, tamperSignature: true);
@@ -253,7 +272,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task StartAsync_ExpiredLicense_RefusesStartup()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         var license = LicenseTestSupport.CreateSignedLicense(
@@ -527,7 +546,7 @@ public sealed class FileBackedLicenseServiceTests
     [UnitTest]
     public async Task UploadLicenseAsync_OversizedStream_StopsReadingAfterSizeLimit()
     {
-        var tempDirectory = Directory.CreateTempSubdirectory();
+        var tempDirectory = CreateTempDirectory();
         // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
         var licensePath = Path.Join(tempDirectory.FullName, "license.honua-license.json");
         var logger = new RecordingLogger<FileBackedLicenseService>();

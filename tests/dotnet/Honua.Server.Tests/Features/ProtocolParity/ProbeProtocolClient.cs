@@ -31,7 +31,7 @@ internal sealed class ProbeProtocolClient(ProtocolParityFixture fixture)
         return new WfsTypeInfo(schema.Root!.Attribute("targetNamespace")!.Value, layer.WfsTypeName[(layer.WfsTypeName.IndexOf(':') + 1)..], geom);
     }
 
-    public async Task SendFeatureServerBatchAsync(
+    public async Task<string> SendFeatureServerBatchAsync(
         string request,
         (string IdField, long TargetId) target,
         (string AddName, string Rollback) spec)
@@ -53,7 +53,9 @@ internal sealed class ProbeProtocolClient(ProtocolParityFixture fixture)
             ["updates"] = new JsonArray(update).ToJsonString()
         });
         using var resp = await fixture.Client.PostAsync(request, form);
-        resp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await resp.Content.ReadAsStringAsync();
+        resp.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
     }
 
     public async Task<(int Status, string Body)> SendWfsBatchAsync(

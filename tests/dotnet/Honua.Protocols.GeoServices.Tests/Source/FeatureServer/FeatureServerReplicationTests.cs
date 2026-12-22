@@ -58,7 +58,7 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
                 payloadContent);
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            await response.AssertGeoServicesErrorAsync(503);
         }
         finally
         {

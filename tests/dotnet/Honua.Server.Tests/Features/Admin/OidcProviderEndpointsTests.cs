@@ -219,6 +219,12 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
         var json = await response.Content.ReadAsStringAsync();
         var result = JsonSerializer.Deserialize<ApiResponse<OidcProviderResponse>>(json, _jsonOptions);
         Assert.Equal("Updated Name", result?.Data?.Name);
+
+        var fetched = await _client.GetFromJsonAsync<ApiResponse<OidcProviderResponse>>(
+            $"/api/v1/admin/oidc/providers/{created.Data.ProviderId}", _jsonOptions);
+        Assert.Equal("Updated Name", fetched?.Data?.Name);
+        Assert.Equal("https://login.microsoftonline.com/tenant", fetched?.Data?.Authority);
+        Assert.Equal("client-2", fetched?.Data?.ClientId);
     }
 
     [IntegrationTest]

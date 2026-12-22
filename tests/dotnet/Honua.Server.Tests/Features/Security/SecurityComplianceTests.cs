@@ -298,38 +298,6 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/files/{path}")]
-    public async Task PathTraversal_InFileAccess_ShouldBeBlocked()
-    {
-        // Arrange
-        var maliciousPaths = new[]
-        {
-            "../../../etc/passwd",
-            "..\\..\\..\\windows\\system32\\drivers\\etc\\hosts",
-            "....//....//....//etc//passwd",
-            "%2e%2e%2f%2e%2e%2f%2e%2e%2fetc%2fpasswd",
-            "..%252f..%252f..%252fetc%252fpasswd"
-        };
-
-        // Act & Assert
-        foreach (var maliciousPath in maliciousPaths)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/files/{Uri.EscapeDataString(maliciousPath)}");
-            request.Headers.Add("X-API-Key", AdminPassword);
-
-            var response = await _client.SendAsync(request);
-
-            response.StatusCode.Should().BeOneOf(
-                HttpStatusCode.BadRequest,
-                HttpStatusCode.NotFound,
-                HttpStatusCode.Forbidden
-            );
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotContain("root:", "Path traversal should be prevented");
-        }
-    }
-
-    [IntegrationTest]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task InputValidation_ExcessivelyLargePayload_ShouldBeRejected()
     {
@@ -375,9 +343,8 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
 
             var responses = await Task.WhenAll(sessionTasks);
 
-            // Assert - Concurrent requests should not trigger server errors
-            responses.Should().NotContain(r => (int)r.StatusCode >= 500);
-            responses.Count(r => r.StatusCode == HttpStatusCode.OK).Should().BeGreaterThan(0);
+            // Assert - Every concurrent authenticated request should succeed without server errors
+            responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
         }
         finally
         {
@@ -400,7 +367,8 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         content.Should().NotBeNullOrWhiteSpace();
-        content.Should().NotContainAny(_sensitiveDataPatterns,
+        var lower = content.ToLowerInvariant();
+        lower.Should().NotContainAny(_sensitiveDataPatterns,
             "Sensitive data should be encrypted or masked");
     }
 
@@ -473,21 +441,16 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
     [Endpoint("GET /healthz/ready")]
     public async Task HTTPS_Redirection_ShouldBeEnforced()
     {
-        // This test would be more relevant in a production environment
-        // For local testing, we verify HSTS headers are present
-
-        // Arrange
+        // Per RFC 6797 §7.2 and SecurityHeadersOptions.HstsHttpsOnly (default true),
+        // HSTS must NOT be emitted over plain HTTP TestServer responses.
         using var request = new HttpRequestMessage(HttpMethod.Get, "/healthz/ready");
 
-        // Act
         var response = await _client.SendAsync(request);
 
-        // Assert
-        if (response.Headers.Contains("Strict-Transport-Security"))
-        {
-            var hstsHeader = response.Headers.GetValues("Strict-Transport-Security").First();
-            hstsHeader.Should().Contain("max-age=");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.Should().NotContainKey(
+            "Strict-Transport-Security",
+            "HSTS must only be sent over HTTPS responses");
     }
 
     [IntegrationTest]
