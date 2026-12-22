@@ -31,6 +31,32 @@ public sealed class FileGdbRowIndexTests
     }
 
     [UnitTheory]
+    [InlineData(0x9, 123456)]
+    [InlineData(0xa, 123456)]
+    [InlineData(0xb, 1234567)]
+    public void ReadRows_Version4FixtureWithOmittedBlocks_KeepsTheRowsObjectId(int fileNumber, int expectedObjectId)
+    {
+        using var gdb = GdbCopy.Open("with_holes_8.gdb");
+        using var reader = GdbTableReader.Open(gdb.TablePath(fileNumber));
+        var objectIdField = reader.Fields.Single(field => field.FieldType == GdbFieldType.ObjectId).Name;
+
+        reader.ReadRows().Should().ContainSingle().Which[objectIdField].Should().Be(expectedObjectId);
+        reader.RowCount.Should().Be(1);
+    }
+
+    [UnitTheory]
+    [InlineData(0xc)]
+    [InlineData(0xd)]
+    [InlineData(0xe)]
+    [InlineData(0xf)]
+    public void ReadRows_Version4FixtureWithUndocumentedBlockMap_IsRefused(int fileNumber)
+    {
+        using var gdb = GdbCopy.Open("with_holes_8.gdb");
+
+        gdb.ReadingRowsOf(fileNumber).Should().Throw<InvalidDataException>().WithMessage("*OBJECTIDs cannot be determined*");
+    }
+
+    [UnitTheory]
     [InlineData(3)]
     [InlineData(4)]
     public async Task ReadLayerStreamingAsync_BlocksOmittedBeforeTheRows_KeepsEachRowsObjectId(int version)

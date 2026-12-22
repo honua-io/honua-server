@@ -14,7 +14,7 @@ using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Features.FileImport.Services.FileGdb;
 
-internal sealed class GdbGeometryReader
+internal sealed partial class GdbGeometryReader
 {
     // FileGDB geometry type codes stored in geometry blobs.
     private const int ShptNull = 0;
@@ -46,11 +46,6 @@ internal sealed class GdbGeometryReader
     private const ulong HasZFlag = 0x80000000;
     private const ulong HasMFlag = 0x40000000;
     private const ulong HasCurvesFlag = 0x20000000;
-
-    // An unset measure is stored as -2, below any valid measure. A shape with no measures at all keeps only the
-    // first byte of that array.
-    private const byte UnsetMeasuresMarker = 66;
-    private const long UnsetStoredMeasure = -2;
 
     private const string MultiPatchGeometryName = "multipatch (3D surface) geometry";
     private const string CurveGeometryName = "true-curve geometry (arc, Bezier or elliptic segments)";
@@ -201,24 +196,6 @@ internal sealed class GdbGeometryReader
 
         return _factory.CreatePoint(BuildCoordinate(x.Value, y.Value, z, m));
     }
-
-    // Point ordinates are unsigned varints stored one above the scaled value; zero marks an unset ordinate.
-    private static double? ReadPointOrdinate(ReadOnlySpan<byte> blob, ref int offset, OrdinateGrid grid)
-    {
-        var stored = GdbVarInt.ReadVarUInt(blob, ref offset);
-        if (stored == 0)
-        {
-            return null;
-        }
-
-        ValidateOriginAndScale(grid.Origin, grid.Scale, grid.Axis);
-        var ordinate = (((double)stored - 1) / grid.Scale) + grid.Origin;
-        return double.IsFinite(ordinate)
-            ? ordinate
-            : throw new InvalidDataException($"FileGDB point geometry contains a non-finite {grid.Axis} ordinate.");
-    }
-
-    private readonly record struct OrdinateGrid(double Origin, double Scale, string Axis);
 
     private NtsGeometry? ReadMultiVertexGeometry(
         ReadOnlySpan<byte> blob,
@@ -398,52 +375,6 @@ internal sealed class GdbGeometryReader
         }
 
         return zValues;
-    }
-
-    private double[]? ReadMCoordinates(ReadOnlySpan<byte> blob, ref int offset, int numPoints)
-    {
-        if (numPoints <= 0 || offset >= blob.Length)
-        {
-            return null;
-        }
-
-        if (blob[offset] == UnsetMeasuresMarker && blob.Length - offset < numPoints)
-        {
-            return null;
-        }
-
-        ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
-        // M values use the same zigzag-encoded signed varints as coordinates:
-        // first absolute, subsequent delta-encoded, then descaled with the M
-        // origin/scale from the geometry definition.
-        var mValues = new double[numPoints];
-        long mAcc = 0;
-
-        for (var i = 0; i < numPoints; i++)
-        {
-            if (offset >= blob.Length)
-            {
-                throw new InvalidDataException("the geometry ends before all of its M values");
-            }
-
-            var dm = GdbVarInt.ReadVarInt(blob, ref offset);
-            mAcc += dm;
-            if (mAcc == UnsetStoredMeasure)
-            {
-                mValues[i] = double.NaN;
-                continue;
-            }
-
-            var m = (double)mAcc / _geomDef.MScale + _geomDef.MOrigin;
-            if (!double.IsFinite(m))
-            {
-                throw new InvalidDataException("FileGDB geometry contains a non-finite M ordinate.");
-            }
-
-            mValues[i] = m;
-        }
-
-        return mValues;
     }
 
     private static void ApplyZm(Coordinate[] coordinates, double[]? zValues, double[]? mValues)

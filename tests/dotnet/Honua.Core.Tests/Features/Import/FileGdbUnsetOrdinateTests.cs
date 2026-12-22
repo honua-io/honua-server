@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.IO.Compression;
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.FileImport.Services.FileGdb;
@@ -10,7 +11,6 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Tests.Features.Import;
 
-// The shapes are assembled from the published format description; no geodatabase with unset measures was available.
 public sealed class FileGdbUnsetOrdinateTests
 {
     private const uint HasZFlag = 0x80000000;
@@ -67,6 +67,29 @@ public sealed class FileGdbUnsetOrdinateTests
     }
 
     [UnitTest]
+    public async Task ReadStreamingAsync_FixtureShapeWithoutMeasures_ReadsItWithUnsetMeasures()
+    {
+        var root = Directory.CreateTempSubdirectory("honua-gdb-measures-").FullName;
+        try
+        {
+            ZipFile.ExtractToDirectory(
+                Path.Join(AppContext.BaseDirectory, "Features", "Import", "Fixtures", "multilinestringzm_with_dummy_m_array.gdb.zip"),
+                root);
+
+            var features = await FileGdbReader
+                .ReadStreamingAsync(Path.Join(root, "sample.gdb"), sourceLayer: null, CancellationToken.None)
+                .ToListAsync();
+
+            var vertices = features.Should().ContainSingle().Which.Geometry.Coordinates;
+            vertices.Should().HaveCount(4).And.OnlyContain(vertex => double.IsFinite(vertex.Z) && double.IsNaN(vertex.M));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [UnitTest]
     public void ReadGeometry_UnsetMeasureRepeatedForEveryVertex_ReadsUnsetMeasures()
     {
         var geometry = Read(23, [.. SquareParts, UnsetMeasure, 0, 0, 0]);
@@ -90,10 +113,12 @@ public sealed class FileGdbUnsetOrdinateTests
         geometry.Coordinates.Select(vertex => vertex.M).Should().Equal(5, 6, 7, 8);
     }
 
-    [UnitTest]
-    public void ReadGeometry_MeasuresCutShort_IsStillUnreadable()
+    [UnitTheory]
+    [InlineData(new byte[] { 5, 1 })]
+    [InlineData(new byte[] { UnsetMeasure, 7, 1 })]
+    public void ReadGeometry_MeasuresCutShort_IsStillUnreadable(byte[] storedMeasures)
     {
-        var read = () => Read(23, [.. SquareParts, 5, 1]);
+        var read = () => Read(23, [.. SquareParts, .. storedMeasures]);
 
         read.Should().Throw<UnreadableGeometryException>();
     }

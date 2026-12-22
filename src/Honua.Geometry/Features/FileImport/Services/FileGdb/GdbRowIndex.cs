@@ -149,17 +149,17 @@ internal sealed class GdbRowIndex
             throw UnknownMapLayout();
         }
 
-        RequireBlocksCoverRows(Version4MapLength * BitsPerByte, highestObjectId);
-        Span<byte> prefix = stackalloc byte[Version4MapPrefixLength];
-        ReadExactly(index, prefix);
-        var map = ReadMap(index, Version4MapLength * BitsPerByte, header.StoredBlocks);
-        Span<byte> suffix = stackalloc byte[Version4MapSuffixLength];
-        ReadExactly(index, suffix);
-        if (!prefix.StartsWith(Version4MapPrefix) || !suffix.StartsWith(Version4MapSuffix))
+        var section = new byte[Version4MapSectionLength];
+        ReadExactly(index, section);
+        if (!section.AsSpan().StartsWith(Version4MapPrefix)
+            || !section.AsSpan(Version4MapPrefixLength + Version4MapLength).StartsWith(Version4MapSuffix))
         {
             throw UnknownMapLayout();
         }
 
+        RequireBlocksCoverRows(Version4MapLength * BitsPerByte, highestObjectId);
+        var map = section.AsSpan(Version4MapPrefixLength, Version4MapLength).ToArray();
+        RequireMapMatchesBlocks(map, header.StoredBlocks);
         var lastStoredBlock = Enumerable.Range(0, map.Length * BitsPerByte).Last(block => IsStored(map, block));
         return lastStoredBlock < BlocksFor(highestObjectId) ? map : throw Malformed("its block map goes past its last row");
     }
@@ -170,9 +170,16 @@ internal sealed class GdbRowIndex
         ReadExactly(index, map);
         var unusedBits = (map.Length * BitsPerByte) - totalBlocks;
         map[^1] &= (byte)(byte.MaxValue >> unusedBits);
-        return map.Sum(static bits => BitOperations.PopCount(bits)) == storedBlocks
-            ? map
-            : throw Malformed("its block map does not match its row blocks");
+        RequireMapMatchesBlocks(map, storedBlocks);
+        return map;
+    }
+
+    private static void RequireMapMatchesBlocks(byte[] map, int storedBlocks)
+    {
+        if (map.Sum(static bits => BitOperations.PopCount(bits)) != storedBlocks)
+        {
+            throw Malformed("its block map does not match its row blocks");
+        }
     }
 
     private static void RequireBlocksCoverRows(int totalBlocks, long highestObjectId)
