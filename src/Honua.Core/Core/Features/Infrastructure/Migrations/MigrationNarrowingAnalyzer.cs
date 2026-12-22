@@ -132,21 +132,22 @@ internal sealed partial class MigrationNarrowingAnalyzer
             return terms.All(term => AcceptsPreviousWrites(table, term));
         }
 
-        var firstOr = StripOuterParentheses(SplitTopLevel(condition, TopLevelOr()).First());
-        if (NullTest().Match(firstOr) is { Success: true } test
-            && Added(table, test.Groups["column"].Value) is { HasValueInExistingRows: false })
+        if (SplitTopLevel(condition, TopLevelOr()).Any(alternative => HoldsWhileAddedColumnsAreNull(table, alternative)))
         {
-            return test.Groups["negated"].Length == 0;
+            return true;
         }
 
-        if (NullRejectingCheck().IsMatch(condition))
-        {
-            return false;
-        }
-
-        return ColumnReference().Matches(TypeName().Replace(condition, " "))
-            .All(reference => Added(table, reference.Value) is not null);
+        var columns = ColumnReference().Matches(TypeName().Replace(condition, " "))
+            .Select(reference => Added(table, reference.Value))
+            .ToArray();
+        return columns.All(column => column is not null)
+            && (columns.All(column => column!.HasValueInExistingRows) || !NullRejectingCheck().IsMatch(condition));
     }
+
+    private bool HoldsWhileAddedColumnsAreNull(TableName table, string alternative)
+        => SplitTopLevel(StripOuterParentheses(alternative), TopLevelAnd())
+            .All(term => NullTest().Match(StripOuterParentheses(term)) is { Success: true } test
+                && Added(table, test.Groups["column"].Value) is { HasValueInExistingRows: false });
 
     private static string StripOuterParentheses(string condition)
     {
@@ -289,7 +290,7 @@ internal sealed partial class MigrationNarrowingAnalyzer
     [GeneratedRegex(@"\bUNIQUE\b|\bPRIMARY\s+KEY\b", Sql)]
     private static partial Regex InlineKey();
 
-    [GeneratedRegex(@"^(?<column>" + Name + @")\s+IS\s+(?<negated>NOT\s+)?NULL$", Sql)]
+    [GeneratedRegex(@"^(?<column>" + Name + @")\s+IS\s+NULL$", Sql)]
     private static partial Regex NullTest();
 
     [GeneratedRegex(@"\b(?:IS\s+(?:NOT\s+)?(?:TRUE|FALSE|UNKNOWN|DISTINCT\s+FROM)|IS\s+NOT\s+NULL|COALESCE|NULLIF|CASE|NUM_NONNULLS|NUM_NULLS)\b|\bNOT\b(?:\s*\(|\s+" + Name + @"\s+IS\s+NULL\b)", Sql)]

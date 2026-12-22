@@ -106,6 +106,8 @@ public sealed class ExpandContractMigrationTests
     [InlineData("ALTER TABLE honua.layers ADD COLUMN x interval, ADD CHECK (x > interval '0');")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN low int, ADD COLUMN high int CHECK ((low IS NULL) = (high IS NULL) AND (low IS NULL OR (name IS NOT NULL AND low <= high)));")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN enabled boolean CHECK (enabled IS NULL OR enabled IS TRUE);")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN a int, ADD COLUMN b int, ADD CHECK ((a IS NULL AND b IS NULL) OR (a IS NOT NULL AND b IS NOT NULL));")]
+    [InlineData("ALTER TABLE honua.layers ADD COLUMN state text DEFAULT 'open' CHECK (state IS NOT NULL);")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN notified_at timestamptz, ADD COLUMN sent_at timestamptz CHECK ((notified_at IS NULL) = (sent_at IS NULL));")]
     [InlineData("COMMENT ON TABLE honua.layers IS 'ALTER TABLE honua.layers RENAME a TO b';")]
     [InlineData("CREATE INDEX ix ON honua.layers (name); -- replaces DROP TABLE honua.layers")]
