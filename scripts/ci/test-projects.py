@@ -128,7 +128,7 @@ def generated(catalog):
     required = sorted(p for p, entry in catalog['projects'].items() if entry['coverageRequired'])
     props = '<Project>\n  <ItemGroup>\n' + ''.join(f'    <ProjectReference Include="$(MSBuildThisFileDirectory)../{p}" />\n' for p in required) + '  </ItemGroup>\n</Project>\n'
     assemblies = ''.join(Path(p).stem + '.dll\n' for p in required)
-    return {'.github/test-coverage-projects.props': props, '.github/test-coverage-assemblies.txt': assemblies}
+    return {'.github/api-surface-projects.props': props, '.github/api-surface-assemblies.txt': assemblies}
 
 
 def validate_solution_members(root, entries):
