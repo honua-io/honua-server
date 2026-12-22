@@ -66,7 +66,7 @@ internal static partial class StyleDocumentWithheldFields
         return withheld;
     }
 
-    // A catalog stylesheet named after a layer is that layer's style; a standalone style has no fields to withhold.
+    // A layer's stylesheet uses that layer's withheld fields; a standalone catalog style unions withheld fields across bound layers.
     public static async Task<string> WithoutWithheldStylesheetAsync(HttpContext context, string styleId, OgcStylesheet stylesheet)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -79,18 +79,73 @@ internal static partial class StyleDocumentWithheldFields
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveStyledResource(snapshot, styleId);
-        if (resource is null)
+        if (resource is not null)
+        {
+            var withheld = await ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            return StripStylesheet(stylesheet, withheld);
+        }
+
+        var boundResources = await ResolveBoundCatalogResourcesAsync(context, snapshot, styleId)
+            .ConfigureAwait(false);
+        if (boundResources.Count == 0)
         {
             return stylesheet.Content;
         }
 
-        var withheld = await ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false);
-        return stylesheet.Encoding switch
+        var combined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bound in boundResources)
+        {
+            combined.UnionWith(await ResolveAsync(context, bound, cancellationToken).ConfigureAwait(false));
+        }
+
+        return StripStylesheet(stylesheet, combined);
+    }
+
+    public static async Task<string> WithoutWithheldStylesheetAsync(
+        HttpContext context, MetadataV2Object resource, OgcStylesheet stylesheet)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(stylesheet);
+        var withheld = await ResolveAsync(context, resource, context.RequestAborted).ConfigureAwait(false);
+        return StripStylesheet(stylesheet, withheld);
+    }
+
+    private static string StripStylesheet(OgcStylesheet stylesheet, IReadOnlySet<string> withheld)
+        => stylesheet.Encoding switch
         {
             OgcStyleEncoding.GlStyle => WithoutWithheldMapLibre(stylesheet.Content, withheld) ?? EmptyMapLibreStyle,
             OgcStyleEncoding.GeoServicesDrawingInfo => WithoutWithheldDrawingInfo(stylesheet.Content, withheld),
             _ => WithoutWithheldSld(stylesheet.Content, withheld),
         };
+
+    private static async Task<IReadOnlyList<MetadataV2Object>> ResolveBoundCatalogResourcesAsync(
+        HttpContext context, MetadataV2GraphSnapshot snapshot, string styleId)
+    {
+        if (context.RequestServices.GetService<IStyleCatalog>() is not { } catalog)
+        {
+            return [];
+        }
+
+        var associations = await catalog.ListAssociationsAsync(context.RequestAborted).ConfigureAwait(false);
+        if (associations.Count == 0)
+        {
+            return [];
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var resources = new List<MetadataV2Object>();
+        foreach (var association in associations)
+        {
+            if (string.Equals(association.StyleId, styleId, StringComparison.Ordinal)
+                && snapshot.Index.ResourcesByStorageLayerId.TryGetValue(association.LayerId, out var bound)
+                && seen.Add(bound.Metadata.Id))
+            {
+                resources.Add(bound);
+            }
+        }
+
+        return resources;
     }
 
     // A layer's own style is catalogued under its catalog id, or mirrored as "style-layer-{storage layer id}".
@@ -141,6 +196,15 @@ internal static partial class StyleDocumentWithheldFields
             style["layers"] = new JsonArray([.. layers.OfType<JsonObject>()
                 .Where(layer => !StyleReferences(layer["filter"], withheld))
                 .Select(layer => WithoutReferencingProperties((JsonObject)layer.DeepClone(), withheld))]);
+        }
+        else if (style["type"] is not null)
+        {
+            if (StyleReferences(style["filter"], withheld))
+            {
+                return EmptyMapLibreStyle;
+            }
+
+            WithoutReferencingProperties(style, withheld);
         }
 
         return style.ToJsonString();

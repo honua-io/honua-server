@@ -614,6 +614,7 @@ internal sealed partial class ODataQueryHandler(
             }
 
             // Execute query
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
             var queryResult = await featureReader.QueryAsync(storageLayerId.Value, featureQuery, effectiveToken);
 
             // The query fetched up to pagination.Limit + 1 rows as a continuation probe.

@@ -248,6 +248,7 @@ internal static partial class FeatureServerEndpoints
                 storageLayerId.Value,
                 fallbackReader,
                 cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         if (HasSpatialAggregationSummaries(values))
         {

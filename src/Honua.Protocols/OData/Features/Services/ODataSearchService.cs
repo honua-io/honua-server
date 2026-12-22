@@ -8,6 +8,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -121,6 +122,7 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context, count == true, true), cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resolvedLayer.Publication);
         var resource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
             : resolvedLayer.Resource;
@@ -290,6 +292,7 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context), cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resolvedLayer.Publication);
         var resource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
             : resolvedLayer.Resource;

@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -86,9 +87,9 @@ internal sealed class GetStyleTool : IMcpTool
                 SummarizeStyleOutput);
         }
 
-        var styleId = hasStyleId
-            ? argument.StyleId!.Trim()
-            : await ResolveLayerStyleIdAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
+        var (styleId, targetResource) = hasStyleId
+            ? (argument.StyleId!.Trim(), (MetadataV2Object?)null)
+            : await ResolveLayerStyleAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
 
         var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
             ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
@@ -100,7 +101,7 @@ internal sealed class GetStyleTool : IMcpTool
 
         var encoding = ParseEncoding(argument.Encoding);
         var inlineBody = argument.IncludeStylesheet ?? false
-            ? await ResolveVisibleStylesheetAsync(httpContext, style.StyleId, encoding).ConfigureAwait(false)
+            ? await ResolveVisibleStylesheetAsync(httpContext, (style.StyleId, targetResource), encoding).ConfigureAwait(false)
             : null;
         return McpToolHelpers.SuccessResult(
             BuildStyleOutput(style, encoding, inlineBody),
@@ -139,7 +140,7 @@ internal sealed class GetStyleTool : IMcpTool
     }
 
     // A style bound through the catalog wins; otherwise the layer presents its own collection style.
-    private static async Task<string> ResolveLayerStyleIdAsync(
+    private static async Task<(string StyleId, MetadataV2Object? Resource)> ResolveLayerStyleAsync(
         HttpContext httpContext,
         McpGetStyleArgument argument,
         CancellationToken cancellationToken)
@@ -156,11 +157,11 @@ internal sealed class GetStyleTool : IMcpTool
             : [];
         if (bound.Count > 0)
         {
-            return bound[0].StyleId;
+            return (bound[0].StyleId, layer.Resource);
         }
 
         return !string.IsNullOrWhiteSpace(layer.Resource.Metadata.Name)
-            ? layer.Resource.Metadata.Name
+            ? (layer.Resource.Metadata.Name, layer.Resource)
             : throw new GeoprocessingNotFoundException(
                 $"Layer {argument.ServiceLayerIndex} on service '{argument.ServiceId}' has no style bound. "
                 + "Apply one with honua_apply_style_preset.");
@@ -168,13 +169,18 @@ internal sealed class GetStyleTool : IMcpTool
 
     // The stylesheet without rules, layers or classes that read a field withheld from this caller.
     private static async Task<string?> ResolveVisibleStylesheetAsync(
-        HttpContext httpContext, string styleId, OgcStyleEncoding encoding)
+        HttpContext httpContext, (string StyleId, MetadataV2Object? Resource) target, OgcStyleEncoding encoding)
     {
         var projection = httpContext.RequestServices.GetRequiredService<IOgcStyleProjection>();
-        var sheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, httpContext.RequestAborted).ConfigureAwait(false);
-        return sheet is null
-            ? null
-            : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, styleId, sheet).ConfigureAwait(false);
+        var sheet = await projection.GetPublishedStylesheetAsync(target.StyleId, encoding, httpContext.RequestAborted).ConfigureAwait(false);
+        if (sheet is null)
+        {
+            return null;
+        }
+
+        return target.Resource is not null
+            ? await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.Resource, sheet).ConfigureAwait(false)
+            : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.StyleId, sheet).ConfigureAwait(false);
     }
 
     private static McpGetStyleOutput BuildStyleOutput(OgcStyleMetadata style, OgcStyleEncoding selected, string? selectedBody)

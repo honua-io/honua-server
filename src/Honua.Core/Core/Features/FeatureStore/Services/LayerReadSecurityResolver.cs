@@ -250,13 +250,14 @@ public sealed class LayerReadSecurityResolver
         string? publicIdAttributeName)
     {
         var hidden = resource.HiddenSchemaFieldNames();
-        if (hidden.Count == 0)
+        var hasPolicyMasks = !policyMasks.IsDefaultOrEmpty;
+        if (hidden.Count == 0 && !hasPolicyMasks)
         {
-            return policyMasks.IsDefault ? ImmutableArray<string>.Empty : policyMasks;
+            return ImmutableArray<string>.Empty;
         }
 
         var combined = new HashSet<string>(
-            policyMasks.IsDefaultOrEmpty ? [] : policyMasks,
+            hasPolicyMasks ? policyMasks : [],
             StringComparer.OrdinalIgnoreCase);
         foreach (var field in hidden)
         {
@@ -264,6 +265,16 @@ public sealed class LayerReadSecurityResolver
                 !string.Equals(field, publicIdAttributeName, StringComparison.OrdinalIgnoreCase))
             {
                 combined.Add(field);
+            }
+        }
+
+        // Storage-mapped relational readers also resolve fields by physical SourceColumn, so any
+        // masked or hidden logical field must also withhold its mapped column alias.
+        foreach (var field in resource.SchemaFields)
+        {
+            if (!string.IsNullOrWhiteSpace(field.SourceColumn) && combined.Contains(field.Name))
+            {
+                combined.Add(field.SourceColumn);
             }
         }
 

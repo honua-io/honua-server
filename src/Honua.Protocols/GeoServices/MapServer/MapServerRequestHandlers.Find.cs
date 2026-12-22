@@ -269,6 +269,7 @@ internal static partial class MapServerEndpoints
                 ImmutableArray<OrderByClause> stableOrderBy =
                     [new OrderByClause(stableOrderField?.Name ?? objectIdField, ascending: true, stableOrderField?.Type)];
 
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Source.Publication);
                 var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, cancellationToken);
                 while (results.Count < maxFindResults)
                 {

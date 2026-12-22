@@ -249,6 +249,7 @@ internal static partial class MapServerEndpoints
                     var displayField = ResolveDisplayField(callerResource, objectIdField);
                     var hiddenFields = callerResource.HiddenSchemaFieldNames();
 
+                    using var definitionFilterScope = LayerDefinitionFilterScope.Push(renderLayer.Source.Publication);
                     var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, renderLayer.Source, cancellationToken);
 
                     writer.WriteStartElement("Folder");
