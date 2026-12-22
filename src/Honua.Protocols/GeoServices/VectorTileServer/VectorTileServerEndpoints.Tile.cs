@@ -158,7 +158,8 @@ internal static partial class VectorTileServerEndpoints
                 x,
                 y,
                 z,
-                await VectorTileQuery.ForLayerAsync(context, resource, query).ConfigureAwait(false),
+                await VectorTileQuery.ForLayerAsync(
+                    context, TileLayerSource.For(snapshot, publication, resource), query).ConfigureAwait(false),
                 tileOptions,
                 tileLimits,
                 cancellationToken,
@@ -236,7 +237,8 @@ internal static partial class VectorTileServerEndpoints
                 Name = layer.SourceLayer,
                 Provider = provider,
                 StorageLayerId = storageLayerId,
-                Query = await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false),
+                Query = await VectorTileQuery.ForLayerAsync(
+                    context, TileLayerSource.For(snapshot, layer.Descriptor.Publication, layer.Resource), query).ConfigureAwait(false),
                 Publication = layer.Descriptor.Publication,
             });
         }

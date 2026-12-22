@@ -5,102 +5,37 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Geoprocessing.Domain;
-using Honua.Core.Features.Reporting.Abstractions;
 using Honua.Core.Features.Reporting.Domain;
 using Honua.Core.Features.Reporting.Templates;
-using Honua.Core.Features.Security.Admission;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Reporting.Services;
 
-// The deterministic narrative is written first, and a model failure or timeout falls back to that text.
 public sealed class AnalysisReportBuilder
 {
     private readonly AnalysisReportTemplateRegistry _templates;
-    private readonly DeterministicNarrativeProvider _deterministic;
-    private readonly INarrativeProvider? _llmProvider;
     private readonly ReportingConfiguration _configuration;
     private readonly TimeProvider _timeProvider;
-    private readonly ILogger<AnalysisReportBuilder> _logger;
 
     public AnalysisReportBuilder(
         AnalysisReportTemplateRegistry templates,
-        DeterministicNarrativeProvider deterministic,
         IOptions<ReportingConfiguration> configuration,
-        TimeProvider timeProvider,
-        ILogger<AnalysisReportBuilder> logger,
-        INarrativeProvider? llmProvider = null)
+        TimeProvider timeProvider)
     {
         _templates = templates;
-        _deterministic = deterministic;
-        _llmProvider = llmProvider is { IsDeterministic: false } ? llmProvider : null;
         _configuration = configuration.Value;
         _timeProvider = timeProvider;
-        _logger = logger;
     }
 
-    public Task<AnalysisReport> BuildAsync(string jobId, AnalysisResultPackage package, CancellationToken cancellationToken)
-        => BuildAsync(jobId, package, null, cancellationToken);
-
-    public async Task<AnalysisReport> BuildAsync(string jobId, AnalysisResultPackage package,
-        AiExecutionContext? executionContext, CancellationToken cancellationToken)
+    public AnalysisReport Build(string jobId, AnalysisResultPackage package)
     {
         ArgumentException.ThrowIfNullOrEmpty(jobId);
         ArgumentNullException.ThrowIfNull(package);
 
-        var processId = ResolveProcessId(package);
-        var template = _templates.ResolveOrFallback(processId);
-        var draft = template.Build(package) with { ExecutionContext = executionContext };
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var deterministicFill = await _deterministic
-            .GenerateAsync(draft, cancellationToken)
-            .ConfigureAwait(false);
-        var narrativeMode = NarrativeMode.Deterministic;
-        var slotFill = deterministicFill.SlotText;
-
-        if (_configuration.Narrative.Enabled && _llmProvider is not null)
-        {
-            try
-            {
-                var llmFill = await _llmProvider
-                    .GenerateAsync(draft, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (llmFill.SlotText.Count > 0)
-                {
-                    var merged = MergeFill(deterministicFill.SlotText, llmFill.SlotText);
-                    // Only claim LlmAssisted when the merged fill actually
-                    // replaces a declared slot's deterministic baseline. An
-                    // LLM that returns unknown keys, blank text, or text equal
-                    // to the deterministic copy must leave the report
-                    // deterministic so narrativeMode tracks observable prose.
-                    if (HasLlmReplacement(draft.NarrativeSlots, merged))
-                    {
-                        slotFill = merged;
-                        narrativeMode = NarrativeMode.LlmAssisted;
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Intentional broad catch: the optional LLM narrative pass must never fail the
-                // whole report; the failure is logged and the report falls back to the
-                // deterministic slot text rather than being swallowed silently.
-                // Provider exceptions may contain echoed prompts, credentials or response bodies.
-                // Record the failure category without retaining arbitrary provider text.
-                AnalysisReportLog.NarrativeFallback(_logger, draft.TemplateId, ex.GetType().Name);
-                narrativeMode = NarrativeMode.FallbackFromLlmError;
-            }
-        }
-
+        var template = _templates.ResolveOrFallback(ResolveProcessId(package));
+        var draft = template.Build(package);
         var generatedAt = _timeProvider.GetUtcNow();
-        var sections = ComposeSections(draft, slotFill, narrativeMode, jobId, package, generatedAt, _configuration.MaxTableRows);
+        var sections = ComposeSections(draft, TemplateBuildHelpers.BuildProvenanceFooter(jobId, package, generatedAt), _configuration.MaxTableRows);
 
         return new AnalysisReport
         {
@@ -114,45 +49,15 @@ public sealed class AnalysisReportBuilder
             TemplateVersion = draft.TemplateVersion,
             Summary = package.Summary,
             Sections = sections,
-            NarrativeMode = narrativeMode,
+            NarrativeMode = NarrativeMode.Deterministic,
             Provenance = package.Provenance,
             GeneratedAt = generatedAt,
             Assumptions = package.Assumptions
         };
     }
 
-    private static Dictionary<string, string> MergeFill(
-        IReadOnlyDictionary<string, string> deterministic,
-        IReadOnlyDictionary<string, string> llm)
-    {
-        var merged = new Dictionary<string, string>(deterministic.Count, StringComparer.Ordinal);
-        foreach (var kvp in deterministic)
-        {
-            merged[kvp.Key] = llm.TryGetValue(kvp.Key, out var llmText) && !string.IsNullOrWhiteSpace(llmText)
-                ? llmText
-                : kvp.Value;
-        }
-        return merged;
-    }
-
-    private static bool HasLlmReplacement(
-        IReadOnlyList<NarrativeSlot> slots,
-        Dictionary<string, string> mergedFill)
-    {
-        return slots.Any(slot =>
-            mergedFill.TryGetValue(slot.SlotId, out var filled)
-            && !string.IsNullOrWhiteSpace(filled)
-            && !string.Equals(filled, slot.DeterministicText, StringComparison.Ordinal));
-    }
-
     private static List<AnalysisReportSection> ComposeSections(
-        AnalysisReportDraft draft,
-        IReadOnlyDictionary<string, string> slotFill,
-        NarrativeMode mode,
-        string jobId,
-        AnalysisResultPackage package,
-        DateTimeOffset generatedAt,
-        int maxTableRows)
+        AnalysisReportDraft draft, AnalysisReportSection provenanceFooter, int maxTableRows)
     {
         var sections = new List<AnalysisReportSection>(draft.Sections.Count + draft.NarrativeSlots.Count + 1);
         foreach (var section in draft.Sections)
@@ -162,17 +67,6 @@ public sealed class AnalysisReportBuilder
 
         foreach (var slot in draft.NarrativeSlots)
         {
-            var deterministicText = slot.DeterministicText;
-            var llmText = slotFill.TryGetValue(slot.SlotId, out var filled) && !string.Equals(filled, deterministicText, StringComparison.Ordinal)
-                ? filled
-                : null;
-            var slotMode = mode switch
-            {
-                NarrativeMode.LlmAssisted when llmText is not null => NarrativeMode.LlmAssisted,
-                NarrativeMode.LlmAssisted => NarrativeMode.Deterministic,
-                _ => mode
-            };
-
             if (!string.IsNullOrEmpty(slot.Heading))
             {
                 sections.Add(new HeadingSection { Text = slot.Heading, Level = 2 });
@@ -181,13 +75,12 @@ public sealed class AnalysisReportBuilder
             sections.Add(new NarrativeSection
             {
                 SlotId = slot.SlotId,
-                DeterministicText = deterministicText,
-                LlmText = llmText,
-                Mode = slotMode
+                DeterministicText = slot.DeterministicText,
+                Mode = NarrativeMode.Deterministic
             });
         }
 
-        sections.Add(TemplateBuildHelpers.BuildProvenanceFooter(jobId, package, generatedAt));
+        sections.Add(provenanceFooter);
         return sections;
     }
 

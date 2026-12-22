@@ -35,6 +35,17 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
         "POST /api/v{version:apiVersion}/console/share/embed/{token}/redeem",
     ];
 
+    private static readonly string[] AnonymousOpenDataRoutes =
+    [
+        "GET /api/v{version:apiVersion}/open-data/datasets",
+        "GET /api/v{version:apiVersion}/open-data/datasets/{id}",
+        "GET /api/v{version:apiVersion}/open-data/datasets/{id}/data.json",
+        "GET /api/v{version:apiVersion}/open-data/datasets/{id}/schema.org",
+        "GET /api/v{version:apiVersion}/open-data/stac",
+        "GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}",
+        "GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}/items/{itemId}",
+    ];
+
     [UnitTest]
     public void NoRequest_RequiresCurrentRevision()
         => Requirement(context: null).RequireCurrentRevision.Should().BeTrue();
@@ -84,6 +95,22 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
             .ToArray();
 
         marked.Should().Contain(AnonymousShareResolutionRoutes);
+    }
+
+    [UnitTest]
+    public void RouteTable_MarksEveryAnonymousOpenDataRoute()
+    {
+        using var host = new TestWebApplicationFactory();
+        using var _ = host.CreateClient();
+        var marked = host.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() is not null)
+            .Select(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single()
+                + " /" + endpoint.RoutePattern.RawText!.TrimStart('/'))
+            .ToArray();
+
+        marked.Should().Contain(AnonymousOpenDataRoutes);
     }
 
     [UnitTest]
