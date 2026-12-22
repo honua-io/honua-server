@@ -4,11 +4,48 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Server.Features.Admin.Exports;
 
 namespace Honua.Server.Features.Admin.Jobs;
 
 internal sealed partial class ConsoleJobService
 {
+    private static IReadOnlyList<string> MergeRetainedArtifacts(
+        IReadOnlyList<string> retainedArtifacts,
+        IReadOnlyList<string> committedEffects)
+        => committedEffects.Count == 0
+            ? retainedArtifacts
+            : retainedArtifacts.Concat(committedEffects).Distinct(StringComparer.Ordinal).ToArray();
+
+    private async Task<RetryGuardEvaluation> EvaluateRetryEligibilityAsync(
+        ExecutionJobRecord job,
+        CancellationToken cancellationToken)
+    {
+        var exportBlocked = await ExportUnpublishGuard
+            .TryGetRetryBlockedMessageAsync(serviceProvider, job, cancellationToken)
+            .ConfigureAwait(false);
+        return exportBlocked is not null
+            ? RetryGuardEvaluation.Deny(exportBlocked)
+            : EvaluateRetryGuards(job);
+    }
+
+    private sealed record DiagnosticRetryRequest(ExecutionJobRecord Job, RetryDispatch Dispatch);
+
+    private async Task<(bool Allowed, string? DisabledReason)> ResolveDiagnosticRetryOutcomeAsync(
+        DiagnosticRetryRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!request.Dispatch.IsAllowed)
+        {
+            return (false, ResolveRetryDisabledReason(canExecute: true, request.Dispatch.DisabledReason));
+        }
+
+        var eligibility = await EvaluateRetryEligibilityAsync(request.Job, cancellationToken).ConfigureAwait(false);
+        return eligibility.IsAllowed
+            ? (true, null)
+            : (false, eligibility.RefusalReason ?? "not retryable");
+    }
+
     private RetryGuardEvaluation EvaluateRetryGuards(ExecutionJobRecord job)
     {
         IReadOnlyList<string> retainedArtifacts = Array.Empty<string>();
@@ -38,14 +75,11 @@ internal sealed partial class ConsoleJobService
         return RetryGuardEvaluation.Allow(retainedArtifacts);
     }
 
-    private ConsoleJobActionDescriptor BuildRetryActionDescriptor(
-        ExecutionJobRecord job,
+    private static ConsoleJobActionDescriptor BuildRetryActionDescriptor(
         RetryDispatch retryDispatch,
         RetryActionContext actionContext)
     {
-        var retryGuard = retryDispatch.IsAllowed
-            ? EvaluateRetryGuards(job)
-            : RetryGuardEvaluation.Allow(Array.Empty<string>());
+        var retryGuard = actionContext.Eligibility;
         var allowed = actionContext.CanExecute && retryDispatch.IsAllowed && retryGuard.IsAllowed;
         return new ConsoleJobActionDescriptor
         {
@@ -71,6 +105,8 @@ internal sealed partial class ConsoleJobService
         public required string RetryHref { get; init; }
 
         public required bool RequiresApproval { get; init; }
+
+        public required RetryGuardEvaluation Eligibility { get; init; }
     }
 
     private readonly record struct RetryGuardEvaluation
