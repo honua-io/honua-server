@@ -1,0 +1,1015 @@
+{
+  "$schema": "./scenarios.schema.json",
+  "version": "1.0.0",
+  "service": "sdk_conformance",
+  "layers": [
+    {"id": 72001, "name": "points_50k", "rowCount": 50250},
+    {"id": 72002, "name": "points_100k", "rowCount": 100500},
+    {"id": 72003, "name": "edge", "rowCount": 250},
+    {"id": 72004, "name": "zones_utm", "rowCount": 500},
+    {"id": 72005, "name": "points_filtered", "rowCount": 600},
+    {"id": 72006, "name": "editable", "rowCount": 100},
+    {"id": 72007, "name": "replica", "rowCount": 2500}
+  ],
+  "scenarios": [
+    {
+      "id": "R01",
+      "title": "Read everything",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "parameters": {
+        "readPath": ["collect", "stream", "table", "data-frame", "dashboard-source"]
+      },
+      "steps": ["Read the whole layer through the read path, with default options.", "Collect the id of every row the caller receives."],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows the caller received"},
+        "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+        {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "Page size never changes the answer",
+      "tier": "pr",
+      "layers": ["points_50k", "replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync"]
+      },
+      "requires": ["offline-sync"],
+      "parameters": {
+        "pageSize": [5, 100, 1000, 5000],
+        "path": ["read", "offline-download"]
+      },
+      "steps": [
+        "Set the page size.",
+        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use.",
+        "Collect the id of every row."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows received or stored locally"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}, "when": {"path": "read"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}, "when": {"path": "read"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.replica.count"}, "when": {"path": "offline-download"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.replica.idsSha256"}, "when": {"path": "offline-download"}}
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "Past one hundred pages",
+      "tier": "pr",
+      "layers": ["points_100k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "tierOverrides": [
+        {"when": {"transport": "ogc-features", "pageSize": 100}, "tier": "nightly"}
+      ],
+      "requires": ["fault-proxy"],
+      "parameters": {
+        "mode": ["default", "caller-cap", "slow-stream"]
+      },
+      "steps": [
+        "For mode default, read the whole layer with default options.",
+        "For mode caller-cap, read the layer with a caller-set limit of 1,000 rows.",
+        "For mode slow-stream, stream the whole layer while the proxy delays pages so that the stream outlasts the request timeout."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows the caller received"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+        "typedError": {"type": "boolean", "description": "True when the read ended with the SDK's typed error"},
+        "reportedPartial": {"type": "boolean", "description": "True when the result says that more rows exist"}
+      },
+      "assertions": [
+        {
+          "anyOf": [
+            [
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}}
+            ],
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": true}}
+            ]
+          ],
+          "when": {"mode": "default"}
+        },
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 1000}, "when": {"mode": "caller-cap"}},
+        {"actual": "reportedPartial", "operator": "equals", "expected": {"value": true}, "when": {"mode": "caller-cap"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}, "when": {"mode": "slow-stream"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}, "when": {"mode": "slow-stream"}}
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "Count and aggregate",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": [
+        "Ask for the row count and the sum of amount without a filter.",
+        "Ask for both again with the filter in queries.group3.where.",
+        "Ask for the count and the sum of amount per category, ordered by category."
+      ],
+      "observations": {
+        "count": {"type": "integer", "description": "Unfiltered count"},
+        "amountSum": {"type": "integer", "description": "Unfiltered sum"},
+        "filteredCount": {"type": "integer", "description": "Filtered count"},
+        "filteredAmountSum": {"type": "integer", "description": "Filtered sum"},
+        "groups": {"type": "object-list", "description": "One object per category with category, count and amountSum"}
+      },
+      "assertions": [
+        {"actual": "count", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+        {"actual": "amountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}},
+        {"actual": "filteredCount", "operator": "equals", "expected": {"key": "queries.group3.count"}},
+        {"actual": "filteredAmountSum", "operator": "equals", "expected": {"key": "queries.group3.amountSum"}},
+        {"actual": "groups", "operator": "equals", "expected": {"key": "layers.points_50k.groups"}}
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "Windows and empty selections",
+      "tier": "pr",
+      "layers": ["points_50k", "editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "requires": ["request-recorder"],
+      "steps": [
+        "Read points_50k ordered by object id with offset 10 and limit 5.",
+        "Read points_50k with limit 0.",
+        "Read points_50k with an empty id list.",
+        "Run a delete of the editable layer driven by an empty id list."
+      ],
+      "observations": {
+        "windowIds": {"type": "integer-list", "description": "Ids of the window, in order"},
+        "limitZeroRowCount": {"type": "integer", "description": "Rows returned for limit 0"},
+        "emptyListRowCount": {"type": "integer", "description": "Rows returned for the empty id list"},
+        "editRequestCount": {"type": "integer", "description": "Edit requests that reached the server"},
+        "editableRowCount": {"type": "integer", "description": "Rows in the editable layer afterwards"}
+      },
+      "assertions": [
+        {"actual": "windowIds", "operator": "equals", "expected": {"key": "queries.offset10Limit5.ids"}},
+        {"actual": "limitZeroRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyListRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "editRequestCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "editableRowCount", "operator": "equals", "expected": {"key": "layers.editable.count"}}
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "Big integers and decimals",
+      "tier": "pr",
+      "layers": ["edge"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "geoparquet"]
+      },
+      "requires": ["layer-export"],
+      "parameters": {
+        "source": ["live", "geoparquet-export"]
+      },
+      "steps": [
+        "Read every row of the layer.",
+        "Select rows whose big_value equals layers.edge.maxInt64.",
+        "For source geoparquet-export, do both on an export of the layer."
+      ],
+      "observations": {
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+        "bigValuesSha256": {"type": "string", "description": "SHA-256 of the big_value numbers, in the id hash format"},
+        "amountsSha256": {"type": "string", "description": "SHA-256 of the amount numbers in object id order, each as its shortest decimal text, joined with commas"},
+        "matchCount": {"type": "integer", "description": "Rows matched by the equality filter"},
+        "matchedId": {"type": "string", "description": "Object id of the matched row, as decimal text"},
+        "matchedValue": {"type": "string", "description": "big_value of the matched row, as decimal text"}
+      },
+      "assertions": [
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.edge.idsSha256"}},
+        {"actual": "bigValuesSha256", "operator": "equals", "expected": {"key": "layers.edge.bigValuesSha256"}},
+        {"actual": "amountsSha256", "operator": "equals", "expected": {"key": "layers.edge.amountsSha256"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "matchedId", "operator": "equals", "expected": {"key": "layers.edge.maxInt64RowId"}},
+        {"actual": "matchedValue", "operator": "equals", "expected": {"key": "layers.edge.maxInt64"}}
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "Nulls and multipart shapes",
+      "tier": "pr",
+      "layers": ["edge"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": ["Read every row of the layer with geometry in EPSG:4326."],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows received"},
+        "nullGeometryCount": {"type": "integer", "description": "Rows whose geometry is null"},
+        "nullNoteCount": {"type": "integer", "description": "Rows whose note is null"},
+        "emptyNoteCount": {"type": "integer", "description": "Rows whose note is empty text"},
+        "partCount": {"type": "integer", "description": "Polygon parts over all rows"},
+        "holeCount": {"type": "integer", "description": "Interior rings over all rows"},
+        "areaSquareDegrees": {"type": "number", "description": "Planar area over all rows, holes excluded"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.edge.count"}},
+        {"actual": "nullGeometryCount", "operator": "equals", "expected": {"key": "layers.edge.nullGeometryCount"}},
+        {"actual": "nullNoteCount", "operator": "equals", "expected": {"key": "layers.edge.nullNoteCount"}},
+        {"actual": "emptyNoteCount", "operator": "equals", "expected": {"key": "layers.edge.emptyNoteCount"}},
+        {"actual": "partCount", "operator": "equals", "expected": {"key": "layers.edge.partCount"}},
+        {"actual": "holeCount", "operator": "equals", "expected": {"key": "layers.edge.holeCount"}},
+        {"actual": "areaSquareDegrees", "operator": "within", "expected": {"key": "layers.edge.areaSquareDegrees"}, "tolerance": 1e-06}
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "Coordinate systems and axis order",
+      "tier": "pr",
+      "layers": ["zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "parameters": {"srid": [4326, 3857, 26904], "spelling": ["EPSG:{srid}", "urn:ogc:def:crs:EPSG::{srid}", "http://www.opengis.net/def/crs/EPSG/0/{srid}"]},
+      "steps": [
+        "Read the three rows whose ids are in layers.zones_utm.samples, with the output coordinate system named in the given spelling.",
+        "Read them again asking for EPSG:999999."
+      ],
+      "observations": {
+        "resultSrid": {"type": "integer", "description": "EPSG code the result says its coordinates use"},
+        "sample0Vertices": {"type": "coordinate-list", "description": "Vertices of sample 0 as x, y pairs with x the easting or longitude"},
+        "sample1Vertices": {"type": "coordinate-list", "description": "Vertices of sample 1 as x, y pairs with x the easting or longitude"},
+        "sample2Vertices": {"type": "coordinate-list", "description": "Vertices of sample 2 as x, y pairs with x the easting or longitude"},
+        "unknownCrsTypedError": {"type": "boolean", "description": "True when the unknown code raised the SDK's typed error"}
+      },
+      "assertions": [
+        {"actual": "resultSrid", "operator": "equals", "expected": {"value": 4326}, "when": {"srid": 4326}},
+        {
+          "actual": "sample0Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.0.epsg4326"},
+          "tolerance": 1e-06,
+          "when": {"srid": 4326}
+        },
+        {
+          "actual": "sample1Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.1.epsg4326"},
+          "tolerance": 1e-06,
+          "when": {"srid": 4326}
+        },
+        {
+          "actual": "sample2Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.2.epsg4326"},
+          "tolerance": 1e-06,
+          "when": {"srid": 4326}
+        },
+        {"actual": "resultSrid", "operator": "equals", "expected": {"value": 3857}, "when": {"srid": 3857}},
+        {
+          "actual": "sample0Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.0.epsg3857"},
+          "tolerance": 0.01,
+          "when": {"srid": 3857}
+        },
+        {
+          "actual": "sample1Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.1.epsg3857"},
+          "tolerance": 0.01,
+          "when": {"srid": 3857}
+        },
+        {
+          "actual": "sample2Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.2.epsg3857"},
+          "tolerance": 0.01,
+          "when": {"srid": 3857}
+        },
+        {"actual": "resultSrid", "operator": "equals", "expected": {"value": 26904}, "when": {"srid": 26904}},
+        {
+          "actual": "sample0Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.0.epsg26904"},
+          "tolerance": 0.01,
+          "when": {"srid": 26904}
+        },
+        {
+          "actual": "sample1Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.1.epsg26904"},
+          "tolerance": 0.01,
+          "when": {"srid": 26904}
+        },
+        {
+          "actual": "sample2Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_utm.samples.2.epsg26904"},
+          "tolerance": 0.01,
+          "when": {"srid": 26904}
+        },
+        {"actual": "unknownCrsTypedError", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "Filters survive",
+      "tier": "pr",
+      "layers": ["points_50k", "points_filtered", "editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": [
+        "Open points_50k with the filter in queries.group3.where and select queries.group3Selection.selectedIds.",
+        "Clear the selection and read again.",
+        "Move the view to queries.group3InView.bbox and read again.",
+        "Read points_filtered without a filter, then ask for layers.points_filtered.hiddenSampleId by id.",
+        "Open editable with the filter status = 'closed' and delete every row it yields."
+      ],
+      "observations": {
+        "selectedIds": {"type": "integer-list", "description": "Ids returned for the selection, ascending"},
+        "clearedIdsSha256": {"type": "string", "description": "Id hash after clearing the selection"},
+        "viewIdsSha256": {"type": "string", "description": "Id hash after moving the view"},
+        "visibleIdsSha256": {"type": "string", "description": "Id hash of points_filtered"},
+        "hiddenRowCount": {"type": "integer", "description": "Rows returned for the hidden id"},
+        "deletedCount": {"type": "integer", "description": "Rows deleted from editable"},
+        "remainingIdsSha256": {"type": "string", "description": "Id hash of editable afterwards"}
+      },
+      "assertions": [
+        {"actual": "selectedIds", "operator": "equals", "expected": {"key": "queries.group3Selection.matchingIds"}},
+        {"actual": "clearedIdsSha256", "operator": "equals", "expected": {"key": "queries.group3.idsSha256"}},
+        {"actual": "viewIdsSha256", "operator": "equals", "expected": {"key": "queries.group3InView.idsSha256"}},
+        {"actual": "visibleIdsSha256", "operator": "equals", "expected": {"key": "layers.points_filtered.idsSha256"}},
+        {"actual": "hiddenRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "deletedCount", "operator": "equals", "expected": {"key": "layers.editable.closedCount"}},
+        {"actual": "remainingIdsSha256", "operator": "equals", "expected": {"key": "layers.editable.openIdsSha256"}}
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "Large filters",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": [
+        "Select rows that intersect queries.polygon1200.geometry.",
+        "Select rows by the 5,000 ids that start at queries.everyTenthId.firstId and rise by queries.everyTenthId.step."
+      ],
+      "observations": {
+        "polygonCount": {"type": "integer", "description": "Rows inside the polygon"},
+        "polygonIdsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+        "idListCount": {"type": "integer", "description": "Rows returned for the id list"},
+        "idListIdsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+        "untypedErrorCount": {"type": "integer", "description": "Errors that reached the caller and are not the SDK's typed error"}
+      },
+      "assertions": [
+        {"actual": "polygonCount", "operator": "equals", "expected": {"key": "queries.polygon1200.count"}},
+        {"actual": "polygonIdsSha256", "operator": "equals", "expected": {"key": "queries.polygon1200.idsSha256"}},
+        {"actual": "idListCount", "operator": "equals", "expected": {"key": "queries.everyTenthId.count"}},
+        {"actual": "idListIdsSha256", "operator": "equals", "expected": {"key": "queries.everyTenthId.idsSha256"}},
+        {"actual": "untypedErrorCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "Errors are loud and useful",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "requires": ["fault-proxy"],
+      "parameters": {
+        "failure": ["wrong-field", "missing-layer", "bad-token", "success-status-with-error-body"]
+      },
+      "steps": [
+        "Cause the failure: filter on the field no_such_field, read layer 79999, send an invalid token, or read through a proxy that answers status 200 with an error body.",
+        "Record what the caller receives, for a read and for a download to a file."
+      ],
+      "observations": {
+        "typedError": {"type": "boolean", "description": "True when the SDK's typed error was raised"},
+        "serverMessageIncluded": {"type": "boolean", "description": "True when the error text contains the message text the server sent"},
+        "rowCount": {"type": "integer", "description": "Rows returned to the caller"},
+        "fileCount": {"type": "integer", "description": "Files left on disk"}
+      },
+      "assertions": [
+        {"actual": "typedError", "operator": "equals", "expected": {"value": true}},
+        {"actual": "serverMessageIncluded", "operator": "equals", "expected": {"value": true}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "fileCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "R12",
+      "title": "Discovery without admin rights",
+      "tier": "pr",
+      "layers": ["points_50k", "points_100k", "edge", "zones_utm", "points_filtered", "editable", "replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": ["Without credentials, list the layers of service.name.", "Open a layer named no_such_layer."],
+      "observations": {
+        "layers": {"type": "object-list", "description": "Objects with id and name, ordered by id"},
+        "missingLayerTypedError": {"type": "boolean", "description": "True when opening the missing layer raised the SDK's typed error"}
+      },
+      "assertions": [
+        {"actual": "layers", "operator": "equals", "expected": {"key": "service.layers"}},
+        {"actual": "missingLayerTypedError", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R13",
+      "title": "Credentials stay on the configured origin",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "requires": ["second-origin", "credential"],
+      "parameters": {
+        "route": ["next-link", "redirect", "opened-address"]
+      },
+      "steps": [
+        "Configure the client with a credential for the first origin.",
+        "Lead the client to a second origin by the given route.",
+        "Read the request log of the second origin."
+      ],
+      "observations": {
+        "credentialCount": {"type": "integer", "description": "Requests at the second origin that carry the configured key, token or cookie in a header, query or body"}
+      },
+      "assertions": [
+        {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "R14",
+      "title": "Server under a path prefix",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "requires": ["path-prefix"],
+      "steps": ["Point the client at the server published under the path /gis.", "Read the whole layer, following next links."],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows received"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+        "outsidePrefixCount": {"type": "integer", "description": "Requests whose path does not start with /gis/"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}},
+        {"actual": "outsidePrefixCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "R15",
+      "title": "File sources honour the query",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["js", "python", "dotnet"],
+        "transports": ["geoservices-rest", "geoparquet", "flatgeobuf"]
+      },
+      "requires": ["layer-export"],
+      "parameters": {
+        "source": ["live", "geoparquet-export", "flatgeobuf-file"]
+      },
+      "steps": [
+        "Open the source: the live layer, a GeoParquet export of it, or a FlatGeobuf file of it.",
+        "Apply where, bbox, timeFrom, timeTo and orderBy from queries.combined. Both time bounds are inclusive.",
+        "For the JavaScript SDK, run this in a production bundle."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows returned"},
+        "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}}
+      ]
+    },
+    {
+      "id": "R16",
+      "title": "Shared client under load",
+      "tier": "nightly",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": [
+        "Record the client's open connection count.",
+        "On one client start queries.windows64.windowCount reads at once. Read n covers 100 rows from offset 100 n, ordered by object id, with n from 0.",
+        "Cancel every read with an odd n as soon as it starts.",
+        "Wait for all reads to end and record the count of connections still in use."
+      ],
+      "observations": {
+        "evenWindowsIdsSha256": {"type": "string-list", "description": "Id hash of each read with an even n, in order of n"},
+        "connectionsInUse": {"type": "integer", "description": "Connections still held by a request after all reads end"}
+      },
+      "assertions": [
+        {"actual": "evenWindowsIdsSha256", "operator": "equals", "expected": {"key": "queries.windows64.evenWindowsIdsSha256"}},
+        {"actual": "connectionsInUse", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "R17",
+      "title": "Agent tools keep ordinary columns",
+      "tier": "pr",
+      "layers": ["edge"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python"],
+        "transports": ["geoservices-rest"]
+      },
+      "steps": ["Query the layer through the agent tool adapter with all columns.", "Call the same tool with an argument its schema does not declare."],
+      "observations": {
+        "columns": {"type": "string-list", "description": "Attribute names in the first row, sorted by code point"},
+        "unknownArgumentRefused": {"type": "boolean", "description": "True when the adapter refused the call before sending a request"}
+      },
+      "assertions": [
+        {"actual": "columns", "operator": "equals", "expected": {"key": "layers.edge.columns"}},
+        {"actual": "unknownArgumentRefused", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "U01",
+      "title": "Dashboard tells the truth",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["js"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["browser", "fault-proxy"],
+      "steps": [
+        "Open a dashboard page with a count and a sum of amount over the layer, and charts by rank, enabled and condition.",
+        "Click rank 3, then enabled true, then the Unknown entry of condition, clearing the filter between clicks.",
+        "Change the filter twice and let the first response arrive last.",
+        "Make the next load fail."
+      ],
+      "observations": {
+        "shownCount": {"type": "integer", "description": "Count on the page"},
+        "shownAmountSum": {"type": "integer", "description": "Sum on the page"},
+        "saysPartial": {"type": "boolean", "description": "True when the page says the data is partial"},
+        "rank3Count": {"type": "integer", "description": "Count after clicking rank 3"},
+        "enabledCount": {"type": "integer", "description": "Count after clicking enabled true"},
+        "unknownCount": {"type": "integer", "description": "Count after clicking Unknown"},
+        "shownFilter": {"type": "string", "description": "Filter the shown data belongs to after the late response"},
+        "latestFilter": {"type": "string", "description": "Filter set last"},
+        "failedLoadState": {"type": "string", "description": "State shown after the failed load: error, empty or value"}
+      },
+      "assertions": [
+        {
+          "anyOf": [
+            [
+              {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}}
+            ],
+            [
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}}
+            ]
+          ]
+        },
+        {"actual": "rank3Count", "operator": "equals", "expected": {"key": "layers.points_50k.rank3Count"}},
+        {"actual": "enabledCount", "operator": "equals", "expected": {"key": "layers.points_50k.enabledCount"}},
+        {"actual": "unknownCount", "operator": "equals", "expected": {"key": "layers.points_50k.nullConditionCount"}},
+        {"actual": "shownFilter", "operator": "equals", "expected": {"observation": "latestFilter"}},
+        {"actual": "failedLoadState", "operator": "equals", "expected": {"value": "error"}}
+      ]
+    },
+    {
+      "id": "U02",
+      "title": "Map draws and stays honest",
+      "tier": "pr",
+      "layers": ["points_filtered", "points_50k"],
+      "appliesTo": {
+        "sdks": ["js", "mobile"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["browser-or-emulator", "fault-proxy"],
+      "steps": [
+        "Add points_filtered to a map with default options.",
+        "Add points_50k with the view on its full extent.",
+        "Filter points_50k with queries.group3.where, pan to queries.group3InView.bbox and change the basemap.",
+        "Drag a slider control one step.",
+        "Make the next query fail."
+      ],
+      "observations": {
+        "defaultDrawnCount": {"type": "integer", "description": "Features of points_filtered that the map holds"},
+        "largeDrawnCount": {"type": "integer", "description": "Features of points_50k that the map holds"},
+        "saysPartial": {"type": "boolean", "description": "True when the map says the data is partial"},
+        "filteredViewIdsSha256": {"type": "string", "description": "Id hash of points_50k features inside the view after the pan and the basemap change"},
+        "viewKept": {"type": "boolean", "description": "True when centre and zoom are the same before and after the basemap change"},
+        "sliderSteps": {"type": "integer", "description": "Steps the slider value moved"},
+        "errorEventCount": {"type": "integer", "description": "Error events the app received for the failed query"}
+      },
+      "assertions": [
+        {"actual": "defaultDrawnCount", "operator": "equals", "expected": {"key": "layers.points_filtered.count"}},
+        {
+          "anyOf": [
+            [
+              {"actual": "largeDrawnCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
+            ],
+            [
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}}
+            ]
+          ]
+        },
+        {"actual": "filteredViewIdsSha256", "operator": "equals", "expected": {"key": "queries.group3InView.idsSha256"}},
+        {"actual": "viewKept", "operator": "equals", "expected": {"value": true}},
+        {"actual": "sliderSteps", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "errorEventCount", "operator": "atLeast", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "U03",
+      "title": "Editor saves once and only what changed",
+      "tier": "pr",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["js"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["browser", "fault-proxy"],
+      "steps": [
+        "Open the edit form on layers.editable.firstRow, change status to closed and click Save once.",
+        "Read the row back.",
+        "Create a row whose response is dropped after the server commits, then click Save again."
+      ],
+      "observations": {
+        "saveRequestCount": {"type": "integer", "description": "Edit requests after the first click"},
+        "sentFields": {"type": "string-list", "description": "Attribute names in that request apart from the object id, sorted"},
+        "savedStatus": {"type": "string", "description": "status of the row read back"},
+        "createdRowCount": {"type": "integer", "description": "Rows on the server that hold the new name"},
+        "queuedCreateCount": {"type": "integer", "description": "Creates waiting in the form"}
+      },
+      "assertions": [
+        {"actual": "saveRequestCount", "operator": "equals", "expected": {"value": 1}},
+        {
+          "actual": "sentFields",
+          "operator": "equals",
+          "expected": {
+            "value": ["status"]
+          }
+        },
+        {"actual": "savedStatus", "operator": "equals", "expected": {"value": "closed"}},
+        {"actual": "createdRowCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "queuedCreateCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "W01",
+      "title": "Edit receipts",
+      "tier": "pr",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
+      },
+      "steps": [
+        "Send one batch without rollback on failure: add a row with amount 0.1 and details {\"a\": [1, null, \"\"]}, set only status of layers.editable.firstRow.id to closed, delete object id 726000002, and update object id 726999999, which does not exist.",
+        "Read the touched rows and the row count back."
+      ],
+      "observations": {
+        "outcomeCount": {"type": "integer", "description": "Outcomes in the receipt"},
+        "succeededCount": {"type": "integer", "description": "Outcomes that report success"},
+        "failedId": {"type": "integer", "description": "Object id of the outcome that reports failure"},
+        "rowCount": {"type": "integer", "description": "Rows in the layer afterwards"},
+        "updatedStatus": {"type": "string", "description": "status of the updated row"},
+        "updatedName": {"type": "string", "description": "name of the updated row"},
+        "updatedPriority": {"type": "integer", "description": "priority of the updated row"},
+        "updatedAmount": {"type": "number", "description": "amount of the updated row"},
+        "updatedDetails": {"type": "json", "description": "details of the updated row, parsed"},
+        "addedAmount": {"type": "number", "description": "amount of the added row"},
+        "addedDetails": {"type": "json", "description": "details of the added row, parsed"},
+        "deletedRowCount": {"type": "integer", "description": "Rows returned for the deleted id"}
+      },
+      "assertions": [
+        {"actual": "outcomeCount", "operator": "equals", "expected": {"value": 4}},
+        {"actual": "succeededCount", "operator": "equals", "expected": {"value": 3}},
+        {"actual": "failedId", "operator": "equals", "expected": {"value": 726999999}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.editable.count"}},
+        {"actual": "updatedStatus", "operator": "equals", "expected": {"value": "closed"}},
+        {"actual": "updatedName", "operator": "equals", "expected": {"key": "layers.editable.firstRow.name"}},
+        {"actual": "updatedPriority", "operator": "equals", "expected": {"key": "layers.editable.firstRow.priority"}},
+        {"actual": "updatedAmount", "operator": "equals", "expected": {"key": "layers.editable.firstRow.amount"}},
+        {"actual": "updatedDetails", "operator": "equals", "expected": {"key": "layers.editable.firstRow.details"}},
+        {"actual": "addedAmount", "operator": "equals", "expected": {"value": 0.1}},
+        {
+          "actual": "addedDetails",
+          "operator": "equals",
+          "expected": {
+            "value": {
+              "a": [1, null, ""]
+            }
+          }
+        },
+        {"actual": "deletedRowCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "W02",
+      "title": "Lost response, one row",
+      "tier": "pr",
+      "layers": ["editable", "replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "grpc", "replica-sync"]
+      },
+      "requires": ["fault-proxy"],
+      "parameters": {
+        "key": ["supplied", "absent"]
+      },
+      "steps": [
+        "Add one row with a unique name through a proxy that drops the reply after the server commits.",
+        "For key supplied, let the SDK retry or replay its queue. For key absent, use the call that sends no idempotency key.",
+        "Count the rows with that name on the server."
+      ],
+      "observations": {
+        "newRowCount": {"type": "integer", "description": "Rows with the unique name"},
+        "requestCount": {"type": "integer", "description": "Edit requests that reached the server"},
+        "distinctKeyCount": {"type": "integer", "description": "Distinct idempotency keys on those requests"},
+        "outcome": {"type": "string", "description": "Outcome the SDK reported: applied, failed or unknown"}
+      },
+      "assertions": [
+        {"actual": "newRowCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "requestCount", "operator": "atLeast", "expected": {"value": 2}, "when": {"key": "supplied"}},
+        {"actual": "distinctKeyCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "supplied"}},
+        {"actual": "outcome", "operator": "equals", "expected": {"value": "applied"}, "when": {"key": "supplied"}},
+        {"actual": "requestCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "absent"}},
+        {"actual": "outcome", "operator": "equals", "expected": {"value": "unknown"}, "when": {"key": "absent"}}
+      ]
+    },
+    {
+      "id": "W03",
+      "title": "Retry keeps order",
+      "tier": "pr",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "grpc", "replica-sync"]
+      },
+      "requires": ["fault-proxy"],
+      "steps": [
+        "Queue status first and then status second for layers.editable.firstRow.id.",
+        "Drain the queue through a proxy that refuses the first request once with status 503.",
+        "Drain until the queue is empty and read the row back."
+      ],
+      "observations": {"finalStatus": {"type": "string", "description": "status on the server"}, "pendingCount": {"type": "integer", "description": "Edits still queued"}},
+      "assertions": [
+        {"actual": "finalStatus", "operator": "equals", "expected": {"value": "second"}},
+        {"actual": "pendingCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "W04",
+      "title": "One bad edit does not block the rest",
+      "tier": "pr",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest", "grpc", "replica-sync"]
+      },
+      "steps": [
+        "Queue status queued for object ids 726000001 to 726000004 and for 726999999, which does not exist.",
+        "Queue one delete of object ids 726000010, 726000011 and 726000012.",
+        "Drain the queue and list the rejected edits."
+      ],
+      "observations": {
+        "appliedIds": {"type": "integer-list", "description": "Object ids with status queued on the server, ascending"},
+        "rejectedIds": {"type": "integer-list", "description": "Object ids in the rejected list, ascending"},
+        "rowCount": {"type": "integer", "description": "Rows in the layer afterwards"},
+        "deletedRowCount": {"type": "integer", "description": "Rows returned for the three deleted ids"}
+      },
+      "assertions": [
+        {
+          "actual": "appliedIds",
+          "operator": "equals",
+          "expected": {
+            "value": [726000001, 726000002, 726000003, 726000004]
+          }
+        },
+        {
+          "actual": "rejectedIds",
+          "operator": "equals",
+          "expected": {
+            "value": [726999999]
+          }
+        },
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 97}},
+        {"actual": "deletedRowCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "W05",
+      "title": "Round trip with server deletes",
+      "tier": "pr",
+      "layers": ["replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["replica-sync"]
+      },
+      "requires": ["offline-sync", "server-edit", "credential"],
+      "steps": ["Download the layer for offline use.", "Run faults/server_edit.sql.", "Synchronize once and read the local rows."],
+      "observations": {
+        "downloadedCount": {"type": "integer", "description": "Local rows after the download"},
+        "downloadedIdsSha256": {"type": "string", "description": "Id hash after the download"},
+        "localCount": {"type": "integer", "description": "Local rows after the synchronization"},
+        "localIdsSha256": {"type": "string", "description": "Id hash after the synchronization"},
+        "localRowsSha256": {"type": "string", "description": "Hash of the local rows, in the replica row hash format"}
+      },
+      "assertions": [
+        {"actual": "downloadedCount", "operator": "equals", "expected": {"key": "layers.replica.count"}},
+        {"actual": "downloadedIdsSha256", "operator": "equals", "expected": {"key": "layers.replica.idsSha256"}},
+        {"actual": "localCount", "operator": "equals", "expected": {"key": "layers.replica.afterServerEdit.count"}},
+        {"actual": "localIdsSha256", "operator": "equals", "expected": {"key": "layers.replica.afterServerEdit.idsSha256"}},
+        {"actual": "localRowsSha256", "operator": "equals", "expected": {"key": "layers.replica.afterServerEdit.rowsSha256"}}
+      ]
+    },
+    {
+      "id": "W06",
+      "title": "A pull never hides unsent edits",
+      "tier": "pr",
+      "layers": ["replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "mobile"],
+        "transports": ["replica-sync"]
+      },
+      "requires": ["offline-sync", "credential"],
+      "steps": [
+        "Download the layer and queue status local-edit for object ids 727000101 to 727000160.",
+        "Synchronize with a batch size of 50 and read the 60 local rows after every batch and pull.",
+        "Continue until synchronization reports completion."
+      ],
+      "observations": {
+        "olderValueCount": {"type": "integer", "description": "Local reads of those rows that did not return local-edit"},
+        "pendingAtCompletion": {"type": "integer", "description": "Edits still queued when completion was reported"},
+        "serverEditedCount": {"type": "integer", "description": "Rows with status local-edit on the server"}
+      },
+      "assertions": [
+        {"actual": "olderValueCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "pendingAtCompletion", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 60}}
+      ]
+    },
+    {
+      "id": "W07",
+      "title": "Outage",
+      "tier": "pr",
+      "layers": ["replica"],
+      "appliesTo": {
+        "sdks": ["mobile", "dotnet"],
+        "transports": ["replica-sync"]
+      },
+      "requires": ["offline-sync", "fault-proxy", "controlled-clock", "credential"],
+      "steps": [
+        "With default options and a controlled clock, download the layer and queue status outage-edit for object ids 727000201 to 727000210.",
+        "Refuse every connection for 24 hours of controlled time, answer once with status 401, then restore service.",
+        "Advance the clock without calling the SDK until nothing is queued or an hour has passed."
+      ],
+      "observations": {
+        "serverEditedCount": {"type": "integer", "description": "Rows with status outage-edit on the server"},
+        "appliedEditCount": {"type": "integer", "description": "Committed server changes that set outage-edit"},
+        "unreportedFailureCount": {"type": "integer", "description": "Edits marked failed that raised no event or are missing from the failed list"},
+        "backgroundRunCount": {"type": "integer", "description": "Synchronizations started by the SDK itself"}
+      },
+      "assertions": [
+        {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 10}},
+        {"actual": "appliedEditCount", "operator": "equals", "expected": {"value": 10}},
+        {"actual": "unreportedFailureCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "backgroundRunCount", "operator": "atLeast", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "W08",
+      "title": "Conflict",
+      "tier": "pr",
+      "layers": ["replica"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["replica-sync"]
+      },
+      "requires": ["offline-sync", "server-edit", "credential"],
+      "parameters": {
+        "choice": ["keep-mine", "keep-theirs"]
+      },
+      "steps": [
+        "Download the layer and set status client-edited on object id 727000001 locally.",
+        "Run faults/server_edit.sql, which changes status of the same row.",
+        "Synchronize with manual conflict review, list the conflicts, then resolve with the given choice and synchronize again."
+      ],
+      "observations": {
+        "conflictIds": {"type": "integer-list", "description": "Object ids in the conflict list"},
+        "clientStatus": {"type": "string", "description": "Client status in the conflict"},
+        "serverStatus": {"type": "string", "description": "Server status in the conflict"},
+        "finalServerStatus": {"type": "string", "description": "status on the server at the end"},
+        "finalLocalStatus": {"type": "string", "description": "status in the local store at the end"}
+      },
+      "assertions": [
+        {
+          "actual": "conflictIds",
+          "operator": "equals",
+          "expected": {
+            "value": [727000001]
+          }
+        },
+        {"actual": "clientStatus", "operator": "equals", "expected": {"value": "client-edited"}},
+        {"actual": "serverStatus", "operator": "equals", "expected": {"key": "layers.replica.afterServerEdit.updatedStatus"}},
+        {"actual": "finalServerStatus", "operator": "equals", "expected": {"value": "client-edited"}, "when": {"choice": "keep-mine"}},
+        {
+          "actual": "finalServerStatus",
+          "operator": "equals",
+          "expected": {"key": "layers.replica.afterServerEdit.updatedStatus"},
+          "when": {"choice": "keep-theirs"}
+        },
+        {"actual": "finalLocalStatus", "operator": "equals", "expected": {"observation": "finalServerStatus"}}
+      ]
+    },
+    {
+      "id": "W09",
+      "title": "Attachments",
+      "tier": "pr",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest"]
+      },
+      "steps": [
+        "Attach payload.txt with type text/plain to object id 726000003. Its content is 0123456789abcdef repeated 16,384 times.",
+        "Download it to a file.",
+        "Download it to a new path with an invalid token."
+      ],
+      "observations": {
+        "downloadSha256": {"type": "string", "description": "SHA-256 of the downloaded file"},
+        "downloadSize": {"type": "integer", "description": "Size of the downloaded file in bytes"},
+        "badTokenTypedError": {"type": "boolean", "description": "True when the invalid token raised the SDK's typed error"},
+        "badTokenFileCount": {"type": "integer", "description": "Files at the new path"}
+      },
+      "assertions": [
+        {"actual": "downloadSha256", "operator": "equals", "expected": {"value": "cb8690e393200318a9f52ec1ea9c05cc48ea63eae57be5bb36ae4388f08270bb"}},
+        {"actual": "downloadSize", "operator": "equals", "expected": {"value": 262144}},
+        {"actual": "badTokenTypedError", "operator": "equals", "expected": {"value": true}},
+        {"actual": "badTokenFileCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
+      "id": "W10",
+      "title": "Live updates",
+      "tier": "nightly",
+      "layers": ["editable"],
+      "appliesTo": {
+        "sdks": ["js", "dotnet", "python"],
+        "transports": ["feature-stream"]
+      },
+      "requires": ["feature-streams", "fault-proxy"],
+      "steps": [
+        "Subscribe to changes of the layer.",
+        "Apply 100 single-row updates while the proxy cuts the stream after the 30th and the 60th.",
+        "Record the changes received, the gap notices, and the wait before each reconnection attempt while the stream stays unavailable for three attempts."
+      ],
+      "observations": {
+        "distinctChangeCount": {"type": "integer", "description": "Distinct updates the subscriber received"},
+        "gapNoticeCount": {"type": "integer", "description": "Gap notices the subscriber received"},
+        "reconnectDelays": {"type": "number-list", "description": "Waits before successive attempts, in seconds"}
+      },
+      "assertions": [
+        {
+          "anyOf": [
+            [
+              {"actual": "distinctChangeCount", "operator": "equals", "expected": {"value": 100}}
+            ],
+            [
+              {"actual": "gapNoticeCount", "operator": "atLeast", "expected": {"value": 1}}
+            ]
+          ]
+        },
+        {"actual": "reconnectDelays", "operator": "strictlyIncreasing"}
+      ]
+    }
+  ]
+}
