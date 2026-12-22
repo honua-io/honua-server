@@ -21,7 +21,16 @@ internal sealed partial class PostgresVersionManager
     {
         ValidateDifferencesRequest(request);
 
-        var version = await LoadVersionAsync(request.VersionId, cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection
+            .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+            .ConfigureAwait(false);
+        await using (var readOnlyCommand = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction))
+        {
+            await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var version = await LoadVersionAsync(connection, transaction, request.VersionId, cancellationToken).ConfigureAwait(false);
         if (version is null || version.Value.State == VersionState.Deleted)
         {
             throw new InvalidOperationException($"Version {request.VersionId} does not exist.");
@@ -44,23 +53,15 @@ internal sealed partial class PostgresVersionManager
             Offset = request.Offset,
             Limit = request.Limit,
         };
-        return await QueryDifferencesPageAsync(filter, (fromMoment, toMoment), cancellationToken).ConfigureAwait(false);
+        return await QueryDifferencesPageAsync(transaction, filter, (fromMoment, toMoment), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
+        NpgsqlTransaction transaction,
         DifferencesQueryFilter filter,
         (long FromMoment, long ToMoment) moments,
         CancellationToken cancellationToken)
     {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection
-            .BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
-            .ConfigureAwait(false);
-        await using (var readOnlyCommand = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction))
-        {
-            await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-
         var layerFilters = await ResolveDifferenceLayerFiltersAsync(transaction, filter, cancellationToken)
             .ConfigureAwait(false);
         var querySpec = new ScopedDifferencesQuery(filter, layerFilters);
