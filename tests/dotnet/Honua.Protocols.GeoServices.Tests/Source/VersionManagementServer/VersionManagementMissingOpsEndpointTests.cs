@@ -131,6 +131,23 @@ public sealed class VersionManagementMissingOpsEndpointTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/startEditing")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
+    public async Task Reconcile_WithOwnEditSessionUnderResolvedOwner_DoesNotSelfLock()
+    {
+        var versionGuid = await CreateVersionGuidAsync($"selflock_{Guid.NewGuid():N}");
+
+        using var edit = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/startEditing", ("f", "json"));
+        edit.StatusCode.Should().Be(HttpStatusCode.OK, await edit.Content.ReadAsStringAsync());
+
+        using var reconcile = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/reconcile", ("f", "json"));
+        var reconcileBody = await reconcile.Content.ReadAsStringAsync();
+        reconcile.StatusCode.Should().Be(HttpStatusCode.OK, reconcileBody);
+        reconcileBody.Should().NotContain("\"error\"");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/create")]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/alter")]

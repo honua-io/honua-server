@@ -12,6 +12,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Edr.Models;
 using Honua.Protocols.Ogc.Common;
@@ -248,6 +249,15 @@ internal sealed partial class EdrHandler
 
         // EDR 1.1 position: a MULTIPOINT answers with a CoverageJSON CoverageCollection holding one
         // PointSeries coverage per requested position, in request order.
+        var (positionLease, positionError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-edr.position", cancellationToken)
+            .ConfigureAwait(false);
+        if (positionError is not null)
+        {
+            return positionError;
+        }
+
+        using var _positionLeaseScope = positionLease;
         var coverages = new System.Text.Json.Nodes.JsonArray();
         foreach (var (lon, lat) in positions)
         {
@@ -359,6 +369,15 @@ internal sealed partial class EdrHandler
 
         // Sample a bounded regular grid of cell centres inside the bbox using the canonical
         // point-sample pipeline; this returns genuine cube values without decoding raster bytes.
+        var (cubeLease, cubeError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-edr.cube", cancellationToken)
+            .ConfigureAwait(false);
+        if (cubeError is not null)
+        {
+            return cubeError;
+        }
+
+        using var _cubeLeaseScope = cubeLease;
         var xValues = AxisValues(minX, maxX, resolutionCount);
         var yValues = AxisValues(minY, maxY, resolutionCount);
 

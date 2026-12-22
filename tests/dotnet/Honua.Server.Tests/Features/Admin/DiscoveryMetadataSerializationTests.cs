@@ -92,6 +92,31 @@ public sealed class DiscoveryMetadataSerializationTests
         request.Keywords.Should().BeNull();
     }
 
+    [UnitTest]
+    public void TypedRequest_OmittedTitleDescriptionKeywords_RemainUnspecifiedAfterRoundTrip()
+    {
+        var typeInfo = DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest;
+        var original = new DiscoveryMetadataUpdateRequest { Etag = "revision" };
+        var json = JsonSerializer.Serialize(original, typeInfo);
+        using var doc = JsonDocument.Parse(json);
+        doc.RootElement.TryGetProperty("title", out _).Should().BeFalse();
+        doc.RootElement.TryGetProperty("description", out _).Should().BeFalse();
+        doc.RootElement.TryGetProperty("keywords", out _).Should().BeFalse();
+
+        var restored = JsonSerializer.Deserialize(json, typeInfo)!;
+        restored.TitleSpecified.Should().BeFalse();
+        restored.DescriptionSpecified.Should().BeFalse();
+        restored.KeywordsSpecified.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Read_NullEtag_ThrowsJsonException()
+    {
+        var typeInfo = DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest;
+        var act = () => JsonSerializer.Deserialize("""{"etag":null}""", typeInfo);
+        act.Should().Throw<JsonException>();
+    }
+
     private static JsonDocument RoundTrip(DiscoveryMetadataUpdateRequest request)
     {
         var typeInfo = DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest;

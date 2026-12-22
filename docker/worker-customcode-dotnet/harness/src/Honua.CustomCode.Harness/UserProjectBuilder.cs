@@ -135,10 +135,7 @@ public sealed class UserProjectBuilder
         EnsureWritableCliHome(psi, cwd);
         using var process = Process.Start(psi)
             ?? throw new UserBuildException("failed to start dotnet.");
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        return new ProcessResult(process.ExitCode, stdout, stderr);
+        return SourceFetch.DrainAndWait(process);
     }
 
     // The build runs the user's MSBuild targets before the harness scrubs its own environment,

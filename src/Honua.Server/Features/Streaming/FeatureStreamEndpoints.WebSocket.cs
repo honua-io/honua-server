@@ -1339,7 +1339,7 @@ internal static partial class FeatureStreamEndpoints
                 return (null, validationError ?? UnsupportedFilterMessage);
             }
 
-            var (layer, layerError) = await ResolveCallerVisibleStreamLayerAsync(
+            var (layer, layerError, _) = await ResolveCallerVisibleStreamLayerAsync(
                 (context, snapshot, service), layerIds[0], cancellationToken).ConfigureAwait(false);
             if (layer is null)
             {
@@ -1362,7 +1362,7 @@ internal static partial class FeatureStreamEndpoints
                 return (null, "temporal filters require exactly one time-aware layer.");
             }
 
-            var (layer, layerError) = await ResolveCallerVisibleStreamLayerAsync(
+            var (layer, layerError, _) = await ResolveCallerVisibleStreamLayerAsync(
                 (context, snapshot, service), layerIds[0], cancellationToken).ConfigureAwait(false);
             if (layer is null)
             {

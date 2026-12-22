@@ -233,9 +233,12 @@ internal static partial class AdminAuthEndpoints
         HttpContext context,
         [FromServices] AdminAuthSessionStore sessionStore)
     {
-        if (context.User.Identity is { IsAuthenticated: true, AuthenticationType: OidcAuthenticationExtensions.OperatorBearerScheme })
+        if (context.User.Identity is { IsAuthenticated: true, AuthenticationType: not OidcAuthenticationExtensions.AdminSessionScheme } identity)
         {
-            return TypedResults.Ok(CreateSessionResponse(context.User, "operator-bearer", null));
+            var providerKey = identity.AuthenticationType == OidcAuthenticationExtensions.OperatorBearerScheme
+                ? "operator-bearer"
+                : identity.AuthenticationType ?? "explicit-credential";
+            return TypedResults.Ok(CreateSessionResponse(context.User, providerKey, null));
         }
 
         if (context.User.Identity?.IsAuthenticated != true

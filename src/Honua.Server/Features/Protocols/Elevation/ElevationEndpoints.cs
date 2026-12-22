@@ -156,7 +156,7 @@ internal static class ElevationEndpoints
                 "Query parameter 'line' is required and must contain a WKT LineString.");
         }
 
-        if (!TryParseLineString(line, out var lineString, out var parseError))
+        if (!TryParseLineString(line, limitsOptions.Value.Geometry.MaxVerticesPerGeometry, out var lineString, out var parseError))
         {
             return StandardErrorHelpers.CreateUnprocessableEntity(
                 context,
@@ -275,7 +275,7 @@ internal static class ElevationEndpoints
         }
     }
 
-    private static bool TryParseLineString(string wkt, out LineString lineString, out string error)
+    private static bool TryParseLineString(string wkt, int maxVertices, out LineString lineString, out string error)
     {
         lineString = null!;
         error = string.Empty;
@@ -299,6 +299,12 @@ internal static class ElevationEndpoints
             if (parsedLine.NumPoints < 2)
             {
                 error = "LineString must contain at least two coordinates.";
+                return false;
+            }
+
+            if (maxVertices > 0 && parsedLine.NumPoints > maxVertices)
+            {
+                error = $"LineString coordinate count ({parsedLine.NumPoints}) exceeds the configured maximum of {maxVertices}.";
                 return false;
             }
 

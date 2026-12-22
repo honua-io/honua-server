@@ -1862,6 +1862,43 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("/api/v1/streaming/features?layerIds=0&filter=name%20%3D%20'a'")]
+    [InlineData("/api/v1/streaming/features?layerIds=0&datetime=2023-01-01T00:00:00Z/2023-02-01T00:00:00Z")]
+    [Endpoint("GET /api/v1/streaming/features")]
+    public async Task Stream_WithRefusedCallerVisibleLayer_OnFilterOrDatetime_ReturnsForbidden(string path)
+    {
+        var fixture = new WebAppFixture()
+            .WithTestAuthorization()
+            .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
+            .ReplaceService<IMetadataV2GraphProvider>(MixedAccessStreamLayerCatalog.BuildMetadataProvider())
+            .ReplaceService<IFieldMaskSource>(new RefusingFieldMaskSource());
+
+        await fixture.InitializeAsync();
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
+
+            using var response = await fixture.CreateClient().SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private sealed class RefusingFieldMaskSource : IFieldMaskSource
+    {
+        public Task<ImmutableArray<string>> ResolveAsync(
+            MetadataV2Object resource,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<ImmutableArray<string>>(
+                new Honua.Core.Exceptions.ResourceAccessDeniedException());
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/streaming/features")]
     public async Task Sse_WhenSessionLimitReached_ReturnsServiceUnavailable()

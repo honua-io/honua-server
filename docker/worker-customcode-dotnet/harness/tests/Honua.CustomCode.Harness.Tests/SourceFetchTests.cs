@@ -106,4 +106,42 @@ public sealed class SourceFetchTests
             dir.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void DrainAndWait_LargeConcurrentStdOutAndStdErr_DoesNotDeadlock()
+    {
+        const int lineCount = 4096;
+        var psi = OperatingSystem.IsWindows()
+            ? new System.Diagnostics.ProcessStartInfo("powershell")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            }
+            : new System.Diagnostics.ProcessStartInfo("/bin/sh")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+
+        if (OperatingSystem.IsWindows())
+        {
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add($"$s = 'x' * 40; for ($i = 0; $i -lt {lineCount}; $i++) {{ [Console]::Out.WriteLine($s); [Console]::Error.WriteLine($s) }}");
+        }
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add($"i=0; line='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; while [ \"$i\" -lt {lineCount} ]; do printf '%s\\n' \"$line\"; printf '%s\\n' \"$line\" >&2; i=$((i+1)); done");
+        }
+
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var result = SourceFetch.DrainAndWait(process);
+
+        result.ExitCode.Should().Be(0);
+        result.StdOut.Length.Should().BeGreaterThan(128 * 1024);
+        result.StdErr.Length.Should().BeGreaterThan(128 * 1024);
+    }
 }

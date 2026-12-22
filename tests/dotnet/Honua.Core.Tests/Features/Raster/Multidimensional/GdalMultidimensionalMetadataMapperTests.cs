@@ -243,6 +243,41 @@ public sealed class GdalMultidimensionalMetadataMapperTests
     }
 
     [UnitTest]
+    public void Map_NullOrNonNumericPackingProperties_PreservesDataTypeAndNoData()
+    {
+        const string json = """
+        {
+          "type": "group",
+          "dimensions": [
+            { "name": "lat", "full_name": "/lat", "size": 2, "indexing_variable": { "lat": { "attributes": { "axis": "Y" } } } },
+            { "name": "lon", "full_name": "/lon", "size": 2, "indexing_variable": { "lon": { "attributes": { "axis": "X" } } } }
+          ],
+          "arrays": {
+            "lat": { "full_name": "/lat" },
+            "lon": { "full_name": "/lon" },
+            "temp": {
+              "full_name": "/temp",
+              "datatype": "Int16",
+              "nodata_value": -9999,
+              "scale": null,
+              "offset": "not-a-number",
+              "attributes": { "scale_factor": null, "add_offset": false },
+              "dimensions": [ "/lat", "/lon" ],
+              "dimension_size": [ 2, 2 ]
+            }
+          }
+        }
+        """;
+
+        var metadata = GdalMultidimensionalMetadataMapper.Map(
+            json, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>());
+
+        var variable = metadata.Variables.Should().ContainSingle().Subject;
+        variable.DataType.Should().Be("Int16");
+        variable.NoData.Should().Be(-9999d);
+    }
+
+    [UnitTest]
     public void UnsupportedLayoutException_ProblemCode_MatchesContract()
     {
         MultidimensionalCoverageUnsupportedLayoutException.ProblemCode

@@ -231,6 +231,20 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         await store.DeleteAsync(PointsLayerId, deletedBoth.Id, CancellationToken.None);
         await store.UpdateAsync(PointsLayerId, BuildFeature("DefaultDiverged", (6.9, 6.9), diverged.Id), CancellationToken.None);
 
+        var lookup = new VersionIdentityLookup(
+            version.VersionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
+        var beforeRestore = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        beforeRestore.Should().NotBeNull();
+        var beforeRestoreGen = beforeRestore!.Value.BranchGeneration;
+        long beforeMaxChangeGen;
+        await using (var conn = await OpenSchemaConnectionAsync())
+        await using (var maxCmd = new NpgsqlCommand(
+            "SELECT COALESCE(MAX(generation), 0) FROM honua.feature_changes WHERE version_id = @version", conn))
+        {
+            maxCmd.Parameters.AddWithValue("version", version.VersionId);
+            beforeMaxChangeGen = (long)(await maxCmd.ExecuteScalarAsync(CancellationToken.None))!;
+        }
+
         var result = await manager.RestoreRowsAsync(new VersionRestoreRowsRequest
         {
             VersionId = version.VersionId,
@@ -242,6 +256,37 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         }, CancellationToken.None);
 
         result.RestoredCount.Should().Be(2);
+        var afterVersion = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        afterVersion.Should().NotBeNull();
+        afterVersion!.Value.BranchGeneration.Should().BeGreaterThan(beforeRestoreGen);
+        afterVersion.Value.BranchGeneration.Should().BeGreaterThan(beforeMaxChangeGen);
+
+        await using (var conn = await OpenSchemaConnectionAsync())
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT objectid, operation
+            FROM honua.feature_changes
+            WHERE version_id = @version AND generation > @beforeGen
+            ORDER BY generation
+            """, conn))
+        {
+            cmd.Parameters.AddWithValue("version", version.VersionId);
+            cmd.Parameters.AddWithValue("beforeGen", beforeMaxChangeGen);
+            var recorded = new List<(long ObjectId, short Operation)>();
+            await using var reader = await cmd.ExecuteReaderAsync(CancellationToken.None);
+            while (await reader.ReadAsync(CancellationToken.None))
+            {
+                recorded.Add((reader.GetInt64(0), reader.GetInt16(1)));
+            }
+
+            // trigger_track_version_edits records one feature_changes row per UPDATE on honua.version_edits:
+            // deletedBoth rewritten as op 1 (insert), diverged rewritten as op 2 (update).
+            recorded.Should().BeEquivalentTo(new (long, short)[]
+            {
+                (deletedBoth.Id, 1),
+                (diverged.Id, 2),
+            });
+        }
+
         var branchRows = await store.QueryAsync(PointsLayerId, new FeatureQuery { VersionContext = ctx }, CancellationToken.None);
         branchRows.Items.Select(NameOf).Should().BeEquivalentTo(["BaseDeleted", "BaseDiverged"]);
 

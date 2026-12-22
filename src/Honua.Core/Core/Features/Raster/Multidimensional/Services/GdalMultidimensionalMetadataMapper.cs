@@ -204,9 +204,15 @@ public static class GdalMultidimensionalMetadataMapper
     // Packed variables are served as unpacked floating point, where the stored nodata sentinel has no meaning.
     // Drivers that do not interpret CF packing leave it in the attributes.
     private static bool IsPacked(JsonElement element)
-        => element.TryGetProperty("scale", out _) || element.TryGetProperty("offset", out _) ||
+        => HasFiniteNumber(element, "scale") || HasFiniteNumber(element, "offset") ||
            (element.TryGetProperty("attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Object &&
-            (attributes.TryGetProperty("scale_factor", out _) || attributes.TryGetProperty("add_offset", out _)));
+            (HasFiniteNumber(attributes, "scale_factor") || HasFiniteNumber(attributes, "add_offset")));
+
+    private static bool HasFiniteNumber(JsonElement container, string propertyName)
+        => container.TryGetProperty(propertyName, out var value)
+           && value.ValueKind == JsonValueKind.Number
+           && value.TryGetDouble(out var number)
+           && double.IsFinite(number);
 
     private static MultidimensionalChunkLayout? ReadChunkLayout(JsonElement element)
     {

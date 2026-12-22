@@ -459,17 +459,24 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return null;
         }
 
+        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName;
+        var layers = await publishing
+            .ListPublishedLayersAsync(connectionString, serviceName, request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var existingLayer = layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
+        if (existingLayer is null)
+        {
+            // Another service publishes this source table; do not refresh it under a different service request.
+            return null;
+        }
+
         var refreshed = await ImportedSnapshotRefresher.RefreshAsync(refresh, imported, cancellationToken).ConfigureAwait(false);
         if (!refreshed.Success)
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, refreshed.ErrorMessage!, existingLayerId);
         }
 
-        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName;
-        var layers = await publishing
-            .ListPublishedLayersAsync(connectionString, serviceName, request.ConnectionId, cancellationToken)
-            .ConfigureAwait(false);
-        return layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
+        return existingLayer;
     }
 
     private sealed record ImportedPublication

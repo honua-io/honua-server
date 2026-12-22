@@ -238,12 +238,14 @@ internal static partial class FeatureStreamEndpoints
                     return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
                 }
 
-                var (filterLayer, filterLayerError) = await ResolveCallerVisibleStreamLayerAsync(
+                var (filterLayer, filterLayerError, filterLayerForbidden) = await ResolveCallerVisibleStreamLayerAsync(
                     (context, snapshot, service), layerIds[0], context.RequestAborted).ConfigureAwait(false);
                 if (filterLayer is null)
                 {
                     FeatureStreamLog.FilterValidationFailed(logger, filterLayerError!);
-                    return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, filterLayerError!));
+                    return SubscriptionParseResult.Failed(filterLayerForbidden
+                        ? StandardErrorHelpers.CreateForbidden(context, filterLayerError!)
+                        : StandardErrorHelpers.CreateBadRequest(context, filterLayerError!));
                 }
 
                 if (!TryValidateAttributeFilterFields(parseResult.Expression, filterLayer, out var fieldError))
@@ -266,12 +268,14 @@ internal static partial class FeatureStreamEndpoints
                 return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
             }
 
-            var (temporalLayer, temporalLayerError) = await ResolveCallerVisibleStreamLayerAsync(
+            var (temporalLayer, temporalLayerError, temporalLayerForbidden) = await ResolveCallerVisibleStreamLayerAsync(
                 (context, snapshot, service), layerIds[0], context.RequestAborted).ConfigureAwait(false);
             if (temporalLayer is null)
             {
                 FeatureStreamLog.FilterValidationFailed(logger, temporalLayerError!);
-                return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, temporalLayerError!));
+                return SubscriptionParseResult.Failed(temporalLayerForbidden
+                    ? StandardErrorHelpers.CreateForbidden(context, temporalLayerError!)
+                    : StandardErrorHelpers.CreateBadRequest(context, temporalLayerError!));
             }
 
             if (!TemporalExtentHelpers.HasOptInTemporalFields(temporalLayer.Resource))
@@ -366,21 +370,21 @@ internal static partial class FeatureStreamEndpoints
     // Value filters are checked against the caller's view of the layer, so a field hidden from the caller
     // is refused at the same step and in the same words as a field the layer does not have, and a hidden
     // time field makes the layer read as not time-aware.
-    private static async Task<(StreamLayerDescriptor? Layer, string? Error)> ResolveCallerVisibleStreamLayerAsync(
+    private static async Task<(StreamLayerDescriptor? Layer, string? Error, bool IsForbidden)> ResolveCallerVisibleStreamLayerAsync(
         (HttpContext Context, MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service) scope,
         int layerId,
         CancellationToken cancellationToken)
     {
         if (ResolveStreamLayer(scope.Snapshot, scope.Service, layerId) is not { } layer)
         {
-            return (null, $"Layer {layerId} not found.");
+            return (null, $"Layer {layerId} not found.", false);
         }
 
         var visible = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
             scope.Context, layer.Resource, cancellationToken).ConfigureAwait(false);
         return visible is null
-            ? (null, "Access to the requested stream layer is forbidden.")
-            : (layer with { Resource = visible }, null);
+            ? (null, "Access to the requested stream layer is forbidden.", true)
+            : (layer with { Resource = visible }, null, false);
     }
 
     private static string NotTimeAwareLayerMessage(int layerId)

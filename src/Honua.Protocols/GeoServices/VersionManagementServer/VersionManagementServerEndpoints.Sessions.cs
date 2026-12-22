@@ -19,8 +19,13 @@ public static partial class VersionManagementServerEndpoints
         IVersionManager versionManager,
         ContextToken call)
     {
+        var (caller, ownerError) = TryResolveOwner(call.Context);
+        if (ownerError is not null)
+        {
+            return ownerError;
+        }
+
         var sessions = await versionManager.GetActiveSessionsAsync(versionId, call.CancellationToken).ConfigureAwait(false);
-        var caller = call.Context.User?.Identity?.Name;
         var blocker = sessions.FirstOrDefault(s =>
             s.Mode == VersionSessionMode.Edit
             && !string.Equals(s.Owner, caller, StringComparison.OrdinalIgnoreCase));

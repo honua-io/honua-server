@@ -52,7 +52,7 @@ internal sealed class ScopedJobTokenAuthenticationHandler(
             var owner = job?.Audit.CustomCodeOwnerScope;
             if (validation is null || job is null || owner is null ||
                 job.Status != ExecutionJobStatus.Running || job.CancellationRequestedAt is not null ||
-                job.Spec.Kind != ExecutionJobKind.Geoprocessing || job.Spec.RuntimeProfile != "custom-code" ||
+                job.Spec.Kind != ExecutionJobKind.Geoprocessing || !RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile) ||
                 validation.Attempt <= 0 || validation.Attempt != job.AttemptCount ||
                 validation.ExpiresAt <= DateTimeOffset.UtcNow || validation.JobId != job.OperationId ||
                 !job.Spec.Parameters.TryGetValue("env.HONUA_JOB_TOKEN", out var current) ||

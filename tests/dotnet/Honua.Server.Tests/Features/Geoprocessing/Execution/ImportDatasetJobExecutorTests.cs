@@ -231,6 +231,31 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_SecondRunTargetingDifferentService_DoesNotRefreshOtherServicesLayer()
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-svc-a"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var layerId = await ReadPublishedLayerIdAsync();
+        await File.WriteAllTextAsync(_stagedFilePath, """
+            {"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
+            """);
+
+        var parameters = BuildBaseParameters();
+        parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.serviceName"] = $"other_{Guid.NewGuid():N}";
+        var second = await RunAsAsync("admin", BuildJobRecord(parameters), new RecordingJobExecutionContext("import-svc-b"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId";
+        command.Parameters.AddWithValue("layerId", layerId);
+        (await command.ExecuteScalarAsync()).Should().Be(3L, "another service's published layer must not be refreshed");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
     public async Task ExecuteAsync_WithoutSubmitter_IsRefusedBeforeImporting()
     {
         var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
