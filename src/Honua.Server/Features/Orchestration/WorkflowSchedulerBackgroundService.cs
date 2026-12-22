@@ -35,7 +35,9 @@ internal sealed class WorkflowSchedulerBackgroundService(
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(30);
 
     public IOpsNoticeSink? Notices { get; init; }
-    private static readonly TimeSpan ScheduleClaimRetention = TimeSpan.FromHours(24);
+
+    // A replica that is killed while firing holds its claim this long; another replica then finishes the occurrence.
+    internal static readonly TimeSpan ScheduleClaimRetention = TimeSpan.FromMinutes(5);
 
     // Compiled cron expressions, keyed by workflow id. Recomputed lazily when the
     // definition's cron expression changes.
@@ -105,7 +107,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
 
             // Seed the in-memory cursor from the durable cursor on first encounter after a
             // restart so we never rewind into previously-fired occurrences. The per-firing
-            // claim key only survives ScheduleClaimRetention; the cursor is the long-lived
+            // claim only survives ScheduleClaimRetention; the cursor is the long-lived
             // source of truth for replay protection.
             if (cached.LastFireAt is null)
             {
@@ -152,8 +154,8 @@ internal sealed class WorkflowSchedulerBackgroundService(
                 continue;
             }
 
-            // Atomically claim the fire-time occurrence so replicas and restarts can never
-            // create duplicate runs for the same cron firing.
+            // The claim keeps replicas from firing the same occurrence together. The occurrence's
+            // run id is what keeps it to one run when a claim expires and it is fired again.
             var claimed = await definitionStore.TryClaimScheduleFireAsync(
                 definition.WorkflowId,
                 next.Value,
@@ -223,11 +225,13 @@ internal sealed class WorkflowSchedulerBackgroundService(
         string? refusal = null;
         try
         {
-            await engine.CreateRunAsync(
+            await engine.CreateRunOnceAsync(
                 definition,
-                WorkflowTriggerKind.Cron,
-                OrchestrationSystemPrincipal.Create(null),
-                FiringMetadata(fireTime),
+                new WorkflowRunRequest(
+                    FiringRunId(definition.WorkflowId, fireTime),
+                    WorkflowTriggerKind.Cron,
+                    OrchestrationSystemPrincipal.Create(null),
+                    FiringMetadata(fireTime)),
                 cancellationToken).ConfigureAwait(false);
             OrchestrationLog.SchedulerTriggered(logger, definition.WorkflowId, fireTime);
         }
@@ -284,7 +288,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
         {
             await engine.RecordRefusedFiringAsync(
                 definition,
-                new RefusedFiring(RefusedRunId(definition.WorkflowId, fireTime), reason, FiringMetadata(fireTime)),
+                new RefusedFiring(FiringRunId(definition.WorkflowId, fireTime), reason, FiringMetadata(fireTime)),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
@@ -308,8 +312,8 @@ internal sealed class WorkflowSchedulerBackgroundService(
         return true;
     }
 
-    // One id per occurrence, so a refusal recorded again after a lost cursor write stays a single run.
-    internal static string RefusedRunId(string workflowId, DateTimeOffset fireTime)
+    // One id per occurrence, so an occurrence fired or refused again after a lost cursor write stays a single run.
+    internal static string FiringRunId(string workflowId, DateTimeOffset fireTime)
     {
         var occurrence = string.Create(CultureInfo.InvariantCulture, $"{workflowId}|{fireTime.UtcDateTime:O}");
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(occurrence));

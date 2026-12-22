@@ -75,7 +75,7 @@ internal sealed class FakeWorkflowRunStore : IWorkflowRunStore
 internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
 {
     private readonly ConcurrentDictionary<string, WorkflowDefinition> _definitions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _scheduleClaims = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _scheduleClaims = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _scheduleCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _pendingScheduleCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _triggerCursors = new(StringComparer.Ordinal);
@@ -111,14 +111,23 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
         return Task.FromResult(removed);
     }
 
+    // Claims never expire without a clock.
+    public TimeProvider? ClaimClock { get; init; }
+
     public Task<bool> TryClaimScheduleFireAsync(
         string workflowId,
         DateTimeOffset fireTime,
         TimeSpan retention,
         CancellationToken cancellationToken = default)
     {
-        _ = retention;
-        return Task.FromResult(_scheduleClaims.TryAdd(BuildClaimKey(workflowId, fireTime), 0));
+        var key = BuildClaimKey(workflowId, fireTime);
+        var now = ClaimClock?.GetUtcNow() ?? DateTimeOffset.MinValue;
+        if (_scheduleClaims.TryGetValue(key, out var expiresAt) && expiresAt <= now)
+        {
+            _scheduleClaims.TryRemove(new KeyValuePair<string, DateTimeOffset>(key, expiresAt));
+        }
+
+        return Task.FromResult(_scheduleClaims.TryAdd(key, now + retention));
     }
 
     public Task ReleaseScheduleClaimAsync(

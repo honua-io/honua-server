@@ -77,7 +77,7 @@ A workflow package is a graph of nodes (each node is a catalog process, node typ
    }
    ```
 
-   The scheduler evaluates cron triggers every 30 seconds and claims each fire-time so exactly one replica creates a run per occurrence. Failed steps retry per the engine's per-step retry policy with exponential backoff, and runs survive a control-plane restart.
+   The scheduler evaluates cron triggers every 30 seconds and claims each fire-time so exactly one replica creates a run per occurrence. If that replica is killed while it starts the run, another one starts it within about five minutes. Failed steps retry per the engine's per-step retry policy with exponential backoff, and runs survive a control-plane restart.
 
    Honua captures the publishing author's security context, then re-resolves current roles before
    every cron or event firing when the configured identity source manages that author (including
@@ -88,7 +88,7 @@ A workflow package is a graph of nodes (each node is a catalog process, node typ
 
 5. Trigger a run on demand and watch it. The run id doubles as an operation id on the admin progress API:
 
-   Run `POST /api/v1/console/workflow-publications/{publicationId}/runs` with `{}`, then use the returned `workflowRunId` in `GET /api/v1/admin/operations/{runId}`.
+   Run `POST /api/v1/console/workflow-publications/{publicationId}/runs` with `{}`, or with an `idempotencyKey` so that a retry returns the first run instead of starting another. Then use the returned `workflowRunId` in `GET /api/v1/admin/operations/{runId}`.
 
    `GET /api/v1/console/workflow-publications` lists publications; `GET /api/v1/admin/operations/active` lists in-flight runs; `POST /api/v1/admin/operations/{runId}/cancel` cancels a run (cascading to its child jobs).
 

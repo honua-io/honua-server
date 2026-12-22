@@ -170,13 +170,23 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         }
     }
 
-    public async Task<WorkflowRun> CreateRunAsync(
+    public Task<WorkflowRun> CreateRunAsync(
         WorkflowDefinition definition,
         WorkflowTriggerKind triggerKind,
         ClaimsPrincipal principal,
         IReadOnlyDictionary<string, string>? metadata = null,
         CancellationToken cancellationToken = default)
+        => CreateRunAsync(
+            definition,
+            new WorkflowRunRequest($"wf-{Guid.NewGuid():N}", triggerKind, principal, metadata),
+            cancellationToken);
+
+    private async Task<WorkflowRun> CreateRunAsync(
+        WorkflowDefinition definition,
+        WorkflowRunRequest request,
+        CancellationToken cancellationToken)
     {
+        var (runId, triggerKind, principal, metadata) = request;
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(principal);
 
@@ -244,7 +254,6 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         }
 
         var now = _clock.GetUtcNow();
-        var runId = $"wf-{Guid.NewGuid():N}";
         var stepStates = expanded.Steps
             .Select(step => new WorkflowStepState
             {
@@ -284,7 +293,8 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         var created = await _runStore.TryCreateAsync(run, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!created)
         {
-            throw new InvalidOperationException($"Failed to persist workflow run '{runId}'.");
+            return await _runStore.GetAsync(runId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Failed to persist workflow run '{runId}'.");
         }
 
         try

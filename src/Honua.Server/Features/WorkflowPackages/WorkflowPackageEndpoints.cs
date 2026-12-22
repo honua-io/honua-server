@@ -378,10 +378,17 @@ internal static class WorkflowPackageEndpoints
             return BadRequest(context, $"status value '{(int)request.Status}' is not defined.");
         }
 
-        var updated = await service.SetPublicationStatusAsync(publicationId, request.Status, cancellationToken).ConfigureAwait(false);
-        return updated is null
-            ? NotFound(context, $"Workflow publication '{publicationId}' was not found.")
-            : TypedResults.Ok(ApiResponse<WorkflowPublication>.CreateSuccess(updated));
+        try
+        {
+            var updated = await service.SetPublicationStatusAsync(publicationId, request.Status, cancellationToken).ConfigureAwait(false);
+            return updated is null
+                ? NotFound(context, $"Workflow publication '{publicationId}' was not found.")
+                : TypedResults.Ok(ApiResponse<WorkflowPublication>.CreateSuccess(updated));
+        }
+        catch (WorkflowPublicationScheduleMissingException ex)
+        {
+            return Conflict(context, ex.Message);
+        }
     }
 
     private static async Task<IResult> HandleListPublications(
@@ -482,6 +489,10 @@ internal static class WorkflowPackageEndpoints
                 StatusCodes.Status409Conflict,
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
                 ex.Message);
+        }
+        catch (GeoprocessingIdempotencyConflictException ex)
+        {
+            return GeoprocessingProblemDetailsHelpers.IdempotencyConflict(context, ex);
         }
         catch (WorkflowPublicationConflictException)
         {

@@ -643,10 +643,10 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         public SchedulerHarness(DateTimeOffset start)
         {
             RunStore = new FakeWorkflowRunStore();
-            Definitions = new FakeWorkflowDefinitionStore();
+            Clock = new TestClock(start);
+            Definitions = new FakeWorkflowDefinitionStore { ClaimClock = Clock };
             Progress = new FakeProgressStore();
             JobService = new FakeWorkflowJobExecutor();
-            Clock = new TestClock(start);
             Engine = new WorkflowOrchestrationEngine(
                 RunStore,
                 Definitions,
