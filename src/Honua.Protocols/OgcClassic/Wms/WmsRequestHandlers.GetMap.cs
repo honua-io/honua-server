@@ -341,13 +341,13 @@ internal static partial class WmsRequestHandlers
                 layer,
                 featureReader,
                 cancellationToken).ConfigureAwait(false);
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
                     Reader = layerReader,
                     LayerId = layer.StorageLayerId,
+                    Publication = layer.Publication,
                     GeometryType = geometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,

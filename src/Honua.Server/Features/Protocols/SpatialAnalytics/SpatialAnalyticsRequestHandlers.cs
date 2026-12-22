@@ -304,7 +304,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             contentType: "application/geo+json");
     }
 
-    private static async Task<(int LayerId, MetadataV2Object? Resource, MetadataV2Service? Service, IResult? Error)> ValidateRestResourceAsync(
+    private static async Task<(int LayerId, MetadataV2Object? Resource, MetadataV2Layer? Publication, IResult? Error)> ValidateRestResourceAsync(
         HttpContext context, string serviceId, int layerId, CancellationToken cancellationToken)
     {
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
@@ -337,7 +337,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 $"Layer {layerId} in service '{serviceId}' is not available for spatial analytics."));
         }
 
-        return (storageLayerId.Value, triple.Resource, triple.Service, null);
+        return (storageLayerId.Value, triple.Resource, triple.Publication, null);
     }
 
     private static IResult CreateResourceLookupError(
@@ -356,7 +356,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 ? triple.Snapshot.ResolveStorageLayerId(triple.Publication, triple.Resource)
                 : null);
 
-    private static async Task<(int LayerId, MetadataV2Object? Resource, IResult? Error)> ValidateOgcResourceAsync(
+    private static async Task<(int LayerId, MetadataV2Object? Resource, MetadataV2Layer? Publication, IResult? Error)> ValidateOgcResourceAsync(
         HttpContext context, string collectionId, CancellationToken cancellationToken)
     {
         var layerValidation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
@@ -366,7 +366,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             cancellationToken: cancellationToken);
         if (!layerValidation.IsValid)
         {
-            return (0, null, layerValidation.ErrorResult!);
+            return (0, null, null, layerValidation.ErrorResult!);
         }
 
         var storageLayerId = layerValidation.Snapshot is not null && layerValidation.Publication is not null
@@ -374,12 +374,12 @@ internal static partial class SpatialAnalyticsRequestHandlers
             : null;
         if (!storageLayerId.HasValue)
         {
-            return (0, null, StandardErrorHelpers.CreateNotFound(
+            return (0, null, null, StandardErrorHelpers.CreateNotFound(
                 context,
                 $"Collection '{collectionId}' is not available for spatial analytics."));
         }
 
-        return (storageLayerId.Value, layerValidation.Resource!, null);
+        return (storageLayerId.Value, layerValidation.Resource!, layerValidation.Publication, null);
     }
 
     private static Activity? StartAnalyticsActivity(string operation, string protocol, string? serviceId, int layerId)

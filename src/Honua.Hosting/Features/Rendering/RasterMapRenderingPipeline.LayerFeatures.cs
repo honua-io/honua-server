@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using SkiaSharp;
 
@@ -18,6 +19,9 @@ internal sealed record RasterLayerDraw
     public required IFeatureReader Reader { get; init; }
 
     public required int LayerId { get; init; }
+
+    // The published layer whose definition filter the read enforces; null only when none was resolved.
+    public required MetadataV2Layer? Publication { get; init; }
 
     public required MetadataV2GeometryType GeometryType { get; init; }
 
@@ -45,6 +49,8 @@ internal sealed record LayerFeatureSource
 
     public required int LayerId { get; init; }
 
+    public required MetadataV2Layer? Publication { get; init; }
+
     public required FeatureQuery Query { get; init; }
 }
 
@@ -54,6 +60,7 @@ internal static partial class RasterMapRenderingPipeline
     // every page is drawn, so a dense layer is never silently cut at the first page.
     internal static async Task<int> DrawAllLayerFeaturesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(draw.Publication);
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
         if (draw.DrawsInDevicePixels && visible)
         {
@@ -64,7 +71,13 @@ internal static partial class RasterMapRenderingPipeline
             }
         }
 
-        var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
+        var source = new LayerFeatureSource
+        {
+            Reader = draw.Reader,
+            LayerId = draw.LayerId,
+            Publication = draw.Publication,
+            Query = draw.Query
+        };
         // A layer-bound reader can stream the ordered points in one query. Full providers
         // may implement streaming with their own smaller LIMIT/OFFSET queries.
         var canStream = draw.GeometryType == MetadataV2GeometryType.Point &&
@@ -173,7 +186,7 @@ internal static partial class RasterMapRenderingPipeline
         MapLibreStyleLayer[] styleLayers,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var pages = QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken);
+        var pages = ReadPublishedPagesAsync(source, cancellationToken);
         if (styleLayers.Length <= 1)
         {
             await foreach (var page in pages.ConfigureAwait(false))
@@ -191,5 +204,26 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         yield return features.ToImmutable();
+    }
+
+    private static async IAsyncEnumerable<ImmutableArray<Feature>> ReadPublishedPagesAsync(
+        LayerFeatureSource source,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var pages = QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken)
+            .GetAsyncEnumerator(cancellationToken);
+        while (await MoveToNextPageAsync(pages, source.Publication).ConfigureAwait(false))
+        {
+            yield return pages.Current;
+        }
+    }
+
+    // An ambient value set inside an iterator does not survive a yield, so the scope is entered for each page.
+    private static async Task<bool> MoveToNextPageAsync(
+        IAsyncEnumerator<ImmutableArray<Feature>> pages,
+        MetadataV2Layer? publication)
+    {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
+        return await pages.MoveNextAsync().ConfigureAwait(false);
     }
 }

@@ -30,7 +30,8 @@ internal sealed partial class HonuaFeatureService
             plan.Relationship.OriginKeyField, plan.Relationship.DestinationKeyField) with
         {
             SqlFilter = plan.Query.Query.SqlFilter,
-            OutFields = plan.Query.Query.OutFields
+            OutFields = plan.Query.Query.OutFields,
+            RelatedPublication = plan.Related.Publication
         };
         var pageQuery = new RelatedPageQuery(relationship,
             request.PageSize == 0 ? Math.Min(_maxRecordCount, RelatedPageQuery.MaximumPositions) : request.PageSize, cursor)
@@ -45,6 +46,7 @@ internal sealed partial class HonuaFeatureService
         {
             throw MetadataArgument("Invalid related-record page cursor.");
         }
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Origin.Publication);
         var page = await store.QueryRelatedPageAsync(plan.Origin.StorageLayerId, pageQuery, context.CancellationToken)
             .ConfigureAwait(false);
         return BuildRelatedResponse(plan, page, tokens);

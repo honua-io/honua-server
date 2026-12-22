@@ -1,0 +1,231 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text.Json;
+using FluentAssertions;
+using Grpc.Core;
+using Grpc.Net.Client;
+using Grpc.Net.Client.Web;
+using Honua.Ai.Protocols.Mcp.MapTools;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Microsoft.Extensions.Logging.Abstractions;
+using Proto = Geospatial.V1;
+
+namespace Honua.Server.Tests.Features.Security;
+
+[Collection("Database")]
+public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) : IClassFixture<PublishedLayerReadFixture>
+{
+    private const string FeatureLayer = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0";
+    private const string Collection = "/ogc/features/collections/0";
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.StaticMap, TestProtocols.OgcApiMaps)]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /static/{serviceId}/bbox/{bbox}/{dimensions}.{format}")]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
+    [InlineData($"/static/{WebAppFixture.TestServiceId}/bbox/{PublishedLayerReadFixture.Extent}/64x64.png")]
+    [InlineData($"/ogc/maps/collections/0/map?bbox={PublishedLayerReadFixture.Extent}&width=64&height=64&f=png")]
+    public async Task MapImage_LayerPublishedTwice_DrawsTheRowsOfThePublishedLayer(string url)
+    {
+        using var response = await fixture.App.Client.GetAsync(url);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    [Operation(Operations.Print)]
+    [Endpoint("POST /rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/execute")]
+    public async Task Print_LayerPublishedTwice_DrawsTheRowsOfThePublishedLayer()
+    {
+        using var client = fixture.App.CreateAdminClient();
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Web_Map_as_JSON"] = $$$"""
+                {
+                  "mapOptions": {"extent": {"xmin":-123,"ymin":37,"xmax":-122,"ymax":38,"spatialReference": {"wkid":4326} } },
+                  "operationalLayers": [{"url":"https://host/rest/services/{{{WebAppFixture.TestServiceId}}}/MapServer/0"}],
+                  "exportOptions": {"dpi":96,"outputSize":[200,200]}
+                }
+                """,
+            ["Format"] = "PNG32",
+            ["Layout_Template"] = "MAP_ONLY",
+        });
+
+        using var response = await client.PostAsync(
+            "/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task/execute", form);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Mcp)]
+    [Operation(Operations.Render)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task RenderMapTool_LayerPublishedTwice_DrawsTheRowsOfThePublishedLayer()
+    {
+        var output = await fixture.InvokeToolAsync(new RenderMapTool(NullLogger<RenderMapTool>.Instance), new
+        {
+            layers = new[] { new { serviceId = WebAppFixture.TestServiceId, serviceLayerIndex = 0 } },
+            bbox = new[] { -123, 37, -122, 38 },
+            width = 64,
+            height = 64,
+            maxInlineBytes = 90_000,
+        });
+
+        PublishedLayerReadFixture.ShouldDrawPublishedRowOnly(
+            output.GetProperty("image").GetProperty("base64").GetBytesFromBase64());
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Mcp)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_describe_layer")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task DescribeLayerTool_LayerPublishedTwice_CountsTheRowsOfThePublishedLayer()
+    {
+        var output = await fixture.InvokeToolAsync(
+            new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
+            new { serviceId = WebAppFixture.TestServiceId, serviceLayerIndex = 0 });
+
+        output.GetProperty("rowCount").GetInt64().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task GetItem_LayerPublishedTwice_ResolvesTheRowsOfThePublishedLayer()
+    {
+        using var published = await fixture.App.Client.GetAsync($"{Collection}/items/{fixture.PublishedId}");
+        using var other = await fixture.App.Client.GetAsync($"{Collection}/items/{fixture.OtherId}");
+
+        published.StatusCode.Should().Be(HttpStatusCode.OK);
+        other.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
+    [InlineData("FeatureServer")]
+    [InlineData("MapServer")]
+    public async Task QueryRelatedRecords_LayersPublishedTwice_FiltersOriginsAndRelatedRows(string serviceType)
+    {
+        var body = await fixture.App.Client.GetStringAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/{serviceType}/0/queryRelatedRecords?f=json" +
+            $"&objectIds={fixture.PublishedId},{fixture.OtherId}&relationshipId=1&outFields=name&returnGeometry=false");
+
+        using var json = JsonDocument.Parse(body);
+        var related = json.RootElement.GetProperty("relatedRecordGroups").EnumerateArray()
+            .Where(static group => group.TryGetProperty("relatedRecords", out var records) && records.ValueKind == JsonValueKind.Array)
+            .SelectMany(static group => group.GetProperty("relatedRecords").EnumerateArray().Select(record =>
+                (group.GetProperty("objectId").GetInt64(), record.GetProperty("attributes").GetProperty("name").GetString())));
+        related.Should().Equal([(fixture.PublishedId, PublishedLayerReadFixture.PublishedChild)], body);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryRelatedRecords")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords")]
+    public async Task GrpcRelatedRecords_LayersPublishedTwice_FiltersOriginsAndRelatedRows()
+    {
+        using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+        {
+            HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, fixture.App.CreateHandler()),
+        });
+        var client = new Proto.FeatureService.FeatureServiceClient(channel);
+
+        var response = await client.QueryRelatedRecordsAsync(
+            new Proto.QueryRelatedRecordsRequest
+            {
+                ServiceId = WebAppFixture.TestServiceId,
+                LayerId = WebAppFixture.TestLayerId,
+                RelationshipId = 1,
+                ObjectIds = { fixture.PublishedId, fixture.OtherId },
+                OutFields = { "name" },
+            },
+            new Metadata { { "X-Honua-Test-Schema", fixture.App.CurrentSchema! } });
+
+        response.Groups.SelectMany(static group => group.Features.Select(
+                feature => (group.ObjectId, feature.Attributes["name"].StringValue)))
+            .Should().Equal([(fixture.PublishedId, PublishedLayerReadFixture.PublishedChild)]);
+    }
+
+    [IntegrationTheory]
+    [Protocol(ProtocolNames.DataEnrichment, TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.SpatialJoin)]
+    [Endpoint("POST /api/enrich")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/spatialJoin")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/spatial-join")]
+    [InlineData("/api/enrich")]
+    [InlineData($"{FeatureLayer}/spatialJoin")]
+    [InlineData($"{Collection}/spatial-join")]
+    public async Task SpatialJoin_LayersPublishedTwice_FiltersBothSides(string path)
+    {
+        var joined = await fixture.PostJsonAsync(path, new
+        {
+            datasetKey = "related",
+            sourceLayerId = WebAppFixture.TestLayerId,
+            joinLayerId = PublishedLayerReadFixture.RelatedLayerId,
+            predicate = "intersects",
+        });
+
+        var row = joined.GetProperty("features").EnumerateArray().Should().ContainSingle(joined.GetRawText()).Subject
+            .GetProperty("properties");
+        row.GetProperty("objectId").GetInt64().Should().Be(fixture.PublishedId);
+        row.GetProperty("matchCount").GetInt64().Should().Be(2, "one published child per origin lies on the published row");
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.QueryClusters)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryClusters")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/clusters")]
+    [InlineData($"{FeatureLayer}/queryClusters")]
+    [InlineData($"{Collection}/clusters")]
+    public async Task Clusters_LayerPublishedTwice_ReadThePublishedRows(string path)
+    {
+        var clusters = await fixture.PostJsonAsync(path, new { algorithm = "dbscan", eps = 100, minPoints = 1 });
+
+        clusters.GetProperty("features").EnumerateArray()
+            .Select(static feature => feature.GetProperty("properties").GetProperty("objectId").GetInt64())
+            .Should().Equal(fixture.PublishedId);
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.QueryDensity)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryDensity")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/density")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/buffer-aggregate")]
+    [InlineData($"{FeatureLayer}/queryDensity")]
+    [InlineData($"{Collection}/density")]
+    [InlineData($"{FeatureLayer}/queryBufferAggregate")]
+    [InlineData($"{Collection}/buffer-aggregate")]
+    public async Task Aggregates_LayerPublishedTwice_CountThePublishedRows(string path)
+    {
+        var aggregate = await fixture.PostJsonAsync(path, new
+        {
+            mode = "hexGrid",
+            cellSize = 1000,
+            distance = 500,
+            unit = "meters",
+            dissolve = true,
+        });
+
+        aggregate.GetProperty("features").EnumerateArray()
+            .Sum(static feature => feature.GetProperty("properties").GetProperty("featureCount").GetInt64())
+            .Should().Be(1);
+    }
+}

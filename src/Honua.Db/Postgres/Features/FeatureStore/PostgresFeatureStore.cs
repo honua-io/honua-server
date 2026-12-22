@@ -919,6 +919,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             {
                 OriginLayerId = layerId,
                 RelatedLayerId = query.RelatedLayerId,
+                RelatedPublication = query.RelatedPublication,
                 OriginForeignKeyField = query.OriginForeignKeyField,
                 DestinationForeignKeyField = query.DestinationForeignKeyField
             },

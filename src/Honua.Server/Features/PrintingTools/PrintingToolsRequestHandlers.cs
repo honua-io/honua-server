@@ -266,6 +266,7 @@ internal static partial class PrintingToolsRequestHandlers
                     ? featureReader
                     : await LayerFeatureReaders.ResolveAsync(authorizationServices, resolved.Source, cancellationToken).ConfigureAwait(false),
                 LayerId = resolved.StorageLayerId,
+                Publication = resolved.Source.Publication,
                 Query = featureQuery
             };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))

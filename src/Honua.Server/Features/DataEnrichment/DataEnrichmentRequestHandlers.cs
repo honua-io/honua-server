@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -293,6 +294,7 @@ internal static class DataEnrichmentRequestHandlers
         var joinQuery = new SpatialJoinQuery
         {
             JoinLayerId = dataset.LayerId,
+            JoinPublication = datasetValidation.Publication,
             JoinLayerSrid = joinLayerSrid,
             Predicate = predicate,
             DistanceMeters = distanceMeters,
@@ -312,6 +314,7 @@ internal static class DataEnrichmentRequestHandlers
                 ["Data enrichment is not supported by the active feature-store provider."]);
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(sourceValidation.Publication);
         ImmutableArray<IReadOnlyDictionary<string, object?>> rows;
         try
         {

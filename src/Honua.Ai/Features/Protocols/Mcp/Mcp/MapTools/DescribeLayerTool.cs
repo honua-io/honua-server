@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing;
@@ -154,8 +155,9 @@ internal sealed class DescribeLayerTool : IMcpTool
         try
         {
             var reader = await MapToolLayerResolver.ResolveReaderAsync(httpContext, snapshot, layer,
-                Honua.Core.Features.FeatureStore.Services.FeatureProviderReadOperation.Count,
+                FeatureProviderReadOperation.Count,
                 cancellationToken).ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             return await reader.CountAsync(layer.StorageLayerId, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

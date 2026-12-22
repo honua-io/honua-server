@@ -188,6 +188,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 GlobalIdField = sourceGlobalIdField,
                 QueryParams = queryParams
             };
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var sources = await ResolveSourceFeaturesAsync(httpContext, lookup, cancellationToken).ConfigureAwait(false);
             var sourceStorageIds = sources.Select(static source => source.StorageId).OfType<long>().Distinct().ToArray();
             var outputSrid = await _queryServices.ResolveSridAsync(validatedParams.OutSr, null, cancellationToken);
@@ -236,7 +237,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 relatedStorageLayerId.Value,
                 sqlFilter)
                 with
-            { OrderBy = relatedOrderBy };
+            { OrderBy = relatedOrderBy, RelatedPublication = resolvedRelatedPublication };
 
             // Execute related query (skip storage call when no visible source row matched)
             QueryResult<Feature> result = sourceStorageIds.Length == 0

@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
@@ -47,13 +48,14 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return readError!;
         }
 
-        var (targetLayerId, targetResource, _, resourceError) = await ValidateRestResourceAsync(
+        var (targetLayerId, targetResource, publication, resourceError) = await ValidateRestResourceAsync(
             context, serviceId, layerId, cancellationToken);
         if (resourceError != null)
         {
             return resourceError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         return await HandleSpatialJoinCoreAsync(
             context,
             values,
@@ -86,12 +88,13 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return readError!;
         }
 
-        var (targetLayerId, targetResource, resourceError) = await ValidateOgcResourceAsync(context, collectionId, cancellationToken);
+        var (targetLayerId, targetResource, publication, resourceError) = await ValidateOgcResourceAsync(context, collectionId, cancellationToken);
         if (resourceError != null)
         {
             return resourceError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         return await HandleSpatialJoinCoreAsync(
             context,
             values,
@@ -242,6 +245,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         var joinQuery = new SpatialJoinQuery
         {
             JoinLayerId = joinStorageLayerId.Value,
+            JoinPublication = joinLayerValidation.Publication,
             JoinLayerSrid = joinLayerSrid,
             Predicate = predicate,
             DistanceMeters = distanceMeters,

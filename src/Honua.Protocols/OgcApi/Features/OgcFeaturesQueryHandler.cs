@@ -667,6 +667,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 FeatureProviderReadOperation.Query,
                 cancellationToken).ConfigureAwait(false);
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var resolvedFeature = await OgcFeatureIdentifierResolver.ResolveAsync(
                 featureReader,
                 _queryProcessor,
@@ -734,7 +735,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemQueryStarted(_logger, collectionId, featureId);
             var stopwatch = Stopwatch.StartNew();
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
             var resourceSrid = resource.ReadSrid() ?? 4326;
             var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);

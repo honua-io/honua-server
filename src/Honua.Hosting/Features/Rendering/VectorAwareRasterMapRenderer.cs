@@ -287,7 +287,8 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
                 layerStyleJson,
                 temporalFilter)
             {
-                Reader = await LayerFeatureReaders.ResolveSourceAsync(_services, source, cancellationToken).ConfigureAwait(false)
+                Reader = await LayerFeatureReaders.ResolveSourceAsync(_services, source, cancellationToken).ConfigureAwait(false),
+                Publication = source?.Publication
             });
         }
 

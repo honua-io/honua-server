@@ -373,6 +373,7 @@ internal static partial class StaticMapEndpoints
                     Reader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, context.RequestAborted)
                         .ConfigureAwait(false),
                     LayerId = layer.StorageLayerId,
+                    Publication = layer.Source.Publication,
                     Query = featureQuery
                 };
                 await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, context.RequestAborted))

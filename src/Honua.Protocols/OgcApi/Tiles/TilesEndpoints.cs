@@ -893,6 +893,7 @@ internal static partial class TilesEndpoints
         {
             Reader = readerResolution.Reader,
             LayerId = layer.StorageLayerId,
+            Publication = layer.Publication,
             Query = RasterMapRenderingPipeline.CreateRasterFeatureQuery(
                 stylePlan,
                 CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid),
@@ -906,7 +907,6 @@ internal static partial class TilesEndpoints
 
         try
         {
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             await foreach (var features in RasterMapRenderingPipeline
                 .ReadDrawBatchesAsync(source, stylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
             {

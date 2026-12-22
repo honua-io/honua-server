@@ -200,6 +200,8 @@ internal sealed class SourceBackedRelationshipStore(
             outFields = outFields!.Value.Add(query.DestinationForeignKeyField);
         }
 
+        using var relatedFilterScope = LayerDefinitionFilterScope.Push(
+            query.RelatedPublication ?? LayerDefinitionFilterScope.Current);
         var children = await destinationReader.QueryAsync(relatedLayerId, new FeatureQuery
         {
             Where = string.IsNullOrWhiteSpace(query.Where) ? joinWhere : $"({query.Where}) AND ({joinWhere})",
