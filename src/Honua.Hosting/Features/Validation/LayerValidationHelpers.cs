@@ -525,7 +525,7 @@ internal static partial class LayerValidationHelpers
                 IsTenantVisible,
                 publication => string.IsNullOrWhiteSpace(requiredProtocol) ||
                     (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var serviceForProtocol) &&
-                     MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, requiredProtocol)),
+                     MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, publication, requiredProtocol)),
                 publication => !string.IsNullOrWhiteSpace(requiredProtocol) &&
                     MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, publication.PublicationType));
         }
@@ -545,7 +545,7 @@ internal static partial class LayerValidationHelpers
                 MatchesCollectionId(p) &&
                 IsTenantVisible(p) &&
                 snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
-                MetadataV2ServiceProtocols.IsProtocolEnabled(s, requiredProtocol));
+                MetadataV2ServiceProtocols.IsProtocolEnabled(s, p, requiredProtocol));
             publication = protocolMatches
                 .OrderByDescending(p => MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, p.PublicationType))
                 .ThenByDescending(p => p.IsPrimary)
@@ -838,7 +838,7 @@ internal static partial class LayerValidationHelpers
         }
 
         return string.IsNullOrWhiteSpace(requiredProtocol) ||
-               MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+               MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol)
             ? service
             : null;
     }
@@ -866,7 +866,7 @@ internal static partial class LayerValidationHelpers
             var preferred = candidatePublications
                 .Where(p =>
                     snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
-                    MetadataV2ServiceProtocols.IsProtocolEnabled(s, requiredProtocol))
+                    MetadataV2ServiceProtocols.IsProtocolEnabled(s, p, requiredProtocol))
                 .OrderByDescending(p => MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, p.PublicationType))
                 .ThenByDescending(p => p.IsPrimary)
                 .FirstOrDefault();

@@ -138,7 +138,7 @@ internal static class ImageServerV2Lookups
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
         HttpContext? context)
-        => snapshot.IsRoutable(publication)
+        => snapshot.IsRoutable(publication, ServiceProtocols.ImageServer)
             && (context is null || TenantScopeHelpers.IsPublicationVisible(
                 context, publication, snapshot.ResolveResource(publication),
                 snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId)));

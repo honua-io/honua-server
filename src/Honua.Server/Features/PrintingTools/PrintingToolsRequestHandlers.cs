@@ -355,7 +355,7 @@ internal static partial class PrintingToolsRequestHandlers
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var resource = ResolveResource(snapshot, publication);
-                if (!snapshot.IsRoutable(publication)) continue;
+                if (!snapshot.IsRoutable(publication, opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer)) continue;
 
                 var storageLayerId = snapshot.ResolveStorageLayerId(publication)
                     ?? snapshot.ResolveStorageLayerId(resource!);

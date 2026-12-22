@@ -10,12 +10,8 @@ internal static class ODataProtocolConstants
     public const string ProtocolName = "OData";
 
     public static bool IsEnabled(MetadataV2Service? service)
-    {
-        if (service is null)
-        {
-            return false;
-        }
+        => ServiceProtocols.IsProtocolEnabled(service, ProtocolName);
 
-        return service.Protocols.Any(protocol => string.Equals(protocol, ProtocolName, StringComparison.OrdinalIgnoreCase));
-    }
+    public static bool IsEnabled(MetadataV2Service? service, MetadataV2Layer publication)
+        => ServiceProtocols.IsProtocolEnabled(service, publication, ProtocolName);
 }

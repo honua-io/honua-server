@@ -76,7 +76,7 @@ internal sealed class MetadataV2ImageServerLayerResolver(
         var service = serviceResult.Service!;
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var publishedResources = snapshot.PublicationsForService(service.Metadata.Id)
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer))
             .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                 context, publication, snapshot.ResolveResource(publication), service))
             .Select(publication => new ImageServerPublicationLayer(
@@ -155,7 +155,7 @@ internal sealed class MetadataV2ImageServerLayerResolver(
     {
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var candidates = snapshot.Graph.Publications
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer))
             .Select(publication => new ImageServerPublishedLayer(
                 publication,
                 snapshot.ResolveStorageLayerId(publication),
@@ -236,7 +236,7 @@ internal sealed class MetadataV2ImageServerLayerResolver(
             || !service.IsRoutable()
             || !MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.ImageServer)
             || !snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication)
-            || !snapshot.IsRoutable(publication)
+            || !snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer)
             || !string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
             || publication.LayerIndex != expectedPublicationLayerIndex
             || snapshot.ResolveStorageLayerId(publication) != expectedStorageLayerId

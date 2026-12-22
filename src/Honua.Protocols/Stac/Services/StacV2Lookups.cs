@@ -32,16 +32,6 @@ internal static class StacV2Lookups
 
         var snapshot = await GetSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
 
-        var stacServiceIds = snapshot.Graph.Services
-            .Where(StacProtocolConstants.IsEnabled)
-            .Select(s => s.Metadata.Id)
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (stacServiceIds.Count == 0)
-        {
-            return [];
-        }
-
         var resolved = new List<ResolvedStacPublication>();
         foreach (var pub in snapshot.Graph.Publications)
         {
@@ -53,11 +43,8 @@ internal static class StacV2Lookups
             {
                 continue;
             }
-            if (!stacServiceIds.Contains(pub.ServiceId))
-            {
-                continue;
-            }
-            if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service))
+            if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service) ||
+                !StacProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }
@@ -213,7 +200,7 @@ internal static class StacV2Lookups
             }
 
             if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service) ||
-                !StacProtocolConstants.IsEnabled(service))
+                !StacProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }

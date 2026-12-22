@@ -133,6 +133,30 @@ public sealed class MetadataV2LifecycleRoutingTests
         result.GetType().GetProperty("Error")!.GetValue(result).Should().NotBeNull();
     }
 
+    [UnitTest]
+    public async Task WcsLayerResolver_WithWcsDisabledOnPublication_OmitsCoverage()
+    {
+        var serving = CreateSnapshot(publicationLifecycle: MetadataV2LifecycleStatus.Active);
+        var withdrawn = new MetadataV2GraphSnapshot(
+            serving.Graph with
+            {
+                Publications = [.. serving.Graph.Publications.Select(static layer => layer with { DisabledProtocols = [ServiceProtocols.Wcs] })],
+            },
+            "\"withdrawn\"",
+            DateTimeOffset.UtcNow);
+
+        (await ResolveCoverageOwnerAsync(serving)).Should().NotBeNull();
+        (await ResolveCoverageOwnerAsync(withdrawn)).Should().BeNull();
+    }
+
+    private static async Task<MetadataV2Service?> ResolveCoverageOwnerAsync(MetadataV2GraphSnapshot snapshot)
+    {
+        var method = typeof(Wcs20Handler).GetMethod("ResolveResourceForLayerAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var (_, _, owner) = await (Task<(bool Found, MetadataV2Object? Resource, MetadataV2Service? OwningService)>)method.Invoke(
+            null, [new DefaultHttpContext(), snapshot, 7, CancellationToken.None])!;
+        return owner;
+    }
+
     private static Array InvokeLayerResolver(
         Type handlerType,
         string methodName,

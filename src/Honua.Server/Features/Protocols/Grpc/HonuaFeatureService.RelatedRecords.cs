@@ -117,7 +117,7 @@ internal sealed partial class HonuaFeatureService
                 }
                 var publication = origin.Snapshot.PublicationsForService(origin.Service.Metadata.Id)
                     .Single(publication => publication.LayerIndex == descriptor.RelatedLayerId &&
-                        publication.ResourceId == relationship.RelatedResourceId && origin.Snapshot.IsRoutable(publication));
+                        publication.ResourceId == relationship.RelatedResourceId && origin.Snapshot.IsRoutable(publication, GrpcProtocolName));
                 var resource = origin.Snapshot.ResolveResource(publication)!;
                 var storageId = origin.Snapshot.ResolveStorageLayerId(publication, resource)!.Value;
                 return (CreateLayerContext(origin.Service, publication, resource, storageId, origin.Snapshot), descriptor);

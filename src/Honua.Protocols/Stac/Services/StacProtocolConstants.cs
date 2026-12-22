@@ -9,14 +9,6 @@ internal static class StacProtocolConstants
 {
     public const string ProtocolName = "Stac";
 
-    public static bool IsEnabled(MetadataV2Service? service)
-    {
-        if (service is null)
-        {
-            return false;
-        }
-
-        return service.Protocols.Any(protocol =>
-            string.Equals(protocol, ProtocolName, StringComparison.OrdinalIgnoreCase));
-    }
+    public static bool IsEnabled(MetadataV2Service? service, MetadataV2Layer publication)
+        => ServiceProtocols.IsProtocolEnabled(service, publication, ProtocolName);
 }

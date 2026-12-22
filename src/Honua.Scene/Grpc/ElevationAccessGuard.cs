@@ -89,7 +89,7 @@ internal static class ElevationAccessGuard
 
         // ResolveV2TripleForTenant treats the protocol as a preference and falls back to another
         // publication of the same layer. HTTP elevation returns 404 when Elevation is disabled.
-        if (!ServiceProtocols.IsProtocolEnabled(layer.Service, ServiceProtocols.Elevation))
+        if (!ServiceProtocols.IsProtocolEnabled(layer.Service, layer.Publication, ServiceProtocols.Elevation))
         {
             throw new RpcException(new Status(StatusCode.NotFound, "Elevation is not enabled for this service."));
         }

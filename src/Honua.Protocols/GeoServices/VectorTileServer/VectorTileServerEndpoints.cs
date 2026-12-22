@@ -173,7 +173,7 @@ internal static partial class VectorTileServerEndpoints
                      context, snapshot, snapshot.Index.PublicationsByService[service.Metadata.Id]))
         {
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication))
+            if (!snapshot.IsRoutable(publication, ServiceProtocols.VectorTileServer))
             {
                 continue;
             }

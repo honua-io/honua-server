@@ -357,7 +357,7 @@ internal static partial class FeatureServerEndpoints
         HttpContext context, ListedService listed, CancellationToken cancellationToken)
     {
         var targets = listed.Snapshot.PublicationsForService(listed.Service.Metadata.Id)
-            .Where(listed.Snapshot.IsRoutable)
+            .Where(p => listed.Snapshot.IsRoutable(p, ServiceProtocols.FeatureServer))
             .Where(p => listed.Snapshot.ResolveResource(p) is { } resource && listed.VisibleResources.Contains(resource))
             .Select(p => new PublicationEditTarget(listed.Snapshot, listed.Service, p));
         var writable = await ResolveWritableSourcesAsync(context, targets, cancellationToken).ConfigureAwait(false);
@@ -373,7 +373,7 @@ internal static partial class FeatureServerEndpoints
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications =
         [
             .. snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(snapshot.IsRoutable)
+                .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
                 .Select(publication => (Publication: editAvailability.Project(service, publication),
                     Resource: snapshot.ResolveResource(publication)))
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
@@ -489,7 +489,7 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var candidates = snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Where(snapshot.IsRoutable)
+            .Where(pub => snapshot.IsRoutable(pub, ServiceProtocols.FeatureServer))
             .Select(pub => snapshot.ResolveResource(pub))
             .Where(resource => resource is not null)
             .Select(resource => GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource!))
@@ -636,7 +636,7 @@ internal static partial class FeatureServerEndpoints
     internal static (MetadataV2Layer Publication, MetadataV2Object Resource)[] GetRoutableServicePublicationsV2(
         MetadataV2Service service, MetadataV2GraphSnapshot snapshot, HttpContext context)
         => snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
             .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                 context, publication, snapshot.ResolveResource(publication), service))
             .Select(publication => (publication, snapshot.ResolveResource(publication)!))
@@ -753,7 +753,7 @@ internal static partial class FeatureServerEndpoints
                 : null;
             var relatedPublication = relatedResource is null ? null
                 : snapshot.Index.PublicationsByResource[relatedResource.Metadata.Id]
-                    .Where(pub => snapshot.IsRoutable(pub) &&
+                    .Where(pub => snapshot.IsRoutable(pub, ServiceProtocols.FeatureServer) &&
                         pub.ServiceId.Equals(service.Metadata.Id, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(pub => pub.IsPrimary)
                     .ThenBy(pub => pub.LayerIndex ?? snapshot.ResolveStorageLayerId(relatedResource) ?? -1)

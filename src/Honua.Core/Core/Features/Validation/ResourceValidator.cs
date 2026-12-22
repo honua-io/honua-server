@@ -306,7 +306,7 @@ public sealed class ResourceValidator : IResourceValidator
         foreach (var candidate in snapshot.Index.PublicationsByService[service.Metadata.Id]
                      .Where(pub => pub.LayerIndex == layerId &&
                                    (requiredProtocol is null ||
-                                    IsPublicationTypeCompatible(requiredProtocol, pub.PublicationType)))
+                                    IsServedThrough(requiredProtocol, pub)))
                      .OrderByDescending(pub => requiredProtocol is not null &&
                          ServiceProtocols.IsPreferredPublicationType(requiredProtocol, pub.PublicationType))
                      .Select(pub => (Publication: pub, Resource: snapshot.ResolveResource(pub)))
@@ -374,7 +374,7 @@ public sealed class ResourceValidator : IResourceValidator
                 .Any(publication =>
                     publication.LayerIndex == layerId &&
                     snapshot.IsRoutable(publication) &&
-                    IsPublicationTypeCompatible(requiredProtocol, publication.PublicationType)))
+                    IsServedThrough(requiredProtocol, publication)))
             .ToArray();
 
         // Prefer a service with the protocol's canonical publication type when one exists.
@@ -385,12 +385,16 @@ public sealed class ResourceValidator : IResourceValidator
             .Where(service => snapshot.Index.PublicationsByService[service.Metadata.Id]
                 .Any(publication =>
                     publication.LayerIndex == layerId &&
-                    snapshot.IsRoutable(publication) &&
+                    snapshot.IsRoutable(publication, requiredProtocol) &&
                     ServiceProtocols.IsPreferredPublicationType(requiredProtocol, publication.PublicationType)))
             .ToArray();
         var scopedCandidates = preferred.Length > 0 ? preferred : candidates;
         return scopedCandidates.Length == 1 ? scopedCandidates[0] : null;
     }
+
+    private static bool IsServedThrough(string protocol, MetadataV2Layer publication)
+        => !ServiceProtocols.IsDisabledOnLayer(publication, protocol) &&
+           IsPublicationTypeCompatible(protocol, publication.PublicationType);
 
     private static bool IsPublicationTypeCompatible(
         string protocol,

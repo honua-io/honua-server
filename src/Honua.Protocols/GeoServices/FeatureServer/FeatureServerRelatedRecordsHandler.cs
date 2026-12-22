@@ -55,12 +55,14 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                     queryParams.RelationshipId);
             }
 
+            var protocol = requiredProtocol ?? ServiceProtocols.FeatureServer;
             var resourceValidationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
                 _resourceValidator,
                 serviceId,
                 layerId,
                 httpContext,
                 _logger,
+                protocol,
                 cancellationToken);
             if (!resourceValidationResult.IsValid)
             {
@@ -133,7 +135,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
             // Get related layer information
             if (!TryResolveRelatedResource(
-                    new(snapshot, service, relationship, httpContext),
+                    new(snapshot, service, relationship, httpContext) { Protocol = protocol },
                     out var relatedResource,
                     out var relatedPublication,
                     out var relatedLayerId))
@@ -426,7 +428,10 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         MetadataV2GraphSnapshot Snapshot,
         MetadataV2Service Service,
         MetadataV2Relationship Relationship,
-        HttpContext Context);
+        HttpContext Context)
+    {
+        public required string Protocol { get; init; }
+    }
 
     private static bool TryResolveRelatedResource(
         RelatedResourceLookup request,
@@ -449,7 +454,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         publication = snapshot.PublicationsForService(service.Metadata.Id)
             .FirstOrDefault(pub =>
                 string.Equals(pub.ResourceId, relatedResourceId, StringComparison.OrdinalIgnoreCase) &&
-                snapshot.IsRoutable(pub) &&
+                snapshot.IsRoutable(pub, request.Protocol) &&
                 TenantScopeHelpers.IsPublicationVisible(httpContext, pub, relatedResource, service));
         if (publication is null)
         {

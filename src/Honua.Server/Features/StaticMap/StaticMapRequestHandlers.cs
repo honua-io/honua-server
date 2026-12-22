@@ -723,7 +723,7 @@ internal static partial class StaticMapEndpoints
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication)
+            if (!snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.MapServer)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;

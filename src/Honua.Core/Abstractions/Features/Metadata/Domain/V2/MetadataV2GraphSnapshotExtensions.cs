@@ -40,6 +40,13 @@ public static class MetadataV2GraphSnapshotExtensions
         return binding is null || snapshot.IsRoutable(binding, resource);
     }
 
+    // A layer can be withdrawn from one protocol of its service, so a protocol lists and resolves layers through this.
+    public static bool IsRoutable(
+        this MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        string protocol)
+        => snapshot.IsRoutable(publication) && !ServiceProtocols.IsDisabledOnLayer(publication, protocol);
+
     public static bool IsRoutable(
         this MetadataV2GraphSnapshot snapshot,
         MetadataV2StorageBinding binding,

@@ -70,7 +70,7 @@ internal sealed partial class ODataSearchService
         if (!snapshot.IsRoutable(publication) ||
             !publication.LayerIndex.HasValue ||
             !snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-            !IsODataProtocolEnabled(service))
+            !ODataProtocolConstants.IsEnabled(service, publication))
         {
             return null;
         }

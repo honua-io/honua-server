@@ -117,13 +117,13 @@ public static class ServiceProtocols
             return false;
         }
 
-        if (publication is null || string.IsNullOrWhiteSpace(protocol))
-        {
-            return true;
-        }
+        return publication is null || !IsDisabledOnLayer(publication, protocol);
+    }
 
-        return !publication.DisabledProtocols.Any(
-            disabled => string.Equals(disabled, protocol, StringComparison.OrdinalIgnoreCase));
+    public static bool IsDisabledOnLayer(MetadataV2Layer publication, string protocol)
+    {
+        ArgumentNullException.ThrowIfNull(publication);
+        return publication.DisabledProtocols.Contains(protocol, StringComparer.OrdinalIgnoreCase);
     }
 
     public static bool IsPreferredPublicationType(string? protocol, MetadataV2LayerType publicationType)
