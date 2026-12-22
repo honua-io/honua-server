@@ -166,9 +166,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         }
         catch (SourceSchemaDriftException ex)
         {
-            // Written for clients: it names the layer, the lost columns and the remedy. Retrying cannot help.
-            Log.SourceReadFailed(_logger, job.OperationId, ProcessId, ex);
-            return LayerComputationBudget.Refusal(ex.Message);
+            return RefuseDriftedSource(job, ex);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -198,8 +196,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         }
         catch (SourceSchemaDriftException ex)
         {
-            Log.SourceReadFailed(_logger, job.OperationId, ProcessId, ex);
-            return LayerComputationBudget.Refusal(ex.Message);
+            return RefuseDriftedSource(job, ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -278,6 +275,13 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         public IServiceProvider Services { get; }
 
         public DagSourceRequest Request { get; }
+    }
+
+    // The message is written for clients: it names the layer, the lost columns and the remedy. Retrying cannot help.
+    private JobExecutionResult RefuseDriftedSource(ExecutionJobRecord job, SourceSchemaDriftException drift)
+    {
+        Log.SourceReadFailed(_logger, job.OperationId, ProcessId, drift);
+        return LayerComputationBudget.Refusal(drift.Message);
     }
 
     // Size is charged before the geometry is parsed so an oversized feature is never materialized past its budget.
