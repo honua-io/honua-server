@@ -473,7 +473,9 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
         if (!convergence.IsConverged || !healthy)
         {
-            if (primary?.CreatedAt is { } startedAt && DateTimeOffset.UtcNow > startedAt.AddMinutes(30))
+            // The primary deployment dates from activation, so the wait is measured from the end of the observation window.
+            var waitStartedAt = operation.Deploy?.Protection?.ObservationDeadline ?? primary?.CreatedAt;
+            if (DateTimeOffset.UtcNow > waitStartedAt?.AddMinutes(30))
             {
                 return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "ECS service convergence exceeded its time limit." };
             }
