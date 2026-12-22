@@ -51,6 +51,8 @@ router_fixtures_init "$@"
 
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-router-fixtures.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-router-fixtures.py
+  run_fixture scripts-python-tests "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.py
+  run_fixture scripts-python-tests-self-test "${PYTHON_BIN}" scripts/ci/check-scripts-python-tests.test.py
   run_fixture generated-file-ownership "${PYTHON_BIN}" scripts/ci/check-generated-file-ownership.test.py
   run_fixture workflow-inventory "${PYTHON_BIN}" scripts/ci/generate-workflow-inventory.test.py
   run_fixture codeql-pr-paths "${PYTHON_BIN}" scripts/ci/codeql-pr-paths.test.py
