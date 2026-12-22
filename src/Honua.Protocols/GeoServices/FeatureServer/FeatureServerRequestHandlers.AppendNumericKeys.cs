@@ -19,6 +19,13 @@ internal static partial class FeatureServerEndpoints
         return ReadWholeNumber(text)?.ToString(CultureInfo.InvariantCulture) ?? text;
     }
 
+    // The edit path reads a number as a double, which can turn a fraction or a tiny value into a whole number.
+    private static bool IsRoundedIntegerKey(string key, MetadataV2FieldType fieldType)
+        => fieldType is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger &&
+            ReadWholeNumber(key) is null &&
+            double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
+            double.IsInteger(number) && Math.Abs(number) < LongRangeLimit;
+
     // Reads the digits as written: a double or decimal would round a large key or a tiny fraction onto another row's key.
     private static long? ReadWholeNumber(string? text)
     {
