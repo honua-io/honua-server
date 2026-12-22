@@ -312,10 +312,12 @@ internal static class OpenUsdSceneManifestReader
         }
     }
 
-    private static string BuildSiblingUrl(string tilesetUrl, string relativeUri)
+    internal static string BuildSiblingUrl(string tilesetUrl, string relativeUri)
     {
-        var slash = tilesetUrl.LastIndexOf('/');
-        var prefix = slash < 0 ? tilesetUrl : tilesetUrl[..(slash + 1)];
+        var suffixStart = tilesetUrl.IndexOfAny(['?', '#']);
+        var pathPart = suffixStart < 0 ? tilesetUrl : tilesetUrl[..suffixStart];
+        var slash = pathPart.LastIndexOf('/');
+        var prefix = slash < 0 ? string.Empty : pathPart[..(slash + 1)];
         return prefix + string.Join(
             "/",
             relativeUri
@@ -598,18 +600,51 @@ internal static class OpenUsdSceneManifestWriter
         builder.Append('"');
         foreach (var c in value)
         {
-            builder.Append(c switch
+            switch (c)
             {
-                '"' => "\\\"",
-                '\\' => "\\\\",
-                '\b' => "\\b",
-                '\f' => "\\f",
-                '\n' => "\\n",
-                '\r' => "\\r",
-                '\t' => "\\t",
-                _ when char.IsControl(c) => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture),
-                _ => c.ToString()
-            });
+                case '"':
+                    builder.Append("\\\"");
+                    break;
+                case '\\':
+                    builder.Append("\\\\");
+                    break;
+                case '\a':
+                    builder.Append("\\a");
+                    break;
+                case '\b':
+                    builder.Append("\\b");
+                    break;
+                case '\f':
+                    builder.Append("\\f");
+                    break;
+                case '\n':
+                    builder.Append("\\n");
+                    break;
+                case '\r':
+                    builder.Append("\\r");
+                    break;
+                case '\t':
+                    builder.Append("\\t");
+                    break;
+                case '\v':
+                    builder.Append("\\v");
+                    break;
+                case < ' ' or '\x7f':
+                    builder.Append("\\x");
+                    builder.Append(((int)c).ToString("x2", CultureInfo.InvariantCulture));
+                    break;
+                case >= '\u0080' and <= '\u009f':
+                    foreach (var b in Encoding.UTF8.GetBytes([c]))
+                    {
+                        builder.Append("\\x");
+                        builder.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                    }
+
+                    break;
+                default:
+                    builder.Append(c);
+                    break;
+            }
         }
 
         builder.Append('"');

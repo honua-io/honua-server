@@ -330,11 +330,36 @@ internal static class FlatGeobufFeatureWriter
             long milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds) is { } instant
                 ? FormatFlatGeobufInstant(instant)
                 : OutOfRangeText(value, field, outOfRange),
-            double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
+            double milliseconds => TryFormatUnixMilliseconds(milliseconds, out var formatted)
+                ? formatted
+                : OutOfRangeText(value, field, outOfRange),
             _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
                 ? FormatFlatGeobufInstant(instant)
                 : OutOfRangeText(value, field, outOfRange)
         };
+
+    private static readonly double _minUnixTimeMilliseconds = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+    private static readonly double _maxUnixTimeMilliseconds = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
+    private static bool TryFormatUnixMilliseconds(double milliseconds, out string formatted)
+    {
+        formatted = string.Empty;
+        if (!double.IsFinite(milliseconds)
+            || milliseconds < _minUnixTimeMilliseconds
+            || milliseconds > _maxUnixTimeMilliseconds)
+        {
+            return false;
+        }
+
+        var rounded = Math.Round(milliseconds, MidpointRounding.ToEven);
+        if (rounded < _minUnixTimeMilliseconds || rounded > _maxUnixTimeMilliseconds)
+        {
+            return false;
+        }
+
+        formatted = FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds));
+        return true;
+    }
 
     // A date outside the .NET range (infinity, year 10000, BC) keeps the database's text.
     private static string OutOfRangeText(object value, MetadataV2Field field, OutOfRangeTemporalValues outOfRange)

@@ -126,28 +126,45 @@ internal ref partial struct WkbToSkiaDecoder
                 state.Points.Add(_transform(x, y));
                 return;
             case WkbLineString:
+                var linePointsBefore = state.CombinedPath.PointCount;
                 AppendLineStringToPath(state.CombinedPath, header.Dimensions);
-                state.IsPoint = false;
-                return;
-            case WkbPolygon:
-                if (AppendPolygonToPath(state.CombinedPath, header.Dimensions))
+                if (state.CombinedPath.PointCount > linePointsBefore)
                 {
-                    state.IsPolygon = true;
+                    state.IsPoint = false;
                 }
 
-                state.IsPoint = false;
+                return;
+            case WkbPolygon:
+                var polygonPointsBefore = state.CombinedPath.PointCount;
+                if (AppendPolygonToPath(state.CombinedPath, header.Dimensions)
+                    && state.CombinedPath.PointCount > polygonPointsBefore)
+                {
+                    state.IsPolygon = true;
+                    state.IsPoint = false;
+                }
+
                 return;
             case WkbMultiPoint:
                 AppendMultiPointToList(state.Points, ReadElementCount(), depth + 1);
                 return;
             case WkbMultiLineString:
+                var multiLinePointsBefore = state.CombinedPath.PointCount;
                 AppendMultiLineStringChildren(state.CombinedPath, depth + 1);
-                state.IsPoint = false;
+                if (state.CombinedPath.PointCount > multiLinePointsBefore)
+                {
+                    state.IsPoint = false;
+                }
+
                 return;
             case WkbMultiPolygon:
+                var multiPolygonPointsBefore = state.CombinedPath.PointCount;
                 AppendMultiPolygonChildren(state.CombinedPath, depth + 1);
-                state.IsPolygon = true;
-                state.IsPoint = false;
+                if (state.CombinedPath.PointCount > multiPolygonPointsBefore)
+                {
+                    state.IsPolygon = true;
+                    state.IsPoint = false;
+                }
+
                 return;
             default:
                 MergeFallbackChild(state, header, depth + 1);
@@ -159,25 +176,24 @@ internal ref partial struct WkbToSkiaDecoder
     {
         var result = ReadGeometryBody(header, depth);
         using var resultPath = result.Path;
-        if (resultPath != null)
+        if (resultPath is { PointCount: > 0 })
         {
             state.CombinedPath.AddPath(resultPath);
             state.IsPoint = false;
         }
 
-        if (result.Points != null)
+        if (result.Points is { Length: > 0 })
         {
             state.Points.AddRange(result.Points);
+            if (!result.IsPoint)
+            {
+                state.IsPoint = false;
+            }
         }
 
-        if (result.IsPolygon)
+        if (result.IsPolygon && resultPath is { PointCount: > 0 })
         {
             state.IsPolygon = true;
-        }
-
-        if (!result.IsPoint)
-        {
-            state.IsPoint = false;
         }
     }
 

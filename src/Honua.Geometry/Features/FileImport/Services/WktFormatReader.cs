@@ -45,6 +45,7 @@ internal static class WktFormatReader
         var buffer = new StringBuilder();
         long accumulatedBytes = 0;
         var depth = 0;
+        var sawParen = false;
 
         while (true)
         {
@@ -60,14 +61,23 @@ internal static class WktFormatReader
                 continue;
 
             accumulatedBytes += AppendRecordLine(buffer, line);
+            if (line.IndexOfAny(['(', ')']) >= 0)
+            {
+                sawParen = true;
+            }
+
             depth += ParenDelta(line);
 
-            if (depth <= 0)
+            var shouldFlush = sawParen
+                ? depth <= 0
+                : !IsIncompleteWktPrefix(buffer);
+            if (shouldFlush)
             {
                 var feature = BuildFeature(buffer, wktReader, wkbReader, options.Diagnostics);
                 buffer.Clear();
                 accumulatedBytes = 0;
                 depth = 0;
+                sawParen = false;
                 if (feature != null)
                     yield return feature;
             }
@@ -77,6 +87,51 @@ internal static class WktFormatReader
         {
             yield return trailing;
         }
+    }
+
+    private static bool IsIncompleteWktPrefix(StringBuilder buffer)
+    {
+        var text = buffer.ToString().Trim();
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        // Strip optional EWKT SRID header line(s), e.g. "SRID=4326;\nPOINT".
+        if (text.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
+        {
+            var semicolon = text.IndexOf(';');
+            if (semicolon < 0)
+            {
+                return false;
+            }
+
+            text = text[(semicolon + 1)..].Trim();
+            if (text.Length == 0)
+            {
+                return true;
+            }
+        }
+
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 1 or > 2)
+        {
+            return false;
+        }
+
+        var isKeyword = parts[0].ToUpperInvariant() is
+            "POINT" or "LINESTRING" or "POLYGON" or "MULTIPOINT" or
+            "MULTILINESTRING" or "MULTIPOLYGON" or "GEOMETRYCOLLECTION" or
+            "CIRCULARSTRING" or "COMPOUNDCURVE" or "CURVEPOLYGON" or
+            "MULTICURVE" or "MULTISURFACE" or "TRIANGLE" or "TIN" or
+            "POLYHEDRALSURFACE";
+        if (!isKeyword)
+        {
+            return false;
+        }
+
+        return parts.Length == 1
+            || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
     }
 
     private static async Task<string?> ReadNextLineOrThrowAsync(

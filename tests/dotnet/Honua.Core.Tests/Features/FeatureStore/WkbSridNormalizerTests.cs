@@ -138,6 +138,18 @@ public sealed class WkbSridNormalizerTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(0xA0000000u | 2001u, 3, false, true)]
+    [InlineData(0x60000000u | 1001u, 3, true, false)]
+    public void TryGetDeclaredOrdinates_MixedEwkbAndIsoFlags_PrefersIsoDimension(uint type, int ordinates, bool expectedZ, bool expectedM)
+    {
+        var wkb = CreatePoint(type, ordinates);
+        Assert.True(WkbSridNormalizer.TryGetDeclaredOrdinates(wkb, out var hasZ, out var hasM));
+        Assert.Equal(expectedZ, hasZ);
+        Assert.Equal(expectedM, hasM);
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void TryGetDeclaredOrdinates_NestedMixedEndianDimensions_AggregatesChildren()
     {

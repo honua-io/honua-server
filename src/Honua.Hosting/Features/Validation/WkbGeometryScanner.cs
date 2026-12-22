@@ -38,7 +38,13 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
 
     internal readonly WkbScanState State => _state;
 
-    internal WkbScanOutcome ScanRoot() => ScanGeometry(expectedType: null, depth: 0);
+    internal WkbScanOutcome ScanRoot()
+    {
+        var outcome = ScanGeometry(expectedType: null, depth: 0);
+        return outcome != WkbScanOutcome.Invalid && _offset != _wkb.Length
+            ? WkbScanOutcome.Invalid
+            : outcome;
+    }
 
     private WkbScanOutcome ScanGeometry(uint? expectedType, int depth)
     {
@@ -118,12 +124,14 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
         var isoDimension = typeWithoutFlags / 1000;
         var baseType = typeWithoutFlags % 1000;
         var flags = endianness;
-        if ((rawType & EwkbZFlag) != 0 || isoDimension is 1 or 3)
+        var hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
+        var hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
+        if (hasZ)
         {
             flags |= WkbNodeFlags.HasZ;
         }
 
-        if ((rawType & EwkbMFlag) != 0 || isoDimension is 2 or 3)
+        if (hasM)
         {
             flags |= WkbNodeFlags.HasM;
         }

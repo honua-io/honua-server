@@ -81,7 +81,7 @@ internal static class GrpcWkbProjection
         {
             // As NetTopologySuite reads it: an ISO thousands digit names the dimensions, and the EWKB
             // flags count only without one (writers may set both).
-            var code = type & 0xFFFF;
+            var code = type & ~(EwkbZ | EwkbM | EwkbSrid);
             var iso = code / 1000;
             _hasZ = iso == 0 ? (type & EwkbZ) != 0 : iso is 1 or 3;
             _hasM = iso == 0 ? (type & EwkbM) != 0 : iso is 2 or 3;

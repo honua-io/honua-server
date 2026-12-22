@@ -251,4 +251,58 @@ public class WkbToSkiaConverterTests
         Array.Reverse(bytes);
         Buffer.BlockCopy(bytes, 0, buffer, offset, 8);
     }
+
+    [UnitTest]
+    public void ConvertToSkia_GeometryCollectionWithEmptySiblings_PreservesPoint()
+    {
+        byte[] point = new byte[21];
+        point[0] = 1;
+        BitConverter.TryWriteBytes(point.AsSpan(1), 1u);
+        BitConverter.TryWriteBytes(point.AsSpan(5), 10.0);
+        BitConverter.TryWriteBytes(point.AsSpan(13), 20.0);
+
+        byte[] emptyLine = [1, 2, 0, 0, 0, 0, 0, 0, 0];
+        byte[] emptyPolygon = [1, 3, 0, 0, 0, 0, 0, 0, 0];
+        byte[] emptyMultiPolygon = [1, 6, 0, 0, 0, 0, 0, 0, 0];
+        byte[] collectionHeader = [1, 7, 0, 0, 0, 4, 0, 0, 0];
+        byte[] wkb = [.. collectionHeader, .. point, .. emptyLine, .. emptyPolygon, .. emptyMultiPolygon];
+
+        var result = WkbToSkiaConverter.Convert(wkb, static (x, y) => new SKPoint((float)x, (float)y));
+        using var _ = result.Path;
+
+        result.IsPoint.Should().BeTrue();
+        result.IsPolygon.Should().BeFalse();
+        result.Points.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public void TryConvertPoint_ReservedUpperTypeBits_ReturnsFalse()
+    {
+        byte[] wkb = new byte[21];
+        wkb[0] = 1;
+        BitConverter.TryWriteBytes(wkb.AsSpan(1), 0x00010001u);
+        BitConverter.TryWriteBytes(wkb.AsSpan(5), 1.0);
+        BitConverter.TryWriteBytes(wkb.AsSpan(13), 2.0);
+
+        var ok = WkbToSkiaConverter.TryConvertPoint(wkb, static (x, y) => new SKPoint((float)x, (float)y), out _);
+
+        ok.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void TryConvertPoint_MixedEwkbAndIsoFlags_PrefersIsoDimension()
+    {
+        byte[] wkb = new byte[29];
+        wkb[0] = 1;
+        BitConverter.TryWriteBytes(wkb.AsSpan(1), 0x80000000u | 2001u);
+        BitConverter.TryWriteBytes(wkb.AsSpan(5), 3.0);
+        BitConverter.TryWriteBytes(wkb.AsSpan(13), 4.0);
+        BitConverter.TryWriteBytes(wkb.AsSpan(21), 5.0);
+
+        var ok = WkbToSkiaConverter.TryConvertPoint(wkb, static (x, y) => new SKPoint((float)x, (float)y), out var pt);
+
+        ok.Should().BeTrue();
+        pt.X.Should().Be(3f);
+        pt.Y.Should().Be(4f);
+    }
 }

@@ -282,4 +282,16 @@ public sealed class GrpcWkbProjectionTests
 
         return wkb;
     }
+
+    [UnitTest]
+    public void Project_ReservedUpperTypeBits_IsLeftToNetTopologySuite()
+    {
+        var wkb = new byte[21];
+        wkb[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), 0x00010001u);
+        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(5), 1.0);
+        BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(13), 2.0);
+
+        GrpcWkbProjection.Project(wkb, -1).Should().BeNull();
+    }
 }

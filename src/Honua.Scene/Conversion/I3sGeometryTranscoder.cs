@@ -5,6 +5,11 @@ using System.Buffers.Binary;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
+using NetTopologySuite.Algorithm;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Prepared;
+using NetTopologySuite.Triangulate.Polygon;
+using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Features.Scene.Conversion;
 
@@ -110,6 +115,8 @@ public static class I3sGeometryTranscoder
         return new I3sTranscodedGeometry(buffer, [cx, cy, cz], radius, vertexCount, featureRanges.Count);
     }
 
+    private static readonly GeometryFactory _geometryFactory = new();
+
     private static void AppendFeatureTriangles(
         SceneFeature feature,
         MetadataV2ExtrusionInfo? extrusion,
@@ -117,68 +124,228 @@ public static class I3sGeometryTranscoder
     {
         if (feature.Geometry.Parts is { Count: > 0 } parts)
         {
-            foreach (var part in parts)
+            if (parts.Count == 1)
             {
-                AppendRingTriangles(feature, part, extrusion, positions);
+                AppendPolygonGroupTriangles(feature, parts[0], [], extrusion, positions);
+                return;
             }
+
+            foreach (var (shell, holes) in GroupShellsAndHoles(parts))
+            {
+                AppendPolygonGroupTriangles(feature, shell, holes, extrusion, positions);
+            }
+
             return;
         }
 
-        AppendRingTriangles(feature, feature.Geometry.Vertices, extrusion, positions);
+        AppendPolygonGroupTriangles(feature, feature.Geometry.Vertices, [], extrusion, positions);
     }
 
-    private static void AppendRingTriangles(
+    private static List<(IReadOnlyList<SceneVertex> Shell, List<IReadOnlyList<SceneVertex>> Holes)> GroupShellsAndHoles(
+        IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
+    {
+        var validRings = new List<(IReadOnlyList<SceneVertex> Vertices, LinearRing Ring, double SignedArea, bool IsCcw)>();
+        foreach (var part in parts)
+        {
+            if (TryCreateLinearRing(part, out var ring, out var signedArea))
+            {
+                validRings.Add((part, ring, signedArea, signedArea > 0d));
+            }
+        }
+
+        if (validRings.Count == 0)
+        {
+            return [];
+        }
+
+        var majorityCcw = validRings.OrderByDescending(static r => Math.Abs(r.SignedArea)).First().IsCcw;
+        var shells = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon, IPreparedGeometry Prepared, double AbsArea, List<IReadOnlyList<SceneVertex>> Holes)>();
+        var holes = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon)>();
+
+        foreach (var candidate in validRings)
+        {
+            var polygon = _geometryFactory.CreatePolygon(candidate.Ring);
+            if (candidate.IsCcw == majorityCcw)
+            {
+                shells.Add((candidate.Vertices, polygon, PreparedGeometryFactory.Prepare(polygon), Math.Abs(candidate.SignedArea), []));
+            }
+            else
+            {
+                holes.Add((candidate.Vertices, polygon));
+            }
+        }
+
+        if (shells.Count == 0)
+        {
+            return validRings.Select(static r => (r.Vertices, new List<IReadOnlyList<SceneVertex>>())).ToList();
+        }
+
+        foreach (var hole in holes)
+        {
+            var bestShellIndex = -1;
+            var smallestArea = double.PositiveInfinity;
+            var holeEnvelope = hole.Polygon.EnvelopeInternal;
+            for (var i = 0; i < shells.Count; i++)
+            {
+                var shell = shells[i];
+                if (shell.AbsArea < smallestArea
+                    && shell.Polygon.EnvelopeInternal.Covers(holeEnvelope)
+                    && shell.Prepared.Covers(hole.Polygon))
+                {
+                    bestShellIndex = i;
+                    smallestArea = shell.AbsArea;
+                }
+            }
+
+            if (bestShellIndex >= 0)
+            {
+                shells[bestShellIndex].Holes.Add(hole.Vertices);
+            }
+            else
+            {
+                shells.Add((hole.Vertices, hole.Polygon, PreparedGeometryFactory.Prepare(hole.Polygon), Math.Abs(hole.Polygon.Area), []));
+            }
+        }
+
+        return shells.Select(static s => (s.Vertices, s.Holes)).ToList();
+    }
+
+    private static bool TryCreateLinearRing(
+        IReadOnlyList<SceneVertex> rawRing,
+        out LinearRing ring,
+        out double signedArea)
+    {
+        ring = null!;
+        signedArea = 0d;
+        var ringCount = TrimClosingDuplicate(rawRing);
+        if (ringCount < 3)
+        {
+            return false;
+        }
+
+        var origin = rawRing[0];
+        var coords = new Coordinate[ringCount + 1];
+        for (var i = 0; i < ringCount; i++)
+        {
+            var v = rawRing[i];
+            if (!double.IsFinite(v.Longitude) || !double.IsFinite(v.Latitude))
+            {
+                throw new ArgumentException("Scene polygon vertex contains a non-finite coordinate.");
+            }
+
+            coords[i] = new CoordinateZ(v.Longitude, v.Latitude, v.Height ?? 0.0);
+        }
+
+        coords[ringCount] = coords[0].Copy();
+        ring = _geometryFactory.CreateLinearRing(coords);
+
+        var areaSum = 0d;
+        for (var i = 0; i < ringCount; i++)
+        {
+            var a = rawRing[i];
+            var b = rawRing[(i + 1) % ringCount];
+            areaSum += ((a.Longitude - origin.Longitude) * (b.Latitude - origin.Latitude))
+                - ((b.Longitude - origin.Longitude) * (a.Latitude - origin.Latitude));
+        }
+
+        signedArea = areaSum * 0.5d;
+        return Math.Abs(signedArea) > 0d;
+    }
+
+    private static int TrimClosingDuplicate(IReadOnlyList<SceneVertex> ring)
+    {
+        var count = ring.Count;
+        if (count >= 3 && SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[count - 1]))
+        {
+            count--;
+        }
+
+        return count;
+    }
+
+    private static void AppendPolygonGroupTriangles(
         SceneFeature feature,
-        IReadOnlyList<SceneVertex> ring,
+        IReadOnlyList<SceneVertex> outerRing,
+        List<IReadOnlyList<SceneVertex>> holeRings,
         MetadataV2ExtrusionInfo? extrusion,
         List<double> positions)
     {
-        if (ring.Count < 3)
+        if (!TryCreateLinearRing(outerRing, out var shell, out _))
         {
             return;
         }
 
-        var ringCount = ring.Count;
-        // Drop a closing duplicate vertex (first == last, within tolerance) if present.
-        if (SceneVertexCoordinates.IsRingClosingDuplicate(ring[0], ring[ringCount - 1]))
+        var holes = new List<LinearRing>(holeRings.Count);
+        var validHoleVertices = new List<IReadOnlyList<SceneVertex>>(holeRings.Count);
+        foreach (var holeRing in holeRings)
         {
-            ringCount--;
+            if (TryCreateLinearRing(holeRing, out var hole, out _))
+            {
+                holes.Add(hole);
+                validHoleVertices.Add(holeRing);
+            }
         }
+
+        var polygon = _geometryFactory.CreatePolygon(shell, [.. holes]);
+        var triangles = PolygonTriangulator.Triangulate(polygon);
+        if (extrusion is null)
+        {
+            AppendTriangulatedFace(triangles, heightOverride: null, reverseWinding: false, positions);
+            return;
+        }
+
+        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion);
+        var topZ = baseHeight + SceneExtrusionResolver.ResolveTopHeightMeters(feature, extrusion);
+        AppendTriangulatedFace(triangles, topZ, reverseWinding: false, positions);
+        AppendTriangulatedFace(triangles, baseHeight, reverseWinding: true, positions);
+
+        AppendWallQuads(outerRing, baseHeight, topZ, positions);
+        foreach (var holeVertices in validHoleVertices)
+        {
+            AppendWallQuads(holeVertices, baseHeight, topZ, positions);
+        }
+    }
+
+    private static void AppendTriangulatedFace(
+        NtsGeometry triangles,
+        double? heightOverride,
+        bool reverseWinding,
+        List<double> positions)
+    {
+        for (var i = 0; i < triangles.NumGeometries; i++)
+        {
+            if (triangles.GetGeometryN(i) is not Polygon triangle)
+            {
+                continue;
+            }
+
+            var coords = triangle.ExteriorRing.Coordinates;
+            if (coords.Length < 4)
+            {
+                continue;
+            }
+
+            var c0 = coords[0];
+            var c1 = reverseWinding ? coords[2] : coords[1];
+            var c2 = reverseWinding ? coords[1] : coords[2];
+            AppendVertex(new SceneVertex(c0.X, c0.Y, double.IsNaN(c0.Z) ? 0.0 : c0.Z), heightOverride, positions);
+            AppendVertex(new SceneVertex(c1.X, c1.Y, double.IsNaN(c1.Z) ? 0.0 : c1.Z), heightOverride, positions);
+            AppendVertex(new SceneVertex(c2.X, c2.Y, double.IsNaN(c2.Z) ? 0.0 : c2.Z), heightOverride, positions);
+        }
+    }
+
+    private static void AppendWallQuads(
+        IReadOnlyList<SceneVertex> ring,
+        double baseHeight,
+        double topZ,
+        List<double> positions)
+    {
+        var ringCount = TrimClosingDuplicate(ring);
         if (ringCount < 3)
         {
             return;
         }
 
-        if (extrusion is null)
-        {
-            // Flat polygon: fan-triangulate the top face only.
-            for (var i = 1; i < ringCount - 1; i++)
-            {
-                AppendVertex(ring[0], null, positions);
-                AppendVertex(ring[i], null, positions);
-                AppendVertex(ring[i + 1], null, positions);
-            }
-            return;
-        }
-
-        // Extruded prism: top face, bottom face (reversed), and walls — mirrors
-        // GeometryTileBuilder.AppendPolygonTriangles so the I3S and GLB paths
-        // tessellate identically.
-        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion);
-        var topZ = baseHeight + SceneExtrusionResolver.ResolveTopHeightMeters(feature, extrusion);
-
-        for (var i = 1; i < ringCount - 1; i++)
-        {
-            AppendVertex(ring[0], topZ, positions);
-            AppendVertex(ring[i], topZ, positions);
-            AppendVertex(ring[i + 1], topZ, positions);
-        }
-        for (var i = 1; i < ringCount - 1; i++)
-        {
-            AppendVertex(ring[0], baseHeight, positions);
-            AppendVertex(ring[i + 1], baseHeight, positions);
-            AppendVertex(ring[i], baseHeight, positions);
-        }
         for (var i = 0; i < ringCount; i++)
         {
             var current = ring[i];
@@ -355,9 +522,15 @@ public static class I3sGeometryTranscoder
                     $"Feature {id} vertex span [{start}, {count}) is not a positive multiple of three vertices.");
             }
 
+            if (id is < 0 or > int.MaxValue)
+            {
+                throw new InvalidOperationException(
+                    $"Feature ID {id} is outside the supported I3S Oid32 range [0, {int.MaxValue}].");
+            }
+
             BinaryPrimitives.WriteUInt64LittleEndian(
                 span.Slice(featureIdOffset + (i * FeatureIdBytes), FeatureIdBytes),
-                unchecked((ulong)id));
+                (ulong)id);
 
             var firstFace = (uint)(start / 3);
             var lastFace = (uint)((start + count) / 3 - 1);

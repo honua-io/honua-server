@@ -163,6 +163,32 @@ public sealed class WktFormatReaderTests
             .WithMessage("*exceeds maximum size limit*");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineWithOpeningParenOnNextLine_ParsesAllFeatures()
+    {
+        var content = """
+            POINT
+            (1 2)
+            POLYGON
+            ((0 0, 1 0, 1 1, 0 1, 0 0))
+            SRID=4326;
+            POINT (3 4)
+            not valid wkt
+            POINT (5 6)
+            """;
+
+        var features = await ReadAllAsync(content);
+
+        features.Should().HaveCount(4);
+        features[0].Geometry.GeometryType.Should().Be("Point");
+        features[0].Geometry.Coordinate.X.Should().Be(1);
+        features[1].Geometry.GeometryType.Should().Be("Polygon");
+        features[2].Geometry.GeometryType.Should().Be("Point");
+        features[2].Geometry.SRID.Should().Be(4326);
+        features[3].Geometry.Coordinate.X.Should().Be(5);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));

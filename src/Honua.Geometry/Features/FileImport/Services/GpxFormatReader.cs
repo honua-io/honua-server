@@ -98,16 +98,110 @@ internal static class GpxFormatReader
             return UnreadableSourceFeature.Unplaced("the waypoint's lat or lon attribute is missing or not a number");
         }
 
+        var gpxNamespace = reader.NamespaceURI;
         var attributes = new AttributesTable();
-        var geometry = factory.CreatePoint(new Coordinate(position.Longitude, position.Latitude));
+        double? elevation;
 
         using (var subtree = reader.ReadSubtree())
         {
             await subtree.ReadAsync();
-            await ReadLeafAttributesAsync(subtree, attributes, cancellationToken);
+            elevation = await ReadWaypointContentAsync(subtree, gpxNamespace, attributes, cancellationToken);
         }
 
-        return new Feature(geometry, attributes);
+        Coordinate coordinate = elevation.HasValue
+            ? new CoordinateZ(position.Longitude, position.Latitude, elevation.Value)
+            : new Coordinate(position.Longitude, position.Latitude);
+        return new Feature(factory.CreatePoint(coordinate), attributes);
+    }
+
+    private static async Task<double?> ReadWaypointContentAsync(
+        XmlReader reader,
+        string gpxNamespace,
+        AttributesTable attributes,
+        CancellationToken cancellationToken)
+    {
+        string? pendingName = null;
+        StringBuilder? pendingText = null;
+        var pendingIsDirectElevation = false;
+        double? elevation = null;
+
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            switch (reader.NodeType)
+            {
+                case XmlNodeType.Element:
+                    if (pendingIsDirectElevation && !elevation.HasValue)
+                    {
+                        elevation = ParseElevation(pendingText?.ToString() ?? string.Empty);
+                    }
+
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
+                    pendingIsDirectElevation = false;
+
+                    var isDirectElevation = reader.Depth == 1
+                        && reader.NamespaceURI == gpxNamespace
+                        && reader.LocalName == "ele";
+                    if (reader.IsEmptyElement)
+                    {
+                        if (isDirectElevation && !elevation.HasValue)
+                        {
+                            elevation = ParseElevation(string.Empty);
+                        }
+
+                        if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
+                        {
+                            attributes.Add(reader.LocalName, string.Empty);
+                        }
+                    }
+                    else
+                    {
+                        pendingName = reader.LocalName;
+                        pendingIsDirectElevation = isDirectElevation;
+                    }
+
+                    break;
+
+                case XmlNodeType.Text:
+                case XmlNodeType.CDATA:
+                case XmlNodeType.SignificantWhitespace:
+                    if (pendingName != null)
+                    {
+                        pendingText ??= new StringBuilder();
+                        pendingText.Append(reader.Value);
+                    }
+
+                    break;
+
+                case XmlNodeType.EndElement:
+                    if (pendingIsDirectElevation && !elevation.HasValue)
+                    {
+                        elevation = ParseElevation(pendingText?.ToString() ?? string.Empty);
+                    }
+
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
+                    pendingIsDirectElevation = false;
+                    break;
+            }
+        }
+
+        return elevation;
+    }
+
+    private static double ParseElevation(string text)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var elevation)
+            || !double.IsFinite(elevation))
+        {
+            throw new UnreadableGeometryException("a point elevation is not a number");
+        }
+
+        return elevation;
     }
 
     private static async Task ReadLeafAttributesAsync(

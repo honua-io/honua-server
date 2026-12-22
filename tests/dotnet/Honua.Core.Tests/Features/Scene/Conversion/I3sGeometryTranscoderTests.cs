@@ -187,6 +187,70 @@ public sealed class I3sGeometryTranscoderTests
         act.Should().Throw<ArgumentException>();
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(-1L)]
+    [InlineData((long)int.MaxValue + 1)]
+    public void Transcode_FeatureIdOutOfOid32Range_ThrowsInvalidOperationException(long id)
+    {
+        var act = () => I3sGeometryTranscoder.Transcode([Square(id)]);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Oid32*");
+    }
+
+    [UnitTest]
+    public void Transcode_ConcavePolygonAndPolygonWithHole_UseConstrainedTriangulation()
+    {
+        var lShape = new SceneFeature
+        {
+            Id = 10,
+            Geometry = new SceneFeatureGeometry
+            {
+                Kind = SceneGeometryKind.Polygon,
+                Vertices =
+                [
+                    new(-122.4200, 37.7700, 0),
+                    new(-122.4198, 37.7700, 0),
+                    new(-122.4198, 37.7701, 0),
+                    new(-122.4199, 37.7701, 0),
+                    new(-122.4199, 37.7702, 0),
+                    new(-122.4200, 37.7702, 0)
+                ]
+            }
+        };
+
+        var concaveResult = I3sGeometryTranscoder.Transcode([lShape]);
+        concaveResult.VertexCount.Should().Be(12);
+
+        var outer = new List<SceneVertex>
+        {
+            new(-122.4200, 37.7700, 0),
+            new(-122.4200, 37.7710, 0),
+            new(-122.4190, 37.7710, 0),
+            new(-122.4190, 37.7700, 0)
+        };
+        var hole = new List<SceneVertex>
+        {
+            new(-122.4198, 37.7702, 0),
+            new(-122.4192, 37.7702, 0),
+            new(-122.4192, 37.7708, 0),
+            new(-122.4198, 37.7708, 0)
+        };
+        var holed = new SceneFeature
+        {
+            Id = 11,
+            Geometry = new SceneFeatureGeometry
+            {
+                Kind = SceneGeometryKind.Polygon,
+                Vertices = [.. outer, .. hole],
+                Parts = [outer, hole]
+            }
+        };
+
+        var holedResult = I3sGeometryTranscoder.Transcode([holed]);
+        holedResult.VertexCount.Should().Be(24);
+    }
+
     private static SceneFeature Square(long objectId) => new()
     {
         Id = objectId,
