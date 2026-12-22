@@ -425,7 +425,11 @@ internal sealed partial class OgcFilterProcessor
                 return CombinedFilterResult.Failure(formatResult.ErrorMessage!);
             }
 
-            fragments.Add($"{field.Name} = {formatResult.Literal}");
+            // RewriteFilter resolves published names once the complete CQL expression has been parsed.
+            var identifier = input.ExposedFields.HasAliases
+                ? SqlIdentifier.QuoteIdentifier(input.ExposedFields.ExposedNameOf(field))
+                : field.Name;
+            fragments.Add($"{identifier} = {formatResult.Literal}");
         }
 
         var combinedFilter = fragments.Count == 0 ? null : string.Join(" AND ", fragments);

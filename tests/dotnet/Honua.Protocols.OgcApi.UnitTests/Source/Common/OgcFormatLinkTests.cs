@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit.Attributes;
@@ -36,6 +37,21 @@ public sealed class OgcFormatLinkTests
     }
 
     [UnitTest]
+    public void BuildFormatLinks_ReservedCharactersInKeys_RoundTripAsOneParameter()
+    {
+        const string raw = "?F=json&land%26use=x+z&land%26use=a%2Bb&off%3Dset=foo%23";
+        var request = CountingRequest(raw);
+
+        var links = OgcCommonUtilities.BuildFormatLinks(
+            request, Items, MediaTypes.Json, OgcFeaturesUtilities.FeatureFormats, "Items");
+
+        Assert.Equal(Items + raw, links[0].Href);
+        Assert.All(links.Skip(1), link => Assert.StartsWith(
+            Items + "?land%26use=x%20z%2Ca%2Bb&off%3Dset=foo%23&f=", link.Href, StringComparison.Ordinal));
+        _ = request.Query.Received(1).GetEnumerator();
+    }
+
+    [UnitTest]
     public void AddAlternateLinks_OnlyFormatAndBlankValue_PreservesExistingAndEscapesNewFormatsOnce()
     {
         var request = CountingRequest("?f=json&empty=");
@@ -51,6 +67,24 @@ public sealed class OgcFormatLinkTests
 
         Assert.Same(existing, links[0]);
         Assert.Equal([Items, Items + "?f=a%20b%2F%2B", Items], links.Select(link => link.Href));
+        _ = request.Query.Received(1).GetEnumerator();
+    }
+
+    [UnitTest]
+    public void AppendTo_MiddlePage_PreservesRepeatedValuesAndEncodesQueryOnce()
+    {
+        var request = CountingRequest("?LIMIT=500&F=geojson&Offset=4&land%26use=a+b&land%26use=%2B%23&empty=");
+        var links = ImmutableArray.CreateBuilder<Link>();
+        const string prefix = Items + "?land%26use=a%20b&land%26use=%2B%23&limit=2&offset=";
+
+        new OgcItemsPageLinks(request.Query, Items, MediaTypes.GeoJson).AppendTo(links, 2, (2, 6));
+
+        Assert.Equal(
+            [
+                Link.Create(prefix + "2&f=geojson", "prev", MediaTypes.GeoJson, "Previous page"),
+                Link.Create(prefix + "6&f=geojson", "next", MediaTypes.GeoJson, "Next page")
+            ],
+            links.ToArray());
         _ = request.Query.Received(1).GetEnumerator();
     }
 

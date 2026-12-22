@@ -101,6 +101,30 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         property.Value.GetString().Should().Be("office");
     }
 
+    [IntegrationTheory]
+    [InlineData("category")]
+    [InlineData("land&\"use")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_OverlappingAliases_FiltersAndLinksUsePublishedName(string alias)
+    {
+        BindAliasedSource(new Dictionary<string, string> { ["name"] = "type", ["type"] = alias });
+        await _fixture.Postgres.ExecuteAsync($"INSERT INTO {Table} (objectid, geom, name, type) " +
+            $"SELECT objectid + 2, geom, name, CASE WHEN objectid = 1 THEN type ELSE 'retail' END FROM {Table}", _fixture.CurrentSchema!);
+        using var client = _fixture.CreateClient();
+        var predicate = Uri.EscapeDataString(alias) + "=office";
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + "-type&offset=1&" + predicate));
+        json.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(3);
+        var links = json.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        string Href(string rel) => links.Single(l => l.GetProperty("rel").GetString() == rel).GetProperty("href").GetString()!;
+        Href("prev").Should().EndWith($"?sortby=-type&{predicate}&limit=1&offset=0&f=json");
+        Href("next").Should().EndWith($"?sortby=-type&{predicate}&limit=1&offset=2&f=json");
+        links.Where(l => l.GetProperty("rel").GetString() == "alternate").Should().NotBeEmpty()
+            .And.OnlyContain(l => l.GetProperty("href").GetString()!.Contains("&" + predicate + "&f=", StringComparison.Ordinal));
+        using var next = JsonDocument.Parse(await client.GetStringAsync(Href("next")));
+        next.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(3);
+        next.RootElement.GetProperty("features")[0].GetProperty("properties").GetProperty(alias).GetString().Should().Be("office");
+    }
+
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_CsvPublicationAliasMatchingPhysicalName_ProjectsOnlySelectedColumn()

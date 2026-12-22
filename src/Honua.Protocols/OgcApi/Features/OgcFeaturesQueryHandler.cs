@@ -941,23 +941,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
         var links = ImmutableArray.CreateBuilder<Link>(formats.Length + pageLinks + 1);
         new OgcFormatLinks(request, basePath, outputFormat).AppendTo(links, formats, "Items");
 
-        if (currentOffset > 0)
+        if (pageLinks > 0)
         {
-            var prevOffset = Math.Max(0, currentOffset - limit);
-            links.Add(Link.Create(
-                href: BuildPagedUrl(request, basePath, outputFormat, limit, prevOffset),
-                rel: RelationTypes.Prev,
-                type: outputFormat,
-                title: "Previous page"));
-        }
-
-        if (hasNextPage)
-        {
-            links.Add(Link.Create(
-                href: BuildPagedUrl(request, basePath, outputFormat, limit, (int)nextOffset),
-                rel: RelationTypes.Next,
-                type: outputFormat,
-                title: "Next page"));
+            int? previous = currentOffset > 0 ? Math.Max(0, currentOffset - limit) : null;
+            int? next = hasNextPage ? (int)nextOffset : null;
+            new OgcItemsPageLinks(request.Query, basePath, outputFormat).AppendTo(links, limit, (previous, next));
         }
 
         // Streams resolve the public URL when emitting their final links.
@@ -969,56 +957,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             title: "Queryables schema"));
 
         return links.DrainToImmutable();
-    }
-
-    private static string BuildPagedUrl(
-        HttpRequest request,
-        string basePath,
-        string outputFormat,
-        int limit,
-        int offset)
-    {
-        // Use QueryHelpers.AddQueryString so that both keys and values are properly
-        // percent-encoded.  IQueryCollection exposes URL-decoded keys; writing them
-        // back with bare string interpolation produces syntactically invalid URLs when
-        // a field name contains spaces, '&', '=', or other reserved characters.
-        var query = new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(
-            StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (key, value) in request.Query)
-        {
-            if (string.Equals(key, "offset", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(key, "limit", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                query[key] = value;
-            }
-        }
-
-        query["limit"] = limit.ToString(CultureInfo.InvariantCulture);
-        query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
-
-        var formatValue = outputFormat switch
-        {
-            var format when string.Equals(format, MediaTypes.Json, StringComparison.OrdinalIgnoreCase) => "json",
-            var format when string.Equals(format, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) => "geojson",
-            var format when string.Equals(format, MediaTypes.Html, StringComparison.OrdinalIgnoreCase) => "html",
-            var format when string.Equals(format, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) => "gml",
-            var format when string.Equals(format, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase) => "csv",
-            _ => null
-        };
-
-        if (!string.IsNullOrWhiteSpace(formatValue))
-        {
-            query["f"] = formatValue;
-        }
-
-        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(basePath, query);
     }
 
     private static string FormatContentCrs(string crsUri) => $"<{crsUri}>";

@@ -69,7 +69,7 @@ internal readonly struct OgcFormatLinks(HttpRequest request, string basePath, st
 
             query ??= new StringBuilder();
             query.Append(query.Length == 0 ? '?' : '&')
-                .Append(param.Key).Append('=').Append(Uri.EscapeDataString(value));
+                .Append(Uri.EscapeDataString(param.Key)).Append('=').Append(Uri.EscapeDataString(value));
         }
 
         return query?.ToString() ?? string.Empty;
