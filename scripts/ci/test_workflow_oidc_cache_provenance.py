@@ -35,7 +35,40 @@ def run_policy_script(script: str, extra_env: dict[str, str]) -> dict[str, str]:
         return values
 
 
+SHARED_BUILD_CACHE = "ghcr.io/honua-io/honua-server/buildcache:"
+TRUNK_ONLY_EXPORT = "${{ github.ref == 'refs/heads/trunk' && "
+
+
+def runs_only_in_publish_environment(job: dict, step: dict) -> bool:
+    environment = str(job.get("environment") or "")
+    return environment == "publish-images" or (
+        "'publish-images'" in environment and "env.PUBLISH_IMAGES == 'true'" in str(step.get("if") or "")
+    )
+
+
+def shared_cache_exports() -> list[tuple[str, bool, str]]:
+    exports = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job_name, job in load_workflow(path.name)["jobs"].items():
+            for step in job.get("steps", []):
+                cache_to = str((step.get("with") or {}).get("cache-to", ""))
+                if SHARED_BUILD_CACHE in cache_to:
+                    exports.append((f"{path.name}:{job_name}", runs_only_in_publish_environment(job, step), cache_to))
+    return exports
+
+
 class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
+    def test_only_trunk_or_authorized_publish_jobs_export_the_shared_build_cache(self) -> None:
+        exports = shared_cache_exports()
+        self.assertTrue(exports)
+        for location, authorized_publish, cache_to in exports:
+            with self.subTest(job=location):
+                self.assertTrue(
+                    authorized_publish
+                    or cache_to.startswith(TRUNK_ONLY_EXPORT) and cache_to.endswith("|| '' }}"),
+                    f"{location} exports the shared build cache from any ref",
+                )
+
     def test_deploy_platform_images_guards_scan_only_cache_to(self) -> None:
         wf = load_workflow("deploy-platform-images.yml")
         job = wf["jobs"]["build-and-push"]

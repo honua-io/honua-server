@@ -281,7 +281,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:${{ matrix.cache_scope }}
-          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:{0},mode=max', matrix.cache_scope) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && format('type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:{0},mode=max', matrix.cache_scope) || '' }}
           provenance: false
           sbom: false
 
@@ -355,7 +355,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-amd64
-          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-amd64,mode=max' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-amd64,mode=max' || '' }}
           provenance: false
           sbom: false
 
