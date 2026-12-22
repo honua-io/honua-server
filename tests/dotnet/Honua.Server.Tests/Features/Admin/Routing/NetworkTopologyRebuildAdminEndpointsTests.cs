@@ -203,6 +203,7 @@ public class NetworkTopologyRebuildAdminEndpointsTests
     }
 
     [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/generations/{generation}/edits")]
     [InlineData(4326, 2)]
     [InlineData(3857, 0)]
     public async Task Rebuild_NetworkCoordinateSystem_DecidesWhetherGeographyIndexesAreBuilt(int srid, int expectedGeographyIndexes)
