@@ -98,7 +98,7 @@ internal static class ExecutionJobCancellationHelper
         {
             Status = ExecutionJobStatus.Failed,
             ErrorMessage = job.ErrorMessage,
-            CurrentPhase = "Failed",
+            CurrentPhase = settled.Status == ExecutionJobStatus.Failed ? settled.CurrentPhase : "Failed",
             ArtifactReferences = licenseExpired ? [] : settled.ArtifactReferences,
             PercentComplete = licenseExpired ? null : settled.PercentComplete
         };
