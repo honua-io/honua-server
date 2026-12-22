@@ -59,7 +59,8 @@ public sealed class ReplicaLayerReceiptTrackerTests
     [Fact]
     public async Task ExecuteAsync_SecondLayerRecordsReceipt_PreservesUnrecordedDispatchFromFirstLayer()
     {
-        var tracker = await CreateTrackerAsync(new ScriptedCompleteReservationStore(failCount: 1));
+        var reservationStore = new ScriptedCompleteReservationStore(failCount: 1);
+        var tracker = await CreateTrackerAsync(reservationStore);
 
         await tracker.ExecuteAsync(
             publicLayerId: 0,
@@ -72,6 +73,7 @@ public sealed class ReplicaLayerReceiptTrackerTests
             () => Task.FromResult(new ReplicaLayerApplyResult(1, AppliedAdds: 1, AppliedUpdates: 0, AppliedDeletes: 0, Failed: false, FailureMessage: null)),
             CancellationToken.None);
 
+        reservationStore.CompleteCalls.Should().Be(2);
         tracker.HasUnrecordedDispatch.Should().BeTrue();
     }
 
@@ -104,6 +106,8 @@ public sealed class ReplicaLayerReceiptTrackerTests
     {
         private int _nextToken;
         private int _completeIndex;
+
+        public int CompleteCalls => Volatile.Read(ref _completeIndex);
 
         public Task<byte[]?> FindReceiptAsync(string scopeKey, CancellationToken cancellationToken)
             => Task.FromResult<byte[]?>(null);
