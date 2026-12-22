@@ -28,6 +28,7 @@ public sealed class ApprovedDeployOperationExecutorTests
         Assert.NotNull(id);
         await backend.Received(1).StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
         Assert.Equal(WorkflowOperationStatus.Reconciling, read()!.Status);
+        Assert.Equal(proposal.ProposalId, read()!.Audit.ProposalId);
     }
 
     [UnitTest]

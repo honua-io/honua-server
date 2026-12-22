@@ -15,8 +15,6 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using IOperationExecutor = Honua.Core.Features.Operations.Abstractions.IOperationExecutor;
-using LegacyExecutor = Honua.Core.Features.ControlPlane.Abstractions.IOperationExecutor;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -27,13 +25,8 @@ public sealed class ApprovedProposalReconciliationTests
     private static readonly DateTimeOffset Now = new(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset LongAgo = Now - ApprovedProposalReconciliation.AbandonedAge;
     private readonly VolatileOperationInstanceStore _instances = new();
-    private readonly IOperationExecutor _executor = Substitute.For<IOperationExecutor>();
+    private readonly IWorkflowOperationStore _workflows = Substitute.For<IWorkflowOperationStore>();
     private OperationProposal? _written;
-
-    // Like the real executors, answers with the status it was given for a job its backend does not know.
-    public ApprovedProposalReconciliationTests()
-        => _executor.GetStatusAsync(Arg.Any<OperationHandle>(), Arg.Any<CancellationToken>())
-            .Returns(call => Status(call.Arg<OperationHandle>().Status));
 
     [UnitTheory]
     [InlineData(OperationHandleStatus.Completed, OperationProposalStatus.Succeeded, null)]
@@ -122,30 +115,11 @@ public sealed class ApprovedProposalReconciliationTests
     }
 
     [UnitTheory]
-    [InlineData(OperationBackendState.Queued)]
-    [InlineData(OperationBackendState.Running)]
-    [InlineData(OperationBackendState.Failed)]
-    public async Task Sweep_DeployJobInTheRealAdapter_IsTrackedAgain(OperationBackendState state)
-    {
-        var backend = Substitute.For<LegacyExecutor>();
-        backend.OperationClass.Returns(OperationClass.Deploy);
-        backend.GetBackendStatusAsync(JobId, Arg.Any<CancellationToken>()).Returns(new OperationBackendStatus { State = state });
-
-        await SweepAsync(
-            Proposal(OperationProposalStatus.Submitted, LongAgo),
-            Instance(OperationHandleStatus.Accepted),
-            new LegacyGatewayOperationAdapter(backend));
-
-        _written.Should().BeNull();
-        (await _instances.GetAsync(InstanceId))!.JobId.Should().Be(JobId);
-    }
-
-    [UnitTheory]
     [InlineData(OperationProposalStatus.Executing)]
     [InlineData(OperationProposalStatus.Submitted)]
     public async Task Sweep_JobTheBackendKnowsButTheInstanceDoesNot_IsTrackedAgain(OperationProposalStatus status)
     {
-        BackendReports(OperationHandleStatus.Running);
+        Stored(JobId, approvingProposal: null);
 
         await SweepAsync(Proposal(status, LongAgo), Instance(OperationHandleStatus.Accepted));
 
@@ -156,29 +130,33 @@ public sealed class ApprovedProposalReconciliationTests
     }
 
     [UnitTheory]
-    [InlineData("finding-1")]
-    [InlineData(null)]
-    public async Task Sweep_DeployThatStartedBeforeItsIdWasRecorded_IsTrackedAgain(string? findingId)
+    [InlineData("finding-1", "finding-1", "proposal-1")]
+    [InlineData(null, "caller-key", "caller-key")]
+    [InlineData(null, null, "proposal-1")]
+    public async Task Sweep_DeployThatStartedBeforeItsIdWasRecorded_IsTrackedAgain(string? findingId, string? callerKey, string executionKey)
     {
-        var startedJobId = DeployWorkflowService.CreateOperationId("proposal-1");
-        var claimed = ClaimedDeploy(idempotencyKey: findingId) with
+        var startedJobId = DeployWorkflowService.CreateOperationId(executionKey);
+        Stored(startedJobId, approvingProposal: "proposal-1");
+        var claimed = ClaimedDeploy(callerKey) with
         {
             AutonomyMetadata = findingId is null ? null : new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" },
         };
 
-        await SweepAsync(claimed, Instance(OperationHandleStatus.Accepted), DeployBackendWith(startedJobId));
+        await SweepAsync(claimed, Instance(OperationHandleStatus.Accepted));
 
         _written!.Status.Should().Be(OperationProposalStatus.Submitted);
         _written.ExecutionOperationId.Should().Be(startedJobId);
         (await _instances.GetAsync(InstanceId))!.JobId.Should().Be(startedJobId);
     }
 
-    [UnitTest]
-    public async Task Sweep_DeployStartedByAnotherProposalWithTheSameCallerKey_IsNotTakenOver()
+    [UnitTheory]
+    [InlineData("proposal-2")]
+    [InlineData(null)]
+    public async Task Sweep_DeployStartedElsewhereWithTheSameCallerKey_IsNotTakenOver(string? otherApproval)
     {
-        var otherJobId = DeployWorkflowService.CreateOperationId("caller-key");
+        Stored(DeployWorkflowService.CreateOperationId("caller-key"), otherApproval);
 
-        await SweepAsync(ClaimedDeploy("caller-key"), Instance(OperationHandleStatus.Accepted), DeployBackendWith(otherJobId));
+        await SweepAsync(ClaimedDeploy("caller-key"), Instance(OperationHandleStatus.Accepted));
 
         _written!.Status.Should().Be(OperationProposalStatus.Failed);
         _written.ResolutionReason.Should().Be(ApprovedProposalReconciliation.OutcomeUnknown);
@@ -195,20 +173,20 @@ public sealed class ApprovedProposalReconciliationTests
         };
     }
 
-    private static LegacyGatewayOperationAdapter DeployBackendWith(string runningJobId)
-    {
-        var backend = Substitute.For<LegacyExecutor>();
-        backend.OperationClass.Returns(OperationClass.Deploy);
-        backend.GetBackendStatusAsync(runningJobId, Arg.Any<CancellationToken>())
-            .Returns(new OperationBackendStatus { State = OperationBackendState.Running });
-        return new LegacyGatewayOperationAdapter(backend);
-    }
+    private void Stored(string operationId, string? approvingProposal)
+        => _workflows.GetAsync(operationId, Arg.Any<CancellationToken>()).Returns(new WorkflowOperationRecord
+        {
+            OperationId = operationId,
+            Kind = WorkflowOperationKind.Deploy,
+            Status = WorkflowOperationStatus.Reconciling,
+            CreatedAt = LongAgo,
+            UpdatedAt = LongAgo,
+            Audit = new OperationAuditInfo { ProposalId = approvingProposal },
+        });
 
     [UnitTest]
     public async Task Sweep_JobTheBackendDoesNotKnow_FailsWithAnUnknownOutcome()
     {
-        BackendReports(OperationHandleStatus.Indeterminate);
-
         await SweepAsync(Proposal(OperationProposalStatus.Executing, LongAgo), Instance(OperationHandleStatus.Accepted));
 
         _written!.Status.Should().Be(OperationProposalStatus.Failed);
@@ -223,28 +201,13 @@ public sealed class ApprovedProposalReconciliationTests
         _written.ResolutionReason.Should().Be(ApprovedProposalReconciliation.OutcomeUnknown);
     }
 
-    private void BackendReports(OperationHandleStatus status)
-        => _executor.GetStatusAsync(Arg.Is<OperationHandle>(handle => handle.JobId == JobId), Arg.Any<CancellationToken>())
-            .Returns(Status(status));
-
-    private static OperationStatus Status(OperationHandleStatus status) => new()
-    {
-        OperationInstanceId = InstanceId,
-        OperationId = "control-plane.deploy",
-        CorrelationId = "corr-1",
-        Status = status,
-        CreatedAt = LongAgo,
-        UpdatedAt = LongAgo,
-    };
-
-    private async Task SweepAsync(OperationProposal proposal, OperationHandle? instance, IOperationExecutor? executor = null)
+    private async Task SweepAsync(OperationProposal proposal, OperationHandle? instance)
     {
         if (instance is not null)
         {
             await _instances.TryCreateAsync(instance);
         }
 
-        _executor.OperationId.Returns("control-plane.deploy");
         var proposals = Substitute.For<IOperationProposalStore>();
         proposals.TryAcquireLeaseAsync(
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
@@ -257,7 +220,7 @@ public sealed class ApprovedProposalReconciliationTests
         await using var services = new ServiceCollection()
             .AddSingleton<IOperationInstanceStore>(_instances)
             .AddScoped(_ => audit)
-            .AddScoped(_ => executor ?? _executor)
+            .AddSingleton(_workflows)
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var reconciler = new PlannedProposalReconciler(
             proposals, services.GetRequiredService<IServiceScopeFactory>(), new FixedTimeProvider(), NullLogger<PlannedProposalReconciler>.Instance);
