@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Reporting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
 
 namespace Honua.Core.Tests.Features.Reporting;
 
@@ -13,63 +14,32 @@ public sealed class ReportingConfigurationValidatorTests
 {
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void Validate_WhenNarrativeDisabled_DoesNotEnforceProviderToken()
+    public void Validate_SettingsForAModelWrittenNarrative_DoNotGateStartup()
     {
-        var validator = new ReportingConfigurationValidator();
-        var options = new ReportingConfiguration
+        var options = Bind(new()
         {
-            Narrative = new ReportingNarrativeConfiguration
-            {
-                Enabled = false,
-                Provider = "anything"
-            }
-        };
+            ["Reporting:Narrative:Enabled"] = "true",
+            ["Reporting:Narrative:Provider"] = "unsupported",
+            ["Reporting:Narrative:Endpoint"] = "",
+        });
 
-        var result = validator.Validate(name: null, options);
+        var result = new ReportingConfigurationValidator().Validate(name: null, options);
 
-        result.Succeeded.Should().BeTrue();
+        result.Succeeded.Should().BeTrue("reports are written without a model, so no provider setting is read");
     }
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void Validate_WhenNarrativeEnabled_AcceptsCanonicalOpenAiToken()
+    public void Validate_MaxTableRowsOutOfRange_FailsStartup()
     {
-        var validator = new ReportingConfigurationValidator();
-        var options = new ReportingConfiguration
-        {
-            Narrative = new ReportingNarrativeConfiguration
-            {
-                Enabled = true,
-                Provider = "OpenAI",
-                Endpoint = "https://api.openai.com/v1",
-                Model = "gpt-4o-mini"
-            }
-        };
+        var options = Bind(new() { ["Reporting:MaxTableRows"] = "0" });
 
-        var result = validator.Validate(name: null, options);
+        var result = new ReportingConfigurationValidator().Validate(name: null, options);
 
-        result.Succeeded.Should().BeTrue();
+        result.Failures.Should().ContainMatch("*Reporting:MaxTableRows*");
     }
 
-    [UnitTest]
-    [Operation(Operations.Metadata)]
-    public void Validate_WhenNarrativeEnabledWithUnsupportedProvider_FailsStartup()
-    {
-        var validator = new ReportingConfigurationValidator();
-        var options = new ReportingConfiguration
-        {
-            Narrative = new ReportingNarrativeConfiguration
-            {
-                Enabled = true,
-                Provider = "anthropic",
-                Endpoint = "https://api.anthropic.com/v1",
-                Model = "claude-x"
-            }
-        };
-
-        var result = validator.Validate(name: null, options);
-
-        result.Succeeded.Should().BeFalse();
-        result.Failures.Should().ContainMatch("*Reporting:Narrative:Provider*not supported*");
-    }
+    private static ReportingConfiguration Bind(Dictionary<string, string?> settings)
+        => new ConfigurationBuilder().AddInMemoryCollection(settings).Build()
+            .GetSection(ReportingConfiguration.SectionName).Get<ReportingConfiguration>()!;
 }

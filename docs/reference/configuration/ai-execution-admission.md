@@ -5,10 +5,10 @@ description: "Durable invocation limits, optional Reporting financial accounting
 ---
 # AI invocation admission
 
-Studio chat, report narrative enrichment and imagery inference require an authoritative admission
+Studio chat and imagery inference require an authoritative admission
 permit in addition to [model disclosure approval](ai-disclosure-policy.md). Missing configuration,
 ledger, trusted identity or available authority denies model invocation before credential resolution
-or provider contact. Deterministic and disabled paths, and report cache hits, acquire no permit.
+or provider contact. Disabled paths, and analysis reports, which call no model, acquire no permit.
 Legacy policies count invocation attempts and active reservations only; they are not token or financial budgets. The optional [Reporting financial policy](#optional-reporting-financial-admission) below adds a narrowly supported token/monetary contract.
 
 ## Deployment configuration
@@ -73,8 +73,7 @@ are disabled.
 
 Actors come from durably revalidatable, scheme/issuer-qualified ownership, not caller budget IDs,
 display names or bearer bytes. Chat validates a supplied MCP session using its strong principal
-binding; omitting or rotating sessions cannot bypass the mandatory outer scopes. Reports use an
-authorized job returned by the job service. Imagery requires captured durable job ownership matching
+binding; omitting or rotating sessions cannot bypass the mandatory outer scopes. Imagery requires captured durable job ownership matching
 the executing job; run scope additionally requires server-side run ownership and job membership.
 Legacy jobs lacking durable ownership cannot invoke a model.
 
@@ -90,8 +89,8 @@ Studio service callers must provide server-derived context; adapter implementati
 explicit permit. Prepared chat calls are single-use and preserve accepted transcript bytes. Chat
 admission occurs before SSE where possible: budget, concurrency or ledger-capacity denials return
 429; unavailable, stopped or uninitialized authority returns 503 with bounded Retry-After. Invalid
-identity/session checks remain separate. Report denial uses deterministic narrative fallback;
-imagery returns a sanitized inference failure.
+identity/session checks remain separate.
+Imagery inference returns a sanitized inference failure.
 
 Migrate by applying the schema, configuring one stable deployment identity, setting an explicit
 policy through initialize, verifying PostgreSQL recovery, and authorizing
@@ -101,13 +100,15 @@ failover/rollback, remote cancellation and full end-to-end operational qualifica
 
 ## Optional Reporting financial admission
 
+No feature in this release generates report narratives with a model, so nothing sends a call through this path. Leave `financial` unset: activating it only denies Studio chat and imagery inference.
+
 This section describes the supported source contract. It is not an installed qualification, approval of provider terms or prices, or authorization to make external model calls.
 
 ### Supported mode and activation
 
 An admission policy without `financial`, or with `financial: null`, retains attempt/concurrency enforcement only. Those limits do not establish token or monetary budgets. Adding an explicit valid `financial` object activates mandatory token and fixed-integer monetary accounting for the configured deployment.
 
-The supported financial path is Reporting narrative generation with the PostgreSQL admission authority and the narrow `openai-basic-text-v1` billing contract. Once financial mode is active, Studio chat and imagery invocation admission deny because their financial adapters are not implemented. Reporting denial uses its existing deterministic fallback. No monetary-safe support is established for DevOps agents, other providers or other billable dimensions.
+The financial contract was written for Reporting narrative generation, which this release does not include, with the PostgreSQL admission authority and the narrow `openai-basic-text-v1` billing contract. Once financial mode is active, Studio chat and imagery invocation admission deny because their financial adapters are not implemented. No monetary-safe support is established for DevOps agents, other providers or other billable dimensions.
 
 Before activation, confirm the inventory of every model-sending replica and that each runs admission-aware code. Database fences protect ledger-using legacy writers; they cannot account for or stop an executable that never consults admission. This sender-inventory prerequisite is not installed mixed-version qualification.
 
@@ -179,17 +180,17 @@ Money values are integer units in the explicit currency scale. Rates are those u
 - Unsettled reservations count in full, as do settled invocations that were reserved during the month. Unsettled liability from an earlier month stays charged; settled usage stays in the month it was reserved.
 - Apply migration 170 before enabling the cap. Adding or changing it needs stopped, drained admission, like other financial policy changes. Once set, the cap cannot be removed; the database refuses a policy that drops it.
 - When an actor's reserved and settled spend reaches 80% of either the token or the money allowance, one notice row is written to `ai_monthly_actor_notices` for that actor and month. Later reservations in the same month do not add another row. The durable outbox then queues a `monthly-actor-spend` warning to the configured operations notification channels.
-- A request that would exceed the cap is denied with admission code `financial_monthly_actor_exceeded` before any provider contact. The denying transaction rolls back, so no `ai_financial_invocations` or attempt row records it, and Reporting returns its deterministic fallback narrative.
+- A request that would exceed the cap is denied with admission code `financial_monthly_actor_exceeded` before any provider contact. The denying transaction rolls back, so no `ai_financial_invocations` or attempt row records it.
 
-Every budget denial (`financial_monthly_actor_exceeded`, `financial_budget_exceeded`, `financial_stop`, `financial_ledger_full`, `budget_exceeded`, and the incident codes `financial_incident_required`, `financial_incident_invalid` and `financial_incident_exceeded`) writes a structured warning, event ID 9542, with the admission code, deployment ID, actor key (the SHA-256 digest of the canonical actor, never the actor itself), use case and UTC month. For the incident codes, `UtcMonth` is only the month of the denial: the incident cap applies per episode, and `financial_incident_required` or `financial_incident_invalid` points at a missing or stale incident binding rather than spend. Search the server log for event 9542 or the code to find out why a report lost its AI narrative.
+Every budget denial (`financial_monthly_actor_exceeded`, `financial_budget_exceeded`, `financial_stop`, `financial_ledger_full`, `budget_exceeded`, and the incident codes `financial_incident_required`, `financial_incident_invalid` and `financial_incident_exceeded`) writes a structured warning, event ID 9542, with the admission code, deployment ID, actor key (the SHA-256 digest of the canonical actor, never the actor itself), use case and UTC month. For the incident codes, `UtcMonth` is only the month of the denial: the incident cap applies per episode, and `financial_incident_required` or `financial_incident_invalid` points at a missing or stale incident binding rather than spend. Search the server log for event 9542 or the code to find out why a call was denied.
 
-The basis binds the provider, exact final invocation URL/model, standard/default tier, effective/expiry times, conservative input bound, output cap and rates. The input bound is an operator assertion covering complete framing and messages; it is not estimated from bytes. Request byte limits are a separate check. Reporting freezes its final request and applies the stricter of its configured output limit and the financial output cap before send. Model disclosure approval and credentials remain separately required.
+The basis binds the provider, exact final invocation URL/model, standard/default tier, effective/expiry times, conservative input bound, output cap and rates. The input bound is an operator assertion covering complete framing and messages; it is not estimated from bytes. Request byte limits are a separate check. Model disclosure approval and credentials remain separately required.
 
 ### Incident cap
 
 Optional `financial.incident` applies token and money limits across all actors and periods for one authority scope and episode UUID. Apply migrations 172 and 217 before enabling it. Configure `financial.incidentWorkflows` through the same authorized, stopped and drained policy-update operation. Each binding contains the canonical `workflow` (`job:` followed by the server operation identity), `authorityScope`, `episodeId` and positive `lifecycleVersion`. Bindings are operator-authorized associations in the persisted policy; request labels and model output cannot supply them. At most 64 distinct workflows can be bound.
 
-With an incident cap enabled, every admitted financial invocation needs a matching binding and an active episode at the recorded lifecycle version. The episode observation must be no older than five minutes and no more than thirty seconds in the future. Admission and the durable pre-send claim both validate this authority in PostgreSQL. Missing bindings deny with `financial_incident_required`; stale, closed or version-mismatched episodes deny with `financial_incident_invalid`. A reservation crossing either cap denies with `financial_incident_exceeded` before provider contact. Reporting uses deterministic fallback on denial.
+With an incident cap enabled, every admitted financial invocation needs a matching binding and an active episode at the recorded lifecycle version. The episode observation must be no older than five minutes and no more than thirty seconds in the future. Admission and the durable pre-send claim both validate this authority in PostgreSQL. Missing bindings deny with `financial_incident_required`; stale, closed or version-mismatched episodes deny with `financial_incident_invalid`. A reservation crossing either cap denies with `financial_incident_exceeded` before provider contact.
 
 If the episode closes, goes stale or changes lifecycle version after admission, the pre-send claim refuses the call with `financial_incident_invalid`; the original debt stays charged. A pre-send claim the store refuses writes a structured warning, event ID 9543, with the admission code, deployment ID and attempt ID. A claim the store cannot answer writes event 9540 and is refused with `financial_stop`.
 

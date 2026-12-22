@@ -10,14 +10,6 @@ namespace Honua.Server.Features.Reporting.Models;
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(ReportingOpenAiChatRequest))]
-[JsonSerializable(typeof(ReportingOpenAiChatResponse))]
-[JsonSerializable(typeof(ReportingOpenAiMessage))]
-[JsonSerializable(typeof(ReportingOpenAiResponseFormat))]
-[JsonSerializable(typeof(ReportingOpenAiChoice))]
-[JsonSerializable(typeof(NarrativePromptPayload))]
-[JsonSerializable(typeof(NarrativePromptSlot))]
-[JsonSerializable(typeof(NarrativeFillResponse))]
 [JsonSerializable(typeof(AnalysisReport))]
 [JsonSerializable(typeof(AnalysisReportSection))]
 [JsonSerializable(typeof(HeadingSection))]

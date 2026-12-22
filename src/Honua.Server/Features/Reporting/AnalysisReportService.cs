@@ -9,7 +9,6 @@ using Honua.Core.Features.Reporting.Abstractions;
 using Honua.Core.Features.Reporting.Domain;
 using Honua.Core.Features.Reporting;
 using Honua.Geoprocessing;
-using Honua.Infrastructure.Security.Admission;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -55,7 +54,6 @@ internal sealed class AnalysisReportService : IAnalysisReportService
     private readonly IMemoryCache _cache;
     private readonly ReportingConfiguration _configuration;
     private readonly ILogger<AnalysisReportService> _logger;
-    private readonly AiExecutionContextFactory? _contextFactory;
 
     public AnalysisReportService(
         IGeoprocessingJobService jobService,
@@ -64,10 +62,8 @@ internal sealed class AnalysisReportService : IAnalysisReportService
         IEnumerable<IAnalysisReportRenderer> renderers,
         IMemoryCache cache,
         IOptions<ReportingConfiguration> configuration,
-        ILogger<AnalysisReportService> logger,
-        AiExecutionContextFactory? contextFactory = null)
+        ILogger<AnalysisReportService> logger)
     {
-        _contextFactory = contextFactory;
         _jobService = jobService;
         _builder = builder;
         _store = store;
@@ -112,12 +108,7 @@ internal sealed class AnalysisReportService : IAnalysisReportService
             await _store.RemoveAsync(jobId, cancellationToken).ConfigureAwait(false);
         }
 
-        // The service read authorizes both the current caller and the actual durable job identity.
-        var executionContext = _contextFactory is null ? null : _contextFactory.ForPrincipal(principal,
-            "reporting-narrative", "job:" + (await _jobService.GetJobAsync(jobId, principal, cancellationToken).ConfigureAwait(false)).OperationId);
-        var report = executionContext is null
-            ? await _builder.BuildAsync(jobId, package, cancellationToken).ConfigureAwait(false)
-            : await _builder.BuildAsync(jobId, package, executionContext, cancellationToken).ConfigureAwait(false);
+        var report = _builder.Build(jobId, package);
 
         await _store.StoreAsync(report, cancellationToken).ConfigureAwait(false);
 
