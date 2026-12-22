@@ -519,7 +519,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
         var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
         sb.Append(CultureInfo.InvariantCulture,
-            $"SELECT COALESCE(SUM(LEAST(sub.cnt, {topFilter.TopCount})), 0) FROM (SELECT COUNT(*) AS cnt FROM {mapping.QuotedTableName} WHERE 1=1");
+            $"SELECT CAST(COALESCE(SUM(LEAST(sub.cnt, {topFilter.TopCount})), 0) AS BIGINT) FROM (SELECT COUNT(*) AS cnt FROM {mapping.QuotedTableName} WHERE 1=1");
         AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
         AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
         sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {partitionFields}) AS sub");

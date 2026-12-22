@@ -323,10 +323,29 @@ internal static partial class FeatureServerEndpoints
 
         if (returnCountOnly && !returnIdsOnly)
         {
-            return await ExecuteTopFeaturesCountOnlyAsync(
+            var (topCount, countErrorResult) = await ExecuteTopFeaturesCountOnlyAsync(
                 context,
-                new TopFeaturesCountRequest(featureReader, storageLayerId.Value, query, topFeaturesIsPbf, topFeaturesIsPretty),
+                new TopFeaturesCountQuery
+                {
+                    Reader = featureReader,
+                    StorageLayerId = storageLayerId.Value,
+                    Query = query
+                },
                 cancellationToken).ConfigureAwait(false);
+            if (countErrorResult is not null)
+            {
+                return countErrorResult;
+            }
+
+            if (topFeaturesIsPbf)
+            {
+                var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(topCount!.Value);
+                return Results.Bytes(countPayload, countContentType);
+            }
+
+            return CreateTopFeaturesJsonResult(
+                new QueryResponse { Count = topCount!.Value, Features = null },
+                topFeaturesIsPretty);
         }
 
         QueryResult<Feature> result;
@@ -430,12 +449,12 @@ internal static partial class FeatureServerEndpoints
         public required string? OutFieldsRaw { get; init; }
     }
 
-    private readonly record struct TopFeaturesCountRequest(
-        IFeatureReader Reader,
-        int StorageLayerId,
-        FeatureQuery Query,
-        bool IsPbf,
-        bool IsPretty);
+    private readonly record struct TopFeaturesCountQuery
+    {
+        public required IFeatureReader Reader { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+    }
 
     private static (int? PageLimit, FeatureQuery Query) PrepareTopFeaturesPageQuery(
         FeatureQuery query,
@@ -452,7 +471,7 @@ internal static partial class FeatureServerEndpoints
         var probeLimit = (featurePage || idsOnlyResponse) && pageLimit < int.MaxValue
             ? pageLimit + 1
             : pageLimit;
-        var outFields = ResolveTopFeaturesOutFields(options, idsOnlyResponse, countOnlyResponse);
+        var outFields = ResolveTopFeaturesOutFields(options);
 
         return (pageLimit, query with
         {
@@ -468,12 +487,10 @@ internal static partial class FeatureServerEndpoints
         });
     }
 
-    private static ImmutableArray<string>? ResolveTopFeaturesOutFields(
-        TopFeaturesPageOptions options,
-        bool idsOnlyResponse,
-        bool countOnlyResponse)
+    private static ImmutableArray<string>? ResolveTopFeaturesOutFields(TopFeaturesPageOptions options)
     {
-        if (idsOnlyResponse)
+        var countOnlyResponse = options.ReturnCountOnly && !options.ReturnIdsOnly;
+        if (options.ReturnIdsOnly)
         {
             return string.Equals(options.ObjectIdFieldName, "objectid", StringComparison.OrdinalIgnoreCase)
                 ? ImmutableArray<string>.Empty
@@ -498,34 +515,24 @@ internal static partial class FeatureServerEndpoints
         return requestedFields.Length > 0 ? requestedFields : null;
     }
 
-    private static async Task<IResult> ExecuteTopFeaturesCountOnlyAsync(
+    private static async Task<(long? Count, IResult? Error)> ExecuteTopFeaturesCountOnlyAsync(
         HttpContext context,
-        TopFeaturesCountRequest request,
+        TopFeaturesCountQuery request,
         CancellationToken cancellationToken)
     {
-        long topCount;
         try
         {
-            topCount = request.Reader is ITopFeaturesCountReader countReader
+            var topCount = request.Reader is ITopFeaturesCountReader countReader
                 ? await countReader.CountTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)
                 : (await request.Reader.QueryTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)).Items.Length;
+            return (topCount, null);
         }
         catch (NotSupportedException)
         {
-            return StandardErrorHelpers.CreateNotImplemented(
+            return (null, StandardErrorHelpers.CreateNotImplemented(
                 context,
-                "queryTopFeatures is not supported by the configured feature provider for this layer.");
+                "queryTopFeatures is not supported by the configured feature provider for this layer."));
         }
-
-        if (request.IsPbf)
-        {
-            var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(topCount);
-            return Results.Bytes(countPayload, countContentType);
-        }
-
-        return CreateTopFeaturesJsonResult(
-            new QueryResponse { Count = topCount, Features = null },
-            request.IsPretty);
     }
 
     internal static int ResolveTopFeaturesPageLimit(int? resultRecordCount, int maxRecordCount)

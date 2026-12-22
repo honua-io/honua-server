@@ -645,8 +645,6 @@ internal static partial class FeatureServerEndpoints
     private static bool TryParseDateBinForQueryBins(JsonElement element, out BinDefinition binDef, out string? error)
     {
         binDef = default;
-        error = null;
-
         var field = FeatureServerJsonMembers.ReadString(element, "field");
         if (string.IsNullOrWhiteSpace(field))
         {
@@ -654,72 +652,59 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
-        // Parse inner bin definition (calendarBin or fixedBin)
-        string? calendarUnit = null;
-        TimeSpan? fixedInterval = null;
-        DateTimeOffset? fixedIntervalOrigin = null;
+        var (parsedDateBin, parseError) = ParseDateBinInnerForQueryBins(element, field);
+        if (parseError is not null)
+        {
+            error = parseError;
+            return false;
+        }
 
+        error = null;
+        binDef = new BinDefinition
+        {
+            Type = BinType.Date,
+            Field = field,
+            DateBin = parsedDateBin
+        };
+        return true;
+    }
+
+    private static (DateBinDefinition? DateBin, string? Error) ParseDateBinInnerForQueryBins(JsonElement element, string field)
+    {
         if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
         {
             if (ValidateCalendarBinMembers(calEl, "dateBin.calendarBin") is { } calendarMemberError)
             {
-                error = calendarMemberError;
-                return false;
+                return (null, calendarMemberError);
             }
 
             var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
             if (string.IsNullOrWhiteSpace(requestedUnit))
             {
-                error = "dateBin.calendarBin.unit is required.";
-                return false;
+                return (null, "dateBin.calendarBin.unit is required.");
             }
 
-            (calendarUnit, var unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
-            if (unitError is not null)
-            {
-                error = unitError;
-                return false;
-            }
+            var (calendarUnit, unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
+            return unitError is not null
+                ? (null, unitError)
+                : (new DateBinDefinition { BinField = field, CalendarUnit = calendarUnit }, null);
         }
-        else if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
+
+        if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
         {
-            // An omitted intervalUnit defaults to days; a present one must be valid.
             var (interval, intervalError) = ParseFixedBinInterval(fixEl, "dateBin.fixedBin", defaultUnit: "days");
             if (intervalError is not null)
             {
-                error = intervalError;
-                return false;
+                return (null, intervalError);
             }
 
             var (origin, originError) = ParseFixedBinOrigin(fixEl, "dateBin.fixedBin");
-            if (originError is not null)
-            {
-                error = originError;
-                return false;
-            }
-
-            fixedIntervalOrigin = origin;
-            fixedInterval = interval;
-        }
-        else
-        {
-            error = "dateBin must contain calendarBin or fixedBin.";
-            return false;
+            return originError is not null
+                ? (null, originError)
+                : (new DateBinDefinition { BinField = field, FixedInterval = interval, FixedIntervalOrigin = origin }, null);
         }
 
-        binDef = new BinDefinition
-        {
-            Type = BinType.Date,
-            Field = field,
-            DateBin = new DateBinDefinition
-            {
-                BinField = field,
-                CalendarUnit = calendarUnit,
-                FixedInterval = fixedInterval,
-                FixedIntervalOrigin = fixedIntervalOrigin
-            }
-        };
-        return true;
+        return (null, "dateBin must contain calendarBin or fixedBin.");
     }
 
     private static bool TryParseClassificationBin(JsonElement element, out BinDefinition binDef, out string? error)
