@@ -6,10 +6,9 @@ from pathlib import Path
 import re
 import subprocess
 import unittest
-import yaml
 
 
-ROSTER = Path(__file__).resolve().parents[1]
+ROSTER = Path(__file__).resolve().parents[3] / "certification" / "bounded-roster"
 RUNNER = ROSTER / "run-roster.sh"
 COMPOSE = ROSTER / "compose.candidate.yml"
 
