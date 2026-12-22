@@ -310,7 +310,7 @@ public sealed class AuditFixODataBatch4Tests
         return services.BuildServiceProvider();
     }
 
-    private static IMetadataV2GraphProvider CreateParcelsGraphProvider() =>
+    private static TestMetadataV2GraphProvider CreateParcelsGraphProvider() =>
         new TestMetadataV2GraphBuilder()
             .AddResource(
                 "res-parcels",
