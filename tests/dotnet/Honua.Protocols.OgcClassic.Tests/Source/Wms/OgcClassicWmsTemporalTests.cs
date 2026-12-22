@@ -91,7 +91,10 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=2024-01-01T00:00:00Z/2024-12-31T23:59:59Z");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 
     [IntegrationTest]
@@ -153,7 +156,10 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         response.Headers.GetValues("Warning").Should().ContainSingle(value => value.Contains("Default value used", StringComparison.Ordinal));
     }
 
@@ -167,7 +173,10 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         response.Headers.GetValues("Warning").Should().ContainSingle(value => value.Contains("Default value used", StringComparison.Ordinal));
         response.Headers.GetValues("Warning").Should().NotContain(value => value.Contains("Nearest value used", StringComparison.Ordinal));
     }
@@ -182,8 +191,10 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=2023-07-01T00:00:00Z");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         response.Headers.Contains("Warning").Should().BeFalse();
     }
 
@@ -283,8 +294,10 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=2024-06-15T12:00:00Z");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         response.Headers.GetValues("Warning").Should().ContainSingle(value => value.Contains("Nearest value used", StringComparison.Ordinal));
     }
 

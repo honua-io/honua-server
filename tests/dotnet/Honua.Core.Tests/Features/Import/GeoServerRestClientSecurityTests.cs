@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Import;
 
+[Collection("SocketDescriptorMeasurement")]
 public sealed class GeoServerRestClientSecurityTests
 {
     [Trait("Tier", "Fast")]

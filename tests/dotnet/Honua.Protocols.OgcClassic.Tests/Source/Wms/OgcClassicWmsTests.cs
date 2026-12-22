@@ -1006,8 +1006,7 @@ public sealed class OgcClassicWmsTests : IClassFixture<WebAppFixture>
             $"&INFO_FORMAT=text/plain&I=41&J=74&FILTER={twoFilters}");
 
         var content = await response.Content.ReadAsStringAsync();
-        // Must not be a 500 internal server error — the duplicate-layer+filter path is now safe.
-        response.StatusCode.Should().NotBe(System.Net.HttpStatusCode.InternalServerError, content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
     }
 
     [IntegrationTest]

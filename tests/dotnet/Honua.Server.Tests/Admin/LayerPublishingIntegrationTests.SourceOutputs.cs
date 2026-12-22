@@ -103,7 +103,13 @@ public sealed partial class LayerPublishingIntegrationTests
         using var response = await _client.GetAsync(
             $"/api/v1/admin/services/{_serviceName}/layers/{_layerIndex}/export?format=csv");
 
-        response.IsSuccessStatusCode.Should().BeFalse(await response.Content.ReadAsStringAsync());
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway, body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("title").GetString().Should().Be("Layer Source Changed");
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be(502);
+        problem.RootElement.GetProperty("detail").GetString().Should().Contain("no longer exists");
     }
 
     public enum SourceSearchPath
@@ -124,7 +130,13 @@ public sealed partial class LayerPublishingIntegrationTests
         using var response = await _client.GetAsync(
             $"/api/v1/admin/services/{_serviceName}/layers/{_layerIndex}/export?format=csv");
 
-        response.IsSuccessStatusCode.Should().BeFalse(await response.Content.ReadAsStringAsync());
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway, body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("title").GetString().Should().Be("Layer Source Changed");
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be(502);
+        problem.RootElement.GetProperty("detail").GetString().Should().Contain("population");
     }
 
     private async Task<int> PublishThenChangeSourceAsync(SourceSearchPath searchPath)
