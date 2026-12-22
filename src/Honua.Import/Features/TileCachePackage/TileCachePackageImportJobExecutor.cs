@@ -59,68 +59,88 @@ internal sealed partial class TileCachePackageImportJobExecutor(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var storage = scope.ServiceProvider.GetRequiredService<ICloudFileStorage>();
-        try
-        {
-            var result = await ImportStagedPackageAsync(scope.ServiceProvider, request, cancellationToken).ConfigureAwait(false);
-            await run.Store.SetProgressAsync(run.JobId, run.Initial with
-            {
-                Status = OperationStatus.Completed,
-                CompletedAt = DateTimeOffset.UtcNow,
-                TileCacheId = result.TileCacheId,
-                TileMatrixSetId = result.TileMatrixSet,
-                TotalTiles = result.TilesImported,
-                ProcessedTiles = result.TilesImported,
-                SuccessfulTiles = result.TilesImported,
-                CurrentPhase = "Completed",
-            }, Retention, CancellationToken.None).ConfigureAwait(false);
-            await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
-            return JobExecutionResult.Succeeded();
-        }
-        catch (Exception ex) when (TileCachePackageEndpoints.DescribeImportFailure(ex) is { } message)
-        {
-            LogImportRejected(logger, run.JobId, ex);
-            await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
-            return await FailAsync(run, message).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<TileCachePackageImportResult> ImportStagedPackageAsync(
-        IServiceProvider services,
-        TileCachePackageImportJobRequest request,
-        CancellationToken cancellationToken)
-    {
         var tempPath = PrivateTempFile.NewPath("honua-tpk-job-", ".tmp");
+        var staging = new PackageStaging(scope.ServiceProvider, request, tempPath);
         try
         {
-            var maxPackageBytes = services.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
-                ?? TileCachePackageEndpoints.DefaultMaxPackageBytes;
-            await using (var source = await services.GetRequiredService<ICloudFileStorage>().DownloadAsync(request.PackageFileId, cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidDataException("The staged package is no longer available."))
-            await using (var temp = PrivateTempFile.Create(tempPath, FileOptions.SequentialScan))
+            var stageFailure = await StagePackageAsync(staging, cancellationToken).ConfigureAwait(false);
+            if (stageFailure is not null)
             {
-                var copiedBytes = await BoundedStreamCopy.CopyAsync(
-                    new BoundedStreamCopyRequest(source, temp, maxPackageBytes),
-                    cancellationToken).ConfigureAwait(false);
-                if (copiedBytes is null)
-                {
-                    throw new InvalidDataException("The staged package exceeds the maximum allowed package size.");
-                }
+                await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
+                return await FailAsync(run, stageFailure).ConfigureAwait(false);
             }
 
-            await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
-            return await services.GetRequiredService<TileCachePackageImportService>().ImportAsync(new TileCachePackageImportRequest
+            try
             {
-                Package = package,
-                FileName = request.FileName,
-                TilesetId = request.TilesetId,
-                MinZoom = request.MinZoom,
-                MaxZoom = request.MaxZoom,
-            }, cancellationToken).ConfigureAwait(false);
+                var result = await ImportTempPackageAsync(staging, cancellationToken).ConfigureAwait(false);
+                await run.Store.SetProgressAsync(run.JobId, run.Initial with
+                {
+                    Status = OperationStatus.Completed,
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    TileCacheId = result.TileCacheId,
+                    TileMatrixSetId = result.TileMatrixSet,
+                    TotalTiles = result.TilesImported,
+                    ProcessedTiles = result.TilesImported,
+                    SuccessfulTiles = result.TilesImported,
+                    CurrentPhase = "Completed",
+                }, Retention, CancellationToken.None).ConfigureAwait(false);
+                await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
+                return JobExecutionResult.Succeeded();
+            }
+            catch (Exception ex) when (IsPermanentPackageFailure(ex) && TileCachePackageEndpoints.DescribeImportFailure(ex) is { } message)
+            {
+                LogImportRejected(logger, run.JobId, ex);
+                await DeleteStagedPackageAsync(storage, request.PackageFileId).ConfigureAwait(false);
+                return await FailAsync(run, message).ConfigureAwait(false);
+            }
         }
         finally
         {
             TileCachePackageEndpoints.TryDelete(tempPath);
         }
+    }
+
+    internal readonly record struct PackageStaging(
+        IServiceProvider Services,
+        TileCachePackageImportJobRequest Request,
+        string TempPath);
+
+    internal static bool IsPermanentPackageFailure(Exception ex)
+        => ex is not (IOException and not EndOfStreamException);
+
+    internal static async Task<string?> StagePackageAsync(
+        PackageStaging staging,
+        CancellationToken cancellationToken)
+    {
+        var maxPackageBytes = staging.Services.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
+            ?? TileCachePackageEndpoints.DefaultMaxPackageBytes;
+        await using var source = await staging.Services.GetRequiredService<ICloudFileStorage>()
+            .DownloadAsync(staging.Request.PackageFileId, cancellationToken).ConfigureAwait(false);
+        if (source is null)
+        {
+            return "The staged package is no longer available.";
+        }
+
+        await using var temp = PrivateTempFile.Create(staging.TempPath, FileOptions.SequentialScan);
+        var copiedBytes = await BoundedStreamCopy.CopyAsync(
+            new BoundedStreamCopyRequest(source, temp, maxPackageBytes),
+            cancellationToken).ConfigureAwait(false);
+        return copiedBytes is null ? "The staged package exceeds the maximum allowed package size." : null;
+    }
+
+    private static async Task<TileCachePackageImportResult> ImportTempPackageAsync(
+        PackageStaging staging,
+        CancellationToken cancellationToken)
+    {
+        await using var package = new FileStream(staging.TempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
+        return await staging.Services.GetRequiredService<TileCachePackageImportService>().ImportAsync(new TileCachePackageImportRequest
+        {
+            Package = package,
+            FileName = staging.Request.FileName,
+            TilesetId = staging.Request.TilesetId,
+            MinZoom = staging.Request.MinZoom,
+            MaxZoom = staging.Request.MaxZoom,
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<JobExecutionResult> FailAsync(PackageImportRun run, string message)
