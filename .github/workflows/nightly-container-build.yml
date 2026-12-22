@@ -797,24 +797,15 @@ jobs:
         id: cache_policy
         env:
           PUBLISH_MODE: ${{ needs.select-candidate.outputs.publish }}
-          ARCH: ${{ matrix.arch }}
+          SHARED_CACHE_EXPORT: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${{ matrix.arch }},mode=max,ignore-error=true
         run: |
           set -euo pipefail
           cache_to=""
           target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}/proof-${GITHUB_RUN_ID}"
-          if [[ "${PUBLISH_MODE}" == "true" ]]; then
-            case "${GITHUB_REF}" in
-              refs/heads/trunk)
-                cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
-                target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
-                ;;
-              refs/tags/nightly-candidate-*)
-                if [[ "${GITHUB_REF#refs/tags/}" != */* ]]; then
-                  cache_to="type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${ARCH},mode=max,ignore-error=true"
-                  target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
-                fi
-                ;;
-            esac
+          if [[ "${PUBLISH_MODE}" == "true" &&
+                "${GITHUB_REF}" =~ ^refs/(heads/trunk|tags/nightly-candidate-[^/]*)$ ]]; then
+            cache_to="${SHARED_CACHE_EXPORT}"
+            target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
           fi
           echo "cache_to=${cache_to}" >> "$GITHUB_OUTPUT"
           echo "target_repo=${target_repo}" >> "$GITHUB_OUTPUT"

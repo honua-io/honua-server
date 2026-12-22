@@ -108,7 +108,7 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
             "REGISTRY_GHCR": "ghcr.io",
             "IMAGE_NAME_GHCR": "honua-io/honua-server",
             "GITHUB_RUN_ID": "999",
-            "ARCH": "amd64",
+            "SHARED_CACHE_EXPORT": policy["env"]["SHARED_CACHE_EXPORT"].replace("${{ matrix.arch }}", "amd64"),
         }
         cases = [
             ("refs/heads/trunk", "true", True),
