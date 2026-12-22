@@ -3682,6 +3682,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
+        var minimum = await ReadMinimumAoiPixelCountAsync(
+            connection, (layerId, rasterIds, clipGeometry, clipSrid), cancellationToken).ConfigureAwait(false);
+        if (minimum.PixelCount > maxPixels)
+        {
+            return new RasterBandVectorSet
+            {
+                Bands = bands is { Length: > 0 } ? bands : Enumerable.Range(1, minimum.BandCount).ToArray(),
+                Pixels = Array.Empty<double[]>(),
+                ExceededPixelBudget = true,
+                BoundingPixelCount = minimum.PixelCount,
+            };
+        }
+
         // Clip each source raster to the training AOI, then union into a single mosaic raster —
         // the same clip+merge primitive computeStatisticsHistograms uses, so class statistics read
         // pixels through the shared analytics path rather than a parallel raster reader. A single

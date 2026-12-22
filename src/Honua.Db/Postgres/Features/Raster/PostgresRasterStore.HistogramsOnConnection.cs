@@ -210,7 +210,8 @@ internal sealed partial class PostgresRasterStore
         if (index < query.BinCount) Array.Resize(ref counts, index);
         return new RasterHistogram
         {
-            Band = query.Band, BinCount = counts.Length,
+            Band = query.Band,
+            BinCount = counts.Length,
             Min = double.IsNaN(overallMin) ? 0 : overallMin,
             Max = double.IsNaN(overallMax) ? 0 : overallMax,
             Counts = counts

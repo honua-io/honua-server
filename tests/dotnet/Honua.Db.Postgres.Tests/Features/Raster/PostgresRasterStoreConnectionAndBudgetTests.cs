@@ -91,7 +91,7 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
     }
 
     [IntegrationTest]
-    public async Task ReadClippedBandVectors_AdmittedAndExceededBudget_ExecutesClipCteAtMostOnce()
+    public async Task ReadClippedBandVectors_AdmittedAndExceededBudget_ClipsOnceAndNeverForOversizedAoi()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreConnectionAndBudgetTests));
         try
@@ -107,7 +107,7 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
                 LayerId, [rasterId], RasterMergeStrategy.Newest, clip, 4326, bands: null, maxPixels: 100);
             admitted.ExceededPixelBudget.Should().BeFalse();
             admitted.Pixels.Should().HaveCount(4);
-            provider.ExecutedCommands.Count(sql => sql.Contains("ST_Clip", StringComparison.OrdinalIgnoreCase))
+            provider.ExecutedCommands.Count(sql => sql.Contains("ST_Clip(", StringComparison.OrdinalIgnoreCase))
                 .Should().Be(1, "the clipped mosaic CTE must execute once, not separately for guard and read");
 
             provider.ClearCommands();
@@ -115,9 +115,34 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
                 LayerId, [rasterId], RasterMergeStrategy.Newest, clip, 4326, bands: null, maxPixels: 1);
             rejected.ExceededPixelBudget.Should().BeTrue();
             rejected.Pixels.Should().BeEmpty();
+            rejected.Bands.Should().Equal(1, 2);
             rejected.BoundingPixelCount.Should().Be(4);
-            provider.ExecutedCommands.Count(sql => sql.Contains("ST_Clip", StringComparison.OrdinalIgnoreCase))
-                .Should().BeLessOrEqualTo(1);
+            provider.ExecutedCommands.Count(sql => sql.Contains("ST_Clip(", StringComparison.OrdinalIgnoreCase))
+                .Should().Be(0, "an oversized AOI must be refused before its blocks are clipped and merged");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ReadClippedBandVectors_AoiPastThePixels_CountsOnlyCoveredPixels()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreConnectionAndBudgetTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var rasterId = await InsertTwoBandRasterAsync(schemaName, "covered", 0);
+            var bandlessId = await InsertBandlessRasterAsync(schemaName);
+            var clip = await MakeEnvelopeAsync(schemaName, (-50, -50, 50, 50));
+            var store = CreateStore(schemaName, new SingleConnectionTrackingProvider(fixture.DataSource));
+
+            var vectors = await store.ReadClippedBandVectorsAsync(
+                LayerId, [rasterId, bandlessId], RasterMergeStrategy.Newest, clip, 4326, bands: null, maxPixels: 4);
+
+            vectors.ExceededPixelBudget.Should().BeFalse();
+            vectors.Pixels.Should().HaveCount(4);
         }
         finally
         {
@@ -198,6 +223,19 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("name", name);
         command.Parameters.AddWithValue("upperLeftX", upperLeftX);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> InsertBandlessRasterAsync(string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT insert_raster_data(
+                @layerId, 'bandless', ST_MakeEmptyRaster(100, 100, 0, 2, 1, -1, 0, 0, 4326),
+                NULL, NOW(), FALSE, NOW());
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
