@@ -457,15 +457,40 @@ internal static class GeodesicGeometryOperations
             return 0.0;
         }
 
+        // Polar rings (e.g. a cap at 80N) need wrapped longitude deltas plus the hemisphere
+        // offset; non-polar full-globe (-180..180) and wide bands keep unwrapped deltas.
+        if (ComputePolarWinding(ring) != 0)
+        {
+            return ResolvePolarAreaSquareMeters(IntegrateRingSignedArea(ring, NormalizeLongitudeRadians));
+        }
+
+        return Math.Abs(IntegrateRingSignedArea(ring, static delta => delta));
+    }
+
+    private static int ComputePolarWinding(CoordinateSequence ring)
+    {
+        var wrappedTotalDLon = 0.0;
+        for (var i = 0; i < ring.Count - 1; i++)
+        {
+            var lon1 = ring.GetX(i) * DegreesToRadians;
+            var lon2 = ring.GetX(i + 1) * DegreesToRadians;
+            wrappedTotalDLon += NormalizeLongitudeRadians(lon2 - lon1);
+        }
+
+        return (int)Math.Round(wrappedTotalDLon / (2.0 * Math.PI));
+    }
+
+    private static double IntegrateRingSignedArea(CoordinateSequence ring, Func<double, double> resolveDeltaLon)
+    {
         var signedArea = 0.0;
-        for (var i = 0; i < count - 1; i++)
+        for (var i = 0; i < ring.Count - 1; i++)
         {
             var lon1 = ring.GetX(i) * DegreesToRadians;
             var lat1 = Math.Clamp(ring.GetY(i), -90.0, 90.0) * DegreesToRadians;
             var lon2 = ring.GetX(i + 1) * DegreesToRadians;
             var lat2 = Math.Clamp(ring.GetY(i + 1), -90.0, 90.0) * DegreesToRadians;
-            var dLon = NormalizeLongitudeRadians(lon2 - lon1);
-            if (Math.Abs(dLon) < 1e-18)
+            var dLon = resolveDeltaLon(lon2 - lon1);
+            if (!double.IsFinite(dLon) || Math.Abs(dLon) < 1e-18)
             {
                 continue;
             }
@@ -475,14 +500,26 @@ internal static class GeodesicGeometryOperations
             var segmentIntegral = 0.0;
             for (var q = 0; q < GaussNodes.Length; q++)
             {
-                var lat = midLat + (halfDLat * GaussNodes[q]);
-                segmentIntegral += GaussWeights[q] * EllipsoidalAreaLatitudePrimitive(lat);
+                segmentIntegral += GaussWeights[q] * EllipsoidalAreaLatitudePrimitive(midLat + (halfDLat * GaussNodes[q]));
             }
 
             signedArea += 0.5 * dLon * segmentIntegral;
         }
 
-        return Math.Abs(signedArea);
+        return signedArea;
+    }
+
+    private static double ResolvePolarAreaSquareMeters(double signedArea)
+    {
+        var hemisphereArea = 2.0 * Math.PI * EllipsoidalAreaLatitudePrimitive(0.5 * Math.PI);
+        var totalArea = 2.0 * hemisphereArea;
+        var polarArea = (hemisphereArea - signedArea) % totalArea;
+        if (polarArea < 0.0)
+        {
+            polarArea += totalArea;
+        }
+
+        return Math.Min(polarArea, totalArea - polarArea);
     }
 
     private static double EllipsoidalAreaLatitudePrimitive(double latRad)

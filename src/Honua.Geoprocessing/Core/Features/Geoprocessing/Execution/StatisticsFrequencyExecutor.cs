@@ -25,7 +25,7 @@ internal sealed class StatisticsFrequencyExecutor(
             throw new TransformInputException("statistics.frequency requires at least one 'frequencyFields' field");
         }
 
-        var summaryFields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("summaryFields", string.Empty));
+        var summaryFields = ReadValidatedSummaryFields(frequencyFields, inputs.GetOrDefault("summaryFields", string.Empty));
 
         var order = new List<string>();
         var groups = new Dictionary<string, Group>(StringComparer.Ordinal);
@@ -52,6 +52,26 @@ internal sealed class StatisticsFrequencyExecutor(
         }
 
         return output;
+    }
+
+    private static List<string> ReadValidatedSummaryFields(IReadOnlyList<string> frequencyFields, string rawSummaryFields)
+    {
+        var summaryFields = StatisticsSupport.ParseFieldList(rawSummaryFields)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (frequencyFields.Contains("FREQUENCY", StringComparer.OrdinalIgnoreCase))
+        {
+            throw new TransformInputException(
+                "'frequencyFields' includes 'FREQUENCY', which collides with the generated count column.");
+        }
+
+        var summarySpecs = summaryFields
+            .Select(field => new StatisticsSupport.StatSpec(StatisticsSupport.StatKind.Sum, field, "SUM_" + field))
+            .ToList();
+        StatisticsSupport.EnsureNoDuplicateOutputNames(summarySpecs, "summaryFields", "summary field");
+        StatisticsSupport.EnsureNoOutputCollisions(summarySpecs, [.. frequencyFields, "FREQUENCY"]);
+        return summaryFields;
     }
 
     private sealed class Group

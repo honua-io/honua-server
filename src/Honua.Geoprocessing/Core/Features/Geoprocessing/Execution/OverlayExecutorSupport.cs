@@ -206,6 +206,37 @@ internal static class OverlayExecutorSupport
         }
     }
 
+    // One overlay field name per source field for the whole operation, prefixing only fields
+    // that collide with any input field or an earlier output name so every row shares one schema.
+    public static Dictionary<string, string> CollisionPrefixedOverlayNames(
+        FeatureCollection overlay,
+        FeatureCollection input,
+        string prefix)
+    {
+        var reservedNames = input
+            .Where(feature => feature.Attributes is not null)
+            .SelectMany(feature => feature.Attributes.GetNames())
+            .ToHashSet(StringComparer.Ordinal);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in overlay.Where(feature => feature.Attributes is not null).SelectMany(feature => feature.Attributes.GetNames()))
+        {
+            if (names.ContainsKey(name))
+            {
+                continue;
+            }
+
+            var key = name;
+            while (!reservedNames.Add(key))
+            {
+                key = prefix + key;
+            }
+
+            names[name] = key;
+        }
+
+        return names;
+    }
+
     // One overlay field name per source field for the whole operation, prefixed and unique across input and overlay fields.
     public static Dictionary<string, string> PrefixedOverlayNames(FeatureCollection overlay, FeatureCollection input, string prefix)
     {
