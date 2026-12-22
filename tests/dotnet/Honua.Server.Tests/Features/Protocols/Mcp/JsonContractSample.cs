@@ -39,8 +39,8 @@ internal static class JsonContractSample
             return CreateDictionary(map, content, depth);
         }
 
-        return FindGeneric(type, typeof(IEnumerable<>)) is { } sequence
-            ? CreateSequence(type, sequence.GetGenericArguments()[0], content, depth)
+        return FindGeneric(type, typeof(IEnumerable<>)) is not null
+            ? CreateSequence(type, content, depth)
             : CreateModel(type, content, depth);
     }
 
@@ -79,8 +79,9 @@ internal static class JsonContractSample
         return dictionary;
     }
 
-    private static object CreateSequence(Type declared, Type element, SampleContent content, int depth)
+    private static object CreateSequence(Type declared, SampleContent content, int depth)
     {
+        var element = FindGeneric(declared, typeof(IEnumerable<>))!.GetGenericArguments()[0];
         var items = Array.CreateInstance(element, depth < MaxDepth ? 1 : 0);
         if (items.Length > 0)
         {

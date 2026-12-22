@@ -34,7 +34,7 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         using (var second = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, sharedId)))
         {
             second.Be400BadRequest();
-            (await second.Content.ReadAsStringAsync()).Should().Contain("esriRelationshipId").And.Contain("is free");
+            (await second.Content.ReadAsStringAsync()).Should().Contain("GeoServices relationship id").And.Contain("is free");
         }
 
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before.Etag);
@@ -98,21 +98,8 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
     public async Task PutRelationships_ServiceAlreadyHasASharedId_OpensAndAllowsUnrelatedEditsAndTheRepair()
     {
-        PrepareRelationshipBatchGraph();
         using var client = _fixture.CreateAdminClient();
-        using (var first = await PutRelationshipAsync(client, 0, OriginRelationship(relatedLayer: 1, 0)))
-        {
-            first.Be200Ok();
-        }
-
-        var saved = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var stored = saved.Resources.Single(resource => resource.Metadata.Id == "res-layer-0").Relationships[0];
-        SetRelationshipBatchGraph(saved with
-        {
-            Resources = [.. saved.Resources.Select(resource => resource.Metadata.Id == "res-layer-1"
-                ? resource with { Relationships = [stored with { RelatedResourceId = "res-layer-2" }] }
-                : resource)],
-        });
+        await StoreSharedRelationshipIdAsync(client);
 
         using (var root = await client.GetAsync("/rest/services/test/FeatureServer?f=json"))
         using (var body = JsonDocument.Parse(await root.Content.ReadAsStringAsync()))
@@ -131,6 +118,22 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
             rename.Be200Ok();
         }
 
+        using (var repair = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 1)))
+        {
+            repair.Be200Ok();
+        }
+
+        await AssertServiceListsRelationshipsAsync(client, 3);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    public async Task PutRelationships_ServiceAlreadyHasASharedId_RefusesFurtherClashes()
+    {
+        using var client = _fixture.CreateAdminClient();
+        await StoreSharedRelationshipIdAsync(client);
+
         using (var anotherClash = await PutRelationshipAsync(client, 0, OriginRelationship(relatedLayer: 2, 0)))
         {
             anotherClash.Be400BadRequest();
@@ -141,13 +144,6 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         {
             duplicate.Be400BadRequest();
         }
-
-        using (var repair = await PutRelationshipAsync(client, 1, OriginRelationship(relatedLayer: 2, 1)))
-        {
-            repair.Be200Ok();
-        }
-
-        await AssertServiceListsRelationshipsAsync(client, 3);
     }
 
     [IntegrationTest]
@@ -168,6 +164,25 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
 
         first.Be200Ok();
         second.Be200Ok();
+    }
+
+    // Layers 0 and 1 both hold relationship id 0, as a graph saved before the ids were checked can.
+    private async Task StoreSharedRelationshipIdAsync(HttpClient client)
+    {
+        PrepareRelationshipBatchGraph();
+        using (var first = await PutRelationshipAsync(client, 0, OriginRelationship(relatedLayer: 1, 0)))
+        {
+            first.Be200Ok();
+        }
+
+        var saved = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var stored = saved.Resources.Single(resource => resource.Metadata.Id == "res-layer-0").Relationships[0];
+        SetRelationshipBatchGraph(saved with
+        {
+            Resources = [.. saved.Resources.Select(resource => resource.Metadata.Id == "res-layer-1"
+                ? resource with { Relationships = [stored with { RelatedResourceId = "res-layer-2" }] }
+                : resource)],
+        });
     }
 
     private static LayerRelationshipUpdateItem OriginRelationship(

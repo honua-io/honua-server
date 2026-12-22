@@ -30,9 +30,9 @@ internal static class ServiceRelationshipIdRule
                     .Select(FeatureServerEndpoints.EffectiveRelationshipId)
                     .ToHashSet();
                 var freeId = Enumerable.Range(0, usedIds.Count + 1).First(id => !usedIds.Contains(id));
-                return $"Relationship '{clash.RelationshipId}' resolves to esriRelationshipId {clash.Id}, which a different relationship in "
-                    + $"service '{service.EffectivePublicName}' already uses. Relationship ids are shared by all layers of a service. "
-                    + $"Set another esriRelationshipId; {freeId} is free.";
+                return $"Relationship '{clash.RelationshipId}' resolves to GeoServices relationship id {clash.Id}, which a different relationship in "
+                    + $"service '{service.EffectivePublicName}' already uses. These ids are shared by all layers of a service. "
+                    + $"Set another id; {freeId} is free.";
             }
         }
 

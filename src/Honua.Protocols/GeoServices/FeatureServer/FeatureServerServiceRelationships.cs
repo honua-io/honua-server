@@ -48,7 +48,13 @@ internal static partial class FeatureServerEndpoints
             }
             else
             {
-                clashes.Add(new RelationshipIdClash(id, declaration.Relationship.Id, declaration.Class, existing.Class));
+                clashes.Add(new RelationshipIdClash
+                {
+                    Id = id,
+                    RelationshipId = declaration.Relationship.Id,
+                    Class = declaration.Class,
+                    EstablishedClass = existing.Class
+                });
             }
         }
 
@@ -90,14 +96,21 @@ internal static partial class FeatureServerEndpoints
     private static RelationshipDeclaration ToDeclaration(
         VisibleResource local, VisibleResource related, MetadataV2Relationship relationship)
     {
-        var destinationSide = IsDestinationRelationshipRole(MapEsriRelationshipRole(relationship.Role));
+        var destinationSide = IsDestinationRelationshipRole(relationship.Role);
         var (origin, destination) = destinationSide ? (related, local) : (local, related);
         var (originPrimaryKey, originForeignKey) = destinationSide
             ? (relationship.DestinationField, relationship.OriginField)
             : (relationship.OriginField, relationship.DestinationField);
-        return new RelationshipDeclaration(relationship, origin, destination, destinationSide, new ServiceRelationshipClassIdentity(
-            origin.Resource.Metadata.Id, destination.Resource.Metadata.Id, originPrimaryKey, originForeignKey,
-            MapEsriCardinality(relationship.Cardinality), relationship.Composite));
+        return new RelationshipDeclaration
+        {
+            Relationship = relationship,
+            Origin = origin,
+            Destination = destination,
+            DestinationSide = destinationSide,
+            Class = new ServiceRelationshipClassIdentity(
+                origin.Resource.Metadata.Id, destination.Resource.Metadata.Id, originPrimaryKey, originForeignKey,
+                MapEsriCardinality(relationship.Cardinality), relationship.Composite)
+        };
     }
 
     private static ServiceRelationshipInfo ToServiceRelationship(RelationshipDeclaration declaration) => new()
@@ -126,8 +139,16 @@ internal static partial class FeatureServerEndpoints
     internal sealed record ServiceRelationships(ServiceRelationshipInfo[] Classes, IReadOnlyList<RelationshipIdClash> Clashes);
 
     // A declaration whose id already names a different relationship class of the same service.
-    internal sealed record RelationshipIdClash(
-        int Id, string RelationshipId, ServiceRelationshipClassIdentity Class, ServiceRelationshipClassIdentity EstablishedClass);
+    internal sealed record RelationshipIdClash
+    {
+        public required int Id { get; init; }
+
+        public required string RelationshipId { get; init; }
+
+        public required ServiceRelationshipClassIdentity Class { get; init; }
+
+        public required ServiceRelationshipClassIdentity EstablishedClass { get; init; }
+    }
 
     internal sealed record ServiceRelationshipClassIdentity(
         string OriginResourceId, string DestinationResourceId, string OriginPrimaryKey,
@@ -135,7 +156,16 @@ internal static partial class FeatureServerEndpoints
 
     private readonly record struct VisibleResource(int LayerId, MetadataV2Object Resource);
 
-    private sealed record RelationshipDeclaration(
-        MetadataV2Relationship Relationship, VisibleResource Origin, VisibleResource Destination,
-        bool DestinationSide, ServiceRelationshipClassIdentity Class);
+    private sealed record RelationshipDeclaration
+    {
+        public required MetadataV2Relationship Relationship { get; init; }
+
+        public required VisibleResource Origin { get; init; }
+
+        public required VisibleResource Destination { get; init; }
+
+        public required bool DestinationSide { get; init; }
+
+        public required ServiceRelationshipClassIdentity Class { get; init; }
+    }
 }
