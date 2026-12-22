@@ -143,25 +143,27 @@ internal static class MultidimensionalCoverageEndpoints
         var registrations = await store.ListByLayerAsync(layerId.Value, cancellationToken).ConfigureAwait(false);
         MultidimensionalCoverageLog.Listed(logger, registrations.Length, layerId.Value);
 
-        var responses = registrations.Select(ToResponse).ToArray();
+        var responses = registrations.Select(static r => ToResponse(r)).ToArray();
         return Results.Json(
             responses,
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageRegistrationResponseArray);
     }
 
     private static async Task<IResult> HandleGet(
-        long id,
+        HttpContext context,
         [FromServices] IMultidimensionalCoverageStore store,
         CancellationToken cancellationToken)
     {
+        var id = Convert.ToInt64(context.Request.RouteValues["id"], System.Globalization.CultureInfo.InvariantCulture);
         var registration = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
         if (registration is null)
         {
             return TypedResults.NotFound();
         }
 
+        var derivedLinks = await ResolveDerivedLinksAsync(context, registration, cancellationToken).ConfigureAwait(false);
         return Results.Json(
-            ToResponse(registration),
+            ToResponse(registration, derivedLinks),
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageRegistrationResponse);
     }
 
@@ -205,20 +207,15 @@ internal static class MultidimensionalCoverageEndpoints
         var jobQueue = context.RequestServices.GetService<IJobQueue>();
         if (jobStore is null || jobQueue is null)
         {
-            return Results.Problem(
-                title: "Coverage scan unavailable",
-                detail: JobSubstrateUnavailableDetail,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ScanUnavailable(JobSubstrateUnavailableDetail);
         }
 
         // The scan is queued on the local queue, so a native workload on a remote backend cannot run it.
         var availability = context.RequestServices.GetRequiredService<RuntimeProfileAvailability>();
         if (!await availability.LocalQueueServesAsync(RuntimeProfiles.Native, cancellationToken).ConfigureAwait(false))
         {
-            return Results.Problem(
-                title: "Coverage scan unavailable",
-                detail: RuntimeProfileAvailability.DescribeMissingWorker(MultidimCoverageScanJob.ProcessId, RuntimeProfiles.Native),
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ScanUnavailable(
+                RuntimeProfileAvailability.DescribeMissingWorker(MultidimCoverageScanJob.ProcessId, RuntimeProfiles.Native));
         }
 
         var submission = new MultidimCoverageScanSubmission
@@ -242,6 +239,12 @@ internal static class MultidimensionalCoverageEndpoints
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageScanJobResponse,
             statusCode: StatusCodes.Status202Accepted);
     }
+
+    private static IResult ScanUnavailable(string detail)
+        => Results.Problem(
+            title: "Coverage scan unavailable",
+            detail: detail,
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static async Task<IResult> HandleScanJobStatus(
         string jobId,
@@ -298,7 +301,8 @@ internal static class MultidimensionalCoverageEndpoints
             var registration = await MaterializeCompletedScanAsync(context, job, registrationId).ConfigureAwait(false);
             if (registration is not null)
             {
-                response = response with { Coverage = ToResponse(registration) };
+                var derivedLinks = await ResolveDerivedLinksAsync(context, registration, cancellationToken).ConfigureAwait(false);
+                response = response with { Coverage = ToResponse(registration, derivedLinks) };
             }
         }
 
@@ -402,7 +406,41 @@ internal static class MultidimensionalCoverageEndpoints
             && snapshot.ResolveStorageLayerId(publication, resource: null) == layerId);
     }
 
-    private static MultidimensionalCoverageRegistrationResponse ToResponse(MultidimensionalCoverageRegistration reg)
+    private static async Task<MultidimensionalCoverageDerivedLinks?> ResolveDerivedLinksAsync(
+        HttpContext context,
+        MultidimensionalCoverageRegistration registration,
+        CancellationToken cancellationToken)
+    {
+        var zarrStore = context.RequestServices.GetService<IZarrStore>();
+        if (zarrStore is null)
+        {
+            return null;
+        }
+
+        var candidates = await zarrStore.ListByLayerAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
+        var derived = MultidimensionalScanDocumentBuilder.FindDerivedZarr(registration, candidates);
+        if (derived is null)
+        {
+            return null;
+        }
+
+        string? serviceId = null;
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is not null)
+        {
+            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var publication = snapshot.Graph.Publications.FirstOrDefault(pub =>
+                snapshot.IsRoutable(pub)
+                && snapshot.ResolveStorageLayerId(pub, resource: null) == registration.LayerId);
+            serviceId = publication?.ServiceId;
+        }
+
+        return MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId);
+    }
+
+    private static MultidimensionalCoverageRegistrationResponse ToResponse(
+        MultidimensionalCoverageRegistration reg,
+        MultidimensionalCoverageDerivedLinks? derivedLinks = null)
     {
         var status = reg.Metadata is null && reg.MetadataScannedAt is null
             ? ReaderNotEnabledStatus
@@ -423,7 +461,9 @@ internal static class MultidimensionalCoverageEndpoints
             VariableCount = reg.Metadata?.Variables.Count,
             MetadataScannedAt = reg.MetadataScannedAt,
             Status = status,
-            CreatedAt = reg.CreatedAt
+            CreatedAt = reg.CreatedAt,
+            ScanDocument = MultidimensionalScanDocumentBuilder.BuildDocument(reg.Metadata),
+            DerivedLinks = derivedLinks,
         };
     }
 }

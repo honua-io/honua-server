@@ -578,8 +578,7 @@ public sealed class ExecutionAdmissionMultiNodeTests
             ExecutorOptions,
             store,
             queue,
-            admissionEvaluator: admission.Evaluator,
-            admissionCoordinator: admission.Coordinator,
+            admissionEvaluator: admission.Evaluator, admissionCoordinator: admission.Coordinator,
             workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
 
         var node = new Node(name, service, enqueued);

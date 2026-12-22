@@ -148,12 +148,12 @@ internal static class RasterGpuRoutingPolicy
     public static bool IsComputeHeavy(string? processId)
         => !string.IsNullOrWhiteSpace(processId) && Tier1ComputeHeavyProcesses.Contains(processId);
 
-    // Whether the plan can still be routed to the GPU runtime once its raster sizes are known.
-    public static bool MayRouteToGpu(AnalysisPlan plan, GpuPacksOptions options, bool isEntitled)
+    // Whether an entitled caller's plan can still be routed to the GPU runtime once its raster sizes are known.
+    public static bool MayRouteToGpu(AnalysisPlan plan, GpuPacksOptions options)
     {
         var target = plan.Steps.FirstOrDefault(static step =>
             step.Kind == AnalysisPlanStepKind.Geoprocess && !string.IsNullOrWhiteSpace(step.ProcessId));
-        if (target is null || !options.Enabled || !options.RasterGpuEnabled || !isEntitled || !IsImplemented(target.ProcessId))
+        if (target is null || !options.Enabled || !options.RasterGpuEnabled || !IsImplemented(target.ProcessId))
         {
             return false;
         }

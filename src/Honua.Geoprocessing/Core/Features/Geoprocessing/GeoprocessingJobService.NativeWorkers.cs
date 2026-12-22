@@ -13,8 +13,8 @@ internal sealed partial class GeoprocessingJobService
 {
     // The GPU route is chosen after the raster sizes are resolved, so the native worker is checked then.
     private bool MayRouteToGpuRuntime(AnalysisPlan plan)
-        => RasterGpuRoutingPolicy.MayRouteToGpu(
-            plan, _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions(), IsGpuRasterEntitled());
+        => IsGpuRasterEntitled()
+            && RasterGpuRoutingPolicy.MayRouteToGpu(plan, _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions());
 
     private async Task EnsureNativeWorkerAsync(
         AnalysisPlan plan, IProcessCatalog processCatalog, CancellationToken cancellationToken)

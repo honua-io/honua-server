@@ -188,7 +188,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         var feature = Feature("""{"parcel_id":"P9","value":9}""");
 
         await Task.WhenAll(Enumerable.Range(0, 8).Select(attempt =>
-            LoadAsync(loadMode, $"batch-{attempt * distinctBatches}", "parcel_id", feature)));
+            LoadAsync(Request(loadMode, $"batch-{attempt * distinctBatches}", "parcel_id"), feature)));
 
         Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target WHERE parcel_id = 'P9'"));
     }
@@ -199,8 +199,8 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         await CreateParcelsAsync();
 
         await Task.WhenAll(Enumerable.Range(0, 8).Select(attempt => LoadAsync(
-            attempt % 2 == 0 ? HonuaLayerLoadMode.Append : HonuaLayerLoadMode.Upsert,
-            "shared-batch", "parcel_id", Feature("""{"parcel_id":"P9"}"""))));
+            Request(attempt % 2 == 0 ? HonuaLayerLoadMode.Append : HonuaLayerLoadMode.Upsert, "shared-batch", "parcel_id"),
+            Feature("""{"parcel_id":"P9"}"""))));
 
         Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target WHERE parcel_id = 'P9'"));
     }
@@ -265,10 +265,12 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         => new(new NetTopologySuite.Geometries.Point(7, 8).AsBinary(), 4326, attributesJson);
 
     private Task<HonuaLayerSinkOutcome> UpsertAsync(string keyFields, params HonuaLayerSinkRow[] features)
-        => LoadAsync(HonuaLayerLoadMode.Upsert, Guid.NewGuid().ToString("N"), keyFields, features);
+        => LoadAsync(Request(HonuaLayerLoadMode.Upsert, Guid.NewGuid().ToString("N"), keyFields), features);
 
-    private Task<HonuaLayerSinkOutcome> LoadAsync(
-        HonuaLayerLoadMode loadMode, string batchId, string keyFields, params HonuaLayerSinkRow[] features)
+    private HonuaLayerSinkRequest Request(HonuaLayerLoadMode loadMode, string batchId, string keyFields)
+        => new(_schema, "target", "geom", 4326, loadMode, batchId, keyFields.Split(','));
+
+    private Task<HonuaLayerSinkOutcome> LoadAsync(HonuaLayerSinkRequest request, params HonuaLayerSinkRow[] features)
     {
         var customerTablesOnly = new ServiceCollection()
             .AddSingleton(Substitute.For<IServerOwnedTableCheck>())
@@ -276,11 +278,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
             .GetRequiredService<IServiceScopeFactory>();
         var sink = new PostgresHonuaLayerSink(
             fixture.DataSource, customerTablesOnly, new PostgresSchemaConfiguration("honua", _schema, [_schema]));
-        return sink.LoadAsync(
-            new HonuaLayerSinkRequest(
-                _schema, "target", "geom", 4326, loadMode, batchId, keyFields.Split(',')),
-            features,
-            CancellationToken.None);
+        return sink.LoadAsync(request, features, CancellationToken.None);
     }
 
     private Task<string?> ReadParcelsAsync(string filter) => ScalarAsync($"""

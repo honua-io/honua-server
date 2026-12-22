@@ -445,10 +445,10 @@ The substitution never applies to `telemetry.error_rate.query`, because an empty
 | `telemetry.max_staleness_seconds` | `300` | Freshness bound for Prometheus samples, in (0, 3600]. CloudWatch and Azure Monitor read only the last 300 seconds and reject this key at plan time. |
 | `telemetry.error_count.query` | — (none) | CloudWatch metric-math or Azure Monitor KQL query for the error *count* over the window, used in place of `telemetry.error_rate.query`. Divided by the sample count; an empty result with the sample floor met reads as 0 errors. Needs `telemetry.error_rate.threshold` and the sample floor. |
 | `telemetry.warmup_seconds` | preset (`120` for `honua-http`) | Bake time after the candidate first receives traffic, in (0, 21600]. |
-| `telemetry.evidence_grace_seconds` | `900` | How long missing or invalid evidence (provider outage, unconfigured connection, stale or ambiguous data, unreachable probe) is tolerated after warmup before the rollout is rolled back, in (0, 3600]. |
+| `telemetry.evidence_grace_seconds` | `900` | How long missing or invalid evidence (provider outage, unconfigured connection, stale or ambiguous data, unreachable probe) is tolerated before the rollout is rolled back, in (0, 3600]. Counted from the end of warmup, or from the last time the telemetry gate passed if that is later. |
 | `telemetry.exposure_deadline_seconds` | `1800` | How long a submitted rollout may wait for the candidate to receive traffic. Past it, the rollout is rolled back without the candidate ever being activated. In (0, 7200]. |
 
-Warmup and bake windows start when the backend first reports the candidate serving traffic, not when the operation was created. That exposure time is stored on the operation, so a control-plane restart or lease hand-off resumes the same window rather than restarting it. There is no path on which missing data promotes a rollout: before exposure it holds until the exposure deadline, and after exposure it holds until warmup plus the evidence grace, then rolls back.
+Warmup and bake windows start when the backend first reports the candidate serving traffic, not when the operation was created. That exposure time is stored on the operation, so a control-plane restart or lease hand-off resumes the same window rather than restarting it. There is no path on which missing data promotes a rollout: before exposure it holds until the exposure deadline, and after exposure it holds until evidence has been missing for the evidence grace, then rolls back.
 
 ## Promotion requirements
 
@@ -486,8 +486,9 @@ reports the window as a `protection` object on the operation:
 
 The window never commits on missing evidence. If the telemetry gate is still waiting for evidence when
 the window's deadline arrives, `protection.reasonCode` reads `telemetry-evidence-pending` and the
-operation stays in `observing`. It commits once the gate passes, and it rolls back once warmup plus
-`telemetry.evidence_grace_seconds` has elapsed without usable evidence.
+operation stays in `observing`. It commits once the gate passes, and it rolls back once
+`telemetry.evidence_grace_seconds` has elapsed without usable evidence, counted from the end of warmup
+or from the last time the gate passed.
 
 `protection.policyDigest` is a hash of the promotion/telemetry/rollback parameters in effect when the
 candidate was activated, so drifting that configuration mid-window is detectable; `protection.reasonCode`

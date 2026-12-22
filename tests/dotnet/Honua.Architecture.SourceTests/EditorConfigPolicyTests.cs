@@ -45,6 +45,8 @@ public sealed class EditorConfigPolicyTests
     private static readonly HashSet<(string Section, string Key)> AllowedScopedOverrides =
     [
         ("[tests/**/*.cs]", "dotnet_diagnostic.CA2000.severity"),
+        ("[tests/**/*.cs]", "dotnet_diagnostic.S2077.severity"),
+        ("[src/**/*.cs]", "dotnet_diagnostic.S2699.severity"),
         ("[src/**/*.cs]", "dotnet_diagnostic.S2925.severity"),
         ("[src/**/*.cs]", "dotnet_diagnostic.S3415.severity"),
     ];
