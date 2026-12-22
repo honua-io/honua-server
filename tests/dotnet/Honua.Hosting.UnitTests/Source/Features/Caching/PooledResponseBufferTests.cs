@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -13,6 +14,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Caching;
 
@@ -36,6 +38,43 @@ public sealed class PooledResponseBufferTests
         buffer.Write(expected.AsSpan(50_001));
 
         buffer.Length.Should().Be(expected.Length);
+        buffer.WrittenSpan.ToArray().Should().Equal(expected);
+    }
+
+    [UnitTest]
+    public void PooledByteBuffer_CustomPool_ReturnsEachRentalOnceOnGrowthAndDispose()
+    {
+        var pool = Substitute.For<ArrayPool<byte>>();
+        var first = new byte[16];
+        var second = new byte[32];
+        pool.Rent(16).Returns(first);
+        pool.Rent(32).Returns(second);
+
+        var buffer = new PooledByteBuffer(initialCapacity: 16, pool: pool);
+        buffer.WriteByte(42);
+        buffer.Write(new byte[16]);
+        buffer.WrittenSpan[0].Should().Be(42);
+        pool.Received(1).Return(first);
+        pool.DidNotReceive().Return(second);
+
+        buffer.Dispose();
+        buffer.Dispose();
+        pool.Received(1).Return(first);
+        pool.Received(1).Return(second);
+    }
+
+    [UnitTest]
+    public void PooledByteBuffer_GrowthBeyondCapacityHint_PreservesContents()
+    {
+        var pool = Substitute.For<ArrayPool<byte>>();
+        pool.Rent(Arg.Any<int>()).Returns(call => new byte[call.Arg<int>()]);
+        using var buffer = new PooledByteBuffer(pool, initialCapacity: 16, capacityHint: 33);
+        var expected = Enumerable.Range(0, 80).Select(index => (byte)index).ToArray();
+
+        buffer.Write(expected.AsSpan(0, 17));
+        pool.Received(1).Rent(33);
+        buffer.Write(expected.AsSpan(17));
+
         buffer.WrittenSpan.ToArray().Should().Equal(expected);
     }
 

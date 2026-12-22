@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
@@ -11,6 +12,65 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 [Trait("Component", "MapServer")]
 public sealed class Png8EncoderTests
 {
+    [UnitTheory]
+    [InlineData(0, 0x35af061eu)]
+    [InlineData(17, 0x60a4fb09u)]
+    [InlineData(256, 0x60e6bcaau)]
+    [InlineData(32769, 0x6a264942u)]
+    public void WriteChunk_Idat_WritesBigEndianCrcOverTypeAndPayload(int size, uint expectedCrc)
+    {
+        // Reference values from zlib.crc32 over IDAT followed by this byte sequence.
+        var data = new byte[size];
+        for (var i = 0; i < size; i++)
+        {
+            data[i] = unchecked((byte)(i * 37 + 5));
+        }
+
+        using var output = new MemoryStream();
+        PngChunks.WriteChunk(output, "IDAT"u8, data);
+
+        var chunk = output.ToArray();
+        chunk.Should().HaveCount(size + 12);
+        BinaryPrimitives.ReadUInt32BigEndian(chunk.AsSpan(size + 8)).Should().Be(expectedCrc);
+    }
+
+    [UnitTheory]
+    [InlineData(512)]
+    [InlineData(1024)]
+    public void Encode_NoisyPalette_PreservesPixelsAcrossBufferGrowth(int dimension)
+    {
+        var info = new SKImageInfo(dimension, dimension, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var random = new Random(512);
+        var pixels = new SKColor[info.Width * info.Height];
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            pixels[i] = new SKColor((byte)random.Next(256), 0, 0, 255);
+        }
+
+        using var bitmap = new SKBitmap(info) { Pixels = pixels };
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.DrawBitmap(bitmap, 0, 0);
+        _ = Png8Encoder.Encode(surface);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var png = Png8Encoder.Encode(surface);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        using var decoded = SKBitmap.Decode(png, info);
+        decoded.GetPixelSpan().SequenceEqual(bitmap.GetPixelSpan()).Should().BeTrue();
+        png.Length.Should().BeGreaterThan(pixels.Length);
+        if (dimension == 512)
+        {
+            allocated.Should().BeLessThan(pixels.Length + png.Length + 64 * 1024L,
+                "only the palette indices and the returned PNG need frame-sized allocations after warmup within the pool limit");
+        }
+        else
+        {
+            allocated.Should().BeLessThan(2L * pixels.Length + png.Length + 128 * 1024L,
+                "a noisy 1024px map should need only one compression buffer above the pool limit");
+        }
+    }
+
     [UnitTest]
     public void Encode_ExactPalette_DoesNotAllocateAManagedRgbaFrame()
     {

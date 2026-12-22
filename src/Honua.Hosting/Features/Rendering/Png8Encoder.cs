@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.IO.Compression;
+using Honua.Infrastructure.Helpers;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
@@ -9,6 +11,11 @@ namespace Honua.Infrastructure.Rendering;
 internal static class Png8Encoder
 {
     private const int MaxPaletteEntries = 256;
+    private const int MaxPooledBytes = 512 * 1024;
+
+    // Keep less than 4 MiB of idle compression buffers across all workers, even after large maps.
+    private static readonly ArrayPool<byte> CompressionPool = ArrayPool<byte>.Create(
+        maxArrayLength: MaxPooledBytes, maxArraysPerBucket: 4);
 
     internal static byte[] Encode(SKSurface surface)
     {
@@ -81,7 +88,11 @@ internal static class Png8Encoder
     private static void WriteIdatChunk(MemoryStream output, byte[] indices, int width)
     {
         var height = indices.Length / width;
-        using var idatBuffer = new MemoryStream();
+        // Fastest zlib can expand noisy data by over 5%. Leave 10% headroom on large maps
+        // without reserving an entire frame for compressible content.
+        var scanlineBytes = indices.Length + height;
+        var capacityHint = scanlineBytes > MaxPooledBytes ? scanlineBytes + scanlineBytes / 10 : 0;
+        using var idatBuffer = new PooledByteBuffer(CompressionPool, capacityHint: capacityHint);
         using (var zlib = new ZLibStream(idatBuffer, CompressionLevel.Fastest, leaveOpen: true))
         {
             var row = new byte[width + 1];
@@ -93,7 +104,7 @@ internal static class Png8Encoder
             }
         }
 
-        var compressed = idatBuffer.GetBuffer().AsSpan(0, checked((int)idatBuffer.Length));
+        var compressed = idatBuffer.WrittenSpan;
         // IDAT and IEND each need 12 bytes for length, type and CRC.
         output.Capacity = checked((int)output.Length + compressed.Length + 24);
         PngChunks.WriteChunk(output, "IDAT"u8, compressed);
