@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -372,7 +373,8 @@ internal static partial class FeatureServerEndpoints
         var mayHaveCommitted = false;
         try
         {
-            var queryResult = await prepared!.Reader.QueryAsync(prepared.StorageLayerId, prepared.Query, cancellationToken).ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(prepared!.Publication);
+            var queryResult = await prepared.Reader.QueryAsync(prepared.StorageLayerId, prepared.Query, cancellationToken).ConfigureAwait(false);
             if (queryResult.HasMoreResults)
             {
                 return StandardErrorHelpers.CreateBadRequest(
@@ -494,7 +496,10 @@ internal static partial class FeatureServerEndpoints
         IFeatureReader Reader,
         int StorageLayerId,
         FeatureQuery Query,
-        string ObjectIdFieldName);
+        string ObjectIdFieldName)
+    {
+        public required MetadataV2Layer Publication { get; init; }
+    }
 
     private static async Task<(PreparedFilteredDeleteQuery? Prepared, IResult? Error)> TryPrepareFilteredDeleteQueryAsync(
         string serviceId,
@@ -629,7 +634,10 @@ internal static partial class FeatureServerEndpoints
             ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
             : narrowed.Query;
 
-        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName), null);
+        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName)
+        {
+            Publication = publication
+        }, null);
     }
 
     private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
