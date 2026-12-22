@@ -98,8 +98,8 @@ internal sealed class MetadataReleaseDataJobDispatcher(
     IExecutionJobStore jobStore,
     IEnumerable<IBatchComputeBackend> backends) : IMetadataReleaseDataJobDispatcher
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(10);
+    internal TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(250);
+    internal TimeSpan MaxWait { get; init; } = TimeSpan.FromMinutes(10);
 
     public async Task<bool> DispatchAndAwaitAsync(
         MetadataReleaseExecutionPlan plan,
@@ -161,10 +161,43 @@ internal sealed class MetadataReleaseDataJobDispatcher(
 
             if (DateTimeOffset.UtcNow > deadline)
             {
+                await RequestCancellationBestEffortAsync(jobStore, jobOperationId).ConfigureAwait(false);
                 throw new TimeoutException($"Data-populate job '{jobOperationId}' did not complete within {MaxWait}.");
             }
 
             await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RequestCancellationBestEffortAsync(IExecutionJobStore jobStore, string jobOperationId)
+    {
+        using var cancelCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var current = await jobStore.GetAsync(jobOperationId, cancelCts.Token).ConfigureAwait(false);
+                if (current is null || current.Status.IsTerminal() || current.CancellationRequestedAt.HasValue)
+                {
+                    return;
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                var cancelling = current with
+                {
+                    CancellationRequestedAt = now,
+                    UpdatedAt = now,
+                    CurrentPhase = "Cancellation requested (metadata release ETL poll timed out)."
+                };
+                if (await jobStore.TrySetAsync(cancelling, cancellationToken: cancelCts.Token).ConfigureAwait(false))
+                {
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Best-effort cancellation before surfacing TimeoutException so the caller still abandons the candidate.
         }
     }
 

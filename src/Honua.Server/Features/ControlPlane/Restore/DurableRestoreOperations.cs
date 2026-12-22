@@ -269,7 +269,25 @@ internal sealed partial class DurableRestoreWorker(
         {
             Log.ReconcileFailed(logger, ex.GetType().Name);
             var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
-            if (record is not null) await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
+            if (record is null
+                || record.Status is WorkflowOperationStatus.Succeeded
+                    or WorkflowOperationStatus.Failed
+                    or WorkflowOperationStatus.ManualInterventionRequired)
+            {
+                return;
+            }
+
+            if (record.PreMigrationRestore?.Phase is "queued"
+                    or "awaiting-local-deploy"
+                    or "awaiting-rds"
+                    or "awaiting-compatible-deploy"
+                    or "awaiting-deploy"
+                && ReleaseReconciliationTransientErrors.IsTransient(ex, outerCancellationRequested: false))
+            {
+                return;
+            }
+
+            await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {

@@ -70,6 +70,14 @@ internal sealed partial class CoordinatedReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
+            if (ReleaseReconciliationTransientErrors.IsTransient(
+                ex,
+                callerCancellation.IsCancellationRequested || reconciliationCancellation.IsCancellationRequested))
+            {
+                Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
+                throw;
+            }
+
             await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
             throw;
         }
@@ -669,6 +677,9 @@ internal sealed partial class CoordinatedReleaseReconciler(
 
         [LoggerMessage(9143, LogLevel.Debug, "Coordinated release reconciliation lease was lost for operation {OperationId}.")]
         public static partial void CoordinatedReleaseLeaseLost(ILogger logger, string operationId);
+
+        [LoggerMessage(9145, LogLevel.Warning, "Coordinated release reconciliation for operation {OperationId} hit a transient failure ({ExceptionType}); deferring to the next cycle.")]
+        public static partial void CoordinatedReleaseDeferred(ILogger logger, string operationId, string exceptionType);
     }
 
     internal static partial class BackgroundLog

@@ -272,16 +272,29 @@ internal sealed class CoordinatedMetadataStepExecutor(
             return;
         }
 
-        var metadata = await _workflowStore.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
-        if (metadata is null || metadata.MetadataRelease is null)
+        // Flip the metadata operation into RollbackRequested using optimistic concurrency and drive
+        // its reconciler so it reactivates the prior revision and executes the inverse script.
+        const int maxClaimAttempts = 5;
+        var claimed = false;
+        for (var attempt = 0; attempt < maxClaimAttempts; attempt++)
         {
-            return;
-        }
+            var metadata = await _workflowStore.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
+            if (metadata is null || metadata.MetadataRelease is null)
+            {
+                return;
+            }
 
-        // Flip the metadata operation into RollbackRequested and drive its reconciler so it reactivates
-        // the prior revision and executes the reversible inverse script. Idempotent.
-        if (metadata.Status is not (WorkflowOperationStatus.RolledBack or WorkflowOperationStatus.RollbackRequested))
-        {
+            if (metadata.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired)
+            {
+                return;
+            }
+
+            if (metadata.Status is WorkflowOperationStatus.RolledBack or WorkflowOperationStatus.RollbackRequested)
+            {
+                claimed = true;
+                break;
+            }
+
             var rollbackRequested = metadata with
             {
                 Status = WorkflowOperationStatus.RollbackRequested,
@@ -289,7 +302,16 @@ internal sealed class CoordinatedMetadataStepExecutor(
                 CurrentPhase = "Coordinated rollback unwinding the metadata/schema step.",
                 MetadataRelease = metadata.MetadataRelease with { CurrentStage = MetadataReleaseStage.RollbackRequested }
             };
-            await _workflowStore.SetAsync(rollbackRequested, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (await _workflowStore.TrySetAsync(rollbackRequested, cancellationToken: cancellationToken).ConfigureAwait(false))
+            {
+                claimed = true;
+                break;
+            }
+        }
+
+        if (!claimed)
+        {
+            throw new TimeoutException($"Timed out requesting rollback on metadata release '{childOperationId}' after {maxClaimAttempts} version conflicts.");
         }
 
         await metadataReconciler.ReconcileMetadataReleaseAsync(childOperationId, cancellationToken).ConfigureAwait(false);

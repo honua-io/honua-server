@@ -406,7 +406,8 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
                 Status = operation.Status,
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = operation.ObservedState,
-                Message = "Lambda alias rollback failed due to a transient AWS error. The reconciler will retry on a bounded budget before escalating for manual intervention."
+                Message = "Lambda alias rollback failed due to a transient AWS error. The reconciler will retry on a bounded budget before escalating for manual intervention.",
+                IsTransientFailure = true
             };
         }
     }

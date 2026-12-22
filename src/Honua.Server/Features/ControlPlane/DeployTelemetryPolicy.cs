@@ -520,6 +520,11 @@ internal sealed record DeployTelemetryPolicy
 
     private static DeployTelemetryPolicy CreateCanaryPreset(IReadOnlyDictionary<string, string> parameters, string presetName)
     {
+        var hasCanarySignal = Get(parameters, "telemetry.prometheus.canary_selector") != null
+            || Get(parameters, "telemetry.prometheus.canary_job") != null;
+        var usedAggregateFallback = !hasCanarySignal
+            && (Get(parameters, "telemetry.prometheus.selector") != null
+                || Get(parameters, "telemetry.prometheus.job") != null);
         var selector = BuildPrometheusSelector(
             parameters,
             selectorKey: "telemetry.prometheus.canary_selector",
@@ -530,7 +535,10 @@ internal sealed record DeployTelemetryPolicy
 
         return string.IsNullOrWhiteSpace(selector)
             ? InvalidPreset($"Deploy telemetry policy '{presetName}' requires a canary Prometheus selector or canary job.")
-            : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(3), minimumSampleCount: 10) with { IsCandidateScoped = true };
+            : CreateHonuaHttpPolicy(selector, warmupDuration: TimeSpan.FromMinutes(3), minimumSampleCount: 10) with
+            {
+                IsCandidateScoped = !usedAggregateFallback
+            };
     }
 
     private static DeployTelemetryPolicy CreateHonuaHttpPolicy(

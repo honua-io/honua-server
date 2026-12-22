@@ -1462,7 +1462,8 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             Status = operation.Status,
             ProviderOperationId = operation.ProviderOperationId,
             ObservedRevision = operation.ObservedState,
-            Message = message
+            Message = message,
+            IsTransientFailure = true
         };
 
     private static DeployObservation SanitizedFailure(WorkflowOperationRecord operation, Exception ex)

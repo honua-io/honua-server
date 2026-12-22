@@ -333,6 +333,21 @@ internal sealed partial class DeployWorkflowReconciler(
             updated = updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
         }
 
+        if (operation.Status == WorkflowOperationStatus.RollbackRequested &&
+            updated.Status is not (WorkflowOperationStatus.RollbackRequested
+                or WorkflowOperationStatus.RolledBack
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired))
+        {
+            updated = updated with
+            {
+                Status = WorkflowOperationStatus.RollbackRequested,
+                CompletedAt = null,
+                CurrentPhase = operation.CurrentPhase,
+                ErrorMessage = operation.ErrorMessage
+            };
+        }
+
         return updated;
     }
 
