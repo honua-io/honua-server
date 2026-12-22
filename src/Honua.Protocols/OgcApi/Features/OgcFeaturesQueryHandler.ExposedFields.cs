@@ -98,13 +98,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     private static GeoJsonFeature ApplyExposedFields(
         GeoJsonFeature ogcFeature,
         ExposedFieldApplication application)
-    {
-        var (sourceAttributes, exposedFields, projectedProperties) = application;
-        return ogcFeature with
-        {
-            Properties = exposedFields.ProjectPreparedProperties(ogcFeature.Properties, sourceAttributes, projectedProperties)
-        };
-    }
+        => application.ExposedFields.ApplyTo(ogcFeature, application.SourceAttributes, application.ProjectedProperties);
 
     private enum SingleItemLoadError
     {

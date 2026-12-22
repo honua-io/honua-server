@@ -189,7 +189,7 @@ internal sealed class OgcExposedFieldMapping
         return ProjectPreparedProperties(physicalAttributes, physicalAttributes, allowedFields);
     }
 
-    public Dictionary<string, object?> ProjectPreparedProperties(
+    private Dictionary<string, object?> ProjectPreparedProperties(
         IReadOnlyDictionary<string, object?> prepared,
         IReadOnlyDictionary<string, object?> physicalAttributes,
         IReadOnlySet<string>? allowedFields)
@@ -211,6 +211,16 @@ internal sealed class OgcExposedFieldMapping
         AppendComputedProperties(projected, physicalAttributes, allowedFields);
         return projected;
     }
+
+    // Both the built properties and the projection use physical names. An alias may match another stored field.
+    public GeoJsonFeature ApplyTo(
+        GeoJsonFeature feature,
+        IReadOnlyDictionary<string, object?> physicalAttributes,
+        IReadOnlySet<string>? projectedProperties)
+        => feature with
+        {
+            Properties = ProjectPreparedProperties(feature.Properties, physicalAttributes, projectedProperties)
+        };
 
     public FilterExpression RewriteFilter(FilterExpression expression)
     {

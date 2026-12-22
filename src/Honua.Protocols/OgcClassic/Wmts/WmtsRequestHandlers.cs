@@ -108,7 +108,7 @@ internal static partial class WmtsRequestHandlers
         activity?.SetTag(HonuaTelemetry.Tags.Operation, "wmts");
 
         var loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
-        var logger = loggerFactory.CreateLogger("Honua.Protocols.Ogc.Classic.Wmts.WmtsRequestHandlers");
+        var logger = loggerFactory.CreateLogger(WmtsLoggerCategory);
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
 
         try
@@ -1355,6 +1355,12 @@ internal static partial class WmtsRequestHandlers
         var includeOperationsMetadata = sections.HasFlag(WmtsCapabilitiesSections.OperationsMetadata);
         var includeContents = sections.HasFlag(WmtsCapabilitiesSections.Contents);
         var includeThemes = sections.HasFlag(WmtsCapabilitiesSections.Themes);
+        PreparedWmtsCapabilitiesLayer[] preparedLayers = includeContents || includeThemes
+            ? await PrepareServiceWmtsCapabilitiesLayersAsync(
+                    request.HttpContext, new WmtsServiceLayers(visibleLayers, service.Metadata.Id), cancellationToken)
+                .ConfigureAwait(false)
+            : [];
+        visibleLayers = [.. preparedLayers.Select(static prepared => prepared.Layer)];
         var includeServiceMetadataUrl = sections == WmtsCapabilitiesSections.All;
 
         var normalizedBaseUrl = BaseUrlResolver.GetBaseUrl(request.HttpContext).TrimEnd('/');
@@ -1485,8 +1491,9 @@ internal static partial class WmtsRequestHandlers
                 }
             }
 
-            foreach (var layer in visibleLayers)
+            foreach (var prepared in preparedLayers)
             {
+                var layer = prepared.Layer;
                 var layerId = layer.Identifier;
                 var layerPath = Uri.EscapeDataString(layerId);
                 var isQueryable = IsWmtsLayerQueryable(layer);
@@ -1524,8 +1531,7 @@ internal static partial class WmtsRequestHandlers
                 foreach (var keywords in CatalogCapabilitiesXml.PrefixedKeywords(descriptive.Keywords, "http://www.opengis.net/ows/1.1"))
                     sb.AppendLine(keywords.ToString());
                 sb.Append("      <ows:Identifier>").Append(EscapeXml(layerId)).AppendLine("</ows:Identifier>");
-                await AppendWmtsWgs84BoundingBoxAsync(sb, layer, request.HttpContext, cancellationToken)
-                    .ConfigureAwait(false);
+                AppendWmtsWgs84BoundingBox(sb, prepared.BoundingBox);
                 sb.AppendLine("      <Style isDefault=\"true\">");
                 sb.AppendLine("        <ows:Identifier>default</ows:Identifier>");
                 // A legend is a swatch and label, never a world map tile. Reuse the
@@ -2433,72 +2439,6 @@ internal static partial class WmtsRequestHandlers
             sb.AppendLine("    </TileMatrixSet>");
         }
     }
-
-    private static async Task AppendWmtsWgs84BoundingBoxAsync(
-        StringBuilder sb,
-        WmtsLayer layer,
-        HttpContext context,
-        CancellationToken cancellationToken)
-    {
-        var boundingBox = await TryGetWmtsWgs84BoundingBoxAsync(
-                layer,
-                context,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (boundingBox is null)
-        {
-            return;
-        }
-
-        sb.AppendLine("      <ows:WGS84BoundingBox>");
-        sb.Append("        <ows:LowerCorner>").Append(boundingBox.Value.LowerCorner).AppendLine("</ows:LowerCorner>");
-        sb.Append("        <ows:UpperCorner>").Append(boundingBox.Value.UpperCorner).AppendLine("</ows:UpperCorner>");
-        sb.AppendLine("      </ows:WGS84BoundingBox>");
-    }
-
-    private static async Task<(string LowerCorner, string UpperCorner)?> TryGetWmtsWgs84BoundingBoxAsync(
-        WmtsLayer layer,
-        HttpContext context,
-        CancellationToken cancellationToken)
-    {
-        var resolved = await OgcClassicRasterSupport.TryResolveResourceExtentAsync(
-            context, new(layer.Resource, layer.StorageLayerId), cancellationToken).ConfigureAwait(false);
-        if (resolved is null)
-        {
-            return null;
-        }
-
-        var coordinateTransformService = context.RequestServices.GetService<ICoordinateTransformService>();
-        var transformedExtent = await OgcExtentTransformer
-            .TryTransformExtentToCrs84Async(
-                resolved.Value.West,
-                resolved.Value.South,
-                resolved.Value.East,
-                resolved.Value.North,
-                resolved.Value.Srid,
-                coordinateTransformService,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (transformedExtent is null)
-        {
-            return null;
-        }
-
-        var extent = TileExtent.ExpandDegenerateAxes(transformedExtent.Value, ResolveWmtsMaxZoom(context));
-        // ows:WGS84BoundingBox cannot cross the dateline; advertise the full longitude range.
-        var crossesDateline = extent.MinLon > extent.MaxLon;
-        var minLon = crossesDateline ? -180d : extent.MinLon;
-        var maxLon = crossesDateline ? 180d : extent.MaxLon;
-        var minLat = extent.MinLat;
-        var maxLat = extent.MaxLat;
-
-        return (
-            $"{FormatWmtsCoordinate(minLon)} {FormatWmtsCoordinate(minLat)}",
-            $"{FormatWmtsCoordinate(maxLon)} {FormatWmtsCoordinate(maxLat)}");
-    }
-
-    private static string FormatWmtsCoordinate(double value)
-        => value.ToString("0.###############", CultureInfo.InvariantCulture);
 
     private static int ResolveWmtsMaxZoom(HttpContext context)
     {
