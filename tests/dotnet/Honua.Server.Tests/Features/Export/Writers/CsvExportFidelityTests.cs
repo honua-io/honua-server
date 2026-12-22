@@ -7,6 +7,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using Feature = Honua.Core.Features.FeatureStore.Domain.Feature;
@@ -126,7 +127,7 @@ public sealed class CsvExportFidelityTests
         cells[6].Should().BeEmpty("a null attribute is an empty cell, not the text \"null\"");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task WriteAsync_FormulaInjectionStrings_AreNeutralizedWhileSignedNumbersRemainUnchanged()
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
