@@ -34,13 +34,13 @@ internal sealed partial class StreamingFileImportService
         }
 
         await using var transaction = await connection.BeginTransactionAsync(CancellationToken.None);
-        var scope = new ImportKeyScope(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table));
-        var stored = await WriteKeyFieldAsync(scope, key, CancellationToken.None);
+        var stored = await WriteKeyFieldAsync(
+            new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
         return stored ? [] : [$"The key field '{key.Name}' could not be recorded on the Dataset; name it again on the next import."];
     }
 
-    private async Task<bool> WriteKeyFieldAsync(ImportKeyScope scope, ImportKeyField key, CancellationToken cancellationToken)
+    private static async Task<bool> WriteKeyFieldAsync(ImportKeyScope scope, ImportKeyField key, CancellationToken cancellationToken)
     {
         if (!await ImportKeyFields.WriteAsync(scope, key, cancellationToken))
         {

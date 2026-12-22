@@ -480,7 +480,8 @@ internal sealed partial class StreamingFileImportService
         if (append.KeyField is { IsStored: false } newKey)
         {
             // A later attempt finds the rows and must find their key too: an append cannot set one on an existing Dataset.
-            await WriteKeyFieldAsync(transaction, (schemaName, liveTableName), newKey, cancellationToken);
+            await WriteKeyFieldAsync(
+                new(transaction, new(_schemaConfiguration.MetadataSchema, schemaName, liveTableName)), newKey, cancellationToken);
         }
 
         await InvokeCommitParticipantAsync(
