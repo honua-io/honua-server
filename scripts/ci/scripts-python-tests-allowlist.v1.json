@@ -32,7 +32,6 @@
     "scripts/docker/test_day2_chaos_and_recovery.py": "Pending P1.7 CI wiring.",
     "scripts/docker/test_is_deterministic_aot_failure.py": "Pending P1.7 CI wiring.",
     "scripts/docker/test_production_compose.py": "Pending P1.7 CI wiring.",
-    "scripts/evals/test_operator_doctor_eval.py": "Pending P1.7 CI wiring.",
     "scripts/qualification/test_metadata_release_installed.py": "Pending P1.7 CI wiring."
   }
 }
