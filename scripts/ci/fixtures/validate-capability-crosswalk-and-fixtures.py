@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate SDK provides/consumes crosswalk and raster/GP capability profile fixtures against live repo definitions."""
+"""Validate SDK provides/consumes crosswalk and capability profile fixtures against live repo definitions."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ KEYS_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-keys.v1.json"
 MANIFEST_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-manifest-crosswalk.v1.json"
 SDK_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "sdk-capability-crosswalk.v1.json"
 PROFILES_PATH = REPO_ROOT / "scripts" / "ci" / "fixtures" / "capabilities-raster-gp-profiles.v1.json"
+EXTENDED_PROFILES_PATH = REPO_ROOT / "scripts" / "ci" / "fixtures" / "capabilities-3d-warehouse-operate-profiles.v1.json"
 REASON_CODES_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityReasonCodes.cs"
 UNAVAILABLE_CODES_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityUnavailableCodes.cs"
 MATURITY_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityMaturity.cs"
@@ -26,9 +27,13 @@ CONST_STR_RE = re.compile(r'public\s+const\s+string\s+(\w+)\s*=\s*"([^"]+)"')
 ENUM_MEMBER_RE = re.compile(r"^\s*([A-Z][A-Za-z0-9_]*)\s*=\s*-?\d+\s*,?", re.MULTILINE)
 
 
-def load_live_references() -> dict[str, set[str]]:
+def load_live_references() -> dict[str, set[str] | dict[str, dict]]:
     cap_keys = {c["key"] for c in json.loads(KEYS_PATH.read_text(encoding="utf-8"))["capabilities"]}
-    manifest_ids = {e["manifestId"] for e in json.loads(MANIFEST_CW_PATH.read_text(encoding="utf-8"))["entries"]}
+    manifest_entries = {
+        e["manifestId"]: e
+        for e in json.loads(MANIFEST_CW_PATH.read_text(encoding="utf-8"))["entries"]
+    }
+    manifest_ids = set(manifest_entries.keys())
     reason_codes = set(dict(CONST_STR_RE.findall(REASON_CODES_CS.read_text(encoding="utf-8"))).values())
     unavailable_consts = dict(CONST_STR_RE.findall(UNAVAILABLE_CODES_CS.read_text(encoding="utf-8")))
     if "ErrorCode" in unavailable_consts:
@@ -38,6 +43,7 @@ def load_live_references() -> dict[str, set[str]]:
     return {
         "capabilityKeys": cap_keys,
         "manifestIds": manifest_ids,
+        "manifestEntries": manifest_entries,
         "reasonCodes": reason_codes,
         "dependencies": dependencies,
         "maturities": maturities,
@@ -117,7 +123,24 @@ def _validate_profile(profile: dict, refs: dict[str, set[str]]) -> list[str]:
     missing = [axis for axis in ("definition", "availability", "maturity", "certification") if axis not in profile]
     if missing:
         return [f"{pid}: missing axis {axis!r}" for axis in missing]
-    errors = _check_ref_pair(f"{pid}.definition", profile["definition"], refs)
+    definition = profile["definition"]
+    errors = _check_ref_pair(f"{pid}.definition", definition, refs)
+    manifest_id = definition.get("manifestId")
+    manifest_entries = refs.get("manifestEntries") or {}
+    if manifest_id is not None and manifest_id in manifest_entries:
+        expected = manifest_entries[manifest_id]
+        expected_cap = expected.get("capability")
+        if expected_cap and definition.get("capabilityKey") != expected_cap:
+            errors.append(
+                f"{pid}.definition: manifestId {manifest_id!r} maps to capability {expected_cap!r}, "
+                f"not {definition.get('capabilityKey')!r}"
+            )
+        expected_kind = expected.get("kind")
+        if expected_kind and definition.get("kind") != expected_kind:
+            errors.append(
+                f"{pid}.definition: manifestId {manifest_id!r} has kind {expected_kind!r}, "
+                f"not {definition.get('kind')!r}"
+            )
     if profile["maturity"] not in refs["maturities"]:
         errors.append(f"{pid}: unknown maturity {profile['maturity']!r}")
     if profile["certification"].get("evidenceStatus") not in VALID_EVIDENCE_STATUSES:
@@ -128,7 +151,11 @@ def _validate_profile(profile: dict, refs: dict[str, set[str]]) -> list[str]:
     return errors
 
 
-def validate_profiles(doc: dict, refs: dict[str, set[str]]) -> list[str]:
+def validate_profiles(
+    doc: dict,
+    refs: dict[str, set[str] | dict[str, dict]],
+    required_domains: tuple[str, ...] = ("raster", "gp"),
+) -> list[str]:
     errors: list[str] = []
     if not doc.get("schemaVersion"):
         errors.append("profiles fixture missing schemaVersion")
@@ -148,7 +175,7 @@ def validate_profiles(doc: dict, refs: dict[str, set[str]]) -> list[str]:
         state = (profile.get("availability") or {}).get("state")
         if domain and state:
             states_by_domain.setdefault(domain, set()).add(state)
-    for domain in ("raster", "gp"):
+    for domain in required_domains:
         if states_by_domain.get(domain) != {"available", "unavailable"}:
             errors.append(f"domain {domain!r} must include both available and unavailable profiles")
     if not any(
@@ -164,6 +191,7 @@ class CapabilityCrosswalkAndProfilesTests(unittest.TestCase):
         self.refs = load_live_references()
         self.sdk_cw = json.loads(SDK_CW_PATH.read_text(encoding="utf-8"))
         self.profiles = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
+        self.extended_profiles = json.loads(EXTENDED_PROFILES_PATH.read_text(encoding="utf-8"))
 
     def test_live_sdk_crosswalk_is_valid(self) -> None:
         self.assertEqual(validate_sdk_crosswalk(self.sdk_cw, self.refs), [])
@@ -177,6 +205,61 @@ class CapabilityCrosswalkAndProfilesTests(unittest.TestCase):
             if p["availability"].get("dependency") in known_deps
         }
         self.assertTrue({"system-database", "job-queue", "long-lived-host", "workflow-definition-store"}.issubset(used_known_deps))
+
+    def test_live_3d_warehouse_and_operate_profiles_are_valid(self) -> None:
+        self.assertEqual(
+            validate_profiles(
+                self.extended_profiles,
+                self.refs,
+                required_domains=("3d", "warehouse", "operate"),
+            ),
+            [],
+        )
+        known_deps = self.refs["dependencies"]
+        used_known_deps = {
+            p["availability"]["dependency"]
+            for p in self.extended_profiles["profiles"]
+            if p["availability"].get("dependency") in known_deps
+        }
+        self.assertIn("system-database", used_known_deps)
+        covered_keys = {p["definition"]["capabilityKey"] for p in self.extended_profiles["profiles"]}
+        self.assertTrue(
+            {
+                "serve.3d-tiles-scene",
+                "serve.i3s-scene",
+                "scene.catalog",
+                "scene.bim-ingest",
+                "provider.snowflake",
+                "provider.databricks",
+                "provider.redshift",
+                "admin.control-plane",
+                "operations.proposals",
+                "ops.health",
+                "ops.observability",
+            }.issubset(covered_keys)
+        )
+
+    def test_extended_profiles_reject_missing_domain_and_crosswalk_mismatch(self) -> None:
+        broken = copy.deepcopy(self.extended_profiles)
+        broken["profiles"] = [p for p in broken["profiles"] if p["domain"] != "warehouse"]
+        for p in broken["profiles"]:
+            if p["profileId"] == "operate.status.configured":
+                p["definition"]["capabilityKey"] = "ops.health"
+                p["definition"]["kind"] = "ProtocolOperation"
+        errors = validate_profiles(broken, self.refs, required_domains=("3d", "warehouse", "operate"))
+        self.assertTrue(any("domain 'warehouse'" in e for e in errors))
+        self.assertTrue(any("maps to capability 'admin.control-plane'" in e for e in errors))
+        self.assertTrue(any("has kind 'Feature'" in e for e in errors))
+
+    def test_extended_profiles_reject_bad_reason_bad_maturity_and_secret_leak(self) -> None:
+        broken = copy.deepcopy(self.extended_profiles)
+        broken["profiles"][1]["availability"]["reasonCode"] = "invented-reason"
+        broken["profiles"][1]["maturity"] = "SuperGA"
+        broken["profiles"][1]["scenario"] = "postgresql://user:pass@db/main"
+        errors = validate_profiles(broken, self.refs, required_domains=("3d", "warehouse", "operate"))
+        self.assertTrue(any("unknown reasonCode" in e for e in errors))
+        self.assertTrue(any("unknown maturity" in e for e in errors))
+        self.assertTrue(any("secret/connection-string" in e for e in errors))
 
     def test_sdk_crosswalk_rejects_unknown_key_and_unprovided_consume(self) -> None:
         broken = copy.deepcopy(self.sdk_cw)
@@ -218,11 +301,18 @@ def main(argv: list[str] | None = None) -> int:
     refs = load_live_references()
     errors = validate_sdk_crosswalk(json.loads(SDK_CW_PATH.read_text(encoding="utf-8")), refs)
     errors.extend(validate_profiles(json.loads(PROFILES_PATH.read_text(encoding="utf-8")), refs))
+    errors.extend(
+        validate_profiles(
+            json.loads(EXTENDED_PROFILES_PATH.read_text(encoding="utf-8")),
+            refs,
+            required_domains=("3d", "warehouse", "operate"),
+        )
+    )
     if errors:
         for err in errors:
             print(f"error: {err}", file=sys.stderr)
         return 1
-    print("OK: SDK capability crosswalk and raster/GP profile fixtures match live definitions.")
+    print("OK: SDK capability crosswalk and raster/GP/3D/warehouse/Operate profile fixtures match live definitions.")
     return 0
 
 

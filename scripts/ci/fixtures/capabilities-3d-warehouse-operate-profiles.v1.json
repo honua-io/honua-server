@@ -1,0 +1,345 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Representative configured and unconfigured capability profiles for 3D, warehouse, and Operate, modeling definition, effective availability, release maturity, and certification as four independent axes.",
+  "profiles": [
+    {
+      "profileId": "3d.tiles-scene.configured",
+      "domain": "3d",
+      "scenario": "Host with experimental 3D Tiles scene serving explicitly enabled and scene protocol profile active.",
+      "definition": {
+        "capabilityKey": "serve.3d-tiles-scene",
+        "manifestId": "serve.3d-tiles-scene",
+        "kind": "ProtocolOperation",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing",
+        "note": "Runtime availability does not imply verified certification; evidence status is tracked independently."
+      }
+    },
+    {
+      "profileId": "3d.tiles-scene.experimental-disabled",
+      "domain": "3d",
+      "scenario": "Default host profile with experimental 3D Tiles scene serving left off.",
+      "definition": {
+        "capabilityKey": "serve.3d-tiles-scene",
+        "manifestId": "serve.3d-tiles-scene",
+        "kind": "ProtocolOperation",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "experimental-disabled",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "3d.tiles-scene.profile-excluded",
+      "domain": "3d",
+      "scenario": "Deployment protocol profile excludes scene routes.",
+      "definition": {
+        "capabilityKey": "serve.3d-tiles-scene",
+        "manifestId": "serve.3d-tiles-scene",
+        "kind": "ProtocolOperation",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "protocol-profile-excluded",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "3d.i3s-scene.unlicensed",
+      "domain": "3d",
+      "scenario": "Community edition deployment with serve.i3s-scene experimental flag enabled but lacking Enterprise entitlement.",
+      "definition": {
+        "capabilityKey": "serve.i3s-scene",
+        "manifestId": "serve.i3s-scene",
+        "kind": "ProtocolOperation",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "license-required",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "3d.scene-catalog.configured",
+      "domain": "3d",
+      "scenario": "Host with experimental 3D scene catalog explicitly enabled and scene protocol profile active.",
+      "definition": {
+        "capabilityKey": "scene.catalog",
+        "manifestId": "scene.catalog",
+        "kind": "Feature",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "3d.bim-ingest.unlicensed",
+      "domain": "3d",
+      "scenario": "Community edition deployment requesting Enterprise-entitled CityGML/BIM scene ingest after enabling the experimental flag.",
+      "definition": {
+        "capabilityKey": "scene.bim-ingest",
+        "manifestId": "scene.bim-ingest",
+        "kind": "Feature",
+        "category": "scene"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "license-required",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "warehouse.snowflake.configured",
+      "domain": "warehouse",
+      "scenario": "Host built with additional data stores, Snowflake experimental gate and provider enabled, and provider registered in runtime inventory.",
+      "definition": {
+        "capabilityKey": "provider.snowflake",
+        "manifestId": "provider.snowflake",
+        "kind": "Feature",
+        "category": "provider"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing",
+        "note": "Availability of an experimental warehouse provider does not imply verified certification; evidence status is tracked independently."
+      }
+    },
+    {
+      "profileId": "warehouse.snowflake.experimental-disabled",
+      "domain": "warehouse",
+      "scenario": "Default host profile with the Snowflake experimental feature gate left off.",
+      "definition": {
+        "capabilityKey": "provider.snowflake",
+        "manifestId": "provider.snowflake",
+        "kind": "Feature",
+        "category": "provider"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "experimental-disabled",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "warehouse.databricks.configuration-disabled",
+      "domain": "warehouse",
+      "scenario": "Databricks experimental gate enabled while Databricks:Enabled is explicitly set to false.",
+      "definition": {
+        "capabilityKey": "provider.databricks",
+        "manifestId": "provider.databricks",
+        "kind": "Feature",
+        "category": "provider"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "warehouse.redshift.unlicensed",
+      "domain": "warehouse",
+      "scenario": "Community edition deployment requesting Enterprise-entitled Amazon Redshift provider after opting in.",
+      "definition": {
+        "capabilityKey": "provider.redshift",
+        "manifestId": "provider.redshift",
+        "kind": "Feature",
+        "category": "provider"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "license-required",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "warehouse.redshift.not-registered",
+      "domain": "warehouse",
+      "scenario": "Host compiled without additional data stores so the Amazon Redshift provider is absent from runtime registration.",
+      "definition": {
+        "capabilityKey": "provider.redshift",
+        "manifestId": "provider.redshift",
+        "kind": "Feature",
+        "category": "provider"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "capability-not-registered",
+        "dependency": null
+      },
+      "maturity": "Experimental",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "operate.status.configured",
+      "domain": "operate",
+      "scenario": "Default host profile exposing the server-authoritative /api/v1/operate/status surface.",
+      "definition": {
+        "capabilityKey": "admin.control-plane",
+        "manifestId": "operate.status",
+        "kind": "Feature",
+        "category": "operate"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing",
+        "note": "Availability and Implemented maturity do not imply verified certification; evidence status is tracked independently."
+      }
+    },
+    {
+      "profileId": "operate.proposals.configured",
+      "domain": "operate",
+      "scenario": "PostgreSQL/PostGIS host with system database composed so governed operation proposals persist durably.",
+      "definition": {
+        "capabilityKey": "operations.proposals",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "operate"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "operate.proposals.no-system-database",
+      "domain": "operate",
+      "scenario": "Host started without a PostgreSQL system database; proposal-requiring calls refuse with a typed dependency-unavailable receipt.",
+      "definition": {
+        "capabilityKey": "operations.proposals",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "operate"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "dependency-unavailable",
+        "dependency": "system-database"
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "operate.health.configured",
+      "domain": "operate",
+      "scenario": "Default host profile serving liveness and readiness health-check endpoints.",
+      "definition": {
+        "capabilityKey": "ops.health",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "ops"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": false,
+        "evidenceStatus": "not-required"
+      }
+    },
+    {
+      "profileId": "operate.observability.disabled",
+      "domain": "operate",
+      "scenario": "Deployment with optional metrics and monitoring export disabled by configuration.",
+      "definition": {
+        "capabilityKey": "ops.observability",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "ops"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": false,
+        "evidenceStatus": "not-required"
+      }
+    }
+  ]
+}
