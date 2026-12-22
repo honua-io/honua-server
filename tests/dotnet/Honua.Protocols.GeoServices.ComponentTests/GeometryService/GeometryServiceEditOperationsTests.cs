@@ -279,6 +279,72 @@ public sealed class GeometryServiceEditOperationsTests
     [IntegrationTest]
     [Operation(Operations.Offset)]
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_GeographicAt60NWithMetersUnit_MatchesGroundDistance()
+    {
+        var body = """
+        {
+            "geometries": {
+                "geometryType": "esriGeometryPolyline",
+                "geometries": [
+                    {"paths": [[[0,60],[0,60.01]]]}
+                ]
+            },
+            "sr": "4326",
+            "offsetDistance": 100,
+            "offsetUnit": "esriMeters",
+            "offsetHow": "esriGeometryOffsetRounded"
+        }
+        """;
+
+        using var requestContent = new StringContent(body, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            "/rest/services/Utilities/Geometry/GeometryServer/offset",
+            requestContent);
+
+        response.Be200Ok();
+        var result = JsonSerializer.Deserialize(
+            await response.Content.ReadAsStringAsync(), GeometryServiceJsonContext.Default.GeometryServiceResponse);
+        var x = result!.Geometries![0].GetProperty("paths")[0][0][0].GetDouble();
+        // At 60N, 100 m east is ~0.0017921 deg on WGS84 (isotropic equatorial scaling yields ~0.0008993 deg).
+        Math.Abs(x).Should().BeApproximately(0.0017921, 0.00002);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_WebMercatorAt60NWithMetersUnit_MatchesGroundDistance()
+    {
+        var body = """
+        {
+            "geometries": {
+                "geometryType": "esriGeometryPolyline",
+                "geometries": [
+                    {"paths": [[[0,8399737.89],[0,8400737.89]]]}
+                ]
+            },
+            "sr": "3857",
+            "offsetDistance": 100,
+            "offsetUnit": "esriMeters",
+            "offsetHow": "esriGeometryOffsetRounded"
+        }
+        """;
+
+        using var requestContent = new StringContent(body, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            "/rest/services/Utilities/Geometry/GeometryServer/offset",
+            requestContent);
+
+        response.Be200Ok();
+        var result = JsonSerializer.Deserialize(
+            await response.Content.ReadAsStringAsync(), GeometryServiceJsonContext.Default.GeometryServiceResponse);
+        var x = result!.Geometries![0].GetProperty("paths")[0][0][0].GetDouble();
+        // At 60N, sec(60N) = 2, so 100 ground meters is ~200 Mercator units.
+        Math.Abs(x).Should().BeApproximately(200.0, 2.0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
     public async Task Offset_PostPolygon_ShrinksArea()
     {
         var ring = await OffsetSquareAsync(offsetDistance: 1, offsetHow: "esriGeometryOffsetMitered");
