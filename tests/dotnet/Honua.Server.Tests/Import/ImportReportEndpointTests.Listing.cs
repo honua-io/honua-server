@@ -49,7 +49,13 @@ public sealed partial class ImportReportEndpointTests
     [Endpoint("POST /api/v1/admin/import/reports/{reportId}/acknowledge")]
     public async Task Attention_AbandonedRunningReports_AppearAndCanBeAcknowledged()
     {
-        var ids = new AbandonedFixtureIds($"stale-{Guid.NewGuid():N}", $"dead-{Guid.NewGuid():N}", $"active-{Guid.NewGuid():N}", NewTable());
+        var ids = new AbandonedFixtureIds
+        {
+            StaleId = $"stale-{Guid.NewGuid():N}",
+            DeadJobId = $"dead-{Guid.NewGuid():N}",
+            ActiveId = $"active-{Guid.NewGuid():N}",
+            Table = NewTable(),
+        };
         await SeedAbandonedReportFixturesAsync(ids);
 
         var attention = await AttentionReportIdsAsync();
@@ -68,7 +74,16 @@ public sealed partial class ImportReportEndpointTests
         afterAck.Should().NotContain(ids.DeadJobId);
     }
 
-    private readonly record struct AbandonedFixtureIds(string StaleId, string DeadJobId, string ActiveId, string Table);
+    private sealed class AbandonedFixtureIds
+    {
+        public required string StaleId { get; init; }
+
+        public required string DeadJobId { get; init; }
+
+        public required string ActiveId { get; init; }
+
+        public required string Table { get; init; }
+    }
 
     private async Task SeedAbandonedReportFixturesAsync(AbandonedFixtureIds ids)
     {
