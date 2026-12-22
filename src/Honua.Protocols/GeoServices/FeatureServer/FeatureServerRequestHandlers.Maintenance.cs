@@ -360,17 +360,15 @@ internal static partial class FeatureServerEndpoints
             var partition = AppendPartition.AddsOnly(features);
             if (appendOptions.Upsert)
             {
-                var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-                var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
                 using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
-                var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
-                    featureReader,
-                    filterService,
-                    callerResource!,
-                    upsertStorageLayerId!.Value,
-                    features,
-                    appendOptions.UpsertMatchingField!,
-                    versionContext,
+                var (matches, matchError) = await ResolveAppendUpsertMatchesAsync(
+                    context,
+                    new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
+                    {
+                        Features = features,
+                        MatchingField = appendOptions.UpsertMatchingField!,
+                        UnmaskedResource = resource,
+                    },
                     cancellationToken).ConfigureAwait(false);
                 if (matchError is not null)
                 {

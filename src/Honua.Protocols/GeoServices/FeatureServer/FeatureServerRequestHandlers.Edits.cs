@@ -373,8 +373,7 @@ internal static partial class FeatureServerEndpoints
         var mayHaveCommitted = false;
         try
         {
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(prepared!.Publication);
-            var queryResult = await prepared.Reader.QueryAsync(prepared.StorageLayerId, prepared.Query, cancellationToken).ConfigureAwait(false);
+            var queryResult = await prepared!.FindMatchesAsync(cancellationToken).ConfigureAwait(false);
             if (queryResult.HasMoreResults)
             {
                 return StandardErrorHelpers.CreateBadRequest(
@@ -498,7 +497,13 @@ internal static partial class FeatureServerEndpoints
         FeatureQuery Query,
         string ObjectIdFieldName)
     {
-        public required MetadataV2Layer Publication { get; init; }
+        internal required MetadataV2Layer Publication { get; init; }
+
+        internal async Task<QueryResult<Feature>> FindMatchesAsync(CancellationToken cancellationToken)
+        {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
+            return await Reader.QueryAsync(StorageLayerId, Query, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static async Task<(PreparedFilteredDeleteQuery? Prepared, IResult? Error)> TryPrepareFilteredDeleteQueryAsync(
@@ -634,10 +639,7 @@ internal static partial class FeatureServerEndpoints
             ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
             : narrowed.Query;
 
-        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName)
-        {
-            Publication = publication
-        }, null);
+        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName) { Publication = publication }, null);
     }
 
     private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(

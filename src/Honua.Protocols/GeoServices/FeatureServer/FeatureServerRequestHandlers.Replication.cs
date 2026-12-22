@@ -1569,10 +1569,10 @@ internal static partial class FeatureServerEndpoints
     {
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var resourcesByPublicLayerId = replicaLayers
+        var layersByPublicLayerId = replicaLayers
             .DistinctBy(static layer => layer.PublicLayerId)
-            .ToDictionary(static layer => layer.PublicLayerId, static layer => layer.Resource);
-        return new FeatureServerReplicaServerStateCapturer(featureReader, filterExpressionService, resourcesByPublicLayerId);
+            .ToDictionary(static layer => layer.PublicLayerId, static layer => (layer.Resource, (MetadataV2Layer?)layer.Publication));
+        return new FeatureServerReplicaServerStateCapturer(featureReader, filterExpressionService, layersByPublicLayerId);
     }
 
     // Never regress a replica's stored sync watermark backwards when an older replicaServerGen retry is windowed.

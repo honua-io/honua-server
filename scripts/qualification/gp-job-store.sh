@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by gp-lifecycle-harness.sh; uses its compose, scenario_fail and runtime_taint.
 
-# A job and its queue position are one row of honua.execution_jobs (ADR-0081); the cache
+# A job and its queue position are one row of honua.execution_jobs (ADR-0096); the cache
 # container holds no job state. The database-stamped attempt columns override their JSON copies, as the
 # store does when it reads a row.
 job_sql() {

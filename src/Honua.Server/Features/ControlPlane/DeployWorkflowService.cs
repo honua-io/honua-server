@@ -382,7 +382,7 @@ internal sealed partial class DeployWorkflowService
         CancellationToken cancellationToken = default)
         => CreateWithBackupAsync(targetId, desiredRevision, currentRevision, requestedBy, reason,
             idempotencyKey, correlationId, priority, submitImmediately, parameterOverrides, principal,
-            preMigrationBackupId: null, restoreOwnerId: null, approvedBy: null, cancellationToken);
+            preMigrationBackupId: null, restoreOwnerId: null, approval: null, cancellationToken);
 
     internal async Task<WorkflowOperationRecord?> CreateWithBackupAsync(
         string targetId,
@@ -398,7 +398,7 @@ internal sealed partial class DeployWorkflowService
         ClaimsPrincipal? principal,
         string? preMigrationBackupId,
         string? restoreOwnerId,
-        string? approvedBy,
+        DeployApproval? approval,
         CancellationToken cancellationToken)
     {
         EnsureDurableStoreConfigured();
@@ -456,7 +456,8 @@ internal sealed partial class DeployWorkflowService
                 RequestedBy = requestedBy,
                 RequestedByActorId = Honua.Infrastructure.Security.CanonicalSecurityActor.Resolve(principal) is { IsDurablyRevalidatable: true } actor
                     ? actor.ActorId : null,
-                ApprovedBy = planningResult.Target.TargetKind == DeployTargetKind.LocalCompose ? approvedBy : null,
+                ApprovedBy = planningResult.Target.TargetKind == DeployTargetKind.LocalCompose ? approval?.ApprovedBy : null,
+                ProposalId = approval?.ProposalId,
                 // The tenant binding is captured from the validated identity here,
                 // so the protection window sealed at activation can bind recovery to the same pair.
                 TenantId = Honua.Server.Features.Admin.PlatformDeployAuthority.ResolveTenantId(principal, _tenantOptions?.Value),
@@ -673,7 +674,8 @@ internal sealed partial class DeployWorkflowService
 
         var audit = MergeSubmissionAudit(operation.Audit, requestedBy, reason) with
         {
-            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval
+            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval,
+            ProposalId = approvedProposal?.ProposalId ?? operation.Audit.ProposalId,
         };
         if (approvedProposal is not null || operation.Deploy.RequiresApproval || operation.Status == WorkflowOperationStatus.AwaitingApproval)
             audit = audit with { ApprovedBy = requestedBy };
