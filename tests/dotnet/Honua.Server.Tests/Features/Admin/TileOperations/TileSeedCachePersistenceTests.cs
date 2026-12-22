@@ -10,15 +10,19 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
+using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -72,6 +76,61 @@ public sealed class TileSeedCachePersistenceTests
             default, default, default, default, default, default!, default!, default, default);
     }
 
+    // The addresses are the ones the /tiles, VectorTileServer and OGC API Tiles routes pass.
+    [UnitTheory]
+    [InlineData("FeatureServer", "41", null)]
+    [InlineData("seeded-public-name", "0", null)]
+    [InlineData("OgcApiTiles", "seeded-layer", "WebMercatorQuad")]
+    public async Task ExecuteAsync_TileSeededForAService_IsServedOnEveryTileRoute(
+        string routeServiceId, string routeLayerId, string? tileMatrixSetId)
+    {
+        var provider = CreateTileProvider(SampleMvt);
+        var (storage, _) = CreateFakeStorage();
+        using var services = CreateEnabledServices(provider, storage);
+        var seedResult = await ExecuteOperationAsync(services, "seed", serviceId: "seeded", layerId: 0);
+        seedResult.Status.Should().Be(OperationStatus.Completed, seedResult.ErrorMessage);
+        provider.ClearReceivedCalls();
+
+        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
+        var result = await RequestTileAsync(
+            services, provider, snapshot.Index.ResourcesByStorageLayerId[41],
+            new TileRouteAddress(routeServiceId, routeLayerId, tileMatrixSetId));
+
+        result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray().Should().Equal(SampleMvt);
+        await provider.DidNotReceiveWithAnyArgs().GetMvtTileAsync(
+            default, default, default, default, default, default!, default!, default, default);
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_AnotherResourceWithTheSeededStorageLayerId_IsRenderedNotServedFromTheSeed()
+    {
+        var provider = CreateTileProvider(SampleMvt);
+        var (storage, _) = CreateFakeStorage();
+        using var services = CreateEnabledServices(provider, storage);
+        (await ExecuteOperationAsync(services, "seed", serviceId: "seeded", layerId: 0)).Status.Should().Be(OperationStatus.Completed);
+        provider.ClearReceivedCalls();
+
+        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
+        var seeded = snapshot.Index.ResourcesByStorageLayerId[41];
+        await RequestTileAsync(services, provider, seeded with { Metadata = seeded.Metadata with { Id = "other-connection-layer" } });
+
+        await provider.ReceivedWithAnyArgs(1).GetMvtTileAsync(
+            default, default, default, default, default, default!, default!, default, default);
+    }
+
+    private static async Task<IResult> RequestTileAsync(
+        ServiceProvider services, ITileProvider provider, MetadataV2Object resource, TileRouteAddress route = default)
+    {
+        var context = new DefaultHttpContext { RequestServices = services };
+        var query = await VectorTileQuery.ForLayerAsync(context, resource, VectorTileExecution.CreateQuery(4326));
+        return await VectorTileExecution.ExecuteAsync(
+            context, provider, storageLayerId: 41, tileCol: 0, tileRow: 0, zoomLevel: 0, query,
+            new TileOptions(), new TileLimits(), CancellationToken.None,
+            serviceId: route.ServiceId, layerId: route.LayerId, tileMatrixSetId: route.TileMatrixSetId);
+    }
+
+    private readonly record struct TileRouteAddress(string? ServiceId, string? LayerId, string? TileMatrixSetId);
+
     [UnitTest]
     public async Task Execute_SeedWithDisabledStorage_CompletesWithoutWriting()
     {
@@ -91,12 +150,10 @@ public sealed class TileSeedCachePersistenceTests
     {
         var parts = new TileOperationExecutionCore.SeededMvtTileKeyParts
         {
-            ServiceKey = "svc",
             MatrixSetId = "WebMercatorQuad",
             MetadataEtag = "etag-1",
             Generation = 1,
             ScopeKey = CloudTileCache.FormatScopeKey(null, null),
-            LayerId = 0,
             StorageLayerId = 41,
             Z = 2,
             X = 1,
@@ -119,7 +176,8 @@ public sealed class TileSeedCachePersistenceTests
         return provider;
     }
 
-    private static Task<TileOperationProgress> ExecuteOperationAsync(ServiceProvider services, string operation)
+    private static Task<TileOperationProgress> ExecuteOperationAsync(
+        ServiceProvider services, string operation, string? serviceId = null, int layerId = 41)
     {
         var core = new TileOperationExecutionCore(
             Substitute.For<IUniversalProgressStore>(),
@@ -133,15 +191,15 @@ public sealed class TileSeedCachePersistenceTests
         var request = new TileOperationStartRequest
         {
             Operation = operation,
-            ServiceId = null,
-            LayerId = 41,
+            ServiceId = serviceId,
+            LayerId = layerId,
             MinZoom = 0,
             MaxZoom = 0,
             MaxTiles = 1,
             TileMatrixSetId = "WebMercatorQuad"
         };
         return core.ExecuteAsync(
-            TileOperationProgress.CreateInitial($"{operation}-job", operation, null, 41, "WebMercatorQuad"),
+            TileOperationProgress.CreateInitial($"{operation}-job", operation, serviceId, layerId, "WebMercatorQuad"),
             request,
             services,
             CancellationToken.None);

@@ -14,10 +14,13 @@ namespace Honua.Infrastructure.Rendering;
 // obtain one through ForLayerAsync.
 internal sealed class VectorTileQuery
 {
-    private VectorTileQuery(FeatureQuery value)
+    private VectorTileQuery(MetadataV2Object resource, FeatureQuery value)
     {
+        ResourceId = resource.Metadata.Id;
         Value = value;
     }
+
+    internal string ResourceId { get; }
 
     internal FeatureQuery Value { get; }
 
@@ -34,12 +37,12 @@ internal sealed class VectorTileQuery
         try
         {
             FeatureQuerySecurity.Validate(masked);
-            return new VectorTileQuery(masked);
+            return new VectorTileQuery(resource, masked);
         }
         catch (ArgumentException)
         {
             // Validate reports a filter on a masked field this way; the route answers 400.
-            return new VectorTileQuery(masked) { IsRefused = true };
+            return new VectorTileQuery(resource, masked) { IsRefused = true };
         }
     }
 
