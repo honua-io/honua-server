@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Server.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text;
@@ -406,27 +407,12 @@ public sealed class ImageryClassifyExecutionProofTests : IAsyncLifetime
             process.Start();
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
-            await WaitForExitOrKillAsync(process, TimeSpan.FromMinutes(5), string.Join(' ', command));
+            await TestProcessWait.WaitForExitOrKillAsync(process, TimeSpan.FromMinutes(5), string.Join(' ', command));
 
             var output = await stdout;
             process.ExitCode.Should().Be(0,
                 $"'{string.Join(' ', command)}' must succeed in the pinned GDAL image: {await stderr}");
             return output;
-        }
-
-        private static async Task WaitForExitOrKillAsync(Process process, TimeSpan limit, string description)
-        {
-            using var timeout = new CancellationTokenSource(limit);
-            try
-            {
-                await process.WaitForExitAsync(timeout.Token);
-            }
-            catch (OperationCanceledException ex)
-            {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync();
-                throw new TimeoutException($"'{description}' timed out after {limit}.", ex);
-            }
         }
 
         private static string ReadProductionImage()

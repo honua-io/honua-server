@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using Honua.Server.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -804,18 +805,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
     {
         var stdoutTask = proc.StandardOutput.ReadToEndAsync();
         var stderrTask = proc.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(limit);
-        try
-        {
-            await proc.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException ex)
-        {
-            proc.Kill(entireProcessTree: true);
-            await proc.WaitForExitAsync();
-            throw new TimeoutException($"honua_customcode_harness timed out after {limit}.", ex);
-        }
-
+        await TestProcessWait.WaitForExitOrKillAsync(proc, limit, "honua_customcode_harness");
         return (await stdoutTask, await stderrTask);
     }
 }
