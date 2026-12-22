@@ -13,10 +13,12 @@ internal sealed class FakePublicStorage
 {
     private bool _failedOnce;
     private readonly string? _failOnKeyOnce;
+    private readonly string? _keyPrefix;
 
-    public FakePublicStorage(string? failOnKeyOnce = null)
+    public FakePublicStorage(string? failOnKeyOnce = null, string? keyPrefix = null)
     {
         _failOnKeyOnce = failOnKeyOnce;
+        _keyPrefix = keyPrefix;
         Storage = BuildMock();
     }
 
@@ -38,6 +40,9 @@ internal sealed class FakePublicStorage
             .ReturnsAsync((string key, CancellationToken _) => Objects.ContainsKey(key));
         mock.Setup(s => s.UploadAsync(It.IsAny<FileUploadRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((FileUploadRequest request, CancellationToken _) => HandleUpload(request));
+        mock.Setup(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) =>
+                Objects.TryGetValue(key, out var bytes) ? new MemoryStream(bytes, writable: false) : null);
         return mock;
     }
 
@@ -56,10 +61,14 @@ internal sealed class FakePublicStorage
             }
             : null;
 
-    private CloudFile[] ListByPrefix(string? prefix)
-        => [.. Objects.Keys
+    // A provider's key prefix applies to the listed folder only; every other operation takes the whole key.
+    private CloudFile[] ListByPrefix(string? folder)
+    {
+        var prefix = _keyPrefix is null ? folder : $"{_keyPrefix}/{folder}";
+        return [.. Objects.Keys
             .Where(k => prefix is null || k.StartsWith(prefix, StringComparison.Ordinal))
             .Select(k => CreateCloudFileOrNull(k)!)];
+    }
 
     private UploadResult HandleUpload(FileUploadRequest request)
     {
