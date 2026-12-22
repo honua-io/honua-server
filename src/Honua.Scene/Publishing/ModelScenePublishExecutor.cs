@@ -24,11 +24,13 @@ internal sealed partial class ModelScenePublishExecutor
     private readonly ILogger<ModelScenePublishExecutor> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public ModelScenePublishExecutor(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<ModelScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -37,9 +39,10 @@ internal sealed partial class ModelScenePublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
-    public async Task<ModelSceneIngestOutcome> IngestAsync(
+    public Task<ModelSceneIngestOutcome> IngestAsync(
         ModelSceneIngestRequest request,
         CancellationToken cancellationToken)
     {
@@ -47,6 +50,17 @@ internal sealed partial class ModelScenePublishExecutor
         ArgumentNullException.ThrowIfNull(request.ModelBytes);
         ArgumentNullException.ThrowIfNull(request.Placement);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.Model, request.ModelBytes.LongLength),
+            (job, token) => IngestAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<ModelSceneIngestOutcome> IngestAdmittedAsync(
+        ModelSceneIngestRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         var serverOptions = _options.Value;
         var intentId = Guid.NewGuid().ToString("N");
 
@@ -70,13 +84,7 @@ internal sealed partial class ModelScenePublishExecutor
         var (boundsDegrees, minHeight, maxHeight) = GltfModelNormalizer.ComputeGeographicBounds(
             normalized.LocalBounds,
             tileTransform);
-        var extent = new SceneExtent(
-            boundsDegrees[0],
-            boundsDegrees[1],
-            boundsDegrees[2],
-            boundsDegrees[3],
-            minHeight,
-            maxHeight);
+        var extent = ScenePublishHelper.ToExtent(boundsDegrees, minHeight, maxHeight);
 
         var seedName = Path.GetFileNameWithoutExtension(request.FileName);
         var sceneId = ScenePublishHelper.ResolveSceneId(
@@ -138,6 +146,8 @@ internal sealed partial class ModelScenePublishExecutor
         var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
         var totalBytes = (long)tilesetBytes.Length + normalized.GlbBytes.Length;
 
+        job.EnsureOutputFits(new SceneOutputSize(totalBytes, Objects: 2));
+
         var outputDirectory = SceneTilesetStaging.ResolveOutputDirectory(
             _environment.ContentRootPath, serverOptions.OutputRoot, sceneId);
         var stagingDirectory = SceneTilesetStaging.ResolveStagingDirectory(
@@ -156,25 +166,28 @@ internal sealed partial class ModelScenePublishExecutor
                 normalized.GlbBytes,
                 cancellationToken)).ConfigureAwait(false);
 
-            var commit = new ScenePublishCommitContext(
-                Registration: _registration,
-                Storage: _storage,
-                SceneId: sceneId,
-                DisplayName: displayName,
-                Description: request.Description,
-                StagingDirectory: stagingDirectory,
-                OutputDirectory: outputDirectory,
-                TilesetFileName: RootTilesetFileName,
-                DatasetType: SceneDatasetType.HostedTiles,
-                Extent: extent,
-                Crs: "EPSG:4979",
-                CacheMaxAgeSeconds: cacheMaxAge,
-                EditionGate: request.EditionGate,
-                RequiresAuth: request.RequiresAuth,
-                CreatedBy: request.CreatedBy ?? "publisher",
-                OnOverwroteStaleFinalDir: stale => ModelIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
-                OnRegistrationCompensated: (id, deactivated) => ModelIngestLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
-                OnRegistrationCompensationFailed: (id, ex) => ModelIngestLog.RegistrationCompensationFailed(_logger, sceneId, id, ex));
+            var commit = new ScenePublishCommitContext
+            {
+                Registration = _registration,
+                Storage = _storage,
+                Job = job,
+                SceneId = sceneId,
+                DisplayName = displayName,
+                Description = request.Description,
+                StagingDirectory = stagingDirectory,
+                OutputDirectory = outputDirectory,
+                TilesetFileName = RootTilesetFileName,
+                DatasetType = SceneDatasetType.HostedTiles,
+                Extent = extent,
+                Crs = "EPSG:4979",
+                CacheMaxAgeSeconds = cacheMaxAge,
+                EditionGate = request.EditionGate,
+                RequiresAuth = request.RequiresAuth,
+                CreatedBy = request.CreatedBy ?? "publisher",
+                OnOverwroteStaleFinalDir = stale => ModelIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
+                OnRegistrationCompensated = (id, deactivated) => ModelIngestLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
+                OnRegistrationCompensationFailed = (id, ex) => ModelIngestLog.RegistrationCompensationFailed(_logger, sceneId, id, ex),
+            };
 
             try
             {

@@ -89,7 +89,7 @@ Other protocol surfaces over the imported PostGIS raster backend:
 
 ## HDF5 / NetCDF
 
-Cloud-optimized HDF5 (`.h5`, `.hdf5`) and NetCDF-4 (`.nc`, `.nc4`) sources can be registered against a layer; a refresh then scans their metadata on a GDAL worker. Protocol serving of their pixels is not yet exposed:
+Cloud-optimized HDF5 (`.h5`, `.hdf5`) and NetCDF-4 (`.nc`, `.nc4`) sources can be registered against a layer; a refresh then scans their metadata on a GDAL worker, and answers `503` when the installation has none. Protocol serving of their pixels is not yet exposed:
 
 Run `POST /api/v1/admin/multidim-coverages` with this body:
 

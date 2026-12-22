@@ -105,12 +105,10 @@ public sealed class ResourceValidator : IResourceValidator
 
         var snapshot = await RequireV2SnapshotAsync(cancellationToken).ConfigureAwait(false);
 
-        // Match by resource name (case-insensitive) or resource id. Resources retired by
-        // admin-disable are treated as missing so disabled layers 404 on the collection
-        // routes too (the integer fallback below applies the same lifecycle filtering).
+        // A resource that is not served is treated as missing, as in the integer fallback below.
         foreach (var resource in snapshot.Graph.Resources)
         {
-            if (resource.Status.Lifecycle == MetadataV2LifecycleStatus.Retired)
+            if (!resource.IsServed())
             {
                 continue;
             }

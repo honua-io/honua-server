@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -206,10 +207,15 @@ internal static class MultidimensionalCoverageEndpoints
         var jobQueue = context.RequestServices.GetService<IJobQueue>();
         if (jobStore is null || jobQueue is null)
         {
-            return Results.Problem(
-                title: "Coverage scan unavailable",
-                detail: JobSubstrateUnavailableDetail,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ScanUnavailable(JobSubstrateUnavailableDetail);
+        }
+
+        // The scan is queued on the local queue, so a native workload on a remote backend cannot run it.
+        var availability = context.RequestServices.GetRequiredService<RuntimeProfileAvailability>();
+        if (!await availability.LocalQueueServesAsync(RuntimeProfiles.Native, cancellationToken).ConfigureAwait(false))
+        {
+            return ScanUnavailable(
+                RuntimeProfileAvailability.DescribeMissingWorker(MultidimCoverageScanJob.ProcessId, RuntimeProfiles.Native));
         }
 
         var submission = new MultidimCoverageScanSubmission
@@ -233,6 +239,12 @@ internal static class MultidimensionalCoverageEndpoints
             MultidimensionalCoverageJsonContext.Default.MultidimensionalCoverageScanJobResponse,
             statusCode: StatusCodes.Status202Accepted);
     }
+
+    private static IResult ScanUnavailable(string detail)
+        => Results.Problem(
+            title: "Coverage scan unavailable",
+            detail: detail,
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static async Task<IResult> HandleScanJobStatus(
         string jobId,

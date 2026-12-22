@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
@@ -24,8 +25,6 @@ internal static partial class ScenePointCloudIngestEndpoints
 {
     private const string TagAdmin = "Admin";
     private const string TagScenes = "Scene Ingest";
-
-    private const long MaxUploadBytes = 256L * 1024 * 1024;
 
     public static IEndpointRouteBuilder MapScenePointCloudIngestEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -51,11 +50,11 @@ internal static partial class ScenePointCloudIngestEndpoints
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<PointCloudIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .EnforceSceneJobBudget()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         return endpoints;
@@ -82,17 +81,18 @@ internal static partial class ScenePointCloudIngestEndpoints
                 "Request must be multipart/form-data with a 'file' field carrying the LAS point cloud.");
         }
 
-        var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
+            context, new SceneUploadLimit(SceneSourceKind.PointCloud, ImportPayloadSize.MaxScenePointCloudBytes), cancellationToken).ConfigureAwait(false);
+        if (form is null)
+        {
+            return formError!;
+        }
+
         var file = SceneIngestRequestHelpers.FindUpload(form);
         if (file is null || file.Length == 0)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
                 "A non-empty 'file' field carrying the LAS point cloud is required.");
-        }
-        if (file.Length > MaxUploadBytes)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                $"LAS point cloud exceeds the {MaxUploadBytes}-byte upload limit.");
         }
 
         var cacheMaxAgeResult = SceneIngestFormHelpers.ParseOptionalInt(form, "cacheMaxAgeSeconds");
@@ -144,15 +144,6 @@ internal static partial class ScenePointCloudIngestEndpoints
                 "Direct COPC ingest requires synchronous execution.");
         }
 
-        var coordinator = asyncRequested
-            ? context.RequestServices.GetService<SceneJobCoordinator>()
-            : null;
-        using var admission = coordinator?.TryReserve(file.Length);
-        if (coordinator is not null && admission is null)
-        {
-            return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-        }
-
         var document = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
 
         if (requestedFormat == SceneServingFormat.Copc)
@@ -173,6 +164,7 @@ internal static partial class ScenePointCloudIngestEndpoints
         // geographic (EPSG:4979) LAS, then tile that inline. When no decompressor
         // is registered the compressed/projected input falls through to the
         // managed reader, which rejects it with the documented 400 as before.
+        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
         var isCompressed = PointCloudCompressionDetector.IsCompressed(document);
         var needsWorker = isCompressed || sourceEpsg is not null;
         if (needsWorker)
@@ -182,11 +174,12 @@ internal static partial class ScenePointCloudIngestEndpoints
             {
                 try
                 {
+                    EnsureDecompressedSizeFits(budget, document);
                     var decompressor = factory.Create(context.User);
                     ScenePointCloudIngestLog.DecompressionDispatched(logger, isCompressed, sourceEpsg ?? "<none>");
-                    document = await decompressor
-                        .DecompressAsync(document, sourceEpsg, cancellationToken)
-                        .ConfigureAwait(false);
+                    var source = document;
+                    document = await budget.PrepareAsync(
+                        token => decompressor.DecompressAsync(source, sourceEpsg, token), cancellationToken).ConfigureAwait(false);
 
                     // Only reset to longitude-first pass-through when the worker actually
                     // reprojected from a projected source CRS to EPSG:4979. When sourceEpsg
@@ -206,10 +199,9 @@ internal static partial class ScenePointCloudIngestEndpoints
             }
         }
 
-        if (admission is not null && !admission.TryUpdateUploadBytes(document.LongLength))
-        {
-            return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-        }
+        // Decompression can grow the source far past the size the request declared.
+        await budget.RenewAdmittedAsync(
+            new SceneJobSource(SceneSourceKind.PointCloud, document.LongLength), cancellationToken).ConfigureAwait(false);
 
         var request = new PointCloudSceneIngestRequest(
             Source: document,
@@ -222,14 +214,12 @@ internal static partial class ScenePointCloudIngestEndpoints
             RequiresAuth: requiresAuth ?? false,
             CreatedBy: context.User.Identity?.Name);
 
-        if (admission is not null)
+        if (asyncRequested)
         {
             var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var job = admission.Submit(
-                sourceKind: "pointcloud",
-                requestedSceneId: request.SceneId,
-                displayName: request.DisplayName,
-                baseUrl: asyncBaseUrl,
+            var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
+                context,
+                new SceneJobSubmission { SourceKind = SceneSourceKind.PointCloud, RequestedSceneId = request.SceneId, DisplayName = request.DisplayName, BaseUrl = asyncBaseUrl },
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<PointCloudScenePublishExecutor>();
@@ -293,7 +283,7 @@ internal static partial class ScenePointCloudIngestEndpoints
         }
         // Intentional catch-all: this is the request-handling boundary for the LAS point-cloud
         // ingest endpoint; the failure is logged and mapped to a generic error response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             ScenePointCloudIngestLog.IngestFailed(logger, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -377,7 +367,7 @@ internal static partial class ScenePointCloudIngestEndpoints
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         // Intentional catch-all: request-handling boundary for direct COPC ingest.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             ScenePointCloudIngestLog.IngestFailed(logger, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -488,6 +478,18 @@ internal static partial class ScenePointCloudIngestEndpoints
         // dispatch only engages for projected sources (or compressed buffers).
         value = GeographicSrsTokens.Contains(token) ? null : token;
         return true;
+    }
+
+    // Decompression can grow the source far past its upload size, so the size the header declares is
+    // checked before any worker is asked to produce it.
+    private static void EnsureDecompressedSizeFits(SceneJobBudget budget, byte[] document)
+    {
+        if (LasPublicHeader.TryProjectUncompressedBytes(document, out var projected)
+            && projected > (ulong)budget.MaxSourceBytes)
+        {
+            throw budget.RefuseSource(
+                SceneSourceKind.PointCloud, budget.MaxSourceBytes, (long)Math.Min(projected, long.MaxValue));
+        }
     }
 
     private static string? NullIfBlank(string? value)

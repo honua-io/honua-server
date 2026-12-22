@@ -66,7 +66,8 @@ public sealed partial class GeoprocessingJobServiceTests
             NullLogger<GeoprocessingJobService>.Instance,
             DefaultExecutorOptions,
             _jobStore, _jobQueue,
-            resultPackageStore: _resultPackageStore);
+            resultPackageStore: _resultPackageStore,
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
     }
 
     [UnitTest]
@@ -1587,7 +1588,8 @@ public sealed partial class GeoprocessingJobServiceTests
             NullLogger<GeoprocessingJobService>.Instance,
             DefaultExecutorOptions,
             _jobStore,
-            admissionEvaluator: admission);
+            admissionEvaluator: admission,
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
 
         var plan = new AnalysisPlan
         {
@@ -5831,7 +5833,8 @@ public sealed partial class GeoprocessingJobServiceTests
             resultPackageStore: _resultPackageStore,
             rasterSourceResolver: rasterResolver,
             layerAccessAuthorizer: layerAuthorizer,
-            httpContextAccessor: httpContextAccessor);
+            httpContextAccessor: httpContextAccessor,
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
 
     private static AnalysisPlan CreateRasterSourcePlan(long rasterId, int? layerId = null)
     {

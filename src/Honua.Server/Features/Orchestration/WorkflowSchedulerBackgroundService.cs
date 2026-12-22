@@ -9,6 +9,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.Geoprocessing;
 using Honua.Server.Features.Infrastructure;
 using Microsoft.Extensions.Hosting;
 
@@ -228,7 +229,7 @@ internal sealed class WorkflowSchedulerBackgroundService(
             await engine.CreateRunOnceAsync(definition, FiringRequest(firing), cancellationToken).ConfigureAwait(false);
             OrchestrationLog.SchedulerTriggered(logger, definition.WorkflowId, fireTime);
         }
-        catch (WorkflowDefinitionValidationException ex)
+        catch (Exception ex) when (ex is WorkflowDefinitionValidationException or GeoprocessingValidationException)
         {
             refusal = ex.Message;
         }
