@@ -66,6 +66,166 @@ public sealed class GeoServicesGeometryConverterAuditTests
         converted.Area.Should().Be((20 * 20) - (16 * 16) + (12 * 12) - (8 * 8));
     }
 
+    [UnitTest]
+    public void ConvertPolygon_WithSameOrientationNestedShells_PreservesFirstContainingShellSelection()
+    {
+        var geometry = new GeoServicesGeometry
+        {
+            Rings =
+            [
+                ClockwiseSquare(0, 0, 20, 20),
+                ClockwiseSquare(2, 2, 18, 18),
+                ClockwiseSquare(5, 5, 15, 15)
+            ]
+        };
+
+        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+
+        converted.Should().BeOfType<Polygon>();
+        var polygon = (Polygon)converted;
+        polygon.Shell.EnvelopeInternal.Should().BeEquivalentTo(new Envelope(0, 20, 0, 20));
+        polygon.NumInteriorRings.Should().Be(2);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithEqualAreaCoveringShells_AssignsHoleToFirstInputShell()
+    {
+        // Horizontal and vertical rectangles both have area 200 and cover the 2..8 hole; whichever
+        // order the spatial index traverses them, the first input shell must receive the hole.
+        var horizontal = ClockwiseSquare(0, 0, 20, 10);
+        var vertical = ClockwiseSquare(0, 0, 10, 20);
+        var hole = CounterClockwiseSquare(2, 2, 8, 8);
+
+        var firstCase = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(
+            new GeoServicesGeometry { Rings = [horizontal, vertical, hole] }));
+        var secondCase = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(
+            new GeoServicesGeometry { Rings = [vertical, horizontal, hole] }));
+
+        var firstPolygons = ((MultiPolygon)firstCase).Geometries.Cast<Polygon>().ToArray();
+        firstPolygons.Single(p => p.Shell.EnvelopeInternal.Equals(new Envelope(0, 20, 0, 10))).NumInteriorRings.Should().Be(1);
+        firstPolygons.Single(p => p.Shell.EnvelopeInternal.Equals(new Envelope(0, 10, 0, 20))).NumInteriorRings.Should().Be(0);
+
+        var secondPolygons = ((MultiPolygon)secondCase).Geometries.Cast<Polygon>().ToArray();
+        secondPolygons.Single(p => p.Shell.EnvelopeInternal.Equals(new Envelope(0, 10, 0, 20))).NumInteriorRings.Should().Be(1);
+        secondPolygons.Single(p => p.Shell.EnvelopeInternal.Equals(new Envelope(0, 20, 0, 10))).NumInteriorRings.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithPromotedShell_AssignsSubsequentHoleToPromotedShell()
+    {
+        var geometry = new GeoServicesGeometry
+        {
+            Rings =
+            [
+                ClockwiseSquare(100, 100, 110, 110),
+                CounterClockwiseSquare(0, 0, 20, 20),
+                CounterClockwiseSquare(5, 5, 15, 15)
+            ]
+        };
+
+        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+
+        converted.Should().BeOfType<MultiPolygon>();
+        var multi = (MultiPolygon)converted;
+        multi.IsValid.Should().BeTrue();
+        var polygons = multi.Geometries.Cast<Polygon>().ToArray();
+        polygons.Should().HaveCount(2);
+        var promoted = polygons.Single(p => p.Shell.EnvelopeInternal.Equals(new Envelope(0, 20, 0, 20)));
+        promoted.NumInteriorRings.Should().Be(1);
+        promoted.GetInteriorRingN(0).EnvelopeInternal.Should().BeEquivalentTo(new Envelope(5, 15, 5, 15));
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManySameOrientationDisjointShells_ReturnsValidMultiPolygon()
+    {
+        var rings = Enumerable.Range(0, 500)
+            .Select(i => ClockwisePolygon((i % 25) * 10.0, (i / 25) * 10.0))
+            .ToArray();
+
+        var geometry = new GeoServicesGeometry { Rings = rings };
+        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+
+        converted.Should().BeOfType<MultiPolygon>();
+        var multi = (MultiPolygon)converted;
+        multi.IsValid.Should().BeTrue();
+        multi.NumGeometries.Should().Be(500);
+        multi.Geometries.Cast<Polygon>().Should().OnlyContain(p => p.NumInteriorRings == 0);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithExcessiveOverlappingSameOrientationShells_ThrowsArgumentException()
+    {
+        var rings = Enumerable.Range(1, 2_000)
+            .Select(i => ClockwiseSquare(-i, -i, i, i))
+            .ToArray();
+        var geometry = new GeoServicesGeometry { Rings = rings };
+
+        var act = () => GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(geometry);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithExcessiveOverlappingHoles_ThrowsArgumentException()
+    {
+        var shells = Enumerable.Range(1, 1_100)
+            .Select(i => ClockwiseSquare(-i - 10, -i - 10, i + 10, i + 10));
+        var holes = Enumerable.Range(1, 1_100)
+            .Select(i => CounterClockwiseSquare(-i, -i, i, i));
+        var geometry = new GeoServicesGeometry { Rings = [.. shells, .. holes] };
+
+        var act = () => GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(geometry);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+    }
+
+    [UnitTest]
+    public void ShellContainmentBudget_AllowsExactLimitAndRejectsOneOver()
+    {
+        var collectorBudget = new GeoServicesGeometryConverter.ShellContainmentBudget(2);
+        collectorBudget.TryConsume().Should().BeTrue();
+        collectorBudget.TryConsume().Should().BeTrue();
+        collectorBudget.ThrowIfExceeded();
+        collectorBudget.TryConsume().Should().BeFalse();
+        var throwExceeded = () => collectorBudget.ThrowIfExceeded();
+        throwExceeded.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+
+        var directBudget = new GeoServicesGeometryConverter.ShellContainmentBudget(2);
+        directBudget.ConsumeOrThrow();
+        directBudget.ConsumeOrThrow();
+        var throwConsume = () => directBudget.ConsumeOrThrow();
+        throwConsume.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+    }
+
+    private static double[][] ClockwisePolygon(double minX, double minY)
+    {
+        const double size = 4.0;
+        const int verticesPerEdge = 12;
+        var coords = new List<double[]>((verticesPerEdge * 4) + 1);
+        for (var i = 0; i < verticesPerEdge; i++)
+        {
+            coords.Add([minX, minY + (size * i / verticesPerEdge)]);
+        }
+
+        for (var i = 0; i < verticesPerEdge; i++)
+        {
+            coords.Add([minX + (size * i / verticesPerEdge), minY + size]);
+        }
+
+        for (var i = 0; i < verticesPerEdge; i++)
+        {
+            coords.Add([minX + size, minY + size - (size * i / verticesPerEdge)]);
+        }
+
+        for (var i = 0; i < verticesPerEdge; i++)
+        {
+            coords.Add([minX + size - (size * i / verticesPerEdge), minY]);
+        }
+
+        coords.Add([minX, minY]);
+        return coords.ToArray();
+    }
+
     private static double[][] ClockwiseSquare(double minX, double minY, double maxX, double maxY) =>
     [
         [minX, minY], [minX, maxY], [maxX, maxY], [maxX, minY], [minX, minY]
