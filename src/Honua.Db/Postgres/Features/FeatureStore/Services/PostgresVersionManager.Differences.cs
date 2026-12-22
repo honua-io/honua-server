@@ -30,7 +30,8 @@ internal sealed partial class PostgresVersionManager
             await readOnlyCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var version = await LoadVersionAsync(connection, transaction, request.VersionId, cancellationToken).ConfigureAwait(false);
+        var scope = new VersionCommandScope(connection, transaction);
+        var version = await LoadVersionAsync(scope, request.VersionId, cancellationToken).ConfigureAwait(false);
         if (version is null || version.Value.State == VersionState.Deleted)
         {
             throw new InvalidOperationException($"Version {request.VersionId} does not exist.");
@@ -53,26 +54,26 @@ internal sealed partial class PostgresVersionManager
             Offset = request.Offset,
             Limit = request.Limit,
         };
-        return await QueryDifferencesPageAsync(transaction, filter, (fromMoment, toMoment), cancellationToken).ConfigureAwait(false);
+        var page = new DifferencesPageContext(filter, fromMoment, toMoment);
+        return await QueryDifferencesPageAsync(transaction, page, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
         NpgsqlTransaction transaction,
-        DifferencesQueryFilter filter,
-        (long FromMoment, long ToMoment) moments,
+        DifferencesPageContext page,
         CancellationToken cancellationToken)
     {
-        var layerFilters = await ResolveDifferenceLayerFiltersAsync(transaction, filter, cancellationToken)
+        var layerFilters = await ResolveDifferenceLayerFiltersAsync(transaction, page.Filter, cancellationToken)
             .ConfigureAwait(false);
-        var querySpec = new ScopedDifferencesQuery(filter, layerFilters);
+        var querySpec = new ScopedDifferencesQuery(page.Filter, layerFilters);
         var totalCount = await CountDifferencesAsync(transaction, querySpec, cancellationToken).ConfigureAwait(false);
         var (items, exceeded) = await ReadDifferencePageAsync(transaction, querySpec, cancellationToken)
             .ConfigureAwait(false);
 
         return new VersionDifferencesResult
         {
-            FromMoment = moments.FromMoment,
-            ToMoment = moments.ToMoment,
+            FromMoment = page.FromMoment,
+            ToMoment = page.ToMoment,
             Differences = items,
             ExceededTransferLimit = exceeded,
             TotalCount = totalCount,
@@ -324,6 +325,11 @@ internal sealed partial class PostgresVersionManager
         ExceededTransferLimit = false,
         TotalCount = 0,
     };
+
+    private readonly record struct DifferencesPageContext(
+        DifferencesQueryFilter Filter,
+        long FromMoment,
+        long ToMoment);
 
     private readonly record struct ScopedDifferencesQuery(
         DifferencesQueryFilter Filter,
