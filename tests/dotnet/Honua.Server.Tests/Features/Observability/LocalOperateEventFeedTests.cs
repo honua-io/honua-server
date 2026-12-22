@@ -298,6 +298,34 @@ public sealed class LocalOperateEventFeedTests
     }
 
     [UnitTest]
+    public async Task ListAsync_ReleaseHistoryOfThisProcessOnly_IsReportedAsPartial()
+    {
+        var feed = new LocalOperateEventFeed(
+            NullLogger<LocalOperateEventFeed>.Instance, releaseTimeline: new ReleaseTimelineBuffer());
+
+        var page = await feed.ListAsync(new OperateEventFilter());
+        var auditOnly = await feed.ListAsync(new OperateEventFilter { Kinds = [OperateEventKind.Audit] });
+        var layerOnly = await feed.ListAsync(new OperateEventFilter { ServiceId = "roads", LayerId = 1 });
+
+        page.Items.Should().BeEmpty();
+        page.PartialResult.Should().BeTrue();
+        page.SourceErrors.Should().Contain(OperateEventKind.Release, LocalOperateEventFeed.ReleaseCoverage);
+        auditOnly.PartialResult.Should().BeFalse("no release event was asked for");
+        layerOnly.PartialResult.Should().BeFalse("no release event can match a Layer");
+    }
+
+    [UnitTest]
+    public async Task ListAsync_ReleaseKindRequestedWithoutATimeline_IsReportedAsPartial()
+    {
+        var feed = new LocalOperateEventFeed(NullLogger<LocalOperateEventFeed>.Instance);
+
+        var page = await feed.ListAsync(new OperateEventFilter { Kinds = [OperateEventKind.Release] });
+
+        page.PartialResult.Should().BeTrue();
+        page.SourceErrors.Should().ContainKey(OperateEventKind.Release);
+    }
+
+    [UnitTest]
     public async Task ListAsync_IncidentKindRequested_ReportsTheSourceAsUnavailable()
     {
         var feed = new LocalOperateEventFeed(NullLogger<LocalOperateEventFeed>.Instance, null, new FakeAuditReader());
