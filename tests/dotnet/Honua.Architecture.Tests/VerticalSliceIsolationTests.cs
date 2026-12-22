@@ -385,10 +385,11 @@ public sealed class VerticalSliceIsolationTests
         var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
         var violations = new List<string>();
 
-        var typesInFeatures = serverAssembly.GetTypes()
-            .Where(type => type.Namespace?.Contains("Features") == true)
-            .Where(type => !string.IsNullOrEmpty(type.Namespace))
-            .ToArray();
+        var typesInFeatures = ArchitectureTestHelpers.RequireNonEmpty(
+            serverAssembly.GetTypes()
+                .Where(type => type.Namespace?.Contains("Features") == true)
+                .Where(type => !string.IsNullOrEmpty(type.Namespace)),
+            "Honua.Server feature type");
 
         foreach (var type in typesInFeatures)
         {

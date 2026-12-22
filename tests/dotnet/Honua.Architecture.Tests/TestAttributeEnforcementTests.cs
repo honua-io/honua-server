@@ -287,15 +287,12 @@ public sealed class TestAttributeEnforcementTests
             $"Invalid values found:\n{string.Join("\n", invalidValues)}");
     }
 
-    private static IEnumerable<Type> IntegrationTestTypes()
+    private static Type[] IntegrationTestTypes()
     {
-        foreach (var assembly in ArchitectureTestHelpers.IntegrationTestAssemblies())
-        {
-            foreach (var type in ArchitectureTestHelpers.GetTypesSafely(assembly))
-            {
-                yield return type;
-            }
-        }
+        var types = ArchitectureTestHelpers.IntegrationTestAssemblies()
+            .SelectMany(ArchitectureTestHelpers.GetTypesSafely);
+
+        return ArchitectureTestHelpers.RequireNonEmpty(types, "integration test assembly type");
     }
 
     private static string[] GetProtocolValues(MemberInfo member)

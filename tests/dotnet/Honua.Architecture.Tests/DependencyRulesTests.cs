@@ -68,9 +68,9 @@ public sealed class DependencyRulesTests
     public void Server_ShouldNotUseControllers()
     {
         var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
+        var serverTypes = ArchitectureTestHelpers.RequireNonEmpty(serverAssembly.GetTypes(), "Honua.Server type");
 
-        var controllerTypes = serverAssembly
-            .GetTypes()
+        var controllerTypes = serverTypes
             .Where(type => typeof(ControllerBase).IsAssignableFrom(type) && type != typeof(ControllerBase))
             .Select(type => type.FullName)
             .OrderBy(name => name)
@@ -78,8 +78,7 @@ public sealed class DependencyRulesTests
 
         controllerTypes.Should().BeEmpty("minimal APIs are required; controllers are forbidden");
 
-        var apiControllerTypes = serverAssembly
-            .GetTypes()
+        var apiControllerTypes = serverTypes
             .Where(type => type.GetCustomAttributes(typeof(ApiControllerAttribute), inherit: true).Length > 0)
             .Select(type => type.FullName)
             .OrderBy(name => name)
@@ -137,6 +136,7 @@ public sealed class DependencyRulesTests
     public void Postgres_ShouldNotExposeNonStaticPublicTypes()
     {
         var postgresAssembly = typeof(ServiceCollectionExtensions).Assembly;
+        ArchitectureTestHelpers.RequireNonEmpty(postgresAssembly.GetTypes(), "Honua.Postgres type");
 
         var invalidPublicTypes = postgresAssembly
             .GetExportedTypes()

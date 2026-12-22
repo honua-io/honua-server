@@ -1,0 +1,4 @@
+# Shrink-only baseline of static Skip= attributes in tests/dotnet.
+# Each entry is <relative-path>\t<collapsed-attribute>. Delete lines when skips are removed.
+tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataClientCertificationTests.cs	[IntegrationTest(Skip = "In-process WebAppFixture host does not terminate TLS; TLS termination is exercised by the production deployment lane.")]
+tests/dotnet/Honua.ProviderSmoke.Tests/SqlServerProviderSmokeTests.cs	[IntegrationTest(Skip = Cql2FilterUnsupportedReason)]

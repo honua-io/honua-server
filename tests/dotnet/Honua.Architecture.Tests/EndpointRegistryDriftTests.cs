@@ -4,6 +4,7 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Server;
+using Honua.TestKit.Attributes;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -86,11 +87,7 @@ public sealed class EndpointRegistryDriftTests
             .Where(d => !SourceExclusions.Contains((d.Method, d.Path)))
             .ToList();
 
-        var missing = enforceable
-            .Where(d => !registered.Contains((d.Method, d.Path)))
-            .Select(d => $"{d.Method} {d.Path}  (declared in {d.SourceFile}:{d.Line})")
-            .OrderBy(s => s, StringComparer.Ordinal)
-            .ToList();
+        var missing = FindUnregisteredEndpoints(enforceable, registered);
 
         missing.Should().BeEmpty(
             "every Map{Get,Post,Put,Delete,Patch} route declared under "
@@ -99,6 +96,37 @@ public sealed class EndpointRegistryDriftTests
             + "registry and the route table in sync. If a route really should not be catalogued "
             + "(e.g. a test-only probe), extend the SourceExclusions set in this test with a "
             + "justification comment.");
+    }
+
+    [UnitTest]
+    public void FindUnregisteredEndpoints_EmptyDiscoveredSet_Throws()
+    {
+        var act = () => FindUnregisteredEndpoints([], new HashSet<(string, string)>([("GET", "/healthz")]));
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [UnitTest]
+    public void FindUnregisteredEndpoints_EmptyRegistry_Throws()
+    {
+        var discovered = new[] { new DiscoveredEndpoint("GET", "/healthz", "src/Sample.cs", 1) };
+        var act = () => FindUnregisteredEndpoints(discovered, new HashSet<(string, string)>());
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    internal static string[] FindUnregisteredEndpoints(
+        IReadOnlyCollection<DiscoveredEndpoint> enforceable,
+        IReadOnlySet<(string Method, string Path)> registered)
+    {
+        var requiredDiscovered = ArchitectureTestHelpers.RequireNonEmpty(enforceable, "enforceable discovered endpoint");
+        ArchitectureTestHelpers.RequireNonEmpty(registered, "registered endpoint entry");
+
+        return requiredDiscovered
+            .Where(d => !registered.Contains((d.Method, d.Path)))
+            .Select(d => $"{d.Method} {d.Path}  (declared in {d.SourceFile}:{d.Line})")
+            .OrderBy(s => s, StringComparer.Ordinal)
+            .ToArray();
     }
 
     [ArchitectureTest]
@@ -115,8 +143,10 @@ public sealed class EndpointRegistryDriftTests
             .Where(Directory.Exists)
             .ToArray();
         var literalRoutes = CollectLiteralRouteFragments(anchorRoots);
+        ArchitectureTestHelpers.RequireNonEmpty(literalRoutes.FullRoutes, "literal route fragment");
+        var registryEntries = ArchitectureTestHelpers.RequireNonEmpty(BuildRegistrySet(), "registered endpoint entry");
 
-        var orphans = BuildRegistrySet()
+        var orphans = registryEntries
             .Where(entry => !KnownNonFeatureRegistryEntries.Contains(entry))
             .Where(entry => !IsAnchoredInFeatures(entry.Path, literalRoutes))
             .Select(entry => $"{entry.Method} {entry.Path}")
@@ -503,5 +533,5 @@ public sealed class EndpointRegistryDriftTests
         return normalised;
     }
 
-    private sealed record DiscoveredEndpoint(string Method, string Path, string SourceFile, int Line);
+    internal sealed record DiscoveredEndpoint(string Method, string Path, string SourceFile, int Line);
 }

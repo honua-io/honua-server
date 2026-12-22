@@ -48,6 +48,7 @@ public sealed class GeographicSridClassifierGuardTests
             AllowlistedRelativePaths.Select(NormalizeSeparators),
             StringComparer.OrdinalIgnoreCase);
 
+        var scannedFiles = 0;
         var violations = new List<string>();
         foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
@@ -62,6 +63,8 @@ public sealed class GeographicSridClassifierGuardTests
             {
                 continue;
             }
+
+            scannedFiles++;
 
             var source = File.ReadAllText(file);
 
@@ -97,6 +100,8 @@ public sealed class GeographicSridClassifierGuardTests
                     "Call SpatialReferenceExtensions.IsWebMercatorSrid / NormalizeWebMercatorSrid instead.");
             }
         }
+
+        scannedFiles.Should().BeGreaterThan(0, "the SRID allowlist guard must scan at least one source file");
 
         violations.Should().BeEmpty(
             "geographic-SRID and Web Mercator classification must stay unified behind the canonical " +

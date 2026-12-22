@@ -15,14 +15,39 @@ public sealed class ApiSurfaceCoverageTests
     public void AllRegisteredEndpoints_HaveIntegrationTests()
     {
         var testedEndpoints = CollectIntegrationTestEndpoints();
+        var missing = FindMissingEndpoints(EndpointRegistry.All, testedEndpoints);
 
-        var missing = EndpointRegistry.All
+        missing.Should().BeEmpty("every registered endpoint must have at least one integration test");
+    }
+
+    [UnitTest]
+    public void FindMissingEndpoints_EmptyRegistry_Throws()
+    {
+        var act = () => FindMissingEndpoints([], new HashSet<string>(["GET /healthz"], StringComparer.OrdinalIgnoreCase));
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [UnitTest]
+    public void FindMissingEndpoints_EmptyTestedEndpoints_Throws()
+    {
+        var act = () => FindMissingEndpoints(EndpointRegistry.All, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    internal static string[] FindMissingEndpoints(
+        IReadOnlyCollection<EndpointDefinition> registered,
+        IReadOnlySet<string> testedEndpoints)
+    {
+        var required = ArchitectureTestHelpers.RequireNonEmpty(registered, "registered endpoint");
+        ArchitectureTestHelpers.RequireNonEmpty(testedEndpoints, "tested endpoint attribute");
+
+        return required
             .Where(endpoint => !IsCovered(endpoint, testedEndpoints))
             .Select(endpoint => FormatKey(endpoint.Method, endpoint.Path))
             .OrderBy(key => key)
             .ToArray();
-
-        missing.Should().BeEmpty("every registered endpoint must have at least one integration test");
     }
 
     private static HashSet<string> CollectIntegrationTestEndpoints()
@@ -42,7 +67,7 @@ public sealed class ApiSurfaceCoverageTests
         return endpoints;
     }
 
-    private static bool IsCovered(EndpointDefinition endpoint, HashSet<string> testedEndpoints)
+    private static bool IsCovered(EndpointDefinition endpoint, IReadOnlySet<string> testedEndpoints)
     {
         var expected = FormatKey(endpoint.Method, endpoint.Path);
         var wildcard = FormatKey("*", endpoint.Path);

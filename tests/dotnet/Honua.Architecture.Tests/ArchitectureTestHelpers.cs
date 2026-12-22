@@ -91,6 +91,17 @@ internal static partial class ArchitectureTestHelpers
         }
     }
 
+    internal static T[] RequireNonEmpty<T>(IEnumerable<T> items, string subject)
+    {
+        var array = items.ToArray();
+        if (array.Length == 0)
+        {
+            throw new InvalidOperationException($"Expected at least one {subject}, but discovered 0.");
+        }
+
+        return array;
+    }
+
     private static bool HasApiCoverageAttribute(MemberInfo member)
         => member.CustomAttributes.Any(attribute =>
             ApiCoverageAttributeTypes.Any(type => attribute.AttributeType == type));

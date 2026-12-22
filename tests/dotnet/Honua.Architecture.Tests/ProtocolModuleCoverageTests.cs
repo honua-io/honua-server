@@ -5,6 +5,7 @@ using System.Reflection;
 using FluentAssertions;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Hosting.Modules;
+using Honua.TestKit.Attributes;
 using Xunit;
 
 namespace Honua.Architecture.Tests;
@@ -36,14 +37,15 @@ public sealed class ProtocolModuleCoverageTests
         .Where(t => typeof(IHonuaProtocolModule).IsAssignableFrom(t))
         .ToList();
 
+    internal static Type[] RequireModuleTypes(IEnumerable<Type> moduleTypes)
+        => ArchitectureTestHelpers.RequireNonEmpty(
+            moduleTypes,
+            "IHonuaProtocolModule implementation in Honua.Server or an extracted Honua.Protocols.* assembly");
+
     [ArchitectureTest]
     public void EveryRequiredProtocol_ShouldHaveAModuleImplementation()
     {
-        var moduleTypes = DiscoverModuleTypes();
-
-        moduleTypes
-            .Should()
-            .NotBeEmpty("at least one IHonuaProtocolModule implementation must exist in Honua.Server or an extracted Honua.Protocols.* assembly");
+        var moduleTypes = RequireModuleTypes(DiscoverModuleTypes());
 
         var discoveredNames = moduleTypes
             .Select(t => (IHonuaProtocolModule)Activator.CreateInstance(t)!)
@@ -61,7 +63,7 @@ public sealed class ProtocolModuleCoverageTests
     [ArchitectureTest]
     public void EveryProtocolModule_ShouldBeSealed()
     {
-        var unsealedModules = DiscoverModuleTypes()
+        var unsealedModules = RequireModuleTypes(DiscoverModuleTypes())
             .Where(t => !t.IsSealed)
             .Select(t => t.FullName)
             .ToList();
@@ -74,7 +76,7 @@ public sealed class ProtocolModuleCoverageTests
     [ArchitectureTest]
     public void EveryProtocolModule_ShouldHaveAParameterlessConstructor()
     {
-        var typesMissingParameterlessCtor = DiscoverModuleTypes()
+        var typesMissingParameterlessCtor = RequireModuleTypes(DiscoverModuleTypes())
             .Where(t => t.GetConstructor(Type.EmptyTypes) is null)
             .Select(t => t.FullName)
             .ToList();
@@ -82,5 +84,13 @@ public sealed class ProtocolModuleCoverageTests
         typesMissingParameterlessCtor
             .Should()
             .BeEmpty("the host activates modules via reflection (Activator.CreateInstance) and cannot supply constructor arguments");
+    }
+
+    [UnitTest]
+    public void RequireModuleTypes_EmptySet_Throws()
+    {
+        var act = () => RequireModuleTypes([]);
+
+        act.Should().Throw<InvalidOperationException>();
     }
 }

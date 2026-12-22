@@ -15,17 +15,42 @@ public sealed class OperationCoverageTests
     public void AllRegisteredOperations_HaveIntegrationTests()
     {
         var testedOperations = CollectIntegrationTestOperations();
-
-        var missing = OperationRegistry.All
-            .Where(op => !testedOperations.Contains(FormatKey(op.Protocol, op.Operation)))
-            .Select(op => FormatKey(op.Protocol, op.Operation))
-            .OrderBy(key => key)
-            .ToArray();
+        var missing = FindMissingOperations(OperationRegistry.All, testedOperations);
 
         missing.Should().BeEmpty(
             "every registered operation in OperationRegistry must have at least one " +
             "integration test tagged with [InterfaceOperation]. " +
             "Add [InterfaceOperation(protocol, operation)] to an [IntegrationTest] method.");
+    }
+
+    [UnitTest]
+    public void FindMissingOperations_EmptyRegistry_Throws()
+    {
+        var act = () => FindMissingOperations([], new HashSet<string>(["WFS::GetFeature"], StringComparer.OrdinalIgnoreCase));
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [UnitTest]
+    public void FindMissingOperations_EmptyTestedOperations_Throws()
+    {
+        var act = () => FindMissingOperations(OperationRegistry.All, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    internal static string[] FindMissingOperations(
+        IReadOnlyCollection<OperationDefinition> registered,
+        IReadOnlySet<string> testedOperations)
+    {
+        var required = ArchitectureTestHelpers.RequireNonEmpty(registered, "registered operation");
+        ArchitectureTestHelpers.RequireNonEmpty(testedOperations, "tested interface operation attribute");
+
+        return required
+            .Where(op => !testedOperations.Contains(FormatKey(op.Protocol, op.Operation)))
+            .Select(op => FormatKey(op.Protocol, op.Operation))
+            .OrderBy(key => key)
+            .ToArray();
     }
 
     private static HashSet<string> CollectIntegrationTestOperations()

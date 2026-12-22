@@ -20,10 +20,13 @@ public sealed partial class RealtimeProviderIsolationTests
     public void ConcreteRealtimeProviders_AreNamedOnlyByTheirRegistration()
     {
         var root = FindRepositoryRoot();
-        var offenders = Directory.EnumerateFiles(Path.Join(root, "src"), "*.cs", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
-            .Where(path => !path.Contains("/obj/", StringComparison.Ordinal) && !path.Contains("/bin/", StringComparison.Ordinal))
-            .Where(path => !_allowedFiles.Contains(path, StringComparer.Ordinal))
+        var sourceFiles = ArchitectureTestHelpers.RequireNonEmpty(
+            Directory.EnumerateFiles(Path.Join(root, "src"), "*.cs", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
+                .Where(path => !path.Contains("/obj/", StringComparison.Ordinal) && !path.Contains("/bin/", StringComparison.Ordinal))
+                .Where(path => !_allowedFiles.Contains(path, StringComparer.Ordinal)),
+            "realtime provider isolation source file");
+        var offenders = sourceFiles
             .Where(path => ConcreteProvider().IsMatch(File.ReadAllText(Path.Join(root, path))))
             .ToArray();
 

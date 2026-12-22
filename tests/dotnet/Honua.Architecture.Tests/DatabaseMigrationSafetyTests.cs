@@ -26,8 +26,8 @@ public sealed class DatabaseMigrationSafetyTests
     public void MigrationScripts_MatchImmutableHashLedger()
     {
         var root = FindProjectRoot(Directory.GetCurrentDirectory());
-        var scripts = EnumerateMigrationFiles().ToDictionary(
-            path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText);
+        var scripts = ArchitectureTestHelpers.RequireNonEmpty(EnumerateMigrationFiles(), "migration script")
+            .ToDictionary(path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText);
         var hashes = ReadMigrationHashes(root);
         hashes.Keys.Should().BeEquivalentTo(scripts.Keys);
         foreach (var (path, sql) in scripts)
@@ -105,7 +105,7 @@ public sealed class DatabaseMigrationSafetyTests
         // An opt-out must say what an older reader would violate, and a raised floor must parse.
         // A malformed annotation already fails safe at runtime (reader-incompatible); this keeps it
         // from shipping by accident.
-        var violations = EnumerateMigrationFiles()
+        var violations = ArchitectureTestHelpers.RequireNonEmpty(EnumerateMigrationFiles(), "migration script")
             .SelectMany(file => ReaderCompatibilityAnnotation.Matches(File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal))
                 .Where(match => !WellFormedReaderCompatibilityAnnotation.IsMatch(match.Value))
                 .Select(match => $"{Path.GetFileName(file)}: '{match.Value.Trim()}'"))

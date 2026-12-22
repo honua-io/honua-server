@@ -60,13 +60,13 @@ public sealed partial class SyncOverAsyncRatchetTests
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var src = ArchitectureTestHelpers.CombinePath(root, "src");
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
+        var sourceFiles = ArchitectureTestHelpers.RequireNonEmpty(
+            Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+                .Select(file => (File: file, Relative: Path.GetRelativePath(root, file).Replace('\\', '/')))
+                .Where(entry => !entry.Relative.Contains("/obj/", StringComparison.Ordinal) && !entry.Relative.Contains("/bin/", StringComparison.Ordinal)),
+            "source file for sync-over-async scan");
+        foreach (var (file, relative) in sourceFiles)
         {
-            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            if (relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
-            {
-                continue;
-            }
 
             foreach (var line in File.ReadLines(file))
             {

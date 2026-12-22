@@ -95,7 +95,9 @@ public sealed class ProtocolHarnessAssignmentDriftTests
         Assert.Equal(operationKeys.Length, operationKeys.Distinct(StringComparer.Ordinal).Count());
         Assert.True(ExpectedOperations.SetEquals(operationKeys), "The governed protocol-harness operation identities changed.");
 
-        var executableTests = ArchitectureTestHelpers.IntegrationTestMethods().ToArray();
+        var executableTests = ArchitectureTestHelpers.RequireNonEmpty(
+            ArchitectureTestHelpers.IntegrationTestMethods(),
+            "executable integration test method");
 
         foreach (var assignment in assignments)
         {
