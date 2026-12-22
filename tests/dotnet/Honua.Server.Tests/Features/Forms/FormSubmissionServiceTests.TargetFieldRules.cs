@@ -41,6 +41,37 @@ public sealed partial class FormSubmissionServiceTests
         writer.ApplyEditsCalls.Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData(true, StatusCodes.Status400BadRequest)]
+    [InlineData(false, StatusCodes.Status403Forbidden)]
+    public async Task SubmitAsync_RejectedSubmissionReplay_KeepsTheRejectionStatus(bool operationAllowed, int expectedStatus)
+    {
+        using var requestServices = CreateRequestServices();
+        var store = operationAllowed
+            ? new FakeFormPackageStore()
+            : new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
+        var writer = new FakeFeatureWriter();
+        var nameDomain = new MetadataV2FieldDomain
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("A"), Name = "A" }],
+        };
+        var service = CreateService(store, writer, new() { NameDomain = nameDomain });
+        var submission = CreateSubmission("rejected-replay");
+
+        var first = CreateContext(submission, requestServices);
+        await (await service.SubmitAsync(first, store.PackageVersion.FormId)).ExecuteAsync(first);
+        var replay = CreateContext(submission, requestServices);
+        await (await service.SubmitAsync(replay, store.PackageVersion.FormId)).ExecuteAsync(replay);
+
+        first.Response.StatusCode.Should().Be(expectedStatus);
+        replay.Response.StatusCode.Should().Be(expectedStatus);
+        var body = ReadResponseBody(replay);
+        body.Status.Should().Be("rejected");
+        body.IdempotentReplay.Should().BeTrue();
+        writer.ApplyEditsCalls.Should().Be(0);
+    }
+
     [UnitTest]
     public async Task SubmitAsync_WhenAPhotoIsNotStored_ReportsItAndTellsTheClientHowToRecover()
     {
