@@ -287,6 +287,82 @@ public sealed class PublicExportRevocationTests
         await listRevocations.Should().ThrowAsync<InvalidOperationException>().WithMessage("*listing limit*");
     }
 
+    [UnitTheory]
+    [InlineData(null, null)]
+    [InlineData("honua", null)]
+    [InlineData("honua", "pmtiles")]
+    [InlineData("tenants/acme", "pmtiles")]
+    public async Task ListedRecords_UnderAnyKeyPrefix_AreTheSavedOnes(string? providerPrefix, string? publishPrefix)
+    {
+        var store = CreateStateStore(new FakePublicStorage(keyPrefix: providerPrefix), providerPrefix, publishPrefix);
+        await store.SavePromotedAsync(PromotedParcels(), CancellationToken.None);
+        await store.SaveRevocationAsync(PendingParcelsRevocation(), CancellationToken.None);
+
+        (await store.ListPromotedAsync(CancellationToken.None))
+            .Should().ContainSingle(record => record.PublicationId == "parcels");
+        (await store.ListPendingRevocationsAsync(CancellationToken.None))
+            .Should().ContainSingle(record => record.RevocationId == "rev-parcels");
+    }
+
+    [UnitTest]
+    public async Task SweepEligibility_UnderAProviderKeyPrefix_DeletesThePublicCopyOfARestrictedLayer()
+    {
+        var store = CreateStateStore(new FakePublicStorage(keyPrefix: "honua"), "honua", "pmtiles");
+        await store.SavePromotedAsync(PromotedParcels(), CancellationToken.None);
+        var harness = RevocationHarness.Create(new RevocationScenario { AnonymousAllowed = false, StateStoreOverride = store });
+
+        await harness.Service.SweepEligibilityAsync(CancellationToken.None);
+
+        harness.PublicStorage.Objects.Keys.Should()
+            .NotContain(key => key.StartsWith("data/publications/parcels/", StringComparison.Ordinal));
+        (await store.ListPromotedAsync(CancellationToken.None)).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task ResumePending_UnderAProviderKeyPrefix_FinishesAnInterruptedRevocation()
+    {
+        var store = CreateStateStore(new FakePublicStorage(keyPrefix: "honua"), "honua", "pmtiles");
+        await store.SaveRevocationAsync(PendingParcelsRevocation(), CancellationToken.None);
+        var harness = RevocationHarness.Create(new RevocationScenario { AnonymousAllowed = false, StateStoreOverride = store });
+
+        await harness.Service.ResumePendingAsync(CancellationToken.None);
+
+        (await store.GetRevocationAsync("rev-parcels", CancellationToken.None))!
+            .State.Should().Be(PublicExportRevocationState.Completed);
+        harness.PublicStorage.Objects.Keys.Should()
+            .NotContain(key => key.StartsWith("data/publications/parcels/", StringComparison.Ordinal));
+    }
+
+    private static CloudStoragePublicExportStateStore CreateStateStore(
+        FakePublicStorage storage, string? providerPrefix, string? publishPrefix)
+        => new(storage.Storage.Object, Options.Create(new CloudStorageOptions
+        {
+            Provider = CloudStorageProvider.AwsS3,
+            AwsS3 = new AwsS3Options { KeyPrefix = providerPrefix },
+            PMTilesPublish = new PMTilesPublishOptions { KeyPrefix = publishPrefix ?? string.Empty }
+        }));
+
+    private static PromotedExportRecord PromotedParcels()
+        => new()
+        {
+            PublicationId = "parcels",
+            Version = "v1",
+            ServiceId = "svc-parcels",
+            ResourceId = "res-parcels",
+            Title = "Parcels",
+            CollectionUrl = "https://cdn.example.test/data/publications/parcels/v1/collection.json",
+            CatalogUrl = "https://cdn.example.test/data/catalog.json"
+        };
+
+    private static PublicExportRevocationRecord PendingParcelsRevocation()
+        => new()
+        {
+            RevocationId = "rev-parcels",
+            PublicationId = "parcels",
+            Reason = PublicExportRevocationService.ReasonAccessRestricted,
+            ChangeId = "chg-parcels"
+        };
+
     [UnitTest]
     public async Task ExportCatalogUnpublish_WhenPromoted_CreatesRevocationRecordAndDeletesPublicObjects()
     {
