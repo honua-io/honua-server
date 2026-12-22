@@ -57,7 +57,7 @@ public sealed class SupportTelemetryFindingsStatusTests
     [InlineData(false, "disabled")]
     [Operation(Operations.TestInfrastructure)]
     public async Task CollectAsync_FindingsNotRead_SaysWhy(bool includeOpsFindings, string expected)
-        => (await CollectAsync(findings: null, includeOpsFindings))
+        => (await CollectAsync(findings: null, new SupportTelemetryPushOptions { IncludeOpsFindings = includeOpsFindings }))
             .GetProperty("opsFindingsStatus").GetString().Should().Be(expected);
 
     [UnitTest]
@@ -87,7 +87,7 @@ public sealed class SupportTelemetryFindingsStatusTests
         LastSuccessfulAt = observedAt,
     };
 
-    private static async Task<JsonElement> CollectAsync(IOpsFindingsService? findings, bool includeOpsFindings = true)
+    private static async Task<JsonElement> CollectAsync(IOpsFindingsService? findings, SupportTelemetryPushOptions? pushOptions = null)
     {
         var services = new ServiceCollection();
         if (findings is not null)
@@ -99,7 +99,7 @@ public sealed class SupportTelemetryFindingsStatusTests
         var identity = Substitute.For<IServerInstanceIdentity>();
         identity.InstanceId.Returns("instance-1");
         var options = Substitute.For<IOptionsMonitor<SupportTelemetryPushOptions>>();
-        options.CurrentValue.Returns(new SupportTelemetryPushOptions { IncludeOpsFindings = includeOpsFindings });
+        options.CurrentValue.Returns(pushOptions ?? new SupportTelemetryPushOptions { IncludeOpsFindings = true });
         var collector = new SupportTelemetrySnapshotCollector(
             new SupportTelemetrySnapshotSources(
                 identity,

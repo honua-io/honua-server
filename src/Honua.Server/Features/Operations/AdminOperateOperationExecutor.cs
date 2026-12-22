@@ -36,9 +36,9 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         services.GetRequiredService<TimeProvider>(),
         services.GetRequiredService<OperationLineageAttestationStore>(),
         services.GetRequiredService<IOperationSecretStore>())
-    {
-        ExportJobs = services.GetService<ITileCacheJobService>(),
-    };
+        {
+            ExportJobs = services.GetService<ITileCacheJobService>(),
+        };
 
     public AdminOperateOperationExecutor(IAdminHttpOperationDefinition definition, IOperationDescriptor descriptor,
         IHttpClientFactory httpClientFactory,
