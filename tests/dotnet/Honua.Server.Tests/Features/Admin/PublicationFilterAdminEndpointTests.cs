@@ -112,7 +112,7 @@ public sealed class PublicationFilterAdminEndpointTests
                 new { permanentFilter = new { expression = "category = 'test'", language = "geoservices-sql" } });
             setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
 
-            await AssertFilteredFeaturesAsync(anonymousClient, queryPath, "test");
+            await AssertFilteredFeaturesAsync(anonymousClient, queryPath, ("attributes", "test"));
         }
         finally
         {
@@ -126,6 +126,7 @@ public sealed class PublicationFilterAdminEndpointTests
     [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
     public async Task PutPublicationFilter_OgcFeaturesItems_EnforcesPublicationFilterOnReturnedRows()
     {
         await using var fixture = new WebAppFixture();
@@ -147,14 +148,7 @@ public sealed class PublicationFilterAdminEndpointTests
                 new { permanentFilter = new { expression = "category = 'test'", language = "geoservices-sql" } });
             setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
 
-            using var filteredResponse = await anonymousClient.GetAsync(itemsPath);
-            var body = await filteredResponse.Content.ReadAsStringAsync();
-            filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var doc = JsonDocument.Parse(body);
-            var features = doc.RootElement.GetProperty("features").EnumerateArray().ToArray();
-            features.Should().HaveCount(3);
-            features.Select(f => f.GetProperty("properties").GetProperty("category").GetString())
-                .Should().OnlyContain(c => c == "test");
+            await AssertFilteredFeaturesAsync(anonymousClient, itemsPath, ("properties", "test"));
             using var excluded = await anonymousClient.GetAsync(itemPath);
             excluded.StatusCode.Should().Be(HttpStatusCode.NotFound);
         }
@@ -244,7 +238,8 @@ public sealed class PublicationFilterAdminEndpointTests
         return doc.RootElement.GetProperty("features").GetArrayLength();
     }
 
-    private static async Task AssertFilteredFeaturesAsync(HttpClient client, string queryPath, string expectedCategory)
+    private static async Task AssertFilteredFeaturesAsync(
+        HttpClient client, string queryPath, (string Container, string Category) expected)
     {
         using var response = await client.GetAsync(queryPath);
         var body = await response.Content.ReadAsStringAsync();
@@ -252,8 +247,8 @@ public sealed class PublicationFilterAdminEndpointTests
         using var doc = JsonDocument.Parse(body);
         var features = doc.RootElement.GetProperty("features").EnumerateArray().ToArray();
         features.Should().HaveCount(3);
-        features.Select(f => f.GetProperty("attributes").GetProperty("category").GetString())
-            .Should().OnlyContain(c => c == expectedCategory);
+        features.Select(f => f.GetProperty(expected.Container).GetProperty("category").GetString())
+            .Should().OnlyContain(c => c == expected.Category);
     }
 
     private static WebAppFixture CreateHost()
