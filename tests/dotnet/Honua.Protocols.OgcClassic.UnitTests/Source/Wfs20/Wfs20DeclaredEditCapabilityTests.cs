@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Edit;
@@ -140,6 +141,71 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         updated.Attributes["name"].Should().Be("after");
         updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
     }
+
+    private enum StoredKindCase { Visible, Masked, Missing }
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedVisibleSubtypeField_UsesTheStoredSubtypeDomain()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Visible);
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedMaskedSubtypeField_UsesTheStoredSubtypeDomain()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Masked);
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedMissingSubtypeField_RejectsTheUpdate()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Missing);
+
+    private async Task RunOmittedSubtypeUpdateAsync(StoredKindCase kindCase)
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var resource = SubtypedResource();
+        long? storedKind = kindCase == StoredKindCase.Missing ? null : 2L;
+        var existing = Feature.Create(
+            1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", storedKind));
+        if (kindCase == StoredKindCase.Masked)
+        {
+            existing = existing with { Attributes = existing.Attributes.Remove("kind"), EditValidationAttributes = existing.Attributes };
+        }
+
+        var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
+            existing, resource, Changes("name", "Y"), CancellationToken.None);
+
+        if (kindCase == StoredKindCase.Missing)
+        {
+            await update.Should().ThrowAsync<Exception>().WithMessage("*'name'*");
+        }
+        else
+        {
+            (await update()).Attributes["name"].Should().Be("Y");
+        }
+    }
+
+    private static MetadataV2Object SubtypedResource()
+        => Resource() with
+        {
+            SchemaFields =
+            [
+                .. Resource().SchemaFields.Select(field => field.Name == "name" ? field with { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("X") } : field),
+                new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true }
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonElement.Parse("2"),
+                        Name = "Service",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("Y") }
+                        }
+                    }
+                ]
+            }
+        };
 
     [UnitTest]
     public async Task BuildTransactionUpdatedFeatureAsync_InvalidSubmittedValue_NamesTheField()

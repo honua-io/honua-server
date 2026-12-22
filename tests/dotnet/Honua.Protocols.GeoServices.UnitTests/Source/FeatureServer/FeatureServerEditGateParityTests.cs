@@ -124,6 +124,125 @@ public sealed class FeatureServerEditGateParityTests
         context.AddResults![0]!.Error!.Description.Should().Contain("Subtype 'Red'");
     }
 
+    public enum StoredColorVisibility { Visible, Masked }
+    public enum SubtypeUpdateOutcome { Accepted, Rejected }
+
+    public sealed record PartialUpdateSubtypeCase
+    {
+        public string? StoredColor { get; init; }
+        public required string Size { get; init; }
+        public StoredColorVisibility ColorVisibility { get; init; } = StoredColorVisibility.Visible;
+        public required SubtypeUpdateOutcome Outcome { get; init; }
+    }
+
+    public static TheoryData<PartialUpdateSubtypeCase> PartialUpdateSubtypeCases => new()
+    {
+        new() { StoredColor = "red", Size = "S", Outcome = SubtypeUpdateOutcome.Accepted },
+        new() { StoredColor = "red", Size = "S", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Accepted },
+        new() { StoredColor = "red", Size = "L", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "red", Size = "L", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "red", Size = "M", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "blue", Size = "S", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = null, Size = "S", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "blue", Size = "L", Outcome = SubtypeUpdateOutcome.Accepted },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(PartialUpdateSubtypeCases))]
+    public async Task ProcessEditOperations_PartialUpdate_UsesTheStoredRowsSubtypeDomain(PartialUpdateSubtypeCase scenario)
+    {
+        var resource = CreatePartialUpdateSubtypeResource();
+        var stored = Feature.Create(
+            11,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", scenario.StoredColor));
+        if (scenario.ColorVisibility == StoredColorVisibility.Masked)
+        {
+            stored = stored with { Attributes = stored.Attributes.Remove("color"), EditValidationAttributes = stored.Attributes };
+        }
+
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates =
+                [
+                    new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = scenario.Size } }
+                ]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        var accepted = scenario.Outcome == SubtypeUpdateOutcome.Accepted;
+        context.HasValidationErrors.Should().Be(!accepted);
+        context.UpdateFeatures.Should().HaveCount(accepted ? 1 : 0);
+        if (scenario.ColorVisibility == StoredColorVisibility.Masked && !accepted)
+        {
+            context.UpdateResults![0]!.Error!.Description.Should().NotContainEquivalentOf("red");
+        }
+    }
+
+    private static MetadataV2Object CreatePartialUpdateSubtypeResource()
+    {
+        var governed = GovernedResource();
+        var largeOnly = new MetadataV2FieldDomain
+        {
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Code = JsonElement.Parse("\"L\""), Name = "Large" }]
+        };
+        var subtypes = RedSmallOnlySubtypes();
+        return governed with
+        {
+            SchemaFields = [.. governed.SchemaFields.Select(field => field.Name == "size" ? field with { Domain = largeOnly } : field)],
+            Subtypes = subtypes with
+            {
+                Subtypes = [.. subtypes.Subtypes, new MetadataV2Subtype { Code = JsonElement.Parse("\"blue\""), Name = "Blue" }]
+            }
+        };
+    }
+
+    [UnitTheory]
+    [InlineData("S")]
+    [InlineData("L")]
+    public async Task ProcessEditOperations_MaskedStoredValueOutsideItsDomain_IsNotNamedInTheRefusal(string size)
+    {
+        var governed = GovernedResource();
+        var red = RedSmallOnlySubtypes().Subtypes[0];
+        var salaryRange = new MetadataV2FieldDomain { Type = "range", Range = [JsonElement.Parse("0"), JsonElement.Parse("100")] };
+        var resource = governed with
+        {
+            SchemaFields = [.. governed.SchemaFields, new MetadataV2Field { Name = "salary", Type = MetadataV2FieldType.Integer, Editable = true }],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "color",
+                Subtypes =
+                [
+                    red with
+                    {
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["salary"] = new() { Domain = salaryRange },
+                            ["size"] = red.FieldOverrides["size"]
+                        }
+                    }
+                ]
+            }
+        };
+        var visible = ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", "red");
+        var stored = Feature.Create(11, null, visible) with { EditValidationAttributes = visible.Add("salary", 250L) };
+        var handler = CreateHandler(StoredRowReader(stored), ObjectIdFilters());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            new ApplyEditsRequest
+            {
+                Updates = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["objectid"] = 11L, ["size"] = size } }]
+            },
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.UpdateResults![0]!.Error!.Description.Should().NotContain("250").And.NotContain("salary");
+    }
+
     private static MetadataV2Subtypes RedSmallOnlySubtypes()
         => new()
         {
