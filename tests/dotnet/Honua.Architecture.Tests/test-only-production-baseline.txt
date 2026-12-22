@@ -17,7 +17,6 @@ src/Honua.Core/Core/Features/Migration/Services/OgcMigrationEvidencePackBuilder.
 src/Honua.Core/Core/Features/Migration/Watermark/WatermarkExtractPlanner.cs
 src/Honua.Core/Core/Features/Observability/Services/InMemoryOpsAutonomyPolicyStore.cs
 src/Honua.Core/Core/Features/Raster/Services/RasterCatalogQueryEvaluator.cs
-src/Honua.Geoprocessing/Core/Features/Geoprocessing/ProcessMigrationEvidenceClassifier.cs
 src/Honua.Hosting/Features/Caching/MemoryResponseCache.cs
 src/Honua.Hosting/Features/Events/ChangeLogOnlyFeatureChangeEventPublisher.cs
 src/Honua.Hosting/Features/Rendering/MapLibreExpressionParser.cs
