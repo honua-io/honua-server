@@ -243,6 +243,30 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.SynchronizeReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_UploadBetweenRetriedWindows_DoesNotReportAnUndeliveredGeneration()
+    {
+        var created = await CreateReplicaAsync("windowed-upload", "{\"xmin\":-60.1,\"ymin\":-55.1,\"xmax\":-59.1,\"ymax\":-54.1}");
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+        await InsertFeaturesAsync(7_470_000_000, count: 600, longitude: -60.0, latitude: -55.0);
+        await DrainAsync(replicaId, held);
+        var retriedWindow = (await DownloadAsync(replicaId, held)).GetProperty("serverGen").GetInt64();
+
+        var uploaded = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "upload",
+            replicaServerGen = retriedWindow,
+            edits = "[{\"id\":0,\"adds\":[{\"attributes\":{\"name\":\"windowed-upload\"},\"geometry\":{\"x\":-59.5,\"y\":-54.5}}]}]",
+            f = "json"
+        });
+
+        uploaded.GetProperty("serverGen").GetInt64().Should().Be(retriedWindow);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_CreatedAfterCompactionWithMoreRowsThanOneWindow_FinishesItsDownload()
     {
         const long firstObjectId = 7_450_000_000;

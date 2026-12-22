@@ -17,7 +17,6 @@ using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Console;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
-using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Features.Admin;
 
@@ -82,7 +81,9 @@ internal static class ReplicaManagementEndpoints
         }
 
         var records = await new ServiceReplicas(resourceValidator, service).ListAsync(
-            address => replicaRepository.ListByServiceAsync(address, cancellationToken), cancellationToken).ConfigureAwait(false);
+            address => replicaRepository.ListByServiceAsync(address, cancellationToken),
+            static record => record.ServiceId,
+            cancellationToken).ConfigureAwait(false);
 
         var response = new ReplicaManagementListResponse
         {
@@ -144,14 +145,8 @@ internal static class ReplicaManagementEndpoints
             return (null, entitlement);
         }
 
-        // Services of several protocols can share a name; replicas belong to the FeatureServer one.
-        var serviceResult = await resourceValidator.ValidateServiceV2Async(
-            serviceId, MetadataV2ServiceProtocols.FeatureServer, cancellationToken).ConfigureAwait(false);
-        if (!serviceResult.IsValid)
-        {
-            serviceResult = await resourceValidator.ValidateServiceV2Async(serviceId, cancellationToken).ConfigureAwait(false);
-        }
-
+        var serviceResult = await ServiceReplicas.ResolveServiceAsync(resourceValidator, serviceId, cancellationToken)
+            .ConfigureAwait(false);
         if (!serviceResult.IsValid || serviceResult.Resource == null)
         {
             var statusCode = serviceResult.ErrorCode == ResourceValidationError.InvalidIdentifier

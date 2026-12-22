@@ -177,7 +177,9 @@ internal static partial class FeatureServerEndpoints
         // the enumeration reflects createReplica / unRegisterReplica immediately.
         var replicaStore = context.RequestServices.GetRequiredService<IReplicaStore>();
         var replicas = await ReplicasOf(serviceValidationResult.Service!, context).ListAsync(
-            address => replicaStore.ListByServiceAsync(address, cancellationToken), cancellationToken).ConfigureAwait(false);
+            address => replicaStore.ListByServiceAsync(address, cancellationToken),
+            static replica => replica.ServiceId,
+            cancellationToken).ConfigureAwait(false);
 
         var response = replicas
             .Where(record => IsReplicaOwnerOrAdmin(context, record.OwnerId))
@@ -1495,18 +1497,22 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' was synchronized by a concurrent request. Re-run extractChanges and retry the synchronization from the new server generation.");
         }
 
+        // The stored cursor can be past what this client holds when it repeats a request whose response was lost.
+        var reachedGeneration = isDownloadDirection
+            ? downloadThroughGen
+            : Math.Min(acknowledgedServerGen ?? long.MaxValue, updated.LastSyncGeneration);
         var isPerLayer = string.Equals(replica.SyncModel, "perLayer", StringComparison.OrdinalIgnoreCase);
         var response = new SynchronizeReplicaResponse
         {
             Success = true,
             ReplicaId = replicaId,
             SyncDirection = syncDirection,
-            ServerGen = isPerLayer ? null : isDownloadDirection ? downloadThroughGen : updated.LastSyncGeneration,
+            ServerGen = isPerLayer ? null : reachedGeneration,
             Edits = downloadEdits,
             LayerServerGens = isPerLayer
                 ? (downloadLayerServerGens ?? BuildLayerServerGens(
                     replicaLayers.Select(static layer => layer.PublicLayerId),
-                    updated.LastSyncGeneration))
+                    reachedGeneration))
                 : null,
             AppliedAdds = appliedAdds,
             AppliedUpdates = appliedUpdates,
