@@ -89,7 +89,7 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
         cancellationToken.ThrowIfCancellationRequested();
 
         var entry = new Entry(WorkCaller.Current, reservedBytes);
-        Waiter waiter;
+        LinkedListNode<Waiter> node;
         lock (_sync)
         {
             if (TryTake(entry))
@@ -102,19 +102,19 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
                 return null;
             }
 
-            waiter = new Waiter(entry);
-            _waiting.AddLast(waiter);
+            node = _waiting.AddLast(new Waiter(entry));
             _waitingCallers.Take(entry.Caller, 1);
         }
 
-        return await WaitForAdmissionAsync(waiter, wait.Timeout, cancellationToken).ConfigureAwait(false);
+        return await WaitForAdmissionAsync(node, wait.Timeout, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask<FairShareLease?> WaitForAdmissionAsync(
-        Waiter waiter,
+        LinkedListNode<Waiter> node,
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
+        var waiter = node.Value;
         try
         {
             await waiter.Admitted.Task.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
@@ -122,11 +122,11 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
         }
         catch (TimeoutException)
         {
-            return Withdraw(waiter) ? null : LeaseFor(waiter.Entry);
+            return Withdraw(node) ? null : LeaseFor(waiter.Entry);
         }
         catch (OperationCanceledException)
         {
-            if (!Withdraw(waiter))
+            if (!Withdraw(node))
             {
                 Release(waiter.Entry);
             }
@@ -137,16 +137,23 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
 
     private FairShareLease LeaseFor(Entry entry) => new(() => Release(entry));
 
+    private bool CanTake(Entry entry) => HasSlot(entry.Caller) && HasBytes(entry.Caller, entry.Bytes);
+
     private bool TryTake(Entry entry)
     {
-        if (!HasSlot(entry.Caller) || !HasBytes(entry.Caller, entry.Bytes))
+        if (!CanTake(entry))
         {
             return false;
         }
 
+        Take(entry);
+        return true;
+    }
+
+    private void Take(Entry entry)
+    {
         _slots.Take(entry.Caller, 1);
         _bytes.Take(entry.Caller, entry.Bytes);
-        return true;
     }
 
     private bool FitsWhenIdle(Entry entry)
@@ -157,23 +164,24 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
     private bool HasWaitingRoom(WorkCaller? caller, int maxWaiting)
         => FairShare.Admits(caller, _waitingCallers.UsageFor(caller, maxWaiting), 1);
 
-    private bool Dequeue(Waiter waiter)
+    private void Dequeue(LinkedListNode<Waiter> node)
     {
-        if (!_waiting.Remove(waiter))
-        {
-            return false;
-        }
-
-        _waitingCallers.Return(waiter.Entry.Caller, 1);
-        return true;
+        _waiting.Remove(node);
+        _waitingCallers.Return(node.Value.Entry.Caller, 1);
     }
 
     // False when capacity was granted while the wait was ending; the caller then owns it.
-    private bool Withdraw(Waiter waiter)
+    private bool Withdraw(LinkedListNode<Waiter> node)
     {
         lock (_sync)
         {
-            return Dequeue(waiter);
+            if (node.List is null)
+            {
+                return false;
+            }
+
+            Dequeue(node);
+            return true;
         }
     }
 
@@ -189,14 +197,37 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
 
     private void AdmitWaiting()
     {
-        foreach (var waiter in _waiting.OrderBy(waiter => _slots.HeldBy(waiter.Entry.Caller)).ToArray())
+        // One canvas can free enough bytes for several renders. Each grant changes the ranking.
+        while (_slots.Used < slots && NextEligibleWaiter() is { } next)
         {
-            if (TryTake(waiter.Entry))
+            Take(next.Value.Entry);
+            Dequeue(next);
+            next.Value.Admitted.SetResult();
+        }
+    }
+
+    private LinkedListNode<Waiter>? NextEligibleWaiter()
+    {
+        LinkedListNode<Waiter>? best = null;
+        var fewest = long.MaxValue;
+        for (var node = _waiting.First; node is not null; node = node.Next)
+        {
+            var entry = node.Value.Entry;
+            var held = _slots.HeldBy(entry.Caller);
+            if (held >= fewest || !CanTake(entry))
             {
-                Dequeue(waiter);
-                waiter.Admitted.SetResult();
+                continue;
+            }
+
+            best = node;
+            fewest = held;
+            if (held == 0)
+            {
+                break;
             }
         }
+
+        return best;
     }
 
     private readonly record struct Entry(WorkCaller? Caller, long Bytes);
