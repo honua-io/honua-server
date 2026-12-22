@@ -137,40 +137,24 @@ internal static partial class FeatureServerEndpoints
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        const int batchSize = 500;
-        for (var offset = 0; offset < keys.Count; offset += batchSize)
+        var lookup = new AppendKeyLookup(featureReader, filterService, resource, field)
         {
-            var count = Math.Min(batchSize, keys.Count - offset);
-            var literals = new List<FilterExpression>(count);
-            for (var index = 0; index < count; index++)
+            StorageLayerId = storageLayerId,
+            VersionContext = versionContext is { IsDefault: false } ? versionContext : null,
+        };
+        foreach (var batch in keys.Chunk(AppendKeyLookup.BatchSize))
+        {
+            var (keyQuery, translationError) = lookup.QueryFor(batch);
+            if (translationError is not null)
             {
-                if (TryCreateAppendMatchLiteral(field.Type, keys[offset + index], out var literal))
-                {
-                    literals.Add(literal);
-                }
+                return (null, translationError);
             }
 
-            if (literals.Count == 0)
+            if (keyQuery is not { } query)
             {
                 continue;
             }
 
-            var translation = filterService.Translate(
-                new BinaryExpression(
-                    new PropertyReference(field.Name),
-                    BinaryOperator.In,
-                    new ValueList(literals)),
-                resource.WithoutHiddenSchemaFields());
-            if (!translation.IsSuccess || translation.SqlFilter is null)
-            {
-                return (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
-            }
-
-            var query = new FeatureQuery
-            {
-                SqlFilter = translation.SqlFilter,
-                VersionContext = versionContext is { IsDefault: false } ? versionContext : null
-            };
             var pageOffset = 0;
             while (true)
             {
@@ -228,7 +212,61 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        return (matches, null);
+        return await lookup.IsStoredBeyondTheCallersViewAsync([.. keys.Where(key => !matches.ContainsKey(key))], cancellationToken).ConfigureAwait(false)
+            ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature unavailable through this layer already uses. Send a different value.")
+            : (matches, null);
+    }
+
+    private sealed record AppendKeyLookup(
+        IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Object Resource, MetadataV2Field Field)
+    {
+        internal const int BatchSize = 500;
+        private static readonly SqlFragment EveryRow = new("1 = 1", []);
+
+        internal required int StorageLayerId { get; init; }
+
+        internal required VersionContext? VersionContext { get; init; }
+
+        internal (FeatureQuery? Query, string? Error) QueryFor(IReadOnlyList<string> keys)
+        {
+            var literals = new List<FilterExpression>(keys.Count);
+            foreach (var key in keys)
+            {
+                if (TryCreateAppendMatchLiteral(Field.Type, key, out var literal))
+                {
+                    literals.Add(literal);
+                }
+            }
+
+            if (literals.Count == 0)
+            {
+                return (null, null);
+            }
+
+            var translation = Filters.Translate(
+                new BinaryExpression(new PropertyReference(Field.Name), BinaryOperator.In, new ValueList(literals)),
+                Resource.WithoutHiddenSchemaFields());
+            return translation.IsSuccess && translation.SqlFilter is { } filter
+                ? (new FeatureQuery { SqlFilter = filter, VersionContext = VersionContext }, null)
+                : (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
+        }
+
+        // The layer filter and row security decide which rows the caller may update, but a key is unique among
+        // all stored rows. Setting the enforced filter here keeps the store from adding those two.
+        internal async Task<bool> IsStoredBeyondTheCallersViewAsync(IReadOnlyList<string> unmatchedKeys, CancellationToken cancellationToken)
+        {
+            foreach (var batch in unmatchedKeys.Chunk(BatchSize))
+            {
+                if (QueryFor(batch).Query is { } query &&
+                    (await Reader.QueryAsync(StorageLayerId, query with { EnforcedSqlFilter = EveryRow, Limit = 1 }, cancellationToken)
+                        .ConfigureAwait(false)).Items is { IsDefaultOrEmpty: false })
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     // A key sent twice would be inserted twice when it is new, or applied twice when it exists.

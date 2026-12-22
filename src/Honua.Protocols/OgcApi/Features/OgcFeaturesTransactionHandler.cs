@@ -411,6 +411,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             return (null, error);
         }
         var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesTransactionHandler(bound, _logger);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(validation.Publication);
         var feature = await OgcFeatureIdentifierResolver.ResolveAsync(
             bound.FeatureReader, _queryProcessor, snapshot, validation.Publication!, validation.Resource!,
             ids.Feature, requireEditSnapshot: true, cancellationToken).ConfigureAwait(false);

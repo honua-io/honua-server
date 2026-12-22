@@ -6,6 +6,7 @@ using Honua.Core.Features.Assets;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation;
@@ -88,6 +89,7 @@ internal sealed class WorkTaskCompletionEdits(
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
         };
         var rules = FeatureEditGate.ApplyAttributeRules(check);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
         var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(features,
             target.StorageLayerId!.Value, resource.OwnerEditPolicy, rules.Batch, principal, cancellationToken).ConfigureAwait(false);
         if (!prepared.IsAllowed)

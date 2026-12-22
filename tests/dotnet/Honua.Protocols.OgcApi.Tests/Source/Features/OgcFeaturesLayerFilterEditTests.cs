@@ -14,7 +14,7 @@ using Honua.TestKit.Helpers;
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Features;
 
 [Collection("Database")]
-[Protocol(TestProtocols.OgcFeatures)]
+[Protocol(TestProtocols.OgcApiFeatures)]
 public sealed class OgcFeaturesLayerFilterEditTests : IAsyncLifetime
 {
     private const string StoredName = "layer-filter-stored";

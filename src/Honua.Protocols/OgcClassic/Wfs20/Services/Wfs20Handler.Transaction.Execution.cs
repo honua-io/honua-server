@@ -6,6 +6,7 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Collaboration;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
@@ -29,7 +30,8 @@ internal sealed partial class Wfs20Handler
         public bool RollbackOnFailure { get; init; }
         public IFeatureWriterTransaction? WriterTransaction { get; init; }
         public string? ServiceName { get; init; }
-        public int? PublicLayerId { get; init; }
+        public MetadataV2Layer? Publication { get; init; }
+        public int? PublicLayerId => Publication?.LayerIndex;
         public IReadOnlyDictionary<long, Feature>? StoredRows { get; init; }
     }
 
@@ -48,6 +50,7 @@ internal sealed partial class Wfs20Handler
         WfsPreparedEditRequest request,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(request.Publication);
         var editBatch = await BuildValidatedEditBatchAsync(request, cancellationToken).ConfigureAwait(false);
         var lockRejections = await EvaluateWfsFeatureLocksAsync(context, request, editBatch, cancellationToken)
             .ConfigureAwait(false);

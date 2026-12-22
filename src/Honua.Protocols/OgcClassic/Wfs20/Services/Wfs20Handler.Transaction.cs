@@ -18,6 +18,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -1197,6 +1198,7 @@ internal sealed partial class Wfs20Handler
             return ImmutableDictionary<long, Feature>.Empty;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var result = await (descriptor.EditStore?.Reader ?? _featureReader).QueryAsync(
             descriptor.StorageLayerId,
             new FeatureQuery
@@ -1276,9 +1278,9 @@ internal sealed partial class Wfs20Handler
                 ResourceId = resourceIds,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
-            cancellationToken).ConfigureAwait(false)).Query;
-        query = query with { Limit = probeLimit };
+            cancellationToken).ConfigureAwait(false)).Query with { Limit = probeLimit };
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(
             descriptor.StorageLayerId,
             query,
@@ -2433,7 +2435,7 @@ internal sealed partial class Wfs20Handler
                     RequestGeometryChangedFlags = requestGeometryChangedFlags,
                     RollbackOnFailure = rollbackOnFailure,
                     ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
-                    PublicLayerId = descriptor.Publication.LayerIndex,
+                    Publication = descriptor.Publication,
                     StoredRows = BuildDeleteStoredRows(prepared.Operations)
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -2508,7 +2510,7 @@ internal sealed partial class Wfs20Handler
                         RollbackOnFailure = rollbackOnFailure,
                         WriterTransaction = writerTransaction,
                         ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
-                        PublicLayerId = descriptor.Publication.LayerIndex,
+                        Publication = descriptor.Publication,
                         StoredRows = BuildDeleteStoredRows(operations)
                     },
                     cancellationToken).ConfigureAwait(false);
