@@ -79,7 +79,10 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 .Append(" AS \"a_").Append(i.ToString(CultureInfo.InvariantCulture)).Append('"');
         }
 
-        _boundPermanentFilter = ResolveScenePermanentFilter(resource);
+        _boundPermanentFilter = layer.PublishedLayerFilters.Aggregate(
+            ResolveScenePermanentFilter(resource),
+            (combined, filter) => SqlFragmentHelpers.CombineSqlFilters(
+                combined, ResolveScenePermanentFilter(resource with { PermanentFilter = filter })));
         var sql = $"""
             SELECT {selectColumns}
             FROM {qualifiedTable}

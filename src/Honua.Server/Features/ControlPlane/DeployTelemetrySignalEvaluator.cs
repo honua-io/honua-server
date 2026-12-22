@@ -81,6 +81,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // unbounded, during which no telemetry evidence is meaningful yet. Falls back to CreatedAt for
         // operations persisted before TrafficExposedAt was tracked, preserving prior behavior for them.
         var exposureAnchor = operation.Deploy.TrafficExposedAt ?? operation.CreatedAt;
+        var evidenceDeadline = EvidenceDeadline.AfterExposure(operation.Deploy, exposureAnchor, policy);
 
         // Synthetic /healthz/ready gate: a provider-independent rollback trigger inherited by
         // every backend and change class. An unhealthy probe short-circuits to the same rollback path
@@ -88,7 +89,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // promote on its own — it falls through to the metrics gate, which must also pass.
         if (policy.HasHealthProbe)
         {
-            var healthDecision = await EvaluateHealthProbeAsync(operation, policy, EvidenceDeadline.AfterExposure(exposureAnchor, policy), cancellationToken).ConfigureAwait(false);
+            var healthDecision = await EvaluateHealthProbeAsync(operation, policy, evidenceDeadline, cancellationToken).ConfigureAwait(false);
             if (healthDecision != null)
             {
                 return healthDecision;
@@ -102,7 +103,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // debounce); a passing one falls through to the metrics gate, which must also pass.
         if (policy.HasGoldenQuery)
         {
-            var goldenDecision = await EvaluateGoldenQueryAsync(operation, policy, EvidenceDeadline.AfterExposure(exposureAnchor, policy), cancellationToken).ConfigureAwait(false);
+            var goldenDecision = await EvaluateGoldenQueryAsync(operation, policy, evidenceDeadline, cancellationToken).ConfigureAwait(false);
             if (goldenDecision != null)
             {
                 return goldenDecision;
@@ -124,7 +125,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // Parse rejects a probe-only gate that was not declared health-only.
         if (policy.IsHealthOnly)
         {
-            return ApplyBreachDebounce(operation, new DeployTelemetryDecision
+            return RecordPassedGate(operation, new DeployTelemetryDecision
             {
                 Message = "Telemetry gate passed: health-only profile probes are healthy."
             });
@@ -136,8 +137,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         if (connection == null)
         {
             return BoundEvidenceWait(
-                exposureAnchor,
-                policy,
+                evidenceDeadline,
                 $"Waiting for telemetry confirmation because connection '{policy.ConnectionId}' is not configured.");
         }
 
@@ -155,8 +155,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
                 string.Join(", ", _providers.Keys.OrderBy(static key => key, StringComparer.Ordinal)));
 
             return BoundEvidenceWait(
-                exposureAnchor,
-                policy,
+                evidenceDeadline,
                 $"Waiting for telemetry confirmation because provider '{connection.Provider}' on connection '{connection.ConnectionId}' is not supported for deploy rollback signals.");
         }
 
@@ -172,8 +171,8 @@ internal sealed class DeployTelemetrySignalEvaluator(
             // the anti-flap debounce, which exists for noisy instantaneous breaches, not sustained
             // absence. Genuine breaches and the healthy path are unaffected.
             return instantaneous.WaitForMoreTelemetry
-                ? BoundEvidenceWait(exposureAnchor, policy, instantaneous.Message)
-                : ApplyBreachDebounce(operation, instantaneous);
+                ? BoundEvidenceWait(evidenceDeadline, instantaneous.Message)
+                : RecordPassedGate(operation, instantaneous);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -183,8 +182,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
             // rollback gate.
             DeployTelemetrySignalEvaluatorLog.EvaluationFailed(logger, operation.OperationId, ex);
             return BoundEvidenceWait(
-                exposureAnchor,
-                policy,
+                evidenceDeadline,
                 "Waiting for telemetry confirmation because the telemetry query backend is unavailable.");
         }
     }
@@ -327,8 +325,14 @@ internal sealed class DeployTelemetrySignalEvaluator(
 
     private readonly record struct EvidenceDeadline(DateTimeOffset At, string Name)
     {
-        public static EvidenceDeadline AfterExposure(DateTimeOffset exposureAnchor, DeployTelemetryPolicy policy)
-            => new(exposureAnchor + policy.WarmupDuration + policy.EvidenceGraceDuration, "configured evidence grace window");
+        // The grace bounds one gap in the evidence, so a gate that has already passed restarts it.
+        public static EvidenceDeadline AfterExposure(
+            DeployOperationSpec spec, DateTimeOffset exposureAnchor, DeployTelemetryPolicy policy)
+        {
+            var warmupEndsAt = exposureAnchor + policy.WarmupDuration;
+            var gapStartedAt = ReadGatePassedAt(spec) is { } passedAt && passedAt > warmupEndsAt ? passedAt : warmupEndsAt;
+            return new(gapStartedAt + policy.EvidenceGraceDuration, "configured evidence grace window");
+        }
 
         public static EvidenceDeadline BeforeExposure(DateTimeOffset createdAt, DeployTelemetryPolicy policy)
             => new(
@@ -337,12 +341,6 @@ internal sealed class DeployTelemetrySignalEvaluator(
     }
 
     // Once warmup has elapsed, evidence that never arrives must not park a deploy, and there is no missing-data success path.
-    private static DeployTelemetryDecision BoundEvidenceWait(
-        DateTimeOffset exposureAnchor,
-        DeployTelemetryPolicy policy,
-        string waitMessage)
-        => BoundEvidenceWait(EvidenceDeadline.AfterExposure(exposureAnchor, policy), waitMessage);
-
     private static DeployTelemetryDecision BoundEvidenceWait(EvidenceDeadline deadline, string waitMessage)
     {
         var now = DateTimeOffset.UtcNow;
@@ -652,6 +650,38 @@ internal sealed class DeployTelemetrySignalEvaluator(
 
         return DefaultInvalidPolicyGrace;
     }
+
+    // Outside the "telemetry." prefix because the recovery policy digest covers every parameter under it.
+    internal const string GatePassedAtParameterKey = "reconcile.telemetry_gate_passed_at";
+
+    private static DeployTelemetryDecision RecordPassedGate(
+        WorkflowOperationRecord operation,
+        DeployTelemetryDecision instantaneous)
+    {
+        var decision = ApplyBreachDebounce(operation, instantaneous);
+        if (instantaneous.RollbackRecommended)
+        {
+            return decision;
+        }
+
+        return decision with
+        {
+            UpdatedDeployParameters = new Dictionary<string, string>(
+                decision.UpdatedDeployParameters ?? operation.Deploy!.Parameters, StringComparer.Ordinal)
+            {
+                [GatePassedAtParameterKey] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+            }
+        };
+    }
+
+    private static readonly TimeSpan ReplicaClockSkewTolerance = TimeSpan.FromMinutes(1);
+
+    private static DateTimeOffset? ReadGatePassedAt(DeployOperationSpec spec)
+        => spec.Parameters.TryGetValue(GatePassedAtParameterKey, out var raw) &&
+            DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var passedAt) &&
+            passedAt <= DateTimeOffset.UtcNow + ReplicaClockSkewTolerance
+                ? passedAt
+                : null;
 
     // A single noisy scrape must not roll back production; a healthy scrape resets the streak, and a threshold of one leaves the decision unchanged.
     private static DeployTelemetryDecision ApplyBreachDebounce(

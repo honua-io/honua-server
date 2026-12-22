@@ -165,7 +165,7 @@ public sealed class McpPromptCatalogTests
                 ["hazard"] = "flood",
                 ["exposureLayer"] = "parcels",
             }),
-            ("permit_review", McpWorkflowViewCatalog.AnalyzeViewName, "honua_publish_service", new()
+            ("permit_review", McpWorkflowViewCatalog.AnalyzeViewName, "honua_publish_result", new()
             {
                 ["parcel"] = "100",
                 ["permitType"] = "ADU",
@@ -233,6 +233,31 @@ public sealed class McpPromptCatalogTests
         text.Should().Contain("Console Approvals").And.Contain("proposalId");
         text.Should().NotContain("finish configuration").And.NotContain("Do not hand that call")
             .And.NotContain("Console and browser Studio are not required");
+    }
+
+    [UnitTest]
+    public void Get_PermitReview_PublishesTheJobResultByItsJobId()
+    {
+        var text = McpPromptCatalog.Get("permit_review", new Dictionary<string, string>
+        {
+            ["parcel"] = "100",
+            ["permitType"] = "ADU",
+        }).Messages[0].Content.Text ?? string.Empty;
+
+        text.Should().Contain("honua_publish_result, with sourceId set to the completed overlay job's id");
+        text.Should().NotContain("honua_publish_service", "that tool publishes a database table the review never has");
+    }
+
+    [UnitTest]
+    public void Get_SetupAndPublish_OffersResultPublishingForACompletedJob()
+    {
+        var text = McpPromptCatalog.Get("setup_and_publish", new Dictionary<string, string>
+        {
+            ["source"] = "parcels.geojson",
+        }).Messages[0].Content.Text ?? string.Empty;
+
+        text.Should().Contain("for a completed job, call honua_publish_result with sourceId set to the job id");
+        text.Should().NotContain("only for an already materialized table");
     }
 
     [UnitTest]

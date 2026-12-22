@@ -473,7 +473,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
         if (!convergence.IsConverged || !healthy)
         {
-            if (primary?.CreatedAt is { } startedAt && DateTimeOffset.UtcNow > startedAt.AddMinutes(30))
+            if (HasCompletionWaitExpired(operation, primary))
             {
                 return new DeployObservation { Status = WorkflowOperationStatus.Failed, Message = "ECS service convergence exceeded its time limit." };
             }
@@ -488,6 +488,13 @@ internal sealed partial class AwsEcsAlbDeployBackend
             ObservedRevision = operation.ProviderOperationId,
             Message = "ECS service is healthy on the candidate revision."
         };
+    }
+
+    // The primary deployment dates from activation, which is before the observation window.
+    private static bool HasCompletionWaitExpired(WorkflowOperationRecord operation, AwsEcsDeploymentState? primary)
+    {
+        var waitStartedAt = operation.Deploy?.Protection?.ObservationDeadline ?? primary?.CreatedAt;
+        return DateTimeOffset.UtcNow > waitStartedAt?.AddMinutes(30);
     }
 
     private async System.Threading.Tasks.Task RestoreStableServiceWhenReadyAsync(

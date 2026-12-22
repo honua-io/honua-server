@@ -102,8 +102,7 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue),
-            LlmHint = "Describe the density binning result, the bin mode and cell size, and call out any concentration patterns the top bins reveal."
+            DeterministicText = BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue)
         };
 
         return new AnalysisReportDraft
