@@ -329,42 +329,6 @@ internal sealed partial class DeployWorkflowReconciler(
         return PreserveActiveStatus(operation, updated);
     }
 
-    private static WorkflowOperationRecord PreserveActiveStatus(
-        WorkflowOperationRecord operation,
-        WorkflowOperationRecord updated)
-    {
-        if (operation.Status == WorkflowOperationStatus.Reconciling &&
-            operation.Deploy!.Protection is { Phase: DeployProtectionPhase.Observing } &&
-            updated.Status != WorkflowOperationStatus.Failed)
-        {
-            return updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
-        }
-
-        if (operation.Status == WorkflowOperationStatus.RollbackRequested)
-        {
-            var preserveRetryablePhase =
-                updated.Status == WorkflowOperationStatus.RollbackRequested &&
-                string.Equals(operation.CurrentPhase, DeployWorkflowService.RollbackSubmissionRetryablePhase, StringComparison.Ordinal);
-
-            if (preserveRetryablePhase ||
-                updated.Status is not (WorkflowOperationStatus.RollbackRequested
-                    or WorkflowOperationStatus.RolledBack
-                    or WorkflowOperationStatus.Failed
-                    or WorkflowOperationStatus.ManualInterventionRequired))
-            {
-                return updated with
-                {
-                    Status = WorkflowOperationStatus.RollbackRequested,
-                    CompletedAt = null,
-                    CurrentPhase = operation.CurrentPhase,
-                    ErrorMessage = operation.ErrorMessage
-                };
-            }
-        }
-
-        return updated;
-    }
-
     private async Task MarkDeployReconciliationFailedAsync(
         WorkflowOperationRecord? operation,
         Exception ex,
@@ -450,31 +414,6 @@ internal sealed partial class DeployWorkflowReconciler(
             or WorkflowOperationStatus.Failed
             or WorkflowOperationStatus.RolledBack
             or WorkflowOperationStatus.ManualInterventionRequired;
-
-    private async Task<DeployObservation> RequestProviderRollbackAsync(
-        WorkflowOperationRecord operation,
-        IDeployBackend backend,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await backend.RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-            (operation.Status == WorkflowOperationStatus.RollbackRequested ||
-                (ex is not DeployProviderTransientException && ReleaseReconciliationTransientErrors.IsTransient(ex))))
-        {
-            // The claim moved the stored version on, so a thrown error has to settle on the claimed record.
-            Log.WorkflowOperationReconcileFailed(logger, operation.OperationId, ex);
-            var isTransient = ReleaseReconciliationTransientErrors.IsTransient(ex);
-            return new DeployObservation
-            {
-                Status = isTransient ? operation.Status : WorkflowOperationStatus.Failed,
-                IsTransientFailure = isTransient,
-                Message = $"Rollback provider submission was not confirmed ({ex.GetType().Name})."
-            };
-        }
-    }
 
     private async Task<WorkflowOperationRecord> ApplyRollbackSignalsAsync(
         WorkflowOperationRecord previous,
@@ -650,18 +589,13 @@ internal sealed partial class DeployWorkflowReconciler(
             return current;
         }
 
-        if (current.Status == WorkflowOperationStatus.RollbackRequested)
+        var claimed = await ClaimRollbackRetryAsync(current, cancellationToken).ConfigureAwait(false);
+        if (claimed is null)
         {
-            // An operator retry claims the record the same way, so only one of the two calls the provider.
-            var claim = current with { CurrentPhase = "Retrying the rollback with the deploy backend.", UpdatedAt = DateTimeOffset.UtcNow };
-            if (!await workflowStore.TrySetAsync(claim, cancellationToken: cancellationToken).ConfigureAwait(false))
-            {
-                return current;
-            }
-
-            current = claim with { Version = claim.Version + 1 };
+            return current;
         }
 
+        current = claimed;
         var rollbackObservation = await RequestProviderRollbackAsync(current, backend, cancellationToken).ConfigureAwait(false);
         var updatedAt = DateTimeOffset.UtcNow;
 

@@ -90,10 +90,18 @@ public sealed class DeployRollbackRecoveryTests
         updated.ErrorMessage.Should().NotBeNullOrWhiteSpace();
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RequestRollbackAsync_TransientProviderFailure_IsReDrivenByTheReconciler(bool retryThrows)
+    [UnitTest]
+    public Task RequestRollbackAsync_ProviderKeepsThrottling_IsReDrivenByTheReconciler()
+        => AssertRollbackIsReDrivenAsync(() => Throttled);
+
+    [UnitTest]
+    public Task RequestRollbackAsync_ProviderConnectionDropsOnRetry_IsReDrivenByTheReconciler()
+        => AssertRollbackIsReDrivenAsync(() => throw new IOException("the executor connection dropped"));
+
+    private static readonly DeployObservation Throttled =
+        new() { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." };
+
+    private static async Task AssertRollbackIsReDrivenAsync(Func<DeployObservation> firstRetry)
     {
         var harness = new RecordingWorkflowHarness();
         var backend = Substitute.For<IDeployBackend>();
@@ -102,10 +110,9 @@ public sealed class DeployRollbackRecoveryTests
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
         backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, Message = "Alias still serves the candidate." });
-        var throttled = new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." };
         backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(
-            _ => throttled,
-            _ => retryThrows ? throw new IOException("the executor connection dropped") : throttled,
+            _ => Throttled,
+            _ => firstRetry(),
             _ => new DeployObservation { Status = WorkflowOperationStatus.RolledBack, ObservedRevision = "sha256:old" });
         var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
         var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-redrive", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
