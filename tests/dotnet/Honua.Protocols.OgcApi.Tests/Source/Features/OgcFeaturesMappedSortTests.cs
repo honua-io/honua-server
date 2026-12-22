@@ -89,6 +89,20 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_PublicationAliasMatchingPhysicalName_ProjectsOnlySelectedProperty()
+    {
+        BindAliasedSource(new Dictionary<string, string> { ["name"] = "type", ["type"] = "category" });
+        using var client = _fixture.CreateClient();
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + "-type&properties=category"));
+        json.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(2);
+        var feature = json.RootElement.GetProperty("features").EnumerateArray().Single();
+        var property = feature.GetProperty("properties").EnumerateObject().Single();
+        property.Name.Should().Be("category");
+        property.Value.GetString().Should().Be("office");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_CsvPublicationAliasMatchingPhysicalName_ProjectsOnlySelectedColumn()
     {
         BindAliasedSource(new Dictionary<string, string> { ["name"] = "type", ["type"] = "category" });
