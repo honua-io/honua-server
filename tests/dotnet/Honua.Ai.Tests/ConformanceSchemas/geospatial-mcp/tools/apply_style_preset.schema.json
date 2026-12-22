@@ -6,7 +6,7 @@
   "x-honua-reference-shape": true,
   "type": "object",
   "allOf": [{ "$ref": "../common/service-layer-reference.schema.json" }],
-  "additionalProperties": true,
+  "additionalProperties": false,
   "required": ["serviceId", "serviceLayerIndex", "styleId"],
   "properties": {
     "serviceId": {
