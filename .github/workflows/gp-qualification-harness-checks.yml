@@ -48,7 +48,7 @@ jobs:
           bash -n scripts/qualification/gp-store-crash.sh
           bash -n scripts/qualification/gp-heartbeat-recovery.sh
           bash -n scripts/qualification/gp-terminal-recovery.sh
-          python3 -m unittest discover -s scripts/qualification -p 'test_gp*.py' -v
+          python3 -m unittest discover -s scripts/qualification -p 'test_*.py' -v
 
   native-store-rehearsal:
     if: github.event_name == 'workflow_dispatch' && inputs.native_store_rehearsal

@@ -300,6 +300,8 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `TileOptions__SimplifyZoom` | see `.env.example` | Zoom at or below which each geometry is simplified, by at most one tile grid cell, before encoding. |
 | `TileOptions__CacheMaxAge` | see `.env.example` | `Cache-Control: max-age` for tile responses (seconds). |
 | `TileOptions__TileExtent` / `TileOptions__TileBuffer` | `4096` / `256` | MVT tile extent and buffer. |
+| `TileMatrixSets__Catalog__<n>` | empty | Built-in catalogue tile matrix set ids to advertise, or `*` for all. See [Tile matrix sets](tile-matrix-sets.md). |
+| `TileMatrixSets__CustomJsonFiles__<n>` | empty | Paths to OGC TMS 2.0 JSON tile matrix set files. See [Tile matrix sets](tile-matrix-sets.md). |
 | `Limits__Analytics__MaxInputFeatures` | `100000` | Max input features for spatial analytics queries. |
 | `Limits__Analytics__MaxInputBytes` | `536870912` | Max cumulative serialized geometry and attribute bytes a layer-sourced geoprocessing job streams from one layer before computing; exceeding it fails the job with a resource-limit message. |
 | `Limits__Elevation__MaxSampleCount` | `500` | Max samples per elevation profile request. |

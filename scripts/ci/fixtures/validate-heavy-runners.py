@@ -242,12 +242,22 @@ SELECTED_RUNNER = (
     " && needs.runner-select.outputs.runner || 'ubuntu-latest' }}"
 )
 PR_GATE_LIGHT_JOBS = {"runner-select", "format", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
-# Pull-request gate jobs stay hosted. qualify_build on a trunk dispatch is the
-# only path onto the honua-build pool. HONUA_LIGHT_RUNNER places the non-gate workflows.
+PR_GATE_CONTROL_JOBS = PR_GATE_LIGHT_JOBS - {"format"}
+# Format and Analyzers stay hosted unless start_heavy or a trunk qualify_build
+# dispatch places them. Short control jobs also honor fork-guarded
+# HONUA_LIGHT_RUNNER with ubuntu-latest fallback.
 LIGHT_RUNNER = (
     "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
     " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
     " || 'ubuntu-latest' }}"
+)
+CONTROL_LIGHT_RUNNER = (
+    "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
+    " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
+    " || vars.HONUA_LIGHT_RUNNER"
+    " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
+    " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
+    " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
 READY_ONLY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 DRAFT_FORMAT_ADMISSION = ("always() && !cancelled() && (needs.runner-select.result == 'success' "
@@ -299,7 +309,9 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             [",", "", ",unit-fast,analyzers-other,"],
         ):
             light, fork, draft, expected = scenario
-            if name == "fast-tests" or (name == "format" and partition == "tests"):
+            if name == "runner-select" and light and not fork:
+                expected = pool
+            elif name == "fast-tests" or (name == "format" and partition == "tests"):
                 expected = "ubuntu-latest"
             runner = self.jobs[name]["runs-on"]
             expression = (runner.removeprefix("${{").removesuffix("}}").strip()
@@ -328,9 +340,10 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
     def test_pr_gate_control_jobs_stay_hosted_unless_a_trunk_dispatch_qualifies_light(self):
         for name in PR_GATE_LIGHT_JOBS:
             with self.subTest(job=name):
-                expected = LIGHT_RUNNER
                 if name == "format":
-                    expected = expected.replace("${{ ", "${{ " + ANALYZER_TESTS_RUNNER, 1)
+                    expected = LIGHT_RUNNER.replace("${{ ", "${{ " + ANALYZER_TESTS_RUNNER, 1)
+                else:
+                    expected = CONTROL_LIGHT_RUNNER
                 self.assertEqual(self.jobs[name]["runs-on"], expected)
 
     def test_light_qualification_is_a_default_off_boolean(self):
@@ -365,6 +378,37 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             context = {"expression": bracket_contexts(self.jobs["format"]["runs-on"][3:-2].strip()),
                        "event": event, "ref": ref, "qualify": qualify, "light": light, "fork": fork, "partition": partition}
             with self.subTest(event=event, ref=ref, qualify=qualify, light=light, fork=fork):
+                self.assertEqual(self.evaluate_routing(probe, context), expected)
+
+    def test_control_jobs_use_fork_guarded_light_runner_with_hosted_fallback(self):
+        probe = JS_HELPERS + """const {expression, event, ref, qualify, light, fork} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const inputs = {qualify_build: qualify};
+const github = {event_name: event, ref, repository: 'owner/repo', event: {}};
+if (event === 'pull_request') github.event.pull_request = {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}};
+if (event === 'workflow_run') github.event.workflow_run = {head_repository: {full_name: fork ? 'fork/repo' : 'owner/repo'}};
+const vars = {HONUA_LIGHT_RUNNER: light};
+process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, vars, fromJSON} = context; return (${expression});`)({github, inputs, vars, fromJSON: JSON.parse})));
+"""
+        qualify_pool = {"group": "honua-server-gate", "labels": ["honua-build"]}
+        configured_pool = {"group": "configured-light", "labels": ["configured-light"]}
+        for name, event, ref, qualify, light, fork in product(
+            PR_GATE_CONTROL_JOBS,
+            ["workflow_dispatch", "pull_request", "workflow_run"],
+            ["refs/heads/trunk", "refs/heads/feature"],
+            [True, False], ["", json.dumps(configured_pool)], [True, False],
+        ):
+            trusted = event not in {"pull_request", "workflow_run"} or not fork
+            if event == "workflow_dispatch" and ref == "refs/heads/trunk" and qualify:
+                expected = qualify_pool
+            elif light and trusted:
+                expected = configured_pool
+            else:
+                expected = "ubuntu-latest"
+            context = {
+                "expression": self.jobs[name]["runs-on"][3:-2].strip(),
+                "event": event, "ref": ref, "qualify": qualify, "light": light, "fork": fork,
+            }
+            with self.subTest(job=name, event=event, ref=ref, qualify=qualify, light=bool(light), fork=fork):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
 
     def test_light_jobs_pin_temp_to_the_runner_directory_before_other_work(self):

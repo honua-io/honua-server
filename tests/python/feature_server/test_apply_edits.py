@@ -168,15 +168,12 @@ class TestApplyEditsUpdate:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Add operation not supported")
-
+        assert add_response.status_code == 200, add_response.text
         add_data = add_response.json()
-        object_id = add_data["addResults"][0].get("objectId")
-
-        if not object_id:
-            pytest.skip("ObjectId not returned")
+        add_results = add_data.get("addResults", [])
+        assert len(add_results) == 1 and add_results[0].get("success") is True, add_data
+        object_id = add_results[0].get("objectId")
+        assert object_id is not None, add_data
 
         # Now update the feature
         updates = [
@@ -222,15 +219,12 @@ class TestApplyEditsUpdate:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Add operation not supported")
-
+        assert add_response.status_code == 200, add_response.text
         add_data = add_response.json()
-        object_id = add_data["addResults"][0].get("objectId")
-
-        if not object_id:
-            pytest.skip("ObjectId not returned")
+        add_results = add_data.get("addResults", [])
+        assert len(add_results) == 1 and add_results[0].get("success") is True, add_data
+        object_id = add_results[0].get("objectId")
+        assert object_id is not None, add_data
 
         # Update the geometry
         point2 = geometry_generator.point("new_location", lon=-122.5)
@@ -245,7 +239,9 @@ class TestApplyEditsUpdate:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"updates": json.dumps(updates), "f": "json"},
         )
-        assert update_response.status_code == 200
+        assert update_response.status_code == 200, update_response.text
+        update_results = update_response.json().get("updateResults", [])
+        assert len(update_results) == 1 and update_results[0].get("success") is True, update_results
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -269,13 +265,14 @@ class TestApplyEditsUpdate:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"updates": json.dumps(updates), "f": "json"},
         )
-        # Should return 200 with error in results, or 400
+        assert response.status_code in (200, 400), response.text
+        data = response.json()
         if response.status_code == 200:
-            data = response.json()
             update_results = data.get("updateResults", [])
-            if update_results:
-                # Result should indicate failure
-                assert update_results[0].get("success") is False
+            assert len(update_results) == 1, data
+            assert update_results[0].get("success") is False, data
+        else:
+            assert "error" in data, data
 
 
 class TestApplyEditsDelete:
@@ -304,15 +301,12 @@ class TestApplyEditsDelete:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Add operation not supported")
-
+        assert add_response.status_code == 200, add_response.text
         add_data = add_response.json()
-        object_id = add_data["addResults"][0].get("objectId")
-
-        if not object_id:
-            pytest.skip("ObjectId not returned")
+        add_results = add_data.get("addResults", [])
+        assert len(add_results) == 1 and add_results[0].get("success") is True, add_data
+        object_id = add_results[0].get("objectId")
+        assert object_id is not None, add_data
 
         # Delete the feature
         response = http_client.post(
@@ -349,16 +343,11 @@ class TestApplyEditsDelete:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Add operation not supported")
-
+        assert add_response.status_code == 200, add_response.text
         add_data = add_response.json()
-        object_ids = [r.get("objectId") for r in add_data.get("addResults", [])]
+        object_ids = [r.get("objectId") for r in add_data.get("addResults", []) if r.get("success") is True]
         object_ids = [oid for oid in object_ids if oid is not None]
-
-        if len(object_ids) < 3:
-            pytest.skip("Not all adds succeeded")
+        assert len(object_ids) == 3, add_data
 
         # Delete all features
         response = http_client.post(
@@ -384,13 +373,11 @@ class TestApplyEditsDelete:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"deletes": json.dumps([999999999]), "f": "json"},
         )
-        # Should return 200 with error in results, or handle gracefully
-        if response.status_code == 200:
-            data = response.json()
-            delete_results = data.get("deleteResults", [])
-            if delete_results:
-                # May indicate failure or succeed silently
-                pass
+        assert response.status_code == 200, response.text
+        data = response.json()
+        delete_results = data.get("deleteResults", [])
+        assert len(delete_results) == 1, data
+        assert delete_results[0].get("success") is False, data
 
 
 class TestApplyEditsCombined:
@@ -419,21 +406,13 @@ class TestApplyEditsCombined:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(setup_adds), "f": "json"},
         )
-
-        if setup_response.status_code != 200:
-            pytest.skip("Setup adds not supported")
-
+        assert setup_response.status_code == 200, setup_response.text
         setup_data = setup_response.json()
         add_results = setup_data.get("addResults", [])
-
-        if len(add_results) < 2:
-            pytest.skip("Setup adds failed")
-
+        assert len(add_results) == 2, setup_data
         update_id = add_results[0].get("objectId")
         delete_id = add_results[1].get("objectId")
-
-        if not update_id or not delete_id:
-            pytest.skip("ObjectIds not returned")
+        assert update_id is not None and delete_id is not None, setup_data
 
         # Combined operation: add new, update one, delete one
         new_point = geometry_generator.point("new_feature", lon=-122.43)
