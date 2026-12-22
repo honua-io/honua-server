@@ -32,7 +32,7 @@ public sealed class SupportTelemetryFindingsStatusTests
         {
             EvaluatedAt = now,
             Findings = [],
-            Posture = EvidencePostureFactory.Build(now, 
+            Posture = EvidencePostureFactory.Build(now,
                 Source("honua_ops_findings", "unavailable", now), Source("compose", status, now), Source("optional", "notConfigured", now)),
         });
 
