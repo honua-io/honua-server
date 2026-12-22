@@ -233,7 +233,7 @@ public sealed class JobReconciliationRecoveryTests
     private static IBatchComputeBackend CreateCancellingBackend(ExecutionJobStatus observedAfterCancel)
     {
         var backend = CreateBackend("aws-batch", BatchComputeTargetKind.AwsBatch);
-        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new BatchComputeCapabilities { SupportsCancellation = true });
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new BatchComputeBackendCapabilities { SupportsCancellation = true });
         backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
             .Returns(new BatchComputeObservation { Status = observedAfterCancel });
         return backend;
