@@ -125,6 +125,11 @@ internal static class McpToolOutputSchemas
             successBranch["required"] = successRequired;
         }
 
+        if (root["oneOf"] is JsonArray successReplies)
+        {
+            successBranch["anyOf"] = successReplies.DeepClone();
+        }
+
         if (closedSuccessSchema)
         {
             var allowedSuccessProperties = new JsonObject();
@@ -457,10 +462,13 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement PublishResultOutputSchema = Parse(
-        """
+        $$"""
         {
           "type": "object",
-          "required": ["status", "requiresApproval", "operationId", "operationInstanceId", "handleId", "correlationId", "createdAt", "updatedAt"],
+          "oneOf": [
+            { "required": ["status", "requiresApproval", "operationId", "operationInstanceId", "handleId", "correlationId", "createdAt", "updatedAt"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
           "properties": {
             "status": {
               "type": "string",
@@ -616,6 +624,7 @@ internal static class McpToolOutputSchemas
           ],
           "properties": {
             {{McpApprovalProposals.ProposalSchemaProperties}},
+            "status": { "type": "string", "description": "AwaitingApproval when the call filed a proposal." },
             "success": { "type": "boolean" },
             "intentId": { "type": "string" },
             "datasetName": { "type": "string" },
@@ -645,6 +654,7 @@ internal static class McpToolOutputSchemas
           ],
           "properties": {
             {{McpApprovalProposals.ProposalSchemaProperties}},
+            "status": { "type": "string", "description": "AwaitingApproval when the call filed a proposal." },
             "success": { "type": "boolean" },
             "datasetName": { "type": "string" },
             "rowCount": { "type": "integer" },
@@ -860,13 +870,12 @@ internal static class McpToolOutputSchemas
         """);
 
     public static readonly JsonElement PublishMapOutputSchema = Parse(
-        $$"""
+        """
         {
           "type": "object",
           "oneOf": [
             { "required": ["status", "publicationId", "versionId", "revision", "routeSlug", "routePath", "visibility"] },
-            { "required": ["status", "proposalId"] },
-            {{ToolErrorBranch}}
+            { "required": ["status", "proposalId"] }
           ],
           "properties": {
             "status": { "type": "string" },
@@ -881,8 +890,7 @@ internal static class McpToolOutputSchemas
             "publishedAt": { "type": "string", "format": "date-time" },
             "proposalId": { "type": "string" },
             "resourceUri": { "type": ["string", "null"] },
-            "nextStep": { "type": ["string", "null"] },
-            {{ToolErrorProperties}}
+            "nextStep": { "type": ["string", "null"] }
           }
         }
         """);
