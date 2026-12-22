@@ -49,12 +49,15 @@ ON CONFLICT (service_name, layer_id) DO NOTHING;
 -- elevation(col, row) = 100 + col + 2 * row metres (row 0 is the northern edge), so a
 -- client can predict the exact value at any location.
 DELETE FROM honua.raster_data WHERE layer_id IN (5100, 5101);
-INSERT INTO honua.raster_data (layer_id, name, description, raster, acquisition_date, created_at)
-SELECT layer_id, 'roster-dem', 'Deterministic gradient DEM (100 + col + 2*row metres)',
-       ST_MapAlgebra(
+SELECT honua.insert_raster_data(
+       p_layer_id => layer_id,
+       p_name => 'roster-dem',
+       p_description => 'Deterministic gradient DEM (100 + col + 2*row metres)',
+       p_raster => ST_MapAlgebra(
            ST_AddBand(ST_MakeEmptyRaster(128, 128, -122.46, 37.80, 0.000625, -0.000625, 0, 0, 4326), '32BF'::text, 0, -9999),
            1, '32BF', '100 + [rast.x] - 1 + 2 * ([rast.y] - 1)'),
-       '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+       p_acquisition_date => '2026-01-01T00:00:00Z',
+       p_created_at => '2026-01-01T00:00:00Z')
 FROM (VALUES (5100), (5101)) AS d(layer_id);
 
 INSERT INTO honua.raster_statistics (raster_data_id, band_number, min_value, max_value, mean_value, std_dev,
