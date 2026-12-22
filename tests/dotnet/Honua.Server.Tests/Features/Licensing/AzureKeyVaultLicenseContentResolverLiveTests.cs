@@ -16,7 +16,7 @@ public sealed class AzureKeyVaultLicenseContentResolverLiveTests
     private const string KeyIdEnv = "HONUA_LIVE_LICENSE_KEY_ID";
     private const string PublicKeyEnv = "HONUA_LIVE_LICENSE_PUBLIC_KEY";
 
-    [EmulatorTest(KeyVaultRefEnv, KeyIdEnv, PublicKeyEnv)]
+    [CloudTest(KeyVaultRefEnv, KeyIdEnv, PublicKeyEnv)]
     [Trait("Category", "Live")]
     public async Task ResolveAndValidate_LiveSecret_ActivatesPro()
     {
