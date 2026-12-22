@@ -35,19 +35,26 @@ public sealed class DeployRollbackRecoveryTests
         (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Succeeded);
     }
 
-    [UnitTest]
-    public async Task DurableRestoreReconcileAsync_TransientErrorInAwaitingDeploy_KeepsReconciling()
+    [UnitTheory]
+    [InlineData(0, WorkflowOperationStatus.Reconciling)]
+    [InlineData(5, WorkflowOperationStatus.Reconciling)]
+    [InlineData(31, WorkflowOperationStatus.Failed)]
+    public async Task DurableRestoreReconcileAsync_TransientErrorInAwaitingDeploy_RetriesUntilTheLimit(
+        int minutesOfFailures, WorkflowOperationStatus expected)
     {
         var harness = new RecordingWorkflowHarness();
         var (restore, payload, proposal) = CreateRestoreFixture(new RestoreSeed { RestoreId = "restore-2", ProposalId = "prop-2", DesiredChar = "c", CurrentChar = "d" });
-        await harness.Store.TryCreateAsync(restore);
+        await harness.Store.TryCreateAsync(restore with
+        {
+            TransientFailureSince = minutesOfFailures == 0 ? null : DateTimeOffset.UtcNow.AddMinutes(-minutesOfFailures)
+        });
         var deployId = restore.PreMigrationRestore!.DeployOperationId!;
         harness.OnGet = id => { if (id == deployId) throw new HttpRequestException("transient read error"); };
 
         using var worker = CreateRestoreWorker(harness.Store, proposal, payload.DesiredRevision);
         await worker.ReconcileAsync(restore.OperationId, CancellationToken.None);
 
-        (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        (await harness.Store.GetAsync(restore.OperationId))!.Status.Should().Be(expected);
     }
 
     [UnitTest]

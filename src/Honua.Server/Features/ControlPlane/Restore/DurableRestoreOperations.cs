@@ -135,6 +135,7 @@ internal sealed partial class DurableRestoreWorker(
         if (!await store.TryAcquireLeaseAsync(id, _owner, Lease, cancellationToken).ConfigureAwait(false)) return;
         using var lostLease = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var renewal = RenewAsync(id, lostLease);
+        var passInterrupted = false;
         try
         {
             var record = await store.GetAsync(id, lostLease.Token).ConfigureAwait(false);
@@ -262,15 +263,18 @@ internal sealed partial class DurableRestoreWorker(
         }
         catch (OperationCanceledException) when (lostLease.IsCancellationRequested)
         {
+            passInterrupted = true;
             Log.ReconcileCancelled(logger, id);
             return;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            passInterrupted = true;
             await HandleReconcileExceptionAsync(id, ex).ConfigureAwait(false);
         }
         finally
         {
+            if (!passInterrupted) await ClearTransientFailureAsync(id).ConfigureAwait(false);
             await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
         }
     }
@@ -279,25 +283,45 @@ internal sealed partial class DurableRestoreWorker(
     {
         Log.ReconcileFailed(logger, ex.GetType().Name);
         var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
-        if (record is null
-            || record.Status is WorkflowOperationStatus.Succeeded
-                or WorkflowOperationStatus.Failed
-                or WorkflowOperationStatus.ManualInterventionRequired)
+        if (record is null || IsSettled(record))
         {
             return;
         }
 
-        if (record.PreMigrationRestore?.Phase is "queued"
-                or "awaiting-local-deploy"
+        // The cell stays claimed while a restore waits, so the retries are bounded. A queued restore has
+        // changed nothing yet and fails at once.
+        if (record.PreMigrationRestore?.Phase is "awaiting-local-deploy"
                 or "awaiting-rds"
                 or "awaiting-compatible-deploy"
                 or "awaiting-deploy"
-            && ReleaseReconciliationTransientErrors.IsTransient(ex))
+            && ReleaseReconciliationTransientErrors.MayRetry(ex, record))
         {
+            await ReleaseReconciliationTransientErrors.RecordDeferralAsync(store, record, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 
         await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private static bool IsSettled(WorkflowOperationRecord record)
+        => record.Status is WorkflowOperationStatus.Succeeded
+            or WorkflowOperationStatus.Failed
+            or WorkflowOperationStatus.ManualInterventionRequired;
+
+    private async Task ClearTransientFailureAsync(string id)
+    {
+        try
+        {
+            var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
+            if (record is { TransientFailureSince: not null } && !IsSettled(record))
+            {
+                await store.TrySetAsync(record with { TransientFailureSince = null }).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ReleaseReconciliationTransientErrors.IsTransient(ex))
+        {
+            Log.ReconcileFailed(logger, ex.GetType().Name);
+        }
     }
 
     private async Task ReleaseLeaseAsync(string id, CancellationTokenSource lostLease, Task renewal)
