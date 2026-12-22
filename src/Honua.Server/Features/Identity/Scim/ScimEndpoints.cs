@@ -411,8 +411,7 @@ internal static partial class ScimEndpoints
         }
 
         var displayName = input.DisplayName.Trim();
-        var memberIds = ExtractMemberIds(input.Members);
-        if (ValidateGroupInput(displayName, memberIds) is { } validationError)
+        if (ValidateGroupInput(displayName, input.Members) is { } validationError)
         {
             return validationError;
         }
@@ -421,7 +420,7 @@ internal static partial class ScimEndpoints
             new ScimGroupProvisioning
             {
                 DisplayName = displayName,
-                MemberUserIds = memberIds,
+                MemberUserIds = ExtractMemberIds(input.Members),
             },
             context.RequestAborted).ConfigureAwait(false);
 
@@ -470,8 +469,7 @@ internal static partial class ScimEndpoints
         }
 
         var displayName = input.DisplayName.Trim();
-        var memberIds = ExtractMemberIds(input.Members);
-        if (ValidateGroupInput(displayName, memberIds) is { } validationError)
+        if (ValidateGroupInput(displayName, input.Members) is { } validationError)
         {
             return validationError;
         }
@@ -484,7 +482,7 @@ internal static partial class ScimEndpoints
                 new ScimGroupProvisioning
                 {
                     DisplayName = displayName,
-                    MemberUserIds = memberIds,
+                    MemberUserIds = ExtractMemberIds(input.Members),
                 },
                 context.RequestAborted).ConfigureAwait(false);
         }
@@ -681,16 +679,12 @@ internal static partial class ScimEndpoints
         return null;
     }
 
-    private static List<string> ExtractMemberIds(IReadOnlyList<ScimMember>? members)
+    private static List<string> ExtractMemberIds(IReadOnlyList<ScimMember?>? members)
         => members is null
             ? []
-            : members
-                .Select(m => m.Value)
-                .Where(v => !string.IsNullOrWhiteSpace(v))
-                .Select(v => v!.Trim())
-                .ToList();
+            : members.Select(static member => member!.Value!.Trim()).ToList();
 
-    private static IResult? ValidateGroupInput(string displayName, IReadOnlyList<string> memberIds)
+    private static IResult? ValidateGroupInput(string displayName, IReadOnlyList<ScimMember?>? members)
     {
         if (displayName.Length > MaxGroupDisplayNameLength)
         {
@@ -698,7 +692,9 @@ internal static partial class ScimEndpoints
                 $"displayName must be at most {MaxGroupDisplayNameLength} characters.", "invalidValue");
         }
 
-        return ValidateGroupMembers(memberIds);
+        return members?.Any(static member => string.IsNullOrWhiteSpace(member?.Value)) == true
+            ? ScimErrorResult(StatusCodes.Status400BadRequest, "Each member needs a 'value'.", "invalidValue")
+            : ValidateGroupMembers(ExtractMemberIds(members));
     }
 
     private static IResult? ValidateGroupMembers(IReadOnlyList<string> memberIds)

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -43,10 +44,10 @@ public static partial class FeatureEditGate
             }
             else if (row.Feature is { } feature && result.CalculatedFields.Count > 0)
             {
-                var validation = ValidateCalculatedFields(check.Resource, result);
+                var validation = ValidateCalculatedFields(check, row, result);
                 if (!validation.IsValid)
                 {
-                    rejected.Add(new(row.Kind, row.Index, validation.ErrorMessage!));
+                    rejected.Add(new(row.Kind, row.Index, DomainMessage(check, row, validation.ErrorMessage!)));
                     continue;
                 }
                 replacements[(row.Kind, row.Index)] = WithCalculatedFields(feature, validation.Value!);
@@ -58,21 +59,43 @@ public static partial class FeatureEditGate
 
     private static AttributeRuleApplicationResult EvaluateRules(FeatureEditCheck check, FeatureEditRow row)
         => AttributeRuleEngine.Apply(check.Resource,
-            check.EffectiveAttributes?.Invoke(row) ?? row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty,
-            Event(row.Kind), check.UnsupportedExpressions);
+            AttributesBeforeRules(check, row), Event(row.Kind), check.UnsupportedExpressions);
+
+    private static IReadOnlyDictionary<string, object?> AttributesBeforeRules(FeatureEditCheck check, FeatureEditRow row)
+        => check.EffectiveAttributes?.Invoke(row) ?? row.Feature?.Attributes ?? ImmutableDictionary<string, object?>.Empty;
+
+    // Their own domain did not apply under the row's previous subtype, so it has not been checked yet.
+    private static IEnumerable<string> FieldsLosingTheirSubtypeDomain(
+        FeatureEditCheck check, FeatureEditRow row, IReadOnlySet<string> subtypeDomainFields)
+        => SubtypeDomainValidator.FieldsWithSubtypeDomain(check.Resource, AttributesBeforeRules(check, row))
+            .Where(field => !subtypeDomainFields.Contains(field) &&
+                row.Feature!.Value.Attributes.Keys.Contains(field, StringComparer.OrdinalIgnoreCase));
+
+    // The owner is stamped on inserts after this check, so the calculated subtype would not be the written one.
+    private static bool IsSubtypeReplacedByTheOwner(MetadataV2Object resource, FeatureEditRow row)
+        => row.Kind == FeatureEditOperationKind.Create &&
+           OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy) &&
+           string.Equals(resource.OwnerEditPolicy!.OwnerField, resource.Subtypes?.SubtypeField, StringComparison.OrdinalIgnoreCase);
 
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateCalculatedFields(
-        MetadataV2Object resource, AttributeRuleApplicationResult result)
+        FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
+        var resource = check.Resource;
+        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
+        var subtypeIsReplaced = IsSubtypeReplacedByTheOwner(resource, row);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var calculated = result.CalculatedFields
+            .Concat(subtypeIsReplaced ? [] : FieldsLosingTheirSubtypeDomain(check, row, subtypeDomainFields))
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
-        return FeatureAttributeValidator.Validate(resource, calculated);
+        return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
+        {
+            SubtypeDomainFields = subtypeIsReplaced ? FrozenSet<string>.Empty : subtypeDomainFields,
+        });
     }
 
     // Rules read one guarded snapshot per target, so an earlier operation must not change the
