@@ -1,0 +1,56 @@
+name: SDK behavior and declarations
+on:
+  pull_request:
+    paths:
+      - .github/workflows/sdk-contract.yml
+      - scripts/ci/sdk_contract*.py
+      - scripts/ci/sdk-compat-js-v1.mjs
+      - scripts/ci/retired-terms.v1.json
+      - scripts/ci/fixtures/sdk-contract/**
+      - docs/gis/data/capability-keys.v1.json
+  workflow_dispatch:
+  schedule:
+    - cron: '23 12 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/sdk_contract.test.py
+      - run: node --check scripts/ci/sdk-compat-js-v1.mjs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name != 'pull_request'
+        with:
+          repository: honua-io/honua-sdk-dotnet
+          path: sdk-dotnet
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name != 'pull_request'
+        with:
+          repository: honua-io/honua-sdk-python
+          path: sdk-python
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name != 'pull_request'
+        with:
+          repository: honua-io/honua-sdk-js
+          path: sdk-js
+          persist-credentials: false
+      - name: Compare SDK declarations at the checked-out revisions
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 scripts/ci/sdk_contract.py --dotnet sdk-dotnet --python sdk-python --js sdk-js > sdk-claims.json
+          jq -r '"Compared \(.capabilities | length) keys. \([.capabilities[] | select(.disagreement)] | length) differ in declared support."' sdk-claims.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: sdk-source-claims
+          path: sdk-claims.json
+          if-no-files-found: error
