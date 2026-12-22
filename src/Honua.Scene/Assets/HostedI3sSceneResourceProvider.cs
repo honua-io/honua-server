@@ -441,50 +441,14 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
 
         private static string Join(string directory, string uri)
         {
-            var pathEnd = uri.IndexOfAny(['?', '#']);
-            var pathPart = pathEnd >= 0 ? uri[..pathEnd] : uri;
-            if (pathPart.Length == 0 || pathPart.Contains(':', StringComparison.Ordinal)
-                || pathPart.Contains('\0', StringComparison.Ordinal)
-                || pathPart.StartsWith('/') || pathPart.StartsWith('\\'))
-            { throw new InvalidDataException("Only relative scene content URI paths are supported."); }
-
-            var segments = new List<string>(directory.Split('/', StringSplitOptions.RemoveEmptyEntries));
-            foreach (var rawSegment in pathPart.Split('/'))
+            var request = new SceneContentPathRequest
             {
-                AppendNormalizedSegment(segments, rawSegment);
-            }
-
-            if (segments.Count == 0)
-            { throw new InvalidDataException("Only relative scene content URI paths are supported."); }
-            return string.Join('/', segments);
-        }
-
-        private static void AppendNormalizedSegment(List<string> segments, string rawSegment)
-        {
-            if (rawSegment.Length == 0 || rawSegment == ".")
-            {
-                return;
-            }
-
-            if (rawSegment == "..")
-            {
-                if (segments.Count == 0)
-                {
-                    throw new InvalidDataException("Unsafe scene content URI segment.");
-                }
-
-                segments.RemoveAt(segments.Count - 1);
-                return;
-            }
-
-            // Decode once and reject separators, dot traversal, schemes, or double-encoding.
-            var value = Uri.UnescapeDataString(rawSegment);
-            if (value is "." or ".." || value.Contains('/', StringComparison.Ordinal) || value.Contains('\\', StringComparison.Ordinal)
-                || value.Contains(':', StringComparison.Ordinal) || value.Contains('\0', StringComparison.Ordinal)
-                || value.Contains("%2e", StringComparison.OrdinalIgnoreCase) || value.Contains("%2f", StringComparison.OrdinalIgnoreCase)
-                || value.Contains("%5c", StringComparison.OrdinalIgnoreCase))
-            { throw new InvalidDataException("Unsafe scene content URI segment."); }
-            segments.Add(value);
+                BaseDirectory = directory,
+                Uri = uri,
+                Mode = SceneContentPathMode.StrictEncodedSegments,
+            };
+            return SceneContentPath.NormalizeRelativePath(request)
+                ?? throw new InvalidDataException("Only safe relative scene content URI paths are supported.");
         }
         private static string DirectoryOf(string path) => Path.GetDirectoryName(path)?.Replace(Path.DirectorySeparatorChar, '/') ?? "";
         private static string? ReadAxis(JsonElement document) => document.TryGetProperty("asset", out var asset) && asset.TryGetProperty("gltfUpAxis", out var axis) ? axis.GetString() : null;

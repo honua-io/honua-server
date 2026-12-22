@@ -124,13 +124,8 @@ internal static class ElevationAccessGuard
 
     private static bool MatchesDatasetId(string datasetId, ResolvedElevationLayer layer)
     {
-        if (string.Equals(datasetId, layer.Resource.Metadata.Id, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(datasetId, layer.Service?.Metadata.Id, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(datasetId, layer.Publication.Metadata.Id, StringComparison.OrdinalIgnoreCase)
-            || (!string.IsNullOrWhiteSpace(layer.Publication.Metadata.Name)
-                && string.Equals(datasetId, layer.Publication.Metadata.Name, StringComparison.OrdinalIgnoreCase))
-            || (!string.IsNullOrWhiteSpace(layer.Resource.Metadata.Name)
-                && string.Equals(datasetId, layer.Resource.Metadata.Name, StringComparison.OrdinalIgnoreCase)))
+        if (string.Equals(datasetId, layer.Service?.Metadata.Id, StringComparison.OrdinalIgnoreCase)
+            || LayerValidationHelpers.MatchesCollectionCandidate(layer.Snapshot, layer.Publication, datasetId))
         {
             return true;
         }

@@ -295,7 +295,7 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
 
     private void ThrowOutOfWgs84Bounds(string operation, int layerId, string subject)
     {
-        Log.InvalidArgument(_logger, operation, layerId, $"{subject} coordinates must be within WGS 84 bounds.");
+        Log.InvalidArgument(_logger, operation, layerId, "coordinates must be within WGS 84 bounds.");
         throw new RpcException(new Status(
             StatusCode.InvalidArgument,
             $"{subject} coordinates must be within WGS 84 bounds when spatial_reference is omitted or 4326: longitude in [-180, 180] and latitude in [-90, 90]."));

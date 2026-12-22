@@ -303,6 +303,42 @@ public sealed class ElevationSpatialReferenceTests
     }
 
     [UnitTest]
+    public async Task GetElevation_NumericDatasetIdWithDistinctStorageBinding_SamplesStorageLayer()
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            DatasetId = "1",
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = 4.5, Y = 0 },
+        };
+
+        var response = await service.GetElevation(request, CreateCallContext(storageLayerId: 42));
+
+        response.NoData.Should().BeTrue();
+        elevation.PointLayerId.Should().Be(42);
+    }
+
+    [UnitTest]
+    public async Task GetElevation_AdvertisedPublicationPath_SamplesLayer()
+    {
+        var elevation = new RecordingElevationService();
+        var service = CreateService(elevation);
+        var request = new Proto.GetElevationRequest
+        {
+            DatasetId = "elevation/dem-north",
+            LayerId = 1,
+            Point = new Proto.PointGeometry { X = 4.5, Y = 0 },
+        };
+
+        var response = await service.GetElevation(request, BuildCallContext(new AccessPolicy { AllowAnonymous = true }, storageLayerId: 1, path: "elevation/dem-north"));
+
+        response.NoData.Should().BeTrue();
+        elevation.PointCalls.Should().Be(1);
+    }
+
+    [UnitTest]
     public async Task GetElevation_MismatchedDatasetId_ThrowsNotFound()
     {
         var elevation = new RecordingElevationService();
@@ -389,7 +425,7 @@ public sealed class ElevationSpatialReferenceTests
     private static TestServerCallContext CreateProtectedCallContext(int storageLayerId = 1)
         => BuildCallContext(new AccessPolicy { AllowAnonymous = false }, storageLayerId);
 
-    private static TestServerCallContext BuildCallContext(AccessPolicy accessPolicy, int storageLayerId)
+    private static TestServerCallContext BuildCallContext(AccessPolicy accessPolicy, int storageLayerId, string? path = null)
     {
         var provider = new TestMetadataV2GraphBuilder()
             .AddResource(
@@ -399,7 +435,7 @@ public sealed class ElevationSpatialReferenceTests
                 accessPolicy: accessPolicy)
             .AddStorageBinding("dem-binding", "dem", "dem", storageLayerId: storageLayerId)
             .AddService("imagery", "imagery", protocols: [ServiceProtocols.Elevation])
-            .AddPublication("dem-publication", "imagery", "dem", layerIndex: 1, isPrimary: true)
+            .AddPublication("dem-publication", "imagery", "dem", path: path, layerIndex: 1, isPrimary: true)
             .BuildProvider();
         var services = new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(provider)
