@@ -180,18 +180,18 @@ internal sealed partial class GdbGeometryReader
             return null;
         }
 
-        var x = ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.XOrigin, _geomDef.XYScale, "X"));
-        var y = ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.YOrigin, _geomDef.XYScale, "Y"));
+        var x = DecodePointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset), new OrdinateGrid(_geomDef.XOrigin, _geomDef.XYScale, "X"));
+        var y = DecodePointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset), new OrdinateGrid(_geomDef.YOrigin, _geomDef.XYScale, "Y"));
         if (x is null || y is null)
         {
             return _factory.CreatePoint();
         }
 
         var z = hasZ && offset < blob.Length
-            ? ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.ZOrigin, _geomDef.ZScale, "Z"))
+            ? DecodePointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset), new OrdinateGrid(_geomDef.ZOrigin, _geomDef.ZScale, "Z"))
             : null;
         var m = hasM && offset < blob.Length
-            ? ReadPointOrdinate(blob, ref offset, new OrdinateGrid(_geomDef.MOrigin, _geomDef.MScale, "M"))
+            ? DecodePointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset), new OrdinateGrid(_geomDef.MOrigin, _geomDef.MScale, "M"))
             : null;
 
         return _factory.CreatePoint(BuildCoordinate(x.Value, y.Value, z, m));
@@ -375,6 +375,35 @@ internal sealed partial class GdbGeometryReader
         }
 
         return zValues;
+    }
+
+    private double[]? ReadMCoordinates(ReadOnlySpan<byte> blob, ref int offset, int numPoints)
+    {
+        if (numPoints <= 0 || offset >= blob.Length || HasOnlyUnsetMeasuresMarker(blob[offset..], numPoints))
+        {
+            return null;
+        }
+
+        ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
+        // M values use the same zigzag-encoded signed varints as coordinates:
+        // first absolute, subsequent delta-encoded, then descaled with the M
+        // origin/scale from the geometry definition.
+        var mValues = new double[numPoints];
+        long mAcc = 0;
+
+        for (var i = 0; i < numPoints; i++)
+        {
+            if (offset >= blob.Length)
+            {
+                throw new InvalidDataException("the geometry ends before all of its M values");
+            }
+
+            var dm = GdbVarInt.ReadVarInt(blob, ref offset);
+            mAcc += dm;
+            mValues[i] = DecodeMeasure(mAcc);
+        }
+
+        return mValues;
     }
 
     private static void ApplyZm(Coordinate[] coordinates, double[]? zValues, double[]? mValues)

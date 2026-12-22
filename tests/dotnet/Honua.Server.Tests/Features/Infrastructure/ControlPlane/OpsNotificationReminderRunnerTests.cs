@@ -499,7 +499,7 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         jobs.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
             .Returns(new ExecutionJobPage { Items = [], NextCursor = "next" });
         var service = WorkflowSourceFixture.CreateService(Substitute.For<IWorkflowOperationStore>(), new ControlPlaneOptions(),
-            new OpsFindingsCollectionLedger(), clock, jobStore: jobs);
+            new OpsFindingsCollectionLedger(), clock, new() { JobStore = jobs });
         var evaluation = await service.EvaluateWithEvidenceAsync();
         var requiredSourceIds = OpsFindingEvidenceMap.RequiredSourceIds(OpsFindingsService.RuleBackgroundJobFailed);
         return EvidencePostureFactory.Build(clock.GetUtcNow(),

@@ -77,20 +77,7 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             await ApplyMigrationAsync(schema);
             var store = new PostgresOpsExternalEventStore(new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
             var now = DateTimeOffset.UtcNow;
-            foreach (var (id, age, body) in new[]
-            {
-                ("a-oldest", 3, """{"source":"any-type","detail-type":"whatever"}"""),
-                ("a-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
-                ("b-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
-                ("c-same-time", 2, """{"source":"any-type","detail-type":"whatever"}"""),
-                ("d-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
-                ("x-other-type", 1, """{"source":"one-type","detail-type":"unwanted"}"""),
-                ("y-other-source", 1, """{"source":"unlisted","detail-type":"wanted"}"""),
-                ("f-newest", 0, """{"source":"one-type","detail-type":"wanted"}"""),
-            })
-            {
-                await store.AppendAsync(new OpsExternalEvent(id, now.AddMinutes(-age), body));
-            }
+            await AppendMixedKindsAsync(store, now);
 
             var query = new OpsExternalEventQuery
             {
@@ -111,6 +98,24 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
         finally
         {
             await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task AppendMixedKindsAsync(PostgresOpsExternalEventStore store, DateTimeOffset now)
+    {
+        foreach (var (id, age, body) in new[]
+        {
+            ("a-oldest", 3, """{"source":"any-type","detail-type":"whatever"}"""),
+            ("a-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+            ("b-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+            ("c-same-time", 2, """{"source":"any-type","detail-type":"whatever"}"""),
+            ("d-same-time", 2, """{"source":"one-type","detail-type":"wanted"}"""),
+            ("x-other-type", 1, """{"source":"one-type","detail-type":"unwanted"}"""),
+            ("y-other-source", 1, """{"source":"unlisted","detail-type":"wanted"}"""),
+            ("f-newest", 0, """{"source":"one-type","detail-type":"wanted"}"""),
+        })
+        {
+            await store.AppendAsync(new OpsExternalEvent(id, now.AddMinutes(-age), body));
         }
     }
 

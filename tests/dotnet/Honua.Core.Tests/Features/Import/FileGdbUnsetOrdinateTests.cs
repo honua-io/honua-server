@@ -124,17 +124,17 @@ public sealed class FileGdbUnsetOrdinateTests
     }
 
     [UnitTheory]
-    [InlineData(21u, new byte[] { 4, 5, 0 }, double.NaN, double.NaN)]
-    [InlineData(9u, new byte[] { 4, 5, 0 }, double.NaN, double.NaN)]
-    [InlineData(11u, new byte[] { 4, 5, 8, 0 }, 7, double.NaN)]
-    [InlineData(11u, new byte[] { 4, 5, 0, 8 }, double.NaN, 7)]
-    [InlineData(52u | HasMFlag, new byte[] { 4, 5, 0 }, double.NaN, double.NaN)]
-    [InlineData(52u | HasZFlag | HasMFlag, new byte[] { 4, 5, 0, 0 }, double.NaN, double.NaN)]
-    public void ReadGeometry_PointOrdinateStoredAsZero_IsUnset(uint typeCode, byte[] body, double elevation, double measure)
+    [InlineData(21u, new byte[] { 4, 5, 0 }, new[] { double.NaN, double.NaN })]
+    [InlineData(9u, new byte[] { 4, 5, 0 }, new[] { double.NaN, double.NaN })]
+    [InlineData(11u, new byte[] { 4, 5, 8, 0 }, new[] { 7, double.NaN })]
+    [InlineData(11u, new byte[] { 4, 5, 0, 8 }, new[] { double.NaN, 7 })]
+    [InlineData(52u | HasMFlag, new byte[] { 4, 5, 0 }, new[] { double.NaN, double.NaN })]
+    [InlineData(52u | HasZFlag | HasMFlag, new byte[] { 4, 5, 0, 0 }, new[] { double.NaN, double.NaN })]
+    public void ReadGeometry_PointOrdinateStoredAsZero_IsUnset(uint typeCode, byte[] body, double[] elevationAndMeasure)
     {
         var vertex = Read(typeCode, body).Coordinate;
 
-        (vertex.X, vertex.Y, vertex.Z, vertex.M).Should().Be((3d, 4d, elevation, measure));
+        (vertex.X, vertex.Y, vertex.Z, vertex.M).Should().Be((3d, 4d, elevationAndMeasure[0], elevationAndMeasure[1]));
     }
 
     [UnitTheory]

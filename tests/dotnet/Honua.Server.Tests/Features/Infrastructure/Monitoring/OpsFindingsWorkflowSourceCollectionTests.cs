@@ -90,7 +90,7 @@ public sealed class OpsFindingsWorkflowSourceCollectionTests
             .Returns(Task.FromException<WorkflowOperationRecord?>(new InvalidOperationException("index read denied")));
         var gateway = WorkflowSourceFixture.CreateGateway();
         var service = WorkflowSourceFixture.CreateService(
-            store, WorkflowSourceFixture.DeclaredReleaseOptions(), new OpsFindingsCollectionLedger(), clock, gateway);
+            store, WorkflowSourceFixture.DeclaredReleaseOptions(), new OpsFindingsCollectionLedger(), clock, new() { Gateway = gateway });
 
         var evaluation = await service.EvaluateWithEvidenceAsync();
 
@@ -136,7 +136,7 @@ public sealed class OpsFindingsWorkflowSourceStoreTests
         var clock = new SettableClock(WorkflowSourceFixture.T0);
 
         var gateway = WorkflowSourceFixture.CreateGateway();
-        var service = WorkflowSourceFixture.CreateService(store, new ControlPlaneOptions(), ledger, clock, gateway);
+        var service = WorkflowSourceFixture.CreateService(store, new ControlPlaneOptions(), ledger, clock, new() { Gateway = gateway });
         var evaluation = await service.EvaluateWithEvidenceAsync();
 
         Assert.Equal(
@@ -168,7 +168,7 @@ public sealed class OpsFindingsWorkflowSourceStoreTests
         clock.Now = WorkflowSourceFixture.T0.AddMinutes(1);
 
         var resolved = await WorkflowSourceFixture
-            .CreateService(store, new ControlPlaneOptions(), ledger, clock, WorkflowSourceFixture.CreateGateway())
+            .CreateService(store, new ControlPlaneOptions(), ledger, clock, new() { Gateway = WorkflowSourceFixture.CreateGateway() })
             .EvaluateWithEvidenceAsync();
 
         Assert.Equal(
@@ -325,13 +325,18 @@ internal static class WorkflowSourceFixture
         return gateway;
     }
 
+    internal sealed record WorkflowSourceCollaborators
+    {
+        public IOperationGateway? Gateway { get; init; }
+        public IExecutionJobStore? JobStore { get; init; }
+    }
+
     public static OpsFindingsService CreateService(
         IWorkflowOperationStore store,
         ControlPlaneOptions controlPlane,
         OpsFindingsCollectionLedger ledger,
         TimeProvider clock,
-        IOperationGateway? gateway = null,
-        IExecutionJobStore? jobStore = null)
+        WorkflowSourceCollaborators? collaborators = null)
     {
         var probe = Substitute.For<IDeployPreflightProbe>();
         var ready = new DeployPreflightSnapshot
@@ -349,9 +354,9 @@ internal static class WorkflowSourceFixture
             new StaticOptionsMonitor<ControlPlaneOptions>(controlPlane),
             Substitute.For<IAlertDispatchHealth>(),
             probe,
-            gateway: gateway ?? CreateGateway(),
+            gateway: collaborators?.Gateway ?? CreateGateway(),
             workflowStore: store,
-            jobStore: jobStore,
+            jobStore: collaborators?.JobStore,
             extendedSignals: new OpsFindingsExtendedSignals { CollectionLedger = ledger, TimeProvider = clock });
     }
 
@@ -393,7 +398,7 @@ internal static class WorkflowSourceFixture
         DateTimeOffset collectedAt)
     {
         var gateway = CreateGateway();
-        var service = CreateService(store, options, ledger, clock, gateway);
+        var service = CreateService(store, options, ledger, clock, new() { Gateway = gateway });
 
         var evaluation = await service.EvaluateWithEvidenceAsync();
 

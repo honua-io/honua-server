@@ -23,8 +23,10 @@ internal sealed partial class OpsFindingsService
 
     private const int FailedJobPageLimit = 10;
 
-    // Truncated when the page limit was reached with failed jobs still unread.
-    internal sealed record RecentFailedJobs(List<ExecutionJobRecord> Jobs, bool Truncated);
+    internal sealed record RecentFailedJobs(List<ExecutionJobRecord> Jobs)
+    {
+        public bool HasUnreadPages { get; init; }
+    }
 
     internal static async Task<RecentFailedJobs> QueryRecentFailedJobsAsync(
         IExecutionJobStore jobStore,
@@ -44,18 +46,18 @@ internal sealed partial class OpsFindingsService
             }, cancellationToken).ConfigureAwait(false);
             if (page?.Items is null)
             {
-                return new(recentFailures, Truncated: false);
+                return new(recentFailures);
             }
 
             recentFailures.AddRange(page.Items.Where(job => job.UpdatedAt >= now - FailedJobWindow));
             cursor = page.NextCursor;
             if (cursor is null)
             {
-                return new(recentFailures, Truncated: false);
+                return new(recentFailures);
             }
         }
 
-        return new(recentFailures, Truncated: true);
+        return new(recentFailures) { HasUnreadPages = true };
     }
 
     private async Task<EvidenceSourceEnvelope> EvaluateFailedJobsAsync(
@@ -72,7 +74,7 @@ internal sealed partial class OpsFindingsService
             .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
             .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
 
-        return recentFailures.Truncated
+        return recentFailures.HasUnreadPages
             ? BuildTruncatedStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, now)
             : BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, configured: true, now);
     }

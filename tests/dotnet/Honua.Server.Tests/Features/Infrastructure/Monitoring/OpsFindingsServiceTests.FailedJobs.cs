@@ -84,17 +84,17 @@ public sealed partial class OpsFindingsServiceTests
     }
 
     [UnitTheory]
-    [InlineData(true, EvidencePostureVocabulary.Completeness.Partial)]
-    [InlineData(false, EvidencePostureVocabulary.Completeness.Complete)]
+    [InlineData("next", EvidencePostureVocabulary.Completeness.Partial)]
+    [InlineData(null, EvidencePostureVocabulary.Completeness.Complete)]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Evaluate_FailedJobPages_PublishPartialEvidenceOnlyWhenPagesRemainUnread(bool hasMorePages, string expected)
+    public async Task Evaluate_FailedJobPages_PublishPartialEvidenceOnlyWhenPagesRemainUnread(string? nextCursor, string expected)
     {
         var jobStore = Substitute.For<IExecutionJobStore>();
         jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
             .Returns(new ExecutionJobPage
             {
                 Items = [BuildJob("failed", ExecutionJobStatus.Failed, "aws-batch")],
-                NextCursor = hasMorePages ? "next" : null,
+                NextCursor = nextCursor,
             });
 
         var evaluation = await CreateService(jobStore: jobStore).EvaluateWithEvidenceAsync();
