@@ -9,7 +9,6 @@ using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.Ogc.Api.Processes;
 using Honua.TestKit;
-using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -224,7 +223,8 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         GetResponseMetadata("POST", path, StatusCodes.Status499ClientClosedRequest).Should().NotBeEmpty();
     }
 
-    [ArchitectureTest]
+    [Fact]
+    [Trait("Category", "Architecture")]
     public void ODataEndpoints_PreserveAuthAndDeclaredResponseMetadata()
     {
         using var _ = _factory.CreateClient();
@@ -255,7 +255,8 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         AssertProducesStatuses("DELETE", "/odata/Features(LayerId={layerId},ObjectId={objectId})", [204, 401, 403, 404, 412, 423]);
     }
 
-    [ArchitectureTest]
+    [Fact]
+    [Trait("Category", "Architecture")]
     public void OgcCoveragesEdrAndRecordsEndpoints_AdvertiseDeclaredErrorStatuses()
     {
         using var _ = _factory.CreateClient();
@@ -283,7 +284,8 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         }
     }
 
-    [ArchitectureTest]
+    [Fact]
+    [Trait("Category", "Architecture")]
     public void OgcTilesEndpoints_AdvertiseDeclaredResponseStatuses()
     {
         using var _ = _factory.CreateClient();
@@ -316,7 +318,8 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         }
     }
 
-    [ArchitectureTest]
+    [Fact]
+    [Trait("Category", "Architecture")]
     public void StacEndpoints_AdvertiseDeclaredResponseStatuses()
     {
         using var _ = _factory.CreateClient();
