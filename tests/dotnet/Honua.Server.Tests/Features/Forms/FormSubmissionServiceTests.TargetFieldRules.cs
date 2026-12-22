@@ -41,15 +41,19 @@ public sealed partial class FormSubmissionServiceTests
         writer.ApplyEditsCalls.Should().Be(0);
     }
 
-    [UnitTheory]
-    [InlineData(true, StatusCodes.Status400BadRequest)]
-    [InlineData(false, StatusCodes.Status403Forbidden)]
-    public async Task SubmitAsync_RejectedSubmissionReplay_KeepsTheRejectionStatus(bool operationAllowed, int expectedStatus)
+    [UnitTest]
+    public Task SubmitAsync_RejectedSubmissionReplay_WhenCreateAllowed_KeepsBadRequest()
+        => AssertRejectedReplayStatusAsync(new FakeFormPackageStore(), StatusCodes.Status400BadRequest);
+
+    [UnitTest]
+    public Task SubmitAsync_RejectedSubmissionReplay_WhenCreateForbidden_KeepsForbidden()
+        => AssertRejectedReplayStatusAsync(
+            new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]),
+            StatusCodes.Status403Forbidden);
+
+    private async Task AssertRejectedReplayStatusAsync(FakeFormPackageStore store, int expectedStatus)
     {
         using var requestServices = CreateRequestServices();
-        var store = operationAllowed
-            ? new FakeFormPackageStore()
-            : new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var writer = new FakeFeatureWriter();
         var nameDomain = new MetadataV2FieldDomain
         {

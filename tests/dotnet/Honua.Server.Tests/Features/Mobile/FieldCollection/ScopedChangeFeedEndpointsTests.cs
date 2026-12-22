@@ -158,18 +158,20 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
         options.MaxPageSize.Should().Be(200);
     }
 
-    public sealed record PageSizeResolutionCase(
-        string MaxPageSize,
-        string? DefaultPageSize,
-        int ExpectedDefault,
-        int ExpectedMax);
+    public sealed record PageSizeResolutionCase
+    {
+        public required string MaxPageSize { get; init; }
+        public string? DefaultPageSize { get; init; }
+        public required int ExpectedDefault { get; init; }
+        public required int ExpectedMax { get; init; }
+    }
 
     public static TheoryData<PageSizeResolutionCase> PageSizeResolutionCases => new()
     {
-        new("50", null, 50, 50),
-        new("50", "80", 50, 50),
-        new("0", null, 100, 1000),
-        new("200", "-1", 100, 200),
+        new() { MaxPageSize = "50", DefaultPageSize = null, ExpectedDefault = 50, ExpectedMax = 50 },
+        new() { MaxPageSize = "50", DefaultPageSize = "80", ExpectedDefault = 50, ExpectedMax = 50 },
+        new() { MaxPageSize = "0", DefaultPageSize = null, ExpectedDefault = 100, ExpectedMax = 1000 },
+        new() { MaxPageSize = "200", DefaultPageSize = "-1", ExpectedDefault = 100, ExpectedMax = 200 },
     };
 
     [UnitTheory]

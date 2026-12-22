@@ -124,18 +124,27 @@ public sealed class FeatureServerEditGateParityTests
         context.AddResults![0]!.Error!.Description.Should().Contain("Subtype 'Red'");
     }
 
-    public sealed record PartialUpdateSubtypeCase(string? StoredColor, string Size, bool ColorIsMasked, bool Accepted);
+    public enum StoredColorVisibility { Visible, Masked }
+    public enum SubtypeUpdateOutcome { Accepted, Rejected }
+
+    public sealed record PartialUpdateSubtypeCase
+    {
+        public string? StoredColor { get; init; }
+        public required string Size { get; init; }
+        public StoredColorVisibility ColorVisibility { get; init; } = StoredColorVisibility.Visible;
+        public required SubtypeUpdateOutcome Outcome { get; init; }
+    }
 
     public static TheoryData<PartialUpdateSubtypeCase> PartialUpdateSubtypeCases => new()
     {
-        new("red", "S", false, true),
-        new("red", "S", true, true),
-        new("red", "L", false, false),
-        new("red", "L", true, false),
-        new("red", "M", true, false),
-        new("blue", "S", false, false),
-        new(null, "S", false, false),
-        new("blue", "L", false, true),
+        new() { StoredColor = "red", Size = "S", Outcome = SubtypeUpdateOutcome.Accepted },
+        new() { StoredColor = "red", Size = "S", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Accepted },
+        new() { StoredColor = "red", Size = "L", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "red", Size = "L", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "red", Size = "M", ColorVisibility = StoredColorVisibility.Masked, Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "blue", Size = "S", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = null, Size = "S", Outcome = SubtypeUpdateOutcome.Rejected },
+        new() { StoredColor = "blue", Size = "L", Outcome = SubtypeUpdateOutcome.Accepted },
     };
 
     [UnitTheory]
@@ -147,7 +156,7 @@ public sealed class FeatureServerEditGateParityTests
             11,
             null,
             ImmutableDictionary<string, object?>.Empty.Add("objectid", 11L).Add("color", scenario.StoredColor));
-        if (scenario.ColorIsMasked)
+        if (scenario.ColorVisibility == StoredColorVisibility.Masked)
         {
             stored = stored with { Attributes = stored.Attributes.Remove("color"), EditValidationAttributes = stored.Attributes };
         }
@@ -164,9 +173,10 @@ public sealed class FeatureServerEditGateParityTests
             new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
             CancellationToken.None);
 
-        context.HasValidationErrors.Should().Be(!scenario.Accepted);
-        context.UpdateFeatures.Should().HaveCount(scenario.Accepted ? 1 : 0);
-        if (scenario.ColorIsMasked && !scenario.Accepted)
+        var accepted = scenario.Outcome == SubtypeUpdateOutcome.Accepted;
+        context.HasValidationErrors.Should().Be(!accepted);
+        context.UpdateFeatures.Should().HaveCount(accepted ? 1 : 0);
+        if (scenario.ColorVisibility == StoredColorVisibility.Masked && !accepted)
         {
             context.UpdateResults![0]!.Error!.Description.Should().NotContainEquivalentOf("red");
         }

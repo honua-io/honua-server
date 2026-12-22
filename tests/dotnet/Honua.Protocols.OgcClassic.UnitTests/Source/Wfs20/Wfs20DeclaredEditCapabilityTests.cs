@@ -142,18 +142,28 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
     }
 
-    [UnitTheory]
-    [InlineData(2L, false, true)]
-    [InlineData(2L, true, true)]
-    [InlineData(null, false, false)]
-    public async Task BuildTransactionUpdatedFeatureAsync_OmittedSubtypeField_UsesTheStoredSubtypeDomain(
-        long? storedKind, bool kindIsMasked, bool accepted)
+    private enum StoredKindCase { Visible, Masked, Missing }
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedVisibleSubtypeField_UsesTheStoredSubtypeDomain()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Visible);
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedMaskedSubtypeField_UsesTheStoredSubtypeDomain()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Masked);
+
+    [UnitTest]
+    public Task BuildTransactionUpdatedFeatureAsync_OmittedMissingSubtypeField_RejectsTheUpdate()
+        => RunOmittedSubtypeUpdateAsync(StoredKindCase.Missing);
+
+    private async Task RunOmittedSubtypeUpdateAsync(StoredKindCase kindCase)
     {
         var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
         var resource = SubtypedResource();
+        long? storedKind = kindCase == StoredKindCase.Missing ? null : 2L;
         var existing = Feature.Create(
             1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", storedKind));
-        if (kindIsMasked)
+        if (kindCase == StoredKindCase.Masked)
         {
             existing = existing with { Attributes = existing.Attributes.Remove("kind"), EditValidationAttributes = existing.Attributes };
         }
@@ -161,13 +171,13 @@ public sealed class Wfs20DeclaredEditCapabilityTests
         var update = async () => await handler.BuildTransactionUpdatedFeatureAsync(
             existing, resource, Changes("name", "Y"), CancellationToken.None);
 
-        if (accepted)
+        if (kindCase == StoredKindCase.Missing)
         {
-            (await update()).Attributes["name"].Should().Be("Y");
+            await update.Should().ThrowAsync<Exception>().WithMessage("*'name'*");
         }
         else
         {
-            await update.Should().ThrowAsync<Exception>().WithMessage("*'name'*");
+            (await update()).Attributes["name"].Should().Be("Y");
         }
     }
 
