@@ -290,7 +290,7 @@ internal static class GeoServicesJsonWkbWriter
         {
             var (xi, yi) = ring[i];
             var (xj, yj) = ring[j];
-            if (IsPointOnSegment(px, py, xi, yi, xj, yj))
+            if (IsPointOnSegment((px, py), ring[i], ring[j]))
             {
                 return PointLocation.Boundary;
             }
@@ -305,8 +305,14 @@ internal static class GeoServicesJsonWkbWriter
         return inside ? PointLocation.Inside : PointLocation.Outside;
     }
 
-    private static bool IsPointOnSegment(double px, double py, double x1, double y1, double x2, double y2)
+    private static bool IsPointOnSegment(
+        (double X, double Y) point,
+        (double X, double Y) start,
+        (double X, double Y) end)
     {
+        var (px, py) = point;
+        var (x1, y1) = start;
+        var (x2, y2) = end;
         var minX = Math.Min(x1, x2);
         var maxX = Math.Max(x1, x2);
         var minY = Math.Min(y1, y2);
@@ -343,40 +349,50 @@ internal static class GeoServicesJsonWkbWriter
             return false;
         }
 
-        for (var i = 0; i < hole.Length; i++)
+        var vertexResult = ClassifyHoleVertices(hole, shell);
+        if (vertexResult != PointLocation.Boundary)
         {
-            var status = ClassifyPointInRing(hole[i].X, hole[i].Y, shell);
-            if (status == PointLocation.Inside)
-            {
-                return true;
-            }
-
-            if (status == PointLocation.Outside)
-            {
-                return false;
-            }
+            return vertexResult == PointLocation.Inside;
         }
 
         // All hole vertices lie on the shell boundary (e.g. an inscribed hole);
         // test edge midpoints to find a strictly interior point.
+        return ClassifyHoleEdgeMidpoints(hole, shell) == PointLocation.Inside;
+    }
+
+    private static PointLocation ClassifyHoleVertices(
+        ReadOnlySpan<(double X, double Y)> hole,
+        ReadOnlySpan<(double X, double Y)> shell)
+    {
+        for (var i = 0; i < hole.Length; i++)
+        {
+            var status = ClassifyPointInRing(hole[i].X, hole[i].Y, shell);
+            if (status != PointLocation.Boundary)
+            {
+                return status;
+            }
+        }
+
+        return PointLocation.Boundary;
+    }
+
+    private static PointLocation ClassifyHoleEdgeMidpoints(
+        ReadOnlySpan<(double X, double Y)> hole,
+        ReadOnlySpan<(double X, double Y)> shell)
+    {
         for (var i = 0; i < hole.Length; i++)
         {
             var next = (i + 1) % hole.Length;
             var mx = (hole[i].X + hole[next].X) * 0.5;
             var my = (hole[i].Y + hole[next].Y) * 0.5;
             var status = ClassifyPointInRing(mx, my, shell);
-            if (status == PointLocation.Inside)
+            if (status != PointLocation.Boundary)
             {
-                return true;
-            }
-
-            if (status == PointLocation.Outside)
-            {
-                return false;
+                return status;
             }
         }
 
-        return false;
+        return PointLocation.Boundary;
     }
 
     private static byte[] BuildPolygonWkb(List<byte[]> ringBuffers)

@@ -283,8 +283,8 @@ public class GeoServicesJsonWkbWriterTests
         var polygons = new List<List<List<(double X, double Y)>>>();
         if (type == 3u)
         {
-            var offset = 5;
-            polygons.Add(ReadWkbPolygonRings(span, ref offset));
+            var (rings, _) = ReadWkbPolygonRings(span, 5);
+            polygons.Add(rings);
         }
         else if (type == 6u)
         {
@@ -292,8 +292,9 @@ public class GeoServicesJsonWkbWriterTests
             var offset = 9;
             for (var p = 0; p < count; p++)
             {
-                offset += 5; // byte order + Polygon type
-                polygons.Add(ReadWkbPolygonRings(span, ref offset));
+                var (rings, nextOffset) = ReadWkbPolygonRings(span, offset + 5);
+                polygons.Add(rings);
+                offset = nextOffset;
             }
         }
         else
@@ -304,7 +305,9 @@ public class GeoServicesJsonWkbWriterTests
         return polygons;
     }
 
-    private static List<List<(double X, double Y)>> ReadWkbPolygonRings(ReadOnlySpan<byte> span, ref int offset)
+    private static (List<List<(double X, double Y)>> Rings, int NextOffset) ReadWkbPolygonRings(
+        ReadOnlySpan<byte> span,
+        int offset)
     {
         var ringCount = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(offset, 4));
         offset += 4;
@@ -323,7 +326,7 @@ public class GeoServicesJsonWkbWriterTests
             }
             rings.Add(points);
         }
-        return rings;
+        return (rings, offset);
     }
 
     private static JsonElement Parse(string json)
