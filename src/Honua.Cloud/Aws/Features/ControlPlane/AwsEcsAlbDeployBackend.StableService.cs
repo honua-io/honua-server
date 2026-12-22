@@ -33,35 +33,38 @@ internal sealed partial class AwsEcsAlbDeployBackend
             return;
         }
 
-        if (DistinctStableService(spec) is null || await CanStableServiceTakeTrafficAsync(operation, cancellationToken).ConfigureAwait(false))
+        if (DistinctStableService(spec) is not { } stableName)
         {
+            await SetCanaryShareAsync(target, 0, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var stable = await EcsClient.DescribeServiceAsync(target.Cluster!, stableName, target.Region, cancellationToken).ConfigureAwait(false);
+        if (HasPriorRevisionToRestore(operation, stable))
+        {
+            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, spec.CurrentRevision!, target.Region, cancellationToken).ConfigureAwait(false);
+        }
+        else if (!IsReplacingCandidateTasks(operation, stable) && await HasHealthyStableTargetAsync(target, cancellationToken).ConfigureAwait(false))
+        {
+            // Any revision other than the candidate is a better place for traffic than a failed candidate. Whether it is
+            // the prior revision is decided when the rollback completes.
             await SetCanaryShareAsync(target, 0, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    // Any revision other than the candidate is a better place for traffic than a failed candidate. Whether it is
-    // the prior revision is decided when the rollback completes.
-    private async Task<bool> CanStableServiceTakeTrafficAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
-    {
-        var spec = operation.Deploy!;
-        var target = ResolveTarget(spec);
-        var stableName = DistinctStableService(spec)!;
-        var stable = await EcsClient.DescribeServiceAsync(target.Cluster!, stableName, target.Region, cancellationToken).ConfigureAwait(false);
-        var runsCandidate = string.Equals(stable.TaskDefinitionArn, CandidateTaskDefinition(operation), StringComparison.Ordinal);
-        if (runsCandidate && spec.CurrentRevision is { Length: > 0 } prior && !string.Equals(prior, stable.TaskDefinitionArn, StringComparison.Ordinal))
-        {
-            await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, prior, target.Region, cancellationToken).ConfigureAwait(false);
-            return false;
-        }
+    private static bool HasPriorRevisionToRestore(WorkflowOperationRecord operation, AwsEcsServiceState stable)
+        => !string.IsNullOrWhiteSpace(operation.Deploy!.CurrentRevision) &&
+            string.Equals(stable.TaskDefinitionArn, CandidateTaskDefinition(operation), StringComparison.Ordinal) &&
+            !string.Equals(stable.TaskDefinitionArn, operation.Deploy.CurrentRevision, StringComparison.Ordinal);
 
-        if (IsStillRollingTo(stable, spec.CurrentRevision))
-        {
-            return false;
-        }
+    private static bool IsReplacingCandidateTasks(WorkflowOperationRecord operation, AwsEcsServiceState stable)
+        => CandidateTaskDefinition(operation) is { } candidate &&
+            !string.Equals(stable.TaskDefinitionArn, candidate, StringComparison.Ordinal) &&
+            stable.Deployments.Any(deployment =>
+                deployment.RunningCount > 0 && string.Equals(deployment.TaskDefinitionArn, candidate, StringComparison.Ordinal));
 
-        var health = await AlbClient.DescribeTargetHealthAsync(target.StableTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
-        return health.HealthyCount > 0;
-    }
+    private async Task<bool> HasHealthyStableTargetAsync(AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
+        => (await AlbClient.DescribeTargetHealthAsync(target.StableTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false)).HealthyCount > 0;
 
     private static bool IsStillRollingTo(AwsEcsServiceState service, string? revision)
         => revision is not null &&

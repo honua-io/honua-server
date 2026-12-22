@@ -418,7 +418,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
         var candidate = CandidateTaskDefinition(operation);
         if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(candidate) ||
-            !ReleaseImageDigest.IsEcsTaskDefinitionArn(spec.CurrentRevision))
+            (RequiresCheckpoint(operation) && !ReleaseImageDigest.IsEcsTaskDefinitionArn(spec.CurrentRevision)))
         {
             throw new InvalidOperationException("ECS checkpoint is incomplete.");
         }
@@ -446,7 +446,11 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
             if (!string.Equals(stable.TaskDefinitionArn, spec.CurrentRevision, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Stable ECS service revision changed during handoff.");
+                return new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Failed,
+                    Message = "The stable ECS service no longer runs the revision recorded for this deploy. The candidate keeps serving traffic."
+                };
             }
 
             await EcsClient.UpdateServiceTaskDefinitionAsync(target.Cluster!, stableName, candidate!, target.Region, cancellationToken).ConfigureAwait(false);
