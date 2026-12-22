@@ -145,7 +145,13 @@ internal sealed class PostgresRoleStore : IRoleStore
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        var context = new RoleDescriptionContext(connection.Connection, transaction, roleId, description);
+        var context = new RoleDescriptionContext
+        {
+            Connection = connection.Connection,
+            Transaction = transaction,
+            RoleId = roleId,
+            Description = description,
+        };
         var updated = await UpdateRoleDescriptionRowAsync(context, cancellationToken).ConfigureAwait(false);
         if (updated is null)
         {
@@ -155,14 +161,25 @@ internal sealed class PostgresRoleStore : IRoleStore
 
         var permissions = await ReadPermissionsAsync(connection.Connection, transaction, roleId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return updated with { Permissions = permissions };
+        return new RoleDefinition
+        {
+            RoleId = updated.RoleId,
+            Name = updated.Name,
+            Description = updated.Description,
+            IsBuiltIn = updated.IsBuiltIn,
+            Permissions = permissions,
+            CreatedAt = updated.CreatedAt,
+            UpdatedAt = updated.UpdatedAt,
+        };
     }
 
-    private readonly record struct RoleDescriptionContext(
-        NpgsqlConnection Connection,
-        NpgsqlTransaction Transaction,
-        Guid RoleId,
-        string? Description);
+    private sealed class RoleDescriptionContext
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required Guid RoleId { get; init; }
+        public string? Description { get; init; }
+    }
 
     private async Task<RoleDefinition?> UpdateRoleDescriptionRowAsync(
         RoleDescriptionContext context,
