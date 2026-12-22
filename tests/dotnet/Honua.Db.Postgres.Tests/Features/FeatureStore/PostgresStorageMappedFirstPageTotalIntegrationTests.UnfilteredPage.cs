@@ -178,6 +178,33 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task QueryAsync_DeepPointPages_ReuseOneCountToSeekFromEitherEndOfSparseKeys()
+    {
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.points (id, name)
+                SELECT 10000 + 2 * n, 'point ' || n FROM generate_series(1, 20000) AS n;
+            """);
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery { Limit = 5, ExcludeAttributes = true };
+        foreach (var offset in new[] { 10_000, 10_125, 10_126, 20_247, 20_249 })
+        {
+            var page = await reader.QueryAsync(1, query with { Offset = offset });
+            var size = Math.Min(5, 20_252 - offset);
+            page.Items.Select(row => row.Id).Should()
+                .Equal(Enumerable.Range(offset - 252 + 1, size).Select(n => 10000L + 2 * n));
+            page.TotalCount.Should().Be(20_252);
+            page.HasMoreResults.Should().Be(offset + size < 20_252);
+        }
+
+        var statements = await PreparedStatementsAsync();
+        var sql = statements.Single(statement => statement.Contains("key_seek", StringComparison.Ordinal));
+        sql.Should().Contain("DESC LIMIT 1").And.Contain("__honua_matched_total");
+        sql.Split("COUNT(*)", StringSplitOptions.None).Should().HaveCount(2);
+        statements.Should().NotContain(statement => statement.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_DeepPointPagesAfterPrimaryKeyDrop_KeepDuplicateBoundaryAndTotal()
     {
         await SeedDeepPageAsync();

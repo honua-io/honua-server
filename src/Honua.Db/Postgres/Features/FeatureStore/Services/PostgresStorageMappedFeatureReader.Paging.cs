@@ -95,20 +95,38 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // All user, layer, branch and security filters must precede pagination.
         var source = BuildFeatureSource(query, sql);
         var conditions = BuildFilterConditions(sql, query);
+        var projection = AppendPageSourceStart(sql, query, page);
         if (query.Offset is >= MinKeySeekOffset && query.Limit is > 0 and <= MaxKeySeekPageSize &&
             ordersByKey && innerOrder.Count == 1 && conditions is [] or ["TRUE"] &&
             query.VersionContext is not { IsDefault: false } && CanUsePrimaryKeyPaging())
         {
             var limit = query.Limit.Value + (probeLimit ? 1 : 0);
-            AppendKeySeekPage(sql, (query.Offset.Value, limit), page);
-            return;
+            AppendKeySeekPage(sql, (query.Offset.Value, limit), projection);
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, $"SELECT {projection} FROM {source}");
+            AppendConditions(sql, conditions, "WHERE");
+            sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
+            AppendPagination(sql, query, probeLimit);
+        }
+        AppendPageOrder(sql, page);
+    }
+
+    private string AppendPageSourceStart(SqlBuilder sql, FeatureQuery query, PagedSourceColumns page)
+    {
+        sql.Append(" FROM (");
+        var projection = string.Join(", ", page.Columns);
+        if (!sql.ProjectsMatchedTotal || query.Offset is not >= MinKeySeekOffset)
+        {
+            return projection;
         }
 
-        sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {string.Join(", ", page.Columns)} FROM {source}");
-        AppendConditions(sql, conditions, "WHERE");
-        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
-        AppendPagination(sql, query, probeLimit);
-        AppendPageOrder(sql, page);
+        // Reuse the same exact count for the page boundary and the response, even on a live-key fallback.
+        sql.Append("WITH honua_exact_total(total_rows) AS MATERIALIZED (");
+        AppendFilteredCount(sql, query);
+        sql.Append(") ");
+        return $"{projection}, (SELECT total_rows FROM honua_exact_total) AS {MatchedTotalColumn}";
     }
 
     private void GuardOffsetProbeProjection(SqlBuilder sql, FeatureQuery query)
@@ -235,21 +253,40 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private string PrimaryKeyExistsSql(SqlBuilder sql) =>
         PrimaryKeyExistsSql(sql.AddParameter(_qualifiedTableName), sql.AddParameter(_mapping.PrimaryKeyColumn.Trim()));
 
-    private void AppendKeySeekPage(SqlBuilder sql, (int Offset, int Limit) window, PagedSourceColumns page)
+    private string BuildSeekAnchor(SqlBuilder sql, string skip)
+    {
+        var key = _primaryKeyColumn;
+        var forward = $"(SELECT {key} FROM {_qualifiedTableName} ORDER BY {key} LIMIT 1 OFFSET {skip})";
+        if (!sql.ProjectsMatchedTotal)
+        {
+            return $"WITH key_seek AS MATERIALIZED ( SELECT {forward} AS start_key";
+        }
+
+        // Count positions, not key values. The last row has reverse offset zero, even with gaps in the key.
+        return $"""
+            , key_seek AS MATERIALIZED (
+                SELECT CASE
+                    WHEN total_rows <= {skip} THEN NULL
+                    WHEN total_rows - 1 - {skip} < {skip} THEN
+                        (SELECT {key} FROM {_qualifiedTableName} ORDER BY {key} DESC LIMIT 1
+                         OFFSET (SELECT total_rows - 1 - {skip} FROM honua_exact_total))
+                    ELSE {forward}
+                END AS start_key FROM honua_exact_total
+            """;
+    }
+
+    private void AppendKeySeekPage(SqlBuilder sql, (int Offset, int Limit) window, string projection)
     {
         var skip = sql.AddParameter(window.Offset);
         var take = sql.AddParameter(window.Limit);
         var key = _primaryKeyColumn;
-        var projection = string.Join(", ", page.Columns);
 
         // Skip over index entries alone, then fetch just this page by range. Check the live
         // primary key in the same statement: a stale uniqueness check can repeat rows when
         // the page starts inside a run of equal keys. No CTE row means ordinary OFFSET;
         // a row with a null start key means an eligible page past the end of the table.
         sql.Append(CultureInfo.InvariantCulture, $"""
-             FROM (
-                WITH key_seek AS MATERIALIZED (
-                    SELECT (SELECT {key} FROM {_qualifiedTableName} ORDER BY {key} LIMIT 1 OFFSET {skip}) AS start_key
+                {BuildSeekAnchor(sql, skip)}
                     WHERE {PrimaryKeyExistsSql(sql)}
                 )
                 (SELECT {projection} FROM {_qualifiedTableName}
@@ -260,6 +297,5 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                  WHERE NOT EXISTS (SELECT FROM key_seek)
                  ORDER BY {key} LIMIT {take} OFFSET {skip})
             """);
-        AppendPageOrder(sql, page);
     }
 }

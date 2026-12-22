@@ -135,8 +135,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         CanUsePrimaryKeyPaging() && !MapsMatchedTotalColumn();
 
-    // Only filtered first pages materialize and rejoin matching keys. Plain pages
-    // project a scalar count, independent of the matched-key budget.
+    // Only filtered first pages materialize and rejoin matching keys.
     private static bool UsesMatchedKeys(FeatureQuery query) =>
         query.SpatialFilter is not null || query.SqlFilter is not null;
 
@@ -288,7 +287,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
     {
-        if (UsesMatchedKeys(query))
+        if (UsesMatchedKeys(query) || query.Offset is >= MinKeySeekOffset)
         {
             sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
             return;
