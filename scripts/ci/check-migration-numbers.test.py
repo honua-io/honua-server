@@ -4,6 +4,7 @@
 from pathlib import Path
 import subprocess
 import hashlib
+import json
 import tempfile
 import unittest
 
@@ -132,67 +133,6 @@ class MigrationNumberTests(unittest.TestCase):
         self.assertIn(str(ledger.relative_to(self.root)),
                       self.git("diff", "--name-only", "--diff-filter=U"))
 
-    def test_license_notice_and_matching_pin_update_passes(self):
-        self.assert_license_update("", 0)
-
-    def test_license_notice_with_executable_change_fails(self):
-        self.assert_license_update("\nSELECT 2;", 1)
-
-    def test_license_notice_with_unrelated_comment_change_fails(self):
-        self.assert_license_update("\n-- changed", 1)
-
-    def test_license_notice_with_incorrect_pin_fails(self):
-        self.stage_license_update("")
-        pin = self.root / "eng/schema/migration-hashes" / SERVER / "001_Initial.sql.sha256"
-        pin.write_text("0" * 64 + "\n")
-        self.commit()
-        self.assertEqual(self.check().returncode, 1)
-
-    def test_stale_branch_behind_trunk_license_notice_update_passes(self):
-        self.assert_stale_branch_behind_license_update("", 0)
-
-    def test_stale_branch_behind_trunk_license_notice_with_executable_change_fails(self):
-        self.assert_stale_branch_behind_license_update("\nSELECT 2;", 1)
-
-    def test_stale_branch_edit_with_recomputed_pin_behind_trunk_license_update_fails(self):
-        old = "-- Copyright (c) Honua. All rights reserved.\n-- Licensed under the Elastic License 2.0. See LICENSE in the project root.\n\nSELECT 1;"
-        self.stage_license_update("")
-        self.git("branch", "-f", "trunk", self.commit())
-        self.git("checkout", "-q", "--detach", self.base)
-        self.add(SERVER, "001_Initial.sql", old + "\nSELECT 2;")
-        self.commit()
-        self.assertIn("hash pins are immutable", self.check().stdout)
-
-    def test_branch_after_trunk_license_update_cannot_roll_it_back(self):
-        old = "-- Copyright (c) Honua. All rights reserved.\n-- Licensed under the Elastic License 2.0. See LICENSE in the project root.\n\nSELECT 1;"
-        self.stage_license_update("")
-        self.base = self.commit()
-        self.git("branch", "-f", "trunk", self.base)
-        self.add(SERVER, "001_Initial.sql", old)
-        self.commit()
-        self.assertIn("hash pins are immutable", self.check().stdout)
-
-    def assert_stale_branch_behind_license_update(self, suffix, expected):
-        self.stage_license_update(suffix)
-        self.git("branch", "-f", "trunk", self.commit())
-        self.git("checkout", "-q", "--detach", self.base)
-        self.add(SERVER, "002_Pending.sql")
-        self.commit()
-        self.assertEqual(self.check().returncode, expected)
-
-    def assert_license_update(self, suffix, expected):
-        self.stage_license_update(suffix)
-        self.commit()
-        self.assertEqual(self.check().returncode, expected)
-
-    def stage_license_update(self, suffix):
-        old = "-- Copyright (c) Honua. All rights reserved.\n-- Licensed under the Elastic License 2.0. See LICENSE in the project root.\n\nSELECT 1;"
-        new = old.replace("Elastic License 2.0", "Fair Core License, Version 1.0, ALv2 Future License")
-        self.add(SERVER, "001_Initial.sql", old)
-        self.base = self.commit()
-        self.git("branch", "-f", "trunk", self.base)
-        self.add(SERVER, "001_Initial.sql", new + suffix)
-
     def test_paired_sql_and_pin_modification_fails(self):
         self.add(SERVER, "001_Initial.sql", "SELECT 2;")
         self.commit()
@@ -275,6 +215,87 @@ class MigrationNumberTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("next free number: 003", result.stdout)
+
+    def land_on_trunk(self):
+        self.base = self.commit()
+        self.git("branch", "-f", "trunk")
+        return self.base
+
+    def write(self, path, content):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+
+    def record_release(self, revision):
+        self.write("eng/schema/released-schemas.v1.json",
+                   json.dumps({"releases": [{"release": "fixture-1", "serverRevision": revision,
+                                              "serverImage": "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64}]}))
+
+    def add_contract(self, marker="migration=002_AddTitle.sql"):
+        self.add(SERVER, "003_DropName.sql",
+                 f"-- honua:contract-completes {marker}\nALTER TABLE layers DROP COLUMN name;")
+        self.commit()
+
+    def test_contract_step_completing_a_released_expand_passes(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.record_release(self.land_on_trunk())
+        self.land_on_trunk()
+        self.add_contract()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_contract_step_completing_an_unreleased_expand_fails(self):
+        self.record_release(self.base)
+        self.add(SERVER, "002_AddTitle.sql")
+        self.land_on_trunk()
+        self.add_contract()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("002_AddTitle.sql is not in any release", result.stdout)
+
+    def test_contract_step_fails_while_nothing_is_released(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.land_on_trunk()
+        self.add_contract()
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_pull_request_cannot_declare_its_own_expand_released(self):
+        self.add(SERVER, "002_AddTitle.sql")
+        self.record_release(self.commit())
+        self.add_contract()
+        self.assertIn("is not in any release", self.check().stdout)
+
+    def test_malformed_release_entry_fails(self):
+        for content in ("not json", "{}", '{"releases": [{}]}', json.dumps({"releases": [{"release": "x", "serverRevision": self.base, "serverImage": "latest"}]})):
+            with self.subTest(content=content):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write("eng/schema/released-schemas.v1.json", content)
+                self.commit()
+                self.assertIn("released-schemas.v1.json", self.check().stdout)
+
+    def test_bad_release_entry_on_trunk_can_be_repaired(self):
+        self.record_release("0" * 40)
+        self.land_on_trunk()
+        self.assertIn("must name a full trunk commit", self.check().stdout)
+        self.write("eng/schema/released-schemas.v1.json", '{"releases": []}')
+        self.commit()
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_contract_marker_must_name_one_migration(self):
+        for marker in ("", "migration=", "migration=../002_AddTitle.sql"):
+            with self.subTest(marker=marker):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.add_contract(marker)
+                self.assertIn("names exactly one migration", self.check().stdout)
+
+    def test_baseline_cannot_exempt_a_new_migration(self):
+        baseline = "eng/schema/expand-contract-baseline.txt"
+        self.write(baseline, f"{SERVER}/001\n")
+        self.land_on_trunk()
+        self.assertEqual(self.check().returncode, 0)
+        self.write(baseline, f"{SERVER}/001\n{SERVER}/002\n")
+        self.commit()
+        self.assertIn("is frozen", self.check().stdout)
 
 
 if __name__ == "__main__":

@@ -156,16 +156,17 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
             r.SourceSchema == "public" &&
             r.SourceTable == "roads" &&
             r.TargetSchema == "honua_data" &&
-            r.TargetTable == "roads");
+            r.TargetTable.StartsWith("roads_", StringComparison.Ordinal));
 
         var layerStep = result.ApplyExecution!.StepResults.Single(s =>
             s.Kind == "layer" && s.SourceId == "layer:ops:roads");
         layerStep.Outcome.Should().Be("applied");
-        layerStep.Message.Should().Contain("Copied 42 feature rows into honua_data.roads");
+        var copyTable = catalogWriter.FeatureCopyRequests.Single().TargetTable;
+        layerStep.Message.Should().Contain($"Copied 42 feature rows into honua_data.{copyTable}");
 
         publisher.Requests.Should().ContainSingle()
             .Which.Should().Match<LayerPublishRequest>(req =>
-                req.Schema == "honua_data" && req.Table == "roads");
+                req.Schema == "honua_data" && req.Table == copyTable);
     }
 
     [Fact]
@@ -238,7 +239,8 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
 
                 // The roads feature class was copied into honua_data.<table> and the
                 // row count matches the seeded source.
-                var copiedRows = await CountAsync($"SELECT COUNT(*) FROM honua_data.\"{schemaName}_roads\";");
+                var copyTable = await FindCopyTableAsync();
+                var copiedRows = await CountAsync($"SELECT COUNT(*) FROM honua_data.\"{copyTable}\";");
                 copiedRows.Should().Be(3);
 
                 // Idempotent re-apply: no duplicate rows on the data-source table,
@@ -252,12 +254,20 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
                 (await CountAsync(
                     "SELECT COUNT(*) FROM honua.migration_data_sources WHERE source_id = 'datastore:ops:pg';"))
                     .Should().Be(1);
-                (await CountAsync($"SELECT COUNT(*) FROM honua_data.\"{schemaName}_roads\";")).Should().Be(3);
+                (await CountAsync($"SELECT COUNT(*) FROM honua_data.\"{copyTable}\";")).Should().Be(3);
             }
             finally
             {
-                await TryDropHonuaDataTableAsync($"{schemaName}_roads");
+                await TryDropHonuaDataTableAsync(await FindCopyTableAsync());
                 await fixture.DropSchemaAsync(schemaName);
+            }
+
+            async Task<string> FindCopyTableAsync()
+            {
+                await using var conn = await fixture.GetConnectionAsync(schemaName);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"SELECT target_table FROM honua.migration_feature_copies WHERE source_schema = '{schemaName}' AND source_table = 'roads';";
+                return (string?)await cmd.ExecuteScalarAsync() ?? string.Empty;
             }
 
             async Task<long> CountAsync(string sql)

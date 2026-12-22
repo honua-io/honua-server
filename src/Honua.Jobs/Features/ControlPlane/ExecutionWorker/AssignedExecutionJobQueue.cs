@@ -312,7 +312,7 @@ internal sealed partial class AssignedExecutionJobQueue : IJobQueue
     {
         Log.AssignedJobUnrunnable(_logger, _launch.OperationId, reason);
         var now = _timeProvider.GetUtcNow();
-        var failed = job with
+        var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
         {
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,
@@ -320,7 +320,7 @@ internal sealed partial class AssignedExecutionJobQueue : IJobQueue
             CurrentPhase = "Failed",
             ErrorMessage = reason,
             NextRetryAt = null,
-        };
+        });
 
         if (!await _jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
         {

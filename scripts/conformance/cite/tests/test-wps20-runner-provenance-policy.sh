@@ -16,8 +16,14 @@ if [[ "$ci_exit_code" -ne 2 ]]; then
 fi
 grep -F "HONUA_CITE_TESTED_GIT_SHA is required in GitHub Actions" "$temporary_dir/ci.err" >/dev/null
 
+minimal_bin="$temporary_dir/bin"
+mkdir -p "$minimal_bin"
+python_bin="$(python3 -c 'import sys; print(sys.executable)')"
+ln -s "$(command -v dirname)" "$minimal_bin/dirname"
+ln -s "$python_bin" "$minimal_bin/python3"
+
 set +e
-PATH=/nonexistent GITHUB_ACTIONS=false HONUA_CITE_TESTED_GIT_SHA= /bin/bash "$runner" >"$temporary_dir/local.out" 2>"$temporary_dir/local.err"
+PATH="$minimal_bin" GITHUB_ACTIONS=false HONUA_CITE_TESTED_GIT_SHA= /bin/bash "$runner" >"$temporary_dir/local.out" 2>"$temporary_dir/local.err"
 local_exit_code=$?
 set -e
 if [[ "$local_exit_code" -ne 2 ]]; then

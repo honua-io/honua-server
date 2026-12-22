@@ -26,7 +26,7 @@ using Moq;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class GeoServerImportServiceApplyPlanTests
+public sealed partial class GeoServerImportServiceApplyPlanTests
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -531,6 +531,12 @@ public sealed class GeoServerImportServiceApplyPlanTests
             return Task.FromResult(published);
         }
 
+        public Task<string?> FindLayerNameAsync(
+            string connectionString,
+            int layerId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(_publishedTargets.Values.FirstOrDefault(layer => layer.StorageLayerId == layerId)?.LayerName);
+
         public Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
             string connectionString,
             int layerId,
@@ -647,6 +653,8 @@ public sealed class GeoServerImportServiceApplyPlanTests
 
         public List<MigrationFeatureCopyRequest> FeatureCopyRequests { get; } = [];
 
+        public MigrationFeatureCopyStatus FeatureCopyStatus { get; init; } = MigrationFeatureCopyStatus.SourceMissing;
+
         public Task<MigrationCatalogWriteOutcome> EnsureCatalogServiceAsync(
             string connectionString,
             MigrationCatalogServiceRequest request,
@@ -683,7 +691,7 @@ public sealed class GeoServerImportServiceApplyPlanTests
             // test only needs the catalog-writer recording behavior.
             return Task.FromResult(new MigrationFeatureCopyOutcome
             {
-                Status = MigrationFeatureCopyStatus.SourceMissing,
+                Status = FeatureCopyStatus,
                 RowCount = 0
             });
         }

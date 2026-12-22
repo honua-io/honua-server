@@ -19,6 +19,8 @@ internal sealed partial class TileOperationExecutionCore
     private sealed record TileSource(ITileProvider Provider, int StorageLayerId)
     {
         public MetadataV2Object? Resource { get; init; }
+
+        public string? StorageBindingId { get; init; }
     }
 
     private static async Task<IReadOnlyDictionary<int, TileSource>> ResolveTileSourcesAsync(
@@ -85,7 +87,11 @@ internal sealed partial class TileOperationExecutionCore
                 throw new TileOperationTargetException("The configured data provider does not support vector tile generation for this layer.");
             }
 
-            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId) { Resource = resource });
+            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId)
+            {
+                Resource = resource,
+                StorageBindingId = snapshot.ResolveStorageBinding(publication)?.Metadata.Id,
+            });
         }
 
         return sources;
