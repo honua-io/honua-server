@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
 
 spec = importlib.util.spec_from_file_location("merge_sarif", Path(__file__).with_name("merge_sarif.py"))
 ms = importlib.util.module_from_spec(spec)
@@ -40,12 +43,63 @@ class MergeSarifTests(unittest.TestCase):
             self.assertEqual(["CVE-2026-1"], [r["ruleId"] for r in merged["runs"][0]["results"]])
             self.assertEqual([], merged["runs"][1]["results"])
 
-    def test_no_matching_files_writes_nothing(self):
+    def test_no_matching_files_fails_closed_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out = root / "release-image-arm64.sarif"
-            self.assertEqual(0, ms.main(["--input-dir", str(root), "--pattern", "release-image-*-arm64-*.sarif", "--output", str(out)]))
+            self.assertEqual(1, ms.main(["--input-dir", str(root), "--pattern", "release-image-*-arm64-*.sarif", "--output", str(out)]))
             self.assertFalse(out.exists())
+
+    def test_missing_input_dir_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out.sarif"
+            self.assertEqual(1, ms.main(["--input-dir", str(root / "missing"), "--pattern", "*.sarif", "--output", str(out)]))
+            self.assertFalse(out.exists())
+
+    def test_empty_runs_and_malformed_json_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            empty_runs = root / "empty.sarif"
+            empty_runs.write_text(json.dumps({"version": "2.1.0", "runs": []}), encoding="utf-8")
+            out = root / "out.sarif"
+            self.assertEqual(1, ms.main(["--input-dir", str(root), "--pattern", "empty.sarif", "--output", str(out)]))
+            self.assertFalse(out.exists())
+
+            bad = root / "bad.sarif"
+            bad.write_text("{not-json", encoding="utf-8")
+            self.assertEqual(1, ms.main(["--input-dir", str(root), "--pattern", "bad.sarif", "--output", str(out)]))
+            self.assertFalse(out.exists())
+
+            non_list = root / "non_list.sarif"
+            non_list.write_text(json.dumps({"version": "2.1.0", "runs": {}}), encoding="utf-8")
+            self.assertEqual(1, ms.main(["--input-dir", str(root), "--pattern", "non_list.sarif", "--output", str(out)]))
+            self.assertFalse(out.exists())
+
+    def test_allow_empty_writes_nothing_and_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "release-image-amd64.sarif"
+            self.assertEqual(
+                0,
+                ms.main([
+                    "--input-dir", str(root),
+                    "--pattern", "release-image-*-amd64-*.sarif",
+                    "--output", str(out),
+                    "--allow-empty",
+                ]),
+            )
+            self.assertFalse(out.exists())
+
+    def test_sbom_cve_monitor_fails_closed_on_missing_sarif_artifacts(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["upload-sbom-sarif"]["steps"]
+        download = next(step for step in steps if step["name"] == "Download SBOM SARIF artifacts")
+        self.assertNotIn("continue-on-error", download)
+        merge = next(step for step in steps if step["name"] == "Merge per-platform SBOM SARIF documents")
+        self.assertIn("--allow-empty", merge["run"])
+        self.assertIn('merged_count" -eq 0', merge["run"])
+        self.assertIn("exit 1", merge["run"])
 
 
 if __name__ == "__main__":
