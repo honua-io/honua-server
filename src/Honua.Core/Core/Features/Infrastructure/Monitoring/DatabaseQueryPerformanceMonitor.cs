@@ -275,7 +275,7 @@ public sealed partial class DatabaseQueryPerformanceMonitor : IDisposable
         _listener.Dispose();
 
         _queryTypeMetrics.Clear();
-        while (_slowQueryRecords.TryDequeue(out _)) { }
+        _slowQueryRecords.Clear();
     }
 
     private sealed class QueryTypeMetrics
