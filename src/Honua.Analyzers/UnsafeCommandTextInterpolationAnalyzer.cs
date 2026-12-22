@@ -248,7 +248,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                     continue;
                 }
 
-                if (skipInitialBuffer && i == 1 && IsCharSpanParameter(method))
+                if (skipInitialBuffer && i == 1)
                 {
                     continue;
                 }
@@ -295,12 +295,11 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 
     private static bool IsCharSpanParameter(IMethodSymbol method)
         => method.Parameters.Length > 1
-            && method.Parameters[1].Type is INamedTypeSymbol
-            {
-                Name: "Span",
-                TypeArguments: [{ SpecialType: SpecialType.System_Char }],
-                ContainingNamespace: { } ns
-            }
+            && method.Parameters[1].Type is INamedTypeSymbol spanType
+            && string.Equals(spanType.Name, "Span", StringComparison.Ordinal)
+            && spanType.TypeArguments.Length == 1
+            && spanType.TypeArguments[0].SpecialType == SpecialType.System_Char
+            && spanType.ContainingNamespace is { } ns
             && string.Equals(ns.ToDisplayString(FullTypeNameFormat), "System", StringComparison.Ordinal);
 
     private static bool IsFormatProvider(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
