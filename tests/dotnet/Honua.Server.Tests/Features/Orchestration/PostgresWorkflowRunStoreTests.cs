@@ -30,6 +30,26 @@ public sealed class PostgresWorkflowRunStoreTests
     }
 
     [IntegrationTest]
+    public async Task TryCreateAsync_StoredRunHasExpired_ReusesItsId()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowRunStore>();
+        var run = Run();
+        var finished = run with
+        {
+            Status = WorkflowRunStatus.Succeeded,
+            StepStates = [run.StepStates[0] with { Status = WorkflowStepStatus.Succeeded }]
+        };
+        await store.SetAsync(finished, TimeSpan.FromMilliseconds(1));
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+        (await store.TryCreateAsync(run)).Should().BeTrue();
+
+        (await store.GetAsync(run.RunId)).Should().BeEquivalentTo(run);
+    }
+
+    [IntegrationTest]
     public async Task GetAsync_AfterWritingHostStops_ReadsTheDurableRun()
     {
         var run = Run();

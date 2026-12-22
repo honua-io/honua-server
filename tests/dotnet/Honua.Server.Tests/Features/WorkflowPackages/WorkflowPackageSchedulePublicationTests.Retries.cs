@@ -86,6 +86,28 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         Assert.NotNull(await harness.Service.DeletePublicationAsync("pub-cut", CancellationToken.None));
     }
 
+    [UnitTest]
+    public async Task SetPublicationStatus_ScheduleArmedWhileActivationIsRefused_LeavesTheScheduleOff()
+    {
+        var packages = new InMemoryWorkflowPackageStore();
+        var definitions = new FakeWorkflowDefinitionStore();
+        var service = CreateService(packages, definitions);
+        var version = await PublishableVersionAsync(service, packages);
+        var published = await service.PublishVersionAsync(
+            version.PackageId, version.Version,
+            ScheduleRequest("pub-late", enabled: true, scheduleEnabled: true, cron: "0 * * * *"),
+            Author(), CancellationToken.None);
+        var armed = await definitions.GetAsync(published.WorkflowDefinitionId!);
+        await definitions.DeleteAsync(armed!.WorkflowId);
+        definitions.AfterMissedRead = () => definitions.SetAsync(armed);
+
+        await Assert.ThrowsAsync<WorkflowPublicationScheduleMissingException>(
+            () => service.SetPublicationStatusAsync("pub-late", WorkflowPublicationStatus.Active, CancellationToken.None));
+
+        Assert.Equal(WorkflowPublicationStatus.Disabled, (await packages.GetPublicationAsync("pub-late"))!.Status);
+        Assert.Empty(await definitions.ListScheduledAsync());
+    }
+
     private static async Task<(WorkflowPackageService Service, FakeWorkflowRunStore Runs)> RunnableSchedulesAsync(
         params string[] publicationIds)
     {

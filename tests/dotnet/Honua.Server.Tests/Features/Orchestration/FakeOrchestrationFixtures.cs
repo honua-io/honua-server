@@ -81,8 +81,24 @@ internal sealed class FakeWorkflowDefinitionStore : IWorkflowDefinitionStore
     private readonly ConcurrentDictionary<string, string> _triggerCursors = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _triggerClaims = new(StringComparer.Ordinal);
 
-    public Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
-        => Task.FromResult(_definitions.TryGetValue(workflowId, out var d) ? d : null);
+    // Runs once, right after a read that found nothing.
+    public Func<Task>? AfterMissedRead { get; set; }
+
+    public async Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
+    {
+        if (_definitions.TryGetValue(workflowId, out var definition))
+        {
+            return definition;
+        }
+
+        if (AfterMissedRead is { } afterMissedRead)
+        {
+            AfterMissedRead = null;
+            await afterMissedRead();
+        }
+
+        return null;
+    }
 
     public Task<bool> TryCreateAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
         => Task.FromResult(_definitions.TryAdd(definition.WorkflowId, definition));

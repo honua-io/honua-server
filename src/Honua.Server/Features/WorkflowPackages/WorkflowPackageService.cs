@@ -543,6 +543,9 @@ internal sealed class WorkflowPackageService(
             {
                 await store.SetPublicationStatusAsync(
                     publication.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken).ConfigureAwait(false);
+
+                // A publish still in progress may have armed the schedule before it could see the status above.
+                await SyncScheduleDefinitionAsync(publication, remove: false, enabled: false, cancellationToken).ConfigureAwait(false);
                 throw new WorkflowPublicationScheduleMissingException(publication.PublicationId);
             }
 
