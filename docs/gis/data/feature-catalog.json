@@ -619,7 +619,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.DeleteStreamingOperationsSubscriber_WithoutAuth_Returns401",
         "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.DisconnectSubscriber_ExistingId_ReturnsSuccess",
-        "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.DisconnectSubscriber_UnknownId_Returns404"
+        "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.DisconnectSubscriber_UnknownId_Returns404",
+        "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.SubscriberEndpoints_MultipleTasksConfigured_ReturnConflict"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.DeleteStreamingOperationsSubscriber_WithoutAuth_Returns401"
@@ -5124,6 +5125,7 @@
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetStreamingOperationsSubscribers_WithoutAuth_Returns401",
         "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.ListSubscribers_AfterSubscribe_ReturnsSubscriberInfo",
         "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.ListSubscribers_WhenNone_ReturnsEmptyList",
+        "Honua.Server.Tests.Features.Admin.StreamingOperationsEndpointsTests.SubscriberEndpoints_MultipleTasksConfigured_ReturnConflict",
         "Honua.Server.Tests.Features.Capabilities.ExperimentalCapabilityGatingIntegrationTests.SharedStreamingOperations_WhenAlertsPreviewDisabled_RemainAvailable",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked"
       ],
@@ -14548,6 +14550,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerBinStatisticsTests.QueryDateBins_MinAndMax_CompareValuesByFieldType",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_AuthenticatedWithoutLayerRole_ReturnsForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_PermanentRowFilter_LimitsBucketCounts",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_PublishedLayerFilter_LimitsBucketCounts",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_SecuredLayerAnonymous_IsDeniedWithoutBuckets",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_SecuredLayerWrongKey_IsDeniedWithoutBuckets",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsTests.QueryDateBins_CalendarBin_ReturnsBins",
@@ -14570,6 +14573,7 @@
       "security_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_AuthenticatedWithoutLayerRole_ReturnsForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_PermanentRowFilter_LimitsBucketCounts",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_PublishedLayerFilter_LimitsBucketCounts",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_SecuredLayerAnonymous_IsDeniedWithoutBuckets",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_SecuredLayerWrongKey_IsDeniedWithoutBuckets"
       ],
@@ -19330,6 +19334,8 @@
         "Honua.Server.Tests.Features.Protocols.ExposedFieldAliasProtocolTests.GetFeatureGeoJson_PublicationAliasesAndComputedField_ReturnsExposedProperties",
         "Honua.Server.Tests.Features.Protocols.ExposedFieldAliasProtocolTests.GetFeatureGeoJson_SpatialFilterOnAliasedGeometry_ReturnsMatchingFeature",
         "Honua.Server.Tests.Features.Protocols.ExposedFieldAliasProtocolTests.GetFeatureGml_AliasedPropertyNamesInProjectionSortAndFilter_ReturnsExposedMembers",
+        "Honua.Server.Tests.Features.Protocols.ExposedFieldAliasProtocolTests.GetPropertyValue_AliasedNamesInValueReferenceSortAndFilter_ReturnsStoredValues",
+        "Honua.Server.Tests.Features.Protocols.ExposedFieldAliasProtocolTests.GetPropertyValue_ComputedField_ReturnsTheEvaluatedValue",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.FolderProtocolEndpointTests.PublicEndpoint_FolderPublication_ResolvesAtBothMounts",
         "Honua.Server.Tests.Features.Protocols.MetadataCrosswalkProtocolAgreementTests.OgcCapabilities_DescribeTheLayerFromTheCrosswalk",
         "Honua.Server.Tests.Features.Protocols.MetadataCrosswalkProtocolAgreementTests.ServiceDescriptions_InheritGovernanceThroughTheCrosswalk",
@@ -23453,6 +23459,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.OperationalWriteKey_CannotRegisterOrDeleteOAuthClients",
         "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.RegisterAndListClient_ReturnsSecretOnlyAtCreation",
+        "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.RegisterClient_ScopesWithAUserSignInGrant_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.RegisterClient_WithControlCharactersInName_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.RegisterClient_WithInvalidClientType_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Admin.OAuthClientEndpointsTests.RegisterClient_WithInvalidRedirectUri_ReturnsBadRequest"
@@ -32337,6 +32344,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.OperationalWriteKey_CannotChangeRoles",
+        "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.UpdateRole_DeletedBetweenReadAndWrite_ReturnsNotFound",
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.UpdateRole_InvalidDescription_ReturnsBadRequestAndKeepsRole",
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.UpdateRole_ValidRequest_ReturnsUpdated",
         "Honua.Server.Tests.Features.Console.ConsoleAccessEndpointsTests.AdminRoleUpdate_RenameAssignedConsoleRole_ReturnsBadRequestWithoutOrphaningMember"
