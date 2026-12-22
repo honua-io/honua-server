@@ -238,7 +238,10 @@ internal sealed class ImageServerCatalogQueryHandler
             return (null, "where clause exceeds the maximum length of 2000 characters.");
         }
 
-        var objectIds = ParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"));
+        if (!TryParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"), out var objectIds, out var objectIdsError))
+        {
+            return (null, objectIdsError);
+        }
 
         var outSr = ImageServerRequestValues.GetString(values, "outSR");
         int? outputSrid = null;
@@ -746,11 +749,13 @@ internal sealed class ImageServerCatalogQueryHandler
         return fields.Where(field => allowed.Contains(field.Name)).ToArray();
     }
 
-    private static List<long>? ParseObjectIds(string? raw)
+    private static bool TryParseObjectIds(string? raw, out List<long>? objectIds, out string? error)
     {
+        objectIds = null;
+        error = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return null;
+            return true;
         }
 
         var trimmed = raw.Trim();
@@ -761,7 +766,8 @@ internal sealed class ImageServerCatalogQueryHandler
                 using var doc = JsonDocument.Parse(trimmed);
                 if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
-                    return null;
+                    error = "objectIds must be a JSON array or comma-separated list of integer ids.";
+                    return false;
                 }
 
                 var ids = new List<long>(doc.RootElement.GetArrayLength());
@@ -776,33 +782,50 @@ internal sealed class ImageServerCatalogQueryHandler
                     {
                         ids.Add(stringId);
                     }
+                    else
+                    {
+                        error = "objectIds must contain valid integer ids.";
+                        return false;
+                    }
                 }
-                return ids.Count == 0 ? null : ids;
+
+                if (ids.Count == 0)
+                {
+                    error = "objectIds must contain at least one valid integer id.";
+                    return false;
+                }
+
+                objectIds = ids;
+                return true;
             }
             catch (JsonException)
             {
-                return null;
+                error = "objectIds must be a valid JSON array or comma-separated list of integer ids.";
+                return false;
             }
         }
 
         var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0)
         {
-            return null;
+            error = "objectIds must contain at least one valid integer id.";
+            return false;
         }
 
         var parsed = new List<long>(parts.Length);
-        parsed.AddRange(parts
-            .Select(part => long.TryParse(
-                part,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var id)
-                    ? (long?)id
-                    : null)
-            .Where(id => id.HasValue)
-            .Select(id => id.GetValueOrDefault()));
-        return parsed.Count == 0 ? null : parsed;
+        foreach (var part in parts)
+        {
+            if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+            {
+                error = $"Invalid objectId '{part}'.";
+                return false;
+            }
+
+            parsed.Add(id);
+        }
+
+        objectIds = parsed;
+        return true;
     }
 
     private static bool IsSupportedFormat(string? format)

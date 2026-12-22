@@ -445,6 +445,32 @@ public class ImageServerCatalogQueryHandlerTests
         jsonResult.Value.Features[0].Attributes["OBJECTID"].Should().Be(200L);
     }
 
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData("abc")]
+    [InlineData("[]")]
+    [InlineData("[1, 2")]
+    [InlineData("[null]")]
+    [InlineData("100,abc")]
+    [InlineData(",,")]
+    public async Task QueryCatalogAsync_InvalidOrEmptyObjectIds_ReturnsBadRequest(string objectIds)
+    {
+        SetupLayerWithRasters([
+            CreateRaster(100, "first"),
+            CreateRaster(200, "second"),
+        ]);
+
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["objectIds"] = objectIds,
+        };
+
+        var context = CreateImageServerContext();
+        var result = await _handler.QueryCatalogAsync(context, 1, values, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+    }
+
     [UnitTest]
     [Operation(Operations.Query)]
     public async Task QueryCatalogAsync_WhereClause_FiltersByObjectId()

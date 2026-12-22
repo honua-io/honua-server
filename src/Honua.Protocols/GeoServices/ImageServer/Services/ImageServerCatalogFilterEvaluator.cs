@@ -113,7 +113,7 @@ internal sealed class ImageServerCatalogFilterEvaluator
             return null;
         }
 
-        if (TryNormalizeTemporal(left, out var leftDate) && TryNormalizeTemporal(right, out var rightDate))
+        if (TryNormalizeTemporalPair(left, right, out var leftDate, out var rightDate))
         {
             return leftDate == rightDate;
         }
@@ -138,7 +138,7 @@ internal sealed class ImageServerCatalogFilterEvaluator
             return null;
         }
 
-        if (TryNormalizeTemporal(left, out var leftDate) && TryNormalizeTemporal(right, out var rightDate))
+        if (TryNormalizeTemporalPair(left, right, out var leftDate, out var rightDate))
         {
             return predicate(DateTime.Compare(leftDate, rightDate));
         }
@@ -154,6 +154,54 @@ internal sealed class ImageServerCatalogFilterEvaluator
         }
 
         return predicate(string.Compare(left.ToString(), right.ToString(), StringComparison.Ordinal));
+    }
+
+    private static bool TryNormalizeTemporalPair(object left, object right, out DateTime leftUtc, out DateTime rightUtc)
+    {
+        if (TryNormalizeTemporal(left, out leftUtc))
+        {
+            return TryNormalizeTemporal(right, out rightUtc) || TryParseTemporalLiteral(right, out rightUtc);
+        }
+
+        if (TryNormalizeTemporal(right, out rightUtc))
+        {
+            return TryParseTemporalLiteral(left, out leftUtc);
+        }
+
+        leftUtc = default;
+        rightUtc = default;
+        return false;
+    }
+
+    private static bool TryParseTemporalLiteral(object value, out DateTime utc)
+    {
+        var minEpochMs = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+        var maxEpochMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+        switch (value)
+        {
+            case string text when DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsed):
+                utc = parsed.UtcDateTime;
+                return true;
+            case long epochMs when epochMs >= minEpochMs && epochMs <= maxEpochMs:
+                utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).UtcDateTime;
+                return true;
+            case int epochMs:
+                utc = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).UtcDateTime;
+                return true;
+            case double epochMs when double.IsFinite(epochMs) && epochMs >= minEpochMs && epochMs <= maxEpochMs:
+                utc = DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Truncate(epochMs)).UtcDateTime;
+                return true;
+            case decimal epochMs when epochMs >= minEpochMs && epochMs <= maxEpochMs:
+                utc = DateTimeOffset.FromUnixTimeMilliseconds((long)decimal.Truncate(epochMs)).UtcDateTime;
+                return true;
+            default:
+                utc = default;
+                return false;
+        }
     }
 
     // Catalog fields are UTC DateTime values. DATE literals parse as DateOnly and

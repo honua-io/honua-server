@@ -1,0 +1,217 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.IO.Compression;
+using System.Security.Claims;
+using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Tiles;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
+using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Services;
+using Honua.Protocols.GeoServices.ImageServer.Tiles;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
+
+[Protocol(TestProtocols.ImageServer)]
+public sealed class ImageServerExportTilesCogTests
+{
+    private static readonly RasterExtent CogExtent = new()
+    {
+        XMin = -20037508.342789244,
+        YMin = -20037508.342789244,
+        XMax = 20037508.342789244,
+        YMax = 20037508.342789244,
+        Srid = 3857,
+    };
+
+    private static readonly byte[] TinyPng =
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    private readonly TestMetadataV2GraphProvider _graphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1);
+    private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
+    private readonly ICogStore _cogStore = Substitute.For<ICogStore>();
+    private readonly ICogTileResolver _tileResolver = Substitute.For<ICogTileResolver>();
+    private readonly ICloudFileStorage _storage = Substitute.For<ICloudFileStorage>();
+
+    public ImageServerExportTilesCogTests()
+    {
+        _rasterStore.QueryRastersAsync(default, default, default).ReturnsForAnyArgs(Array.Empty<RasterInfo>());
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateCogRegistration()]);
+        _tileResolver.GetTileForLayerAsync(1, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(
+                new RasterResult { Data = TinyPng, ContentType = "image/png", Width = 1, Height = 1 },
+                EditionGateHit: false));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportTilesAsync_CogOnlyLayer_PackagesCogTiles()
+    {
+        byte[]? uploadedArchive = null;
+        _storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<FileUploadRequest>();
+                using var copy = new MemoryStream();
+                req.Content.CopyTo(copy);
+                uploadedArchive = copy.ToArray();
+                return UploadResult.CreateSuccess(new CloudFile
+                {
+                    FileId = "file-1",
+                    FileName = req.FileName,
+                    StoragePath = $"imageserver/export-tiles/{req.FileName}",
+                    ContentType = req.ContentType,
+                    SizeBytes = uploadedArchive.Length,
+                    UploadedAt = DateTimeOffset.UtcNow,
+                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                    Provider = CloudStorageProvider.Local,
+                });
+            });
+        _storage.GetPresignedUrlAsync("file-1", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://example.test/file-1.zip");
+
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider,
+            _rasterStore,
+            NullLogger<ImageServerExportTilesHandler>.Instance,
+            _storage);
+
+        var context = CreateContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+        };
+
+        var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerExportTilesResponse>>().Which;
+        json.Value!.TileCount.Should().Be(1);
+        uploadedArchive.Should().NotBeNull();
+        using var zip = new ZipArchive(new MemoryStream(uploadedArchive!), ZipArchiveMode.Read);
+        zip.Entries.Select(e => e.FullName).Should().Contain("0/0/0.png");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportTilesAsync_CogOnlyLayerWithoutEntitlement_ReturnsPaymentRequired()
+    {
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement(ImageServerCogRasters.Entitlement).Returns(new LicenseEntitlementDecision(
+            ImageServerCogRasters.Entitlement, false, default, default, RequiredEdition: null, UpgradeMessage: "not active"));
+
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider,
+            _rasterStore,
+            NullLogger<ImageServerExportTilesHandler>.Instance,
+            _storage);
+
+        var context = CreateContext(services => services.AddSingleton(licensing));
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+        };
+
+        var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status402PaymentRequired);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ProduceAsync_CogOnlyLayer_PackagesCogTiles()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<IMetadataV2GraphProvider>(_graphProvider)
+            .AddSingleton(_rasterStore)
+            .AddSingleton(_cogStore)
+            .AddSingleton(_tileResolver)
+            .BuildServiceProvider();
+
+        var producer = new ImageServerTileExportProducer(services.GetRequiredService<IServiceScopeFactory>());
+        var snapshot = await _graphProvider.GetCurrentAsync(CancellationToken.None);
+        var plan = new TileExportJobPlan
+        {
+            SourceKind = TileExportSourceKind.Raster,
+            ResourceId = "1",
+            Source = new TileExportRasterSourceDescriptor(snapshot.Revision, "1", "Newest", null, "fp"),
+            ZoomLevels = [0, 1],
+            West = -180,
+            South = -85,
+            East = 180,
+            North = 85,
+            TileImageFormat = "PNG",
+            PackageFormat = TileExportPackageFormat.Tpkx,
+            MaxTiles = 10,
+            MaxArtifactBytes = 1024 * 1024,
+            RetentionSeconds = 3600,
+        };
+
+        await using var output = new MemoryStream();
+        await producer.ProduceAsync(plan, output, CancellationToken.None);
+
+        output.Length.Should().BeGreaterThan(0);
+        await _tileResolver.Received().GetTileForLayerAsync(1, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+    }
+
+    private DefaultHttpContext CreateContext(Action<IServiceCollection>? configure = null)
+    {
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/exportTiles", services =>
+        {
+            services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+            services.AddSingleton(_rasterStore);
+            services.AddSingleton(_cogStore);
+            services.AddSingleton(_tileResolver);
+            services.AddSingleton(Options.Create(new LimitsOptions()));
+            configure?.Invoke(services);
+        });
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(authenticationType: "test"));
+        return context;
+    }
+
+    private static CogRegistration CreateCogRegistration() => new()
+    {
+        Id = 7,
+        LayerId = 1,
+        Name = "world cog",
+        Provider = CloudStorageProvider.AwsS3,
+        Bucket = "bucket",
+        ObjectKey = "world.tif",
+        Metadata = new CogMetadata(256, 256, 3, "uint8", 3857, "DEFLATE", 256, 256, [new(0, 256, 256, 0, [], [])], CogExtent, NoData: "0"),
+        CreatedAt = DateTimeOffset.UnixEpoch,
+    };
+}

@@ -4,7 +4,9 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Tiles;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -46,16 +48,50 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
         var rasterFormat = ResolveRasterFormat(plan.TileImageFormat);
         var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
+        var cogResolver = await ResolveCogOnlyResolverAsync(
+            scope.ServiceProvider,
+            rasterStore,
+            snapshot,
+            resolved.Publication,
+            layerId,
+            cancellationToken).ConfigureAwait(false);
 
         await TileExportPackagePipeline.WriteAsync(
             plan,
             destination,
-            RenderTilesAsync(rasterStore, plan, layerId, mergeStrategy, rasterFormat, timestamp, timeStart, cancellationToken),
+            RenderTilesAsync(rasterStore, cogResolver, plan, layerId, mergeStrategy, rasterFormat, timestamp, timeStart, cancellationToken),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ICogTileResolver?> ResolveCogOnlyResolverAsync(
+        IServiceProvider serviceProvider,
+        IRasterStore rasterStore,
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var cogResolver = serviceProvider.GetService<ICogTileResolver>();
+        var cogStore = serviceProvider.GetService<ICogStore>();
+        if (cogResolver is null || cogStore is null
+            || CogPublicationBinding.Resolve(snapshot, layerId)?.Metadata.Id != publication.Metadata.Id)
+        {
+            return null;
+        }
+
+        var registrations = await cogStore.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        if (!registrations.Any(static registration => registration.Metadata is { Width: > 0, Height: > 0 }))
+        {
+            return null;
+        }
+
+        var primary = await rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
+        return primary is null ? cogResolver : null;
     }
 
     private static async IAsyncEnumerable<TilePackageWriter.PackagedTile> RenderTilesAsync(
         IRasterStore rasterStore,
+        ICogTileResolver? cogResolver,
         TileExportJobPlan plan,
         int layerId,
         RasterMergeStrategy mergeStrategy,
@@ -69,6 +105,24 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         foreach (var tile in TileExportGridPlanner.Create(plan).Tiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (cogResolver is not null)
+            {
+                var lookup = await cogResolver.GetTileForLayerAsync(
+                    layerId, tile.Level, tile.Row, tile.Column, rasterFormat, cancellationToken).ConfigureAwait(false);
+                if (lookup.EditionGateHit)
+                {
+                    throw new InvalidOperationException(
+                        "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.");
+                }
+
+                if (lookup.Result is { Data.Length: > 0 } cogTile)
+                {
+                    yield return new TilePackageWriter.PackagedTile(tile.Level, tile.Column, tile.Row, cogTile.Data);
+                }
+
+                continue;
+            }
+
             var envelope = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Level, tile.Row, tile.Column);
             var selected = await rasterStore.QueryRastersAsync(
                 layerId,

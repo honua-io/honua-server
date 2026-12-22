@@ -591,6 +591,17 @@ internal sealed class ImageServerWmtsHandler(
                 "InvalidParameterValue", "TileMatrixSet", BuildUnsupportedMatrixSetMessage(), StatusCodes.Status400BadRequest);
         }
 
+        if (!ImageServerMosaicHelpers.TryParseTime(GetQueryString(query, "TIME"), out var timestamp, out var timeStart, out var timeError))
+        {
+            return CreateExceptionReport(
+                "InvalidParameterValue", "time", timeError ?? "Invalid TIME parameter.", StatusCodes.Status400BadRequest);
+        }
+
+        if (ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart) is { } editionError)
+        {
+            return editionError;
+        }
+
         // Resolve participating rasters and read the pixel value at the computed point,
         // adapting to the same shared raster-store primitives as the identify operation.
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -605,6 +616,8 @@ internal sealed class ImageServerWmtsHandler(
             {
                 Geometry = ImageServerMosaicHelpers.CreatePointGeometry(worldX, worldY),
                 GeometrySrid = locationSrid,
+                Timestamp = timestamp,
+                TimeStart = timeStart,
             };
             var selected = await rasterStore.QueryRastersAsync(layerId, selectionQuery, cancellationToken).ConfigureAwait(false);
             if (selected.Length == 1)
@@ -621,6 +634,19 @@ internal sealed class ImageServerWmtsHandler(
                     worldY,
                     locationSrid,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var cog = await ImageServerCogIdentify.TryReadAsync(
+                    context,
+                    new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), worldX, worldY) { Srid = locationSrid },
+                    cancellationToken).ConfigureAwait(false);
+                if (cog?.Refusal is { } cogRefusal)
+                {
+                    return cogRefusal;
+                }
+
+                pixel = cog?.Pixel;
             }
         }
 

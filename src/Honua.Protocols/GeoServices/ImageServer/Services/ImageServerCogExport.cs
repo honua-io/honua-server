@@ -20,7 +20,10 @@ namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
 // An exportImage on a layer whose imagery is only registered cloud COGs: the publication the COGs
 // are bound to, the request (bbox and bboxSR in Web Mercator) and its parsed export query.
-internal sealed record ImageServerCogExportRequest(ImageServerCogLayer Layer, ExportImageRequest Request, RasterQuery Query);
+internal sealed record ImageServerCogExportRequest(ImageServerCogLayer Layer, ExportImageRequest Request, RasterQuery Query)
+{
+    public long[]? LockRasterIds { get; init; }
+}
 
 // The composed image, or the refusal the request gets instead.
 internal sealed record ImageServerCogExportResult(RasterResult? Image, IResult? Refusal);
@@ -56,6 +59,16 @@ internal static class ImageServerCogExport
         if (refusal is not null)
         {
             return new ImageServerCogExportResult(null, refusal);
+        }
+
+        if (request.LockRasterIds is { } lockIds)
+        {
+            var byId = registrations.ToDictionary(static r => r.Id);
+            registrations = lockIds.Distinct().Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
+            if (registrations.Length == 0)
+            {
+                return new ImageServerCogExportResult(null, StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
+            }
         }
 
         var canvas = CogCanvas.Create(request, registrations);

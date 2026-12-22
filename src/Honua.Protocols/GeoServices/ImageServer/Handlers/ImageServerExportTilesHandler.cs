@@ -58,7 +58,8 @@ internal sealed class ImageServerExportTilesHandler
         string TileExtension,
         DateTimeOffset? Timestamp,
         DateTimeOffset? TimeStart,
-        bool TilePackage);
+        bool TilePackage,
+        bool UseCogFallback = false);
 
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly IRasterStore _rasterStore;
@@ -225,9 +226,31 @@ internal sealed class ImageServerExportTilesHandler
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> ReadTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
+                var cogResolver = plan.UseCogFallback
+                    ? context.RequestServices.GetService<ICogTileResolver>()
+                    : null;
+
                 foreach (var tile in plan.Tiles)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (plan.UseCogFallback && cogResolver is not null)
+                    {
+                        var lookup = await cogResolver.GetTileForLayerAsync(
+                            layerId,
+                            tile.Z,
+                            tile.Y,
+                            tile.X,
+                            plan.RasterFormat,
+                            token).ConfigureAwait(false);
+                        if (lookup.Result is not { Data.Length: > 0 } cogTile)
+                        {
+                            continue;
+                        }
+
+                        yield return new TilePackageWriter.PackagedTile(tile.Z, tile.X, tile.Y, cogTile.Data);
+                        continue;
+                    }
+
                     var tileGeometry = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Z, tile.Y, tile.X);
                     var selectedRasters = await _rasterStore.QueryRastersAsync(
                         layerId,
@@ -539,6 +562,24 @@ internal sealed class ImageServerExportTilesHandler
                 extentTransform.Error ?? "Invalid exportExtent spatial reference."));
         }
 
+        var useCogFallback = false;
+        if (context.RequestServices.GetService<ICogTileResolver>() is not null)
+        {
+            var cogRegistrations = await ImageServerCogRasters.ListCogOnlyAsync(
+                context,
+                new ImageServerCogLayer(snapshot, resolvedLayer.Publication, []),
+                cancellationToken).ConfigureAwait(false);
+            if (cogRegistrations.Length > 0)
+            {
+                if (!ImageServerCogRasters.IsEntitled(context))
+                {
+                    return (null, ImageServerCogRasters.PaymentRequired(context));
+                }
+
+                useCogFallback = true;
+            }
+        }
+
         var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
         var totalTileCount = ExportTileGrid.Count(bounds, requestedZooms);
         var exceededTransferLimit = totalTileCount > maxTiles;
@@ -571,7 +612,8 @@ internal sealed class ImageServerExportTilesHandler
             tileExtension,
             timestamp,
             timeStart,
-            tilePackage), null);
+            tilePackage,
+            useCogFallback), null);
     }
 
 
@@ -1062,6 +1104,18 @@ internal sealed class ImageServerExportTilesHandler
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context, extentTransform.Error ?? "Invalid exportExtent spatial reference."));
+        }
+
+        if (context.RequestServices.GetService<ICogTileResolver>() is not null)
+        {
+            var cogRegistrations = await ImageServerCogRasters.ListCogOnlyAsync(
+                context,
+                new ImageServerCogLayer(snapshot, resolvedLayer.Publication, []),
+                cancellationToken).ConfigureAwait(false);
+            if (cogRegistrations.Length > 0 && !ImageServerCogRasters.IsEntitled(context))
+            {
+                return (null, ImageServerCogRasters.PaymentRequired(context));
+            }
         }
 
         var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
