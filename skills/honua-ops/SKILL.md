@@ -26,7 +26,7 @@ Each workflow view of `/mcp` lists part of the catalog. If a tool is missing, lo
 
 ## Change something
 
-- Do only what was asked. Look the target up by name first. If nothing matches, or more than one thing does, ask.
+- Do only what was asked. Look the target up by its full name first. If nothing matches, say that the name you were given does not exist, list what does, and change nothing. If more than one thing matches, ask which.
 - A change files a proposal and does not run. Tell the person what you requested, its proposal id, and that they must approve it in Console Approvals. Consent given in chat is not that approval.
 - If a change call returns an error, the proposal may still exist. Look for a `proposalId` in the reply before you send it again, and tell the person to look in Console Approvals. Never file the same change twice.
 - After approval, read `honua://proposals/{id}` until `Succeeded` or `Completed`, then read the changed thing itself. Stop on `Failed`, `Rejected`, `Cancelled`, `Expired`, `RolledBack` or `Indeterminate`, and do not propose the change again unless the person asks.
