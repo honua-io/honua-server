@@ -241,17 +241,7 @@ public class ScenePointCloudIngestEndpointsTests : IAsyncLifetime
     public async Task Ingest_LazDeclaringMorePointsThanTheBudget_Returns413WithoutDecompressing()
     {
         var decompressor = new FakePointCloudDecompressorFactory(PointCloudSceneFixtures.ColoredGridGeographic());
-        var fixture = new WebAppFixture()
-            .UseSeed("tests/seed/server.yaml")
-            .WithTestLicense(HonuaEdition.Enterprise)
-            .ReplaceService<IPointCloudDecompressorFactory>(decompressor)
-            .ConfigureWebHost(builder =>
-            {
-                builder.UseEnvironment("Test");
-                builder.UseSetting("HONUA_DEV_AUTH", "false");
-                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
-                builder.UseSetting("SceneGeneration:OutputRoot", _outputRoot);
-            });
+        var fixture = CreateDecompressorFixture(decompressor, _outputRoot);
         await fixture.InitializeAsync();
         try
         {
@@ -269,6 +259,73 @@ public class ScenePointCloudIngestEndpointsTests : IAsyncLifetime
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    public async Task Ingest_CompressedLatLon_WithoutProjectedEpsg_PreservesAxisOrder()
+    {
+        var outputRoot = Path.Join(Path.GetTempPath(), $"honua-pcloud-laz-latlon-{Guid.NewGuid():N}");
+        // Fake decompressor returns verbatim (lat, lon) coordinates because the worker skips
+        // reprojection when sourceEpsg is absent or geographic.
+        var latLonLas = PointCloudSceneFixtures.ColoredGridGeographic(originLon: 37.5, originLat: -122.5);
+        var fakeFactory = new FakePointCloudDecompressorFactory(latLonLas);
+        var fixture = CreateDecompressorFixture(fakeFactory, outputRoot);
+        await fixture.InitializeAsync();
+        try
+        {
+            using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            await PostAndAssertLatLonBoundsAsync(client, fakeFactory, (latLonLas, "pcloud-laz-latlon-none", null));
+            await PostAndAssertLatLonBoundsAsync(client, fakeFactory, (latLonLas, "pcloud-laz-latlon-4326", "EPSG:4326"));
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+            if (Directory.Exists(outputRoot))
+            {
+                Directory.Delete(outputRoot, recursive: true);
+            }
+        }
+    }
+
+    private static WebAppFixture CreateDecompressorFixture(FakePointCloudDecompressorFactory fakeFactory, string outputRoot)
+        => new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .ReplaceService<IPointCloudDecompressorFactory>(fakeFactory)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("SceneGeneration:OutputRoot", outputRoot);
+            });
+
+    private static async Task PostAndAssertLatLonBoundsAsync(
+        HttpClient client,
+        FakePointCloudDecompressorFactory fakeFactory,
+        (byte[] Las, string SceneId, string? SourceEpsg) request)
+    {
+        var fields = new List<(string Key, string Value)>
+        {
+            ("sceneId", request.SceneId),
+            ("sourceCrsAxisOrder", "latlon"),
+            ("editionGate", "enterprise"),
+        };
+        if (request.SourceEpsg is not null)
+        {
+            fields.Add(("sourceEpsg", request.SourceEpsg));
+        }
+
+        using var upload = BuildUpload(PointCloudSceneFixtures.MarkCompressed(request.Las), [.. fields]);
+        var response = await client.PostAsync(IngestUrl, upload);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<PointCloudIngestResponse>();
+        Assert.NotNull(body);
+        Assert.NotNull(body!.BoundingRegionDegrees);
+        Assert.InRange(body.BoundingRegionDegrees![0], -123.0, -122.0);
+        Assert.InRange(body.BoundingRegionDegrees[1], 37.0, 38.0);
+        Assert.Null(fakeFactory.LastSourceSrs);
     }
 
     [IntegrationTest]

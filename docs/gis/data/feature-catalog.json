@@ -24327,6 +24327,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_AgentAdministrator_RequiresHumanAndLeavesSceneAbsent",
+        "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_CompressedLatLon_WithoutProjectedEpsg_PreservesAxisOrder",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_Copc_RequiresSynchronousExecution",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_EmptyFile_Returns400",
         "Honua.Server.Tests.Features.Admin.ScenePointCloudIngestEndpointsTests.Ingest_InvalidSourceEpsg_Returns400",
@@ -26900,6 +26901,10 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_UnionResults_ReturnsSingleGeometry",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_WithTooManyDistances_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceBufferTests.Buffer_WithTooManyGeometries_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_GeodesicCurvesThatCrossTooOften_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicFeetCrsConvertsMetersBeforeBudgetCheck_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicGeographicWellSpacedTeeth_Returns200",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceOverlayLimitTests.Buffer_NonGeodesicWebMercatorAt60NScalesMetersBeforeBudgetCheck_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceResultLimitTests.Buffer_AnonymousCallerAboveResultBudget_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceResultLimitTests.Buffer_ManyDistancesOfAPoint_ReturnsEveryRing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService.GeometryServiceSecurityTests.Buffer_HostileUnitInjection_Returns400"

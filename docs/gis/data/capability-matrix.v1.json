@@ -1645,7 +1645,7 @@
       "edition": "Enterprise",
       "status": "experimental",
       "entryCount": 1,
-      "provingTestCount": 14,
+      "provingTestCount": 15,
       "maturity": {
         "experimental": 1
       },
@@ -1827,7 +1827,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 48,
-      "provingTestCount": 194,
+      "provingTestCount": 198,
       "maturity": {
         "implemented": 48
       },

@@ -181,10 +181,14 @@ internal static partial class ScenePointCloudIngestEndpoints
                     document = await budget.PrepareAsync(
                         token => decompressor.DecompressAsync(source, sourceEpsg, token), cancellationToken).ConfigureAwait(false);
 
-                    // The worker returns geographic lon/lat/ellipsoidal-height LAS
-                    // (EPSG:4979), so the managed tiler uses the longitude-first
-                    // pass-through regardless of the source's axis-order hint.
-                    sourceCrs = PointCloudSourceCrs.GeographicLonLat;
+                    // Only reset to longitude-first pass-through when the worker actually
+                    // reprojected from a projected source CRS to EPSG:4979. When sourceEpsg
+                    // is null (omitted or geographic), decompression is verbatim, so the
+                    // caller's axis-order hint still applies.
+                    if (sourceEpsg is not null)
+                    {
+                        sourceCrs = PointCloudSourceCrs.GeographicLonLat;
+                    }
                 }
                 catch (PointCloudDecompressionException dex)
                 {
