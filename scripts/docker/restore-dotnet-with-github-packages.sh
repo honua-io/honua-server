@@ -9,9 +9,11 @@ fi
 project="$1"
 shift
 
-nuget_config="/tmp/honua-nuget.config"
+umask 077
+nuget_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/honua-nuget.XXXXXX")"
+trap 'rm -rf "$nuget_tmp_dir"' EXIT
+nuget_config="$nuget_tmp_dir/NuGet.config"
 cp NuGet.config "$nuget_config"
-trap 'rm -f "$nuget_config"' EXIT
 
 # Make restore resilient to transient GitHub Packages / nuget.org blips. These
 # only affect network fetches; on a warm cache they are no-ops. Tune via env.

@@ -14,6 +14,7 @@ import importlib
 import json
 import os
 import platform
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -58,8 +59,15 @@ def main(argv: list[str]) -> int:
         identity["packages"] = freeze.read_text(encoding="utf-8").split()
     extra = os.environ.get("ROSTER_LANE_IDENTITY_COMMAND")
     if extra:
-        identity["client_identity"] = subprocess.run(
-            extra, shell=True, check=False, capture_output=True, text=True).stdout.strip()
+        try:
+            argv_extra = shlex.split(extra)
+            identity["client_identity"] = (
+                subprocess.run(argv_extra, shell=False, check=False, capture_output=True, text=True).stdout.strip()
+                if argv_extra
+                else ""
+            )
+        except (OSError, ValueError):
+            identity["client_identity"] = ""
     failures = []
     requirements = load_requirements()
     for name in modules:

@@ -45,6 +45,12 @@ CREDENTIAL_QUERY_KEYS = frozenset({
     "id_token", "key", "password", "pwd", "refresh_token", "secret", "session",
     "sig", "signature", "token", "x-api-key",
 })
+AUTH_SCHEMES = {
+    "apikey": "ApiKey",
+    "basic": "Basic",
+    "bearer": "Bearer",
+    "digest": "Digest",
+}
 HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
     "transfer-encoding", "upgrade",
@@ -76,7 +82,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-API-Key") is not None:
             return "ApiKey"
         authorization = self.headers.get("Authorization")
-        return authorization.split(" ", 1)[0] if authorization else None
+        if not authorization or not authorization.strip():
+            return None
+        scheme = authorization.strip().split(None, 1)[0].lower()
+        return AUTH_SCHEMES.get(scheme, "unknown")
 
     def _record(self, started: str, status: int, headers: dict[str, str], size: int, asset: bool) -> None:
         record = {

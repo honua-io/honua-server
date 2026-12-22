@@ -97,9 +97,24 @@ class PublishAuthorizationTests(unittest.TestCase):
             {'run': 'gh release create "$tag" assets/*'},
             {'run': 'python3 scripts/ci/promote-verified-image.py --candidate "$CANDIDATE"'},
             {'run': 'crane copy "$source" "$target"'},
+            {'run': 'skopeo copy docker://a docker://ghcr.io/honua-io/honua-server:x'},
+            {'run': 'skopeo copy docker://localhost:5000/a docker://ghcr.io/honua-io/honua-server:x # publish'},
+            {'run': 'skopeo copy oci:/tmp/layout:a docker://ghcr.io/honua-io/honua-server:x # remote push'},
+            {'run': 'az acr import --name myacr --source ghcr.io/honua-io/honua-server:x'},
+            {'run': 'docker buildx build --platform linux/amd64 \\\n  --push -t ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'docker buildx build --push -t localhost:5000/honua:test -t ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'docker buildx build -o type=registry,name=ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'docker buildx build --output=type=registry,name=ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'docker buildx build -o "type=image,name=ghcr.io/honua-io/honua-server:x,push = true" .'},
+            {'run': 'docker buildx build --push=true -t ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'gh workflow run publish-dotnet-sdk.yml -R honua-io/honua-sdk-dotnet --ref trunk'},
             {'uses': 'softprops/action-gh-release@v3'},
             {'uses': 'actions/attest-build-provenance@v4', 'with': {'push-to-registry': True}},
+            {'uses': 'actions/attest-sbom@v4', 'with': {'push-to-registry': True}},
             {'uses': 'docker/build-push-action@v7', 'with': {'outputs': 'type=image,name=ghcr.io/x,push-by-digest=true,push=true'}},
+            {'uses': 'docker/build-push-action@v7', 'with': {'outputs': 'type=image,name=ghcr.io/x,push = true'}},
+            {'uses': 'docker/build-push-action@v7', 'with': {'outputs': 'type=registry,ref=ghcr.io/x'}},
+            {'uses': 'docker/build-push-action@v7', 'with': {'outputs': 'type = registry,ref=ghcr.io/x'}},
         ]
         for step in steps:
             with self.subTest(step=step):
@@ -111,10 +126,22 @@ class PublishAuthorizationTests(unittest.TestCase):
             {'uses': 'docker/build-push-action@v7', 'with': {'push': True, 'tags': 'localhost:5000/honua:test'}},
             {'uses': 'docker/login-action@v4', 'with': {'registry': 'ghcr.io'}},
             {'uses': 'actions/attest-build-provenance@v4', 'with': {'subject-path': 'artifact.tgz'}},
+            {'uses': 'actions/attest-sbom@v4', 'with': {'subject-path': 'artifact.tgz', 'push-to-registry': False}},
             {'run': 'docker push localhost:5000/honua:test'},
+            {'run': 'docker buildx build --push -t localhost:5000/honua:test .'},
+            {'run': 'docker buildx build --push=false -t ghcr.io/honua-io/honua-server:x .'},
+            {'run': 'skopeo copy docker://ghcr.io/honua-io/honua-server:x oci:/tmp/layout:x'},
+            {'run': 'skopeo copy docker://ghcr.io/honua-io/honua-server:x docker://localhost:5000/honua:test'},
+            {'run': 'gh workflow run scheduled-failure-issues.yml --repo honua-io/honua-server --ref trunk'},
+            {'run': 'gh workflow run trunk-red-hold-release.yml --repo honua-io/honua-server --ref trunk'},
+            {'run': 'echo localhost:5000\ndocker buildx build --load -t ghcr.io/honua-io/honua-server:x .'},
             {'run': 'cp scripts/ci/gp_devkit_publication.py artifacts/'},
         ]
         self.assertEqual(problems({'build': {'steps': steps}}), [])
+
+    def test_local_registry_on_another_line_does_not_mask_a_real_push(self) -> None:
+        step = {'run': 'docker push localhost:5000/honua:test\ndocker push ghcr.io/honua-io/honua-server:x'}
+        self.assertEqual(len(problems({'publish': {'steps': [step]}})), 2)
 
     def test_an_exception_excuses_only_the_rule_it_names(self) -> None:
         reason = {'release.yml:publish': {'environment': 'pending the role trust'}}
