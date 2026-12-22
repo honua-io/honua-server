@@ -19,7 +19,9 @@ internal sealed class StatisticsCalculateExecutor(
         StepInputReader inputs,
         CancellationToken cancellationToken)
     {
-        var fields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("fields", string.Empty));
+        var fields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("fields", string.Empty))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         if (fields.Count == 0)
         {
             throw new TransformInputException("statistics.calculate requires at least one 'fields' field");

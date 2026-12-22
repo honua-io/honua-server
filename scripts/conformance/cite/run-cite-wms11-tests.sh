@@ -369,11 +369,14 @@ if [[ -d "$CITE_RESULTS_DIR" && $(ls -A "$CITE_RESULTS_DIR" 2>/dev/null) ]]; the
         PASSED_TESTS=$(sed -n 's/.*passed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
         FAILED_TESTS=$(sed -n 's/.*failed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
         SKIPPED_TESTS=$(sed -n 's/.*skipped="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
+        IGNORED_TESTS=$(sed -n 's/.*ignored="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
+        IGNORED_TESTS=${IGNORED_TESTS:-0}
         CANTTELL_TESTS=0
         if [[ "$TOTAL_TESTS" =~ ^[0-9]+$ && "$PASSED_TESTS" =~ ^[0-9]+$ &&
-              "$FAILED_TESTS" =~ ^[0-9]+$ && "$SKIPPED_TESTS" =~ ^[0-9]+$ ]] &&
+              "$FAILED_TESTS" =~ ^[0-9]+$ && "$SKIPPED_TESTS" =~ ^[0-9]+$ &&
+              "$IGNORED_TESTS" =~ ^[0-9]+$ ]] &&
            (( TOTAL_TESTS == EXPECTED_TOTAL_TESTS &&
-              TOTAL_TESTS == PASSED_TESTS + FAILED_TESTS + SKIPPED_TESTS )) &&
+              TOTAL_TESTS == PASSED_TESTS + FAILED_TESTS + SKIPPED_TESTS + IGNORED_TESTS )) &&
            grep -q '</testng-results>' "$RESULTS_XML"; then
             COMPLETE_RESULTS=true
         fi
@@ -397,12 +400,14 @@ if [[ -d "$CITE_RESULTS_DIR" && $(ls -A "$CITE_RESULTS_DIR" 2>/dev/null) ]]; the
     PASSED_TESTS=${PASSED_TESTS:-0}
     FAILED_TESTS=${FAILED_TESTS:-0}
     SKIPPED_TESTS=${SKIPPED_TESTS:-0}
+    IGNORED_TESTS=${IGNORED_TESTS:-0}
     CANTTELL_TESTS=${CANTTELL_TESTS:-0}
 
     echo "Total tests executed: $TOTAL_TESTS"
     echo "Tests passed: $PASSED_TESTS"
     echo "Tests failed: $FAILED_TESTS"
     echo "Tests skipped: $SKIPPED_TESTS"
+    echo "Tests ignored: $IGNORED_TESTS"
     echo "Tests canttell: $CANTTELL_TESTS"
 else
     echo -e "${RED}No test results found${NC}"
@@ -432,6 +437,7 @@ cat > "$CITE_RESULTS_DIR/cite-wms11-summary.md" << EOF_SUMMARY
 - **Passed**: $PASSED_TESTS
 - **Failed**: $FAILED_TESTS
 - **Skipped**: $SKIPPED_TESTS
+- **Ignored**: $IGNORED_TESTS
 - **CantTell**: $CANTTELL_TESTS
 - **Success Rate**: ${SUCCESS_RATE}%
 
@@ -456,8 +462,11 @@ if [[ $runner_exit -ne 0 && "$COMPLETE_RESULTS" != "true" ]]; then
 elif [[ "$RESULTS_FOUND" != "true" ]]; then
     echo -e "${RED}CITE testing failed to execute properly.${NC}"
     exit 2
-elif [[ $FAILED_TESTS -gt 0 || $SKIPPED_TESTS -gt 0 || $CANTTELL_TESTS -gt 0 ]]; then
-    echo -e "${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
+elif [[ -n "${RESULTS_XML:-}" && -f "$RESULTS_XML" && "$COMPLETE_RESULTS" != "true" ]]; then
+    echo -e "${RED}CITE TestNG results are incomplete or counts do not sum to total.${NC}"
+    exit 2
+elif [[ $FAILED_TESTS -gt 0 || $SKIPPED_TESTS -gt 0 || $IGNORED_TESTS -gt 0 || $CANTTELL_TESTS -gt 0 || $PASSED_TESTS -ne $TOTAL_TESTS ]]; then
+    echo -e "${YELLOW}CITE testing completed with failures, skips, ignored, or CantTell results. Review results.${NC}"
     exit 1
 elif [[ $TOTAL_TESTS -eq 0 ]]; then
     echo -e "${RED}CITE testing produced no executable tests.${NC}"

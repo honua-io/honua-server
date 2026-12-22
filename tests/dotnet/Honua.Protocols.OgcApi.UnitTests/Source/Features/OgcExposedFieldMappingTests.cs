@@ -51,6 +51,26 @@ public sealed class OgcExposedFieldMappingTests
         mapping.ExposedNameOf(resource.SchemaFields[1]).Should().Be("street_name");
     }
 
+    [UnitTheory]
+    [InlineData("b", "c")]
+    [InlineData("b", "a")]
+    public void ApplyTo_AliasMatchesAnotherPhysicalName_KeepsEveryValueUnderItsOwnAlias(string aliasOfA, string aliasOfB)
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "a", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "b", Type = MetadataV2FieldType.String });
+        var mapping = OgcExposedFieldMapping.For(resource, new Dictionary<string, string> { ["a"] = aliasOfA, ["b"] = aliasOfB });
+        var physical = new Dictionary<string, object?> { ["a"] = "value of a", ["b"] = "value of b" };
+
+        var exposed = mapping.ApplyTo(new GeoJsonFeature { Properties = physical }, physical, projectedProperties: null);
+
+        exposed.Properties.Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            [aliasOfA] = "value of a",
+            [aliasOfB] = "value of b",
+        });
+    }
+
     [UnitTest]
     public void ProjectProperties_ComputedNumericField_EvaluatesFromPhysicalAndJsonElementValues()
     {

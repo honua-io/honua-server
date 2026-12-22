@@ -31,6 +31,7 @@ class ParsedResults:
     passed: int = 0
     failed: int = 0
     skipped: int = 0
+    ignored: int = 0
     canttell: int = 0
     status: str = "UNKNOWN"
     results_found: bool = False
@@ -40,6 +41,7 @@ class ParsedResults:
         return (
             self.failed > 0
             or self.skipped > 0
+            or self.ignored > 0
             or self.canttell > 0
             or self.passed != self.total
             or (mode == "wfs20" and self.status != "COMPLIANT")
@@ -114,11 +116,12 @@ def _build_results(counts: dict[str, int], status: str | None = None) -> ParsedR
     passed = counts["passed"]
     failed = counts["failed"]
     skipped = counts["skipped"]
+    ignored = counts.get("ignored", 0)
     canttell = counts["canttell"]
-    if passed + failed + skipped + canttell != total:
+    if passed + failed + skipped + ignored + canttell != total:
         raise ValueError(
             f"inconsistent counts: total={total} != "
-            f"passed({passed}) + failed({failed}) + skipped({skipped}) + canttell({canttell})"
+            f"passed({passed}) + failed({failed}) + skipped({skipped}) + ignored({ignored}) + canttell({canttell})"
         )
     resolved = _derive_status(counts) if status is None else status
     return ParsedResults(
@@ -126,6 +129,7 @@ def _build_results(counts: dict[str, int], status: str | None = None) -> ParsedR
         passed=passed,
         failed=failed,
         skipped=skipped,
+        ignored=ignored,
         canttell=canttell,
         status=resolved,
         results_found=True,
@@ -138,6 +142,7 @@ def _derive_status(counts: dict[str, int]) -> str:
     if (
         counts["failed"] == 0
         and counts["skipped"] == 0
+        and counts.get("ignored", 0) == 0
         and counts["canttell"] == 0
         and counts["passed"] == counts["total"]
     ):
@@ -151,22 +156,26 @@ def _parse_testng_xml(path: Path) -> ParsedResults:
         raise ValueError(
             f"unexpected root element <{_local_name(root.tag)}> in {path} (expected <testng-results>)"
         )
+    ignored_raw = root.attrib.get("ignored")
     counts = {
         "total": _parse_non_negative_int(root.attrib.get("total"), "testng-results/@total"),
         "passed": _parse_non_negative_int(root.attrib.get("passed"), "testng-results/@passed"),
         "failed": _parse_non_negative_int(root.attrib.get("failed"), "testng-results/@failed"),
         "skipped": _parse_non_negative_int(root.attrib.get("skipped"), "testng-results/@skipped"),
+        "ignored": _parse_non_negative_int(ignored_raw, "testng-results/@ignored") if ignored_raw is not None else 0,
         "canttell": 0,
     }
     return _build_results(counts)
 
 
 def _read_report_counts(root: ET.Element, canttell_raw: str | None) -> dict[str, int]:
+    ignored_raw = _optional_element_text(root, "testsIgnored")
     return {
         "total": _parse_non_negative_int(_required_element_text(root, "testsRun"), "testsRun"),
         "passed": _parse_non_negative_int(_required_element_text(root, "testsPassed"), "testsPassed"),
         "failed": _parse_non_negative_int(_required_element_text(root, "testsFailed"), "testsFailed"),
         "skipped": _parse_non_negative_int(_required_element_text(root, "testsSkipped"), "testsSkipped"),
+        "ignored": _parse_non_negative_int(ignored_raw, "testsIgnored") if ignored_raw is not None else 0,
         "canttell": (
             _parse_non_negative_int(canttell_raw, "testsCantTell")
             if canttell_raw is not None
@@ -301,6 +310,7 @@ def _write_env(output_env: Path | None, result: ParsedResults) -> None:
         f"PASSED_TESTS={result.passed}",
         f"FAILED_TESTS={result.failed}",
         f"SKIPPED_TESTS={result.skipped}",
+        f"IGNORED_TESTS={result.ignored}",
         f"CANTTELL_TESTS={result.canttell}",
         f"COMPLIANCE_STATUS={status}",
         f"PARSE_ERROR={'true' if result.parse_error else 'false'}",

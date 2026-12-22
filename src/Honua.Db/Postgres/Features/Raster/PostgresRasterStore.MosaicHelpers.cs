@@ -96,11 +96,14 @@ internal sealed partial class PostgresRasterStore
     }
 
     private async Task<IReadOnlyList<StretchBounds>?> ResolveMosaicStretchBoundsAsync(
+        DbConnection connection,
         MosaicStretchBoundsRequest request,
         CancellationToken cancellationToken = default)
     {
-        var stats = await GetMosaicStatisticsAsync(
-            request.LayerId, request.RasterIds, request.MergeStrategy, request.Bands, cancellationToken: cancellationToken)
+        var stats = await GetMosaicStatisticsOnConnectionAsync(
+            connection,
+            new MosaicStatsRead { LayerId = request.LayerId, RasterIds = request.RasterIds, MergeStrategy = request.MergeStrategy, Bands = request.Bands },
+            cancellationToken)
             .ConfigureAwait(false);
         if (stats.Length == 0)
         {
@@ -109,13 +112,16 @@ internal sealed partial class PostgresRasterStore
 
         var histograms = await ResolveStretchHistogramsAsync(
             request.Stretch,
-            () => GetMosaicHistogramsAsync(
-                request.LayerId, request.RasterIds, request.MergeStrategy, request.Bands, StretchHistogramBins, cancellationToken: cancellationToken))
+            () => GetMosaicHistogramsOnConnectionAsync(
+                connection,
+                new MosaicHistogramRead { LayerId = request.LayerId, RasterIds = request.RasterIds, MergeStrategy = request.MergeStrategy, Bands = request.Bands, BinCount = StretchHistogramBins },
+                cancellationToken))
             .ConfigureAwait(false);
         return BuildStretchBounds(request.Stretch, stats, histograms);
     }
 
     private async Task<(string RastCte, List<(string Name, object Value)> RenderExtraParams)> BuildRenderedMosaicCteAsync(
+        DbConnection connection,
         RenderedMosaicCteRequest request,
         CancellationToken cancellationToken)
     {
@@ -127,6 +133,7 @@ internal sealed partial class PostgresRasterStore
                 "merged.rast",
                 "merged.rast",
                 stretch => ResolveMosaicStretchBoundsAsync(
+                    connection,
                     new MosaicStretchBoundsRequest
                     {
                         Stretch = stretch,
