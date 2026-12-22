@@ -24,7 +24,7 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
-internal sealed class PostgresFeatureLayerCopyService(
+internal sealed partial class PostgresFeatureLayerCopyService(
     FeatureProviderQueryRouter router,
     IAdoNetDatabaseConnectionProvider connections,
     IMetadataV2GraphStore metadata,
@@ -74,10 +74,22 @@ internal sealed class PostgresFeatureLayerCopyService(
                 : f).ToArray();
         var fields = schemaFields.Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)).ToArray();
         var primary = ResolvePrimaryKeyFieldName(fields);
-        var table = "gp_copy_" + Guid.NewGuid().ToString("N");
-        await using var connectionOwner = await connections.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var connection = connectionOwner.RequireNpgsqlConnection();
-        var schema = await ResolveTargetSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        var prepared = await PrepareCopyTableAsync(
+            new CopyTableSetup
+            {
+                OperationId = operationId,
+                SourceLayerId = sourceLayerId,
+                TenantId = tenantId,
+                Snapshot = snapshot
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (prepared.Existing is { } existingCopy)
+        {
+            return existingCopy;
+        }
+
+        var (connectionOwner, connection, schema, table, connectionString) = prepared.Created!.Value;
+        await using var _ = connectionOwner;
         var qualified = SqlIdentifier.QuoteIdentifier(schema) + "." + SqlIdentifier.QuoteIdentifier(table);
         // A source with exact fields is copied as an exact layer; its DateTime fields then use a
         // zone-less column so the exact republish keeps them DateTime rather than TimestampOffset.
@@ -129,10 +141,6 @@ internal sealed class PostgresFeatureLayerCopyService(
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var connectionString = new NpgsqlConnectionStringBuilder(connections.GetConnectionString())
-        {
-            SearchPath = schema + ",public"
-        }.ConnectionString;
         // Keep the layer retired until its original schema, tenant and policies are
         // retained. A failed metadata copy cannot expose an unrestricted intermediate.
         try

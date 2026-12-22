@@ -43,6 +43,7 @@ internal static class SceneDatasetServiceCollectionExtensions
 
         services.AddScoped<PostgresSceneDatasetRegistry>();
         services.AddScoped<ISceneRegistrationService>(sp => sp.GetRequiredService<PostgresSceneDatasetRegistry>());
+        services.AddSingleton<ISceneJobLedger, PostgresSceneJobLedger>();
 
         services.AddScoped<ISceneDatasetRegistry>(sp =>
         {

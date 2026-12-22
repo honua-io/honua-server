@@ -11,17 +11,28 @@ public static class MetadataV2ExtrusionErrorCodes
 
     public const string HeightFieldTypeInvalid = "EXTRUSION_HEIGHT_FIELD_TYPE_INVALID";
 
+    public const string HeightFieldHidden = "EXTRUSION_HEIGHT_FIELD_HIDDEN";
+
     public const string BaseFieldNotFound = "EXTRUSION_BASE_FIELD_NOT_FOUND";
 
     public const string BaseFieldTypeInvalid = "EXTRUSION_BASE_FIELD_TYPE_INVALID";
 
+    public const string BaseFieldHidden = "EXTRUSION_BASE_FIELD_HIDDEN";
+
     public const string UnitUnrecognized = "EXTRUSION_UNIT_UNRECOGNIZED";
 
     public const string NegativeDefaultHeight = "EXTRUSION_NEGATIVE_DEFAULT_HEIGHT";
+
+    public const string DefaultHeightOutOfRange = "EXTRUSION_DEFAULT_HEIGHT_OUT_OF_RANGE";
 }
 
 public static class MetadataV2ExtrusionValidator
 {
+    public const double MaxAbsoluteHeightMeters = 100_000.0;
+
+    public static bool IsUsableHeightMeters(double meters)
+        => double.IsFinite(meters) && Math.Abs(meters) <= MaxAbsoluteHeightMeters;
+
     public static IReadOnlyList<string> Validate(
         MetadataV2ExtrusionInfo extrusion,
         IReadOnlyList<MetadataV2Field> fields)
@@ -67,12 +78,24 @@ public static class MetadataV2ExtrusionValidator
             errors.Add(MetadataV2ExtrusionErrorCodes.UnitUnrecognized);
         }
 
-        if (extrusion.DefaultHeight is { } defaultHeight && defaultHeight < 0)
+        if (extrusion.DefaultHeight is { } defaultHeight)
         {
-            errors.Add(MetadataV2ExtrusionErrorCodes.NegativeDefaultHeight);
+            AddDefaultHeightErrors(errors, defaultHeight, extrusion.Unit);
         }
 
         return errors;
+    }
+
+    private static void AddDefaultHeightErrors(List<string> errors, double defaultHeight, string? unit)
+    {
+        if (!IsUsableHeightMeters(MetadataV2VerticalUnits.ToMeters(defaultHeight, unit)))
+        {
+            errors.Add(MetadataV2ExtrusionErrorCodes.DefaultHeightOutOfRange);
+        }
+        else if (defaultHeight < 0)
+        {
+            errors.Add(MetadataV2ExtrusionErrorCodes.NegativeDefaultHeight);
+        }
     }
 
     private static bool IsSupportedNumericType(MetadataV2FieldType type)

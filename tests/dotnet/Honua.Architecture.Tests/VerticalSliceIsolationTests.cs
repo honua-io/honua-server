@@ -145,6 +145,8 @@ public sealed class VerticalSliceIsolationTests
                                 // qualify, and CDN invalidation, applied by every protocol
                                 // assembly and Server so none of them owns the policy.
             "Signing",          // Shared ML-DSA primitive for transcript and license verification.
+            "StagedUploads",    // Resumable uploads over the storage provider and session store;
+                                // Server maps the routes and background jobs lease the artifacts.
             "Stac",             // Hosting-resident STAC item identity and continuation
                                 // tokens shared by Honua.Protocols.Stac, the Hosting
                                 // CQL2 filter, and the portal-token cursor check, so

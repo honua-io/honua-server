@@ -163,7 +163,7 @@ internal static class SceneCanonicalPolicy
         => configuration is null
             || CapabilityFlagOptions.IsExperimentalEnabled(configuration, ThreeDTilesCapabilityKey);
 
-    private static bool IsEditionGateSatisfied(IServiceProvider? services, string? editionGate)
+    internal static bool IsEditionGateSatisfied(IServiceProvider? services, string? editionGate)
     {
         if (string.IsNullOrWhiteSpace(editionGate))
         {
