@@ -130,6 +130,11 @@ internal static class RefusedLayerBroadCatchAnalysis
             {
                 return true;
             }
+
+            if (node is InvocationExpressionSyntax call && IsIResultExecuteAsync(call, context))
+            {
+                return true;
+            }
         }
 
         return false;
