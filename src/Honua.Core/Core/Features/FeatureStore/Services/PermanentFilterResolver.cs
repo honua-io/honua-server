@@ -13,21 +13,21 @@ internal static class PermanentFilterResolver
     public static async Task<SqlFragment?> ResolveAsync(
         IMetadataV2GraphProvider? v2Provider,
         IFilterExpressionService? filterExpressionService,
-        int layerId,
+        (int LayerId, MetadataV2Object? BoundResource) read,
         CancellationToken cancellationToken)
     {
-        if (filterExpressionService == null || v2Provider == null)
+        var resource = read.BoundResource;
+        if (resource is null && v2Provider is not null)
         {
-            return null;
+            var snapshot = await v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            resource = snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(read.LayerId);
         }
 
-        var snapshot = await v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
-        {
-            return null;
-        }
-
-        return Resolve(resource, filterExpressionService);
+        return resource is null
+            ? null
+            : Resolve(
+                await LayerReadSecurityTarget.ResolveAsync(v2Provider, resource, cancellationToken).ConfigureAwait(false),
+                filterExpressionService);
     }
 
     public static SqlFragment? Resolve(
@@ -46,9 +46,14 @@ internal static class PermanentFilterResolver
             return null;
         }
 
-        var resourceFilter = TranslateFilter(target.Resource.PermanentFilter, target.Resource, filterExpressionService);
-        var layerFilter = TranslateFilter(target.Layer?.PermanentFilter, target.Resource, filterExpressionService);
-        return SqlFragmentHelpers.CombineSqlFilters(resourceFilter, layerFilter);
+        SqlFragment? combined = null;
+        foreach (var filter in target.PermanentFilters())
+        {
+            combined = SqlFragmentHelpers.CombineSqlFilters(
+                combined, TranslateFilter(filter, target.Resource, filterExpressionService));
+        }
+
+        return combined;
     }
 
     public static FilterExpression? ParseSavedExpression(
@@ -66,19 +71,14 @@ internal static class PermanentFilterResolver
         ArgumentNullException.ThrowIfNull(target.Resource);
         target.ValidateOwnership();
 
-        var resourceExpression = ParseSavedExpression(target.Resource.PermanentFilter, target.Resource, filterExpressionService);
-        var layerExpression = ParseSavedExpression(target.Layer?.PermanentFilter, target.Resource, filterExpressionService);
-        if (resourceExpression is null)
+        FilterExpression? combined = null;
+        foreach (var filter in target.PermanentFilters())
         {
-            return layerExpression;
+            var expression = ParseSavedExpression(filter, target.Resource, filterExpressionService)!;
+            combined = combined is null ? expression : new BinaryExpression(combined, BinaryOperator.And, expression);
         }
 
-        if (layerExpression is null)
-        {
-            return resourceExpression;
-        }
-
-        return new BinaryExpression(resourceExpression, BinaryOperator.And, layerExpression);
+        return combined;
     }
 
     private static SqlFragment? TranslateFilter(

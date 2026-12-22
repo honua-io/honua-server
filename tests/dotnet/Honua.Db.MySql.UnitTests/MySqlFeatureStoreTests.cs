@@ -226,8 +226,12 @@ public class MySqlFeatureStoreTests
         Assert.Null(withResolver.LastFeatureQuery!.Value.EnforcedSqlFilter);
     }
 
-    [Fact]
-    public async Task StreamFeatureBatchesAsync_WithPermanentFilter_AppliesItToPageQueries()
+    [Theory]
+    [InlineData("name = 'visible'", null)]
+    [InlineData(null, "name = 'visible'")]
+    public async Task StreamFeatureBatchesAsync_WithPermanentFilter_AppliesItToPageQueries(
+        string? resourceFilter,
+        string? publishedLayerFilter)
     {
         var dataAccess = new RecordingFeatureDataAccess(pages: [ImmutableArray.Create(Feature.Create(1, null))]);
         var mapping = CreateMapping();
@@ -235,7 +239,7 @@ public class MySqlFeatureStoreTests
             new MySqlFeatureQueryBuilder(new MySqlLayerMappingRegistry([mapping])),
             dataAccess,
             new LayerReadSecurityResolver(null, null, null, null),
-            new StubV2Provider(LayerId, permanentFilterExpression: "name = 'visible'"),
+            new StubV2Provider(LayerId, resourceFilter) { PublishedLayerFilterExpression = publishedLayerFilter },
             new FixedFilterExpressionService(new Honua.Core.Queries.Filters.SqlFragment("`name` = @p0", ["visible"])));
 
         await foreach (var _ in store.StreamFeatureBatchesAsync(LayerId, new FeatureQuery(), batchSize: 1))

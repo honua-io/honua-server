@@ -12,6 +12,8 @@ internal sealed class StubV2Provider(int storageLayerId, string? permanentFilter
 
     public IReadOnlyList<MetadataV2Field> SchemaFields { get; init; } = [];
 
+    public string? PublishedLayerFilterExpression { get; init; }
+
     public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
     {
         var resource = new MetadataV2Object
@@ -19,11 +21,7 @@ internal sealed class StubV2Provider(int storageLayerId, string? permanentFilter
             Metadata = new MetadataV2ObjectMetadata { Id = "res-parcels", Name = "Parcels" },
             Type = MetadataV2ObjectType.FeatureDataset,
             SchemaFields = SchemaFields,
-            PermanentFilter = permanentFilterExpression == null ? null : new MetadataV2PermanentFilter
-            {
-                Expression = permanentFilterExpression,
-                Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
-            }
+            PermanentFilter = CreateFilter(permanentFilterExpression)
         };
         var storageBinding = new MetadataV2StorageBinding
         {
@@ -38,10 +36,28 @@ internal sealed class StubV2Provider(int storageLayerId, string? permanentFilter
             Revision = 1,
             Environment = "test",
             Resources = [resource],
-            StorageBindings = [storageBinding]
+            StorageBindings = [storageBinding],
+            Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-parcels", Name = "parcels" } }],
+            Publications =
+            [
+                new MetadataV2Layer
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "layer-parcels", Name = "Parcels" },
+                    ResourceId = resource.Metadata.Id,
+                    ServiceId = "svc-parcels",
+                    PermanentFilter = CreateFilter(PublishedLayerFilterExpression)
+                }
+            ]
         };
         return ValueTask.FromResult(new MetadataV2GraphSnapshot(graph, "etag-stub", DateTimeOffset.UtcNow));
     }
+
+    private static MetadataV2PermanentFilter? CreateFilter(string? expression)
+        => expression is null ? null : new MetadataV2PermanentFilter
+        {
+            Expression = expression,
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        };
 
     public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
         => ValueTask.FromResult<MetadataV2GraphSnapshot?>(null);

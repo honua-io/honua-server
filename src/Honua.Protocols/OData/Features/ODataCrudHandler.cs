@@ -79,6 +79,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerAsync(context, layerId, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -178,6 +179,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerAsync(context, layerId, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -253,6 +255,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerAsync(context, layerId, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -347,6 +350,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerWriteAccessAsync(context, resolvedLayerId.Value, AuthorizationOperation.Insert, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -472,6 +476,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerWriteAccessAsync(context, layerId, AuthorizationOperation.Update, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -514,6 +519,7 @@ internal sealed class ODataCrudHandler(
 
         // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
         var layerValidation = await ValidateODataLayerWriteAccessAsync(context, layerId, AuthorizationOperation.Update, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -579,6 +585,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerWriteAccessAsync(context, layerId, AuthorizationOperation.Update, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;
@@ -727,6 +734,7 @@ internal sealed class ODataCrudHandler(
         }
 
         var layerValidation = await ValidateODataLayerWriteAccessAsync(context, layerId, AuthorizationOperation.Delete, effectiveToken);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
         if (!layerValidation.IsValid)
         {
             return layerValidation.ErrorResult!;

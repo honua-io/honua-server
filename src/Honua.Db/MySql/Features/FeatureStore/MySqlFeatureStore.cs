@@ -365,11 +365,9 @@ internal sealed class MySqlFeatureStore :
             return query;
         }
 
-        var enforcedFilter = _binding is not null
-            ? LayerReadSecurityResolver.ResolvePermanentFilter(_binding.Resource, _filterExpressionService)
-            : await PermanentFilterResolver
-                .ResolveAsync(_v2Provider, _filterExpressionService, layerId, cancellationToken)
-                .ConfigureAwait(false);
+        var enforcedFilter = await PermanentFilterResolver
+            .ResolveAsync(_v2Provider, _filterExpressionService, (layerId, _binding?.Resource), cancellationToken)
+            .ConfigureAwait(false);
 
         if (enforcedFilter != null)
         {

@@ -10,6 +10,7 @@ using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -117,6 +118,45 @@ public sealed class QueryFeaturesToolTests
         attributes.GetProperty("name").GetString().Should().Be("Lot 7");
         attributes.TryGetProperty(HiddenField, out _).Should().BeFalse();
         structured.TryGetProperty("geojson", out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeatures_QueryAndCount_BindActivePublicationFilterScope()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        MetadataV2Layer? queryScope = null;
+        MetadataV2Layer? countScope = null;
+        reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                queryScope = LayerDefinitionFilterScope.Current;
+                return FeatureWithHiddenValue();
+            });
+        reader.CountAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                countScope = LayerDefinitionFilterScope.Current;
+                return 1L;
+            });
+
+        var queryResponse = await DispatchAsync(
+            reader,
+            QueryFeaturesTool.ToolName,
+            $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":0,"returnGeometry":false}""");
+        var countResponse = await DispatchAsync(
+            reader,
+            QueryFeaturesTool.ToolName,
+            $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":0,"returnCountOnly":true}""");
+
+        queryResponse.Error.Should().BeNull();
+        countResponse.Error.Should().BeNull();
+        queryScope.Should().NotBeNull();
+        queryScope!.ServiceId.Should().Be(ServiceId);
+        countScope.Should().NotBeNull();
+        countScope!.ServiceId.Should().Be(ServiceId);
     }
 
     [UnitTest]

@@ -138,4 +138,34 @@ public class StyleDocumentWithheldFieldsTests
 
         result.Should().Be(StyleDocumentWithheldFields.EmptySldStyle);
     }
+
+    [UnitTest]
+    public void MapLibre_SingleLayerObject_StripsPropertiesReferencingAWithheldField()
+    {
+        const string style = """
+            {"type":"circle","paint":{"circle-radius":4,"circle-color":["match",["get","notes"],"Confidential","#f00","#00f"]},"layout":{"visibility":"visible","text-field":"{notes}"}}
+            """;
+
+        var result = JsonNode.Parse(StyleDocumentWithheldFields.WithoutWithheldMapLibre(style, Withheld)!)!;
+
+        result["type"]!.GetValue<string>().Should().Be("circle");
+        result["paint"]!["circle-radius"]!.GetValue<int>().Should().Be(4);
+        result["paint"]!["circle-color"].Should().BeNull();
+        result["layout"]!["text-field"].Should().BeNull();
+        result["layout"]!["visibility"]!.GetValue<string>().Should().Be("visible");
+        result.ToJsonString().Should().NotContain("Confidential").And.NotContain("notes");
+    }
+
+    [UnitTest]
+    public void MapLibre_SingleLayerObject_WithFilterOnAWithheldField_ReturnsEmptyStyle()
+    {
+        const string style = """
+            {"type":"circle","filter":["==",["get","notes"],"Confidential"],"paint":{"circle-color":"#f00"}}
+            """;
+
+        var result = StyleDocumentWithheldFields.WithoutWithheldMapLibre(style, Withheld);
+
+        result.Should().Be(StyleDocumentWithheldFields.EmptyMapLibreStyle);
+        result.Should().NotContain("Confidential").And.NotContain("notes");
+    }
 }

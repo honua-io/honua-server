@@ -20,7 +20,7 @@ public sealed class StreamPermanentFilterTests
         var predicates = new List<FilterExpression>();
 
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("classification <> 'secret'"),
+            new(Resource("classification <> 'secret'")),
             Filters(),
             predicates);
 
@@ -43,7 +43,7 @@ public sealed class StreamPermanentFilterTests
         var predicates = new List<FilterExpression>();
 
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("classification <> 'secret'", "not-a-language"),
+            new(Resource("classification <> 'secret'", "not-a-language")),
             Filters(),
             predicates);
 
@@ -60,7 +60,7 @@ public sealed class StreamPermanentFilterTests
             Enumerable.Repeat("classification <> 'a'", InMemoryFilterEvaluator.MaxStreamingDepth + 2));
 
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression),
+            new(Resource(expression)),
             Filters(),
             predicates);
 
@@ -74,7 +74,7 @@ public sealed class StreamPermanentFilterTests
         var predicates = new List<FilterExpression>();
 
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(null),
+            new(Resource(null)),
             Filters(),
             predicates);
 
@@ -87,7 +87,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("CLASSIFICATION IS NULL"), Filters(), predicates);
+            new(Resource("CLASSIFICATION IS NULL")), Filters(), predicates);
 
         var predicate = predicates.Should().ContainSingle().Subject;
         var expression = predicate.Should().BeOfType<UnaryExpression>().Subject;
@@ -103,7 +103,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression, fieldType: fieldType), Filters(), predicates);
+            new(Resource(expression, fieldType: fieldType)), Filters(), predicates);
         var attributes = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
         {
             ["classification"] = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(jsonValue)
@@ -121,7 +121,7 @@ public sealed class StreamPermanentFilterTests
         var resource = Resource("classification IS NULL", fieldType: fieldType);
         var predicates = new List<FilterExpression>();
 
-        var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(resource, Filters(), predicates);
+        var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(new(resource), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -134,7 +134,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression, fieldType: MetadataV2FieldType.BigInteger), Filters(), predicates);
+            new(Resource(expression, fieldType: MetadataV2FieldType.BigInteger)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -149,7 +149,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression), Filters(), predicates);
+            new(Resource(expression)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -161,7 +161,7 @@ public sealed class StreamPermanentFilterTests
     public void AppendPermanentFilterPredicate_NormalizedStringLiteral_PreservesText(string expression, string value)
     {
         var predicates = new List<FilterExpression>();
-        FeatureStreamEndpoints.AppendPermanentFilterPredicate(Resource(expression), Filters(), predicates);
+        FeatureStreamEndpoints.AppendPermanentFilterPredicate(new(Resource(expression)), Filters(), predicates);
 
         var predicate = predicates.Should().ContainSingle().Subject.Should().BeOfType<BinaryExpression>().Subject;
         predicate.Right.Should().Be(new Literal(value, LiteralType.Text));
@@ -176,7 +176,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("classification NOT IN ('a', 1)", fieldType: MetadataV2FieldType.Integer), Filters(), predicates);
+            new(Resource("classification NOT IN ('a', 1)", fieldType: MetadataV2FieldType.Integer)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -189,7 +189,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("classification <> 9007199254740993", fieldType: fieldType), Filters(), predicates);
+            new(Resource("classification <> 9007199254740993", fieldType: fieldType)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -203,7 +203,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression), Filters(), predicates);
+            new(Resource(expression)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -216,7 +216,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource(expression, fieldType: MetadataV2FieldType.Uuid), Filters(), predicates);
+            new(Resource(expression, fieldType: MetadataV2FieldType.Uuid)), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();
@@ -235,7 +235,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource($"{fieldName} IS NULL", new MetadataV2Field { Name = fieldName, Type = MetadataV2FieldType.Integer }),
+            new(Resource($"{fieldName} IS NULL", new MetadataV2Field { Name = fieldName, Type = MetadataV2FieldType.Integer })),
             Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
@@ -247,7 +247,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("missing_field IS NULL"), Filters(), predicates);
+            new(Resource("missing_field IS NULL")), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();

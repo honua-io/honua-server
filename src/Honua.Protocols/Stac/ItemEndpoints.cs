@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -346,6 +347,7 @@ internal static class ItemEndpoints
                 CultureInfo.InvariantCulture,
                 out var objectId);
             Feature? feature;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             if (isStorageBound)
             {
                 feature = await TryGetBoundFeatureByCanonicalItemIdAsync(

@@ -240,6 +240,28 @@ public sealed partial class LayerReadSecurityResolverTests
         await ensureAct.Should().ThrowAsync<NotSupportedException>();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ApplyAsync_MaskedFieldWithDifferentSourceColumn_IncludesSourceColumnInEnforcedMasks()
+    {
+        var resource = CreateResource(withPermanentFilter: false) with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "secret_code", SourceColumn = "raw_code_col", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "hidden_note", SourceColumn = "raw_note_col", Type = MetadataV2FieldType.String, Hidden = true }
+            ]
+        };
+        var resolver = CreateResolverForResource(resource, maskedFields: ["secret_code"]);
+
+        var resolved = await resolver.ResolveMaskedFieldsAsync(LayerId, CancellationToken.None);
+        var applied = await resolver.ApplyAsync(LayerId, new FeatureQuery(), CancellationToken.None);
+
+        resolved.Should().Contain(["secret_code", "raw_code_col", "hidden_note", "raw_note_col"]);
+        applied.EnforcedMaskedFields!.Value.Should().Contain(["secret_code", "raw_code_col", "hidden_note", "raw_note_col"]);
+    }
+
     private static MetadataV2Object CreateResourceWithHiddenField()
         => CreateResource(withPermanentFilter: false) with
         {

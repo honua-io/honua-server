@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -126,6 +127,8 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
                 ? Honua.Core.Features.FeatureStore.Services.FeatureProviderReadOperation.Count
                 : Honua.Core.Features.FeatureStore.Services.FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
+
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
 
         // returnCountOnly: adapt to the canonical count seam and return {count}
         // with no features (a cheap cardinality check that never buffers geometry).

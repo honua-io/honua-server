@@ -161,6 +161,46 @@ public sealed class LayerPermanentFilterTests
     }
 
     [UnitTest]
+    public async Task ApplyAsync_ReadNamesNoLayer_AppliesTheFilterOfEveryPublishedLayer()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var resolver = new LayerReadSecurityResolver(
+            CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
+
+        var byResource = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+        var byLayerId = await resolver.ApplyAsync(42, new FeatureQuery(), CancellationToken.None);
+
+        byResource.EnforcedSqlFilter!.Sql.Should().Be("(status = @p0) AND (category = @p1)");
+        byResource.EnforcedSqlFilter.Parameters.Should().Equal("active", "roads");
+        byLayerId.EnforcedSqlFilter!.Sql.Should().Be("(status = @p0) AND (category = @p1)");
+    }
+
+    [UnitTest]
+    public async Task ApplyAsync_ReadNamesALayer_IgnoresTheFiltersOfItsSiblings()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var resolver = new LayerReadSecurityResolver(
+            CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
+
+        using (LayerDefinitionFilterScope.Push(CreateLayer("pub-open", "res-1", filter: null)))
+        {
+            var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+            applied.EnforcedSqlFilter.Should().BeNull();
+        }
+    }
+
+    [UnitTest]
+    public async Task EnsureNoUnenforcedPolicyAsync_ReadNamesNoLayer_RejectsUnsupportedProvider()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var resolver = new LayerReadSecurityResolver(CreatePublishedGraph(resource), null, null, null);
+
+        var act = () => resolver.EnsureNoUnenforcedPolicyAsync("Oracle", 42, resource, true, CancellationToken.None);
+
+        await act.Should().ThrowAsync<NotSupportedException>();
+    }
+
+    [UnitTest]
     public async Task EnsureNoUnenforcedPolicyAsync_ScopedPublicationFilter_RejectsUnsupportedProvider()
     {
         var resource = CreateResource("res-1", filter: null);
@@ -176,6 +216,38 @@ public sealed class LayerPermanentFilterTests
             var act = () => resolver.EnsureNoUnenforcedPolicyAsync("DuckDB", 1, resource, true, CancellationToken.None);
             await act.Should().ThrowAsync<NotSupportedException>();
         }
+    }
+
+    private static IMetadataV2GraphProvider CreatePublishedGraph(MetadataV2Object resource)
+    {
+        var graph = new MetadataV2Graph
+        {
+            Resources = [resource],
+            Services = [new MetadataV2Service { Metadata = new() { Id = "svc-1", Name = "svc-1" } }],
+            StorageBindings =
+            [
+                new MetadataV2StorageBinding { Metadata = new() { Id = "b-1", Name = "b-1" }, ResourceId = "res-1", StorageLayerId = 42 },
+            ],
+            Publications =
+            [
+                CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
+                {
+                    Expression = "status = 'active'",
+                    Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+                }),
+                CreateLayer("pub-2", "res-1", new MetadataV2PermanentFilter
+                {
+                    Expression = "category = 'roads'",
+                    Language = MetadataV2PermanentFilterLanguages.Cql2Text
+                }),
+                CreateLayer("pub-open", "res-1", filter: null),
+            ],
+        };
+        var provider = new Mock<IMetadataV2GraphProvider>();
+        var snapshot = new MetadataV2GraphSnapshot(graph, "etag-1", DateTimeOffset.UtcNow);
+        provider.Setup(p => p.GetCurrentAsync(It.IsAny<CancellationToken>()))
+            .Returns(() => ValueTask.FromResult(snapshot));
+        return provider.Object;
     }
 
     private static MetadataV2Object CreateResource(string id, MetadataV2PermanentFilter? filter)
