@@ -25,6 +25,14 @@ public sealed partial class LayerPublishingIntegrationTests
         {"name":"limits","type":"range","range":[0.0,100000]}
         """;
 
+    private const string TextRange = """
+        {"name":"limits","type":"range","range":["0","100000"]}
+        """;
+
+    private const string OpenEndedRange = """
+        {"name":"limits","type":"range","range":[0,null]}
+        """;
+
     // The admin console reads a field, changes its alias or visibility and sends the rest back, nulls included.
     private static readonly JsonSerializerOptions _consoleJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -32,6 +40,8 @@ public sealed partial class LayerPublishingIntegrationTests
     [InlineData("population", NumericCodes)]
     [InlineData("name", TextCodes)]
     [InlineData("population", NumericRange)]
+    [InlineData("population", TextRange)]
+    [InlineData("population", OpenEndedRange)]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
@@ -54,6 +64,8 @@ public sealed partial class LayerPublishingIntegrationTests
     [InlineData("population", NumericCodes)]
     [InlineData("name", TextCodes)]
     [InlineData("population", NumericRange)]
+    [InlineData("population", TextRange)]
+    [InlineData("population", OpenEndedRange)]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
@@ -69,7 +81,7 @@ public sealed partial class LayerPublishingIntegrationTests
         edited.GetProperty("alias").GetString().Should().Be("Edited alias");
         edited.GetProperty("domain").GetRawText().Should().Be(servedDomain);
 
-        var cleared = await SaveConsoleFieldsAsync(storageLayerId, [field with { Domain = null }]);
+        var cleared = await SaveConsoleFieldsAsync(storageLayerId, [field with { Name = fieldName.ToUpperInvariant(), Alias = null, Domain = null }]);
 
         cleared.Single(candidate => candidate.Name == fieldName).Domain.Should().BeNull();
         (await ReadConsoleFieldsAsync(storageLayerId)).Single(candidate => candidate.Name == fieldName).Domain.Should().BeNull();

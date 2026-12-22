@@ -74,6 +74,10 @@ public sealed class BundledGlyphsTests
         => BundledGlyphs.TryGetSubstituteGlyphPbf(fontstack, range, out _).Should().BeFalse();
 
     [UnitTest]
+    public void SubstituteGlyphs_OverlongFontstack_IsNotServed()
+        => BundledGlyphs.TryGetSubstituteGlyphPbf(new string('a', 1025), "0-255", out _).Should().BeFalse();
+
+    [UnitTest]
     public void Issue5535_GlyphPbf_CarriesTheRequestedFontstackAndEveryPrintableLatin1Glyph()
     {
         BundledGlyphs.TryGetGlyphPbf("Arial Regular", "0-255", out var glyphPbf).Should().BeTrue();

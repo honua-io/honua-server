@@ -28,6 +28,7 @@ internal static class BundledGlyphs
     private const int GlyphsFieldNumber = 3;
 
     private const int GlyphRangeSize = 256;
+    private const int MaxFontStackLength = 1024;
 
     private static readonly string[] SubstitutedFontFamilies =
     [
@@ -84,7 +85,7 @@ internal static class BundledGlyphs
         [NotNullWhen(true)] out byte[]? glyphPbf)
     {
         glyphPbf = null;
-        if (string.IsNullOrWhiteSpace(fontstack) || !IsGlyphRange(range))
+        if (string.IsNullOrWhiteSpace(fontstack) || fontstack.Length > MaxFontStackLength || !IsGlyphRange(range))
         {
             return false;
         }

@@ -6,10 +6,12 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Styling;
 
@@ -113,6 +115,42 @@ public sealed class LabelStyleGlyphsTests : IAsyncLifetime
         created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
 
         await AssertStyleLoadsAsync(created.Headers.Location!.ToString());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/styles/{styleId}")]
+    [Endpoint("GET /ogc/styles/{styleId}/impact")]
+    [Endpoint("PUT /ogc/styles/{styleId}")]
+    public async Task ServedStyle_CachedBeforeGlyphsWereAdded_IsSentAgainAndItsNewTagStillGuardsSaves()
+    {
+        await _fixture.GetService<ILayerStyleCatalog>().SetMapLibreStyleAsync(WebAppFixture.TestLayerId, LabelledMapLibreStyle);
+        var styleId = TestLayerStyle.Id(_fixture);
+        using var scope = _fixture.Services.CreateScope();
+        var stored = await scope.ServiceProvider.GetRequiredService<IOgcStyleProjection>()
+            .GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle);
+        var tagWithoutGlyphs = SharedStyleIdentity.EntityTag(
+            stored!.StoredVersion, SharedStyleIdentity.ContentHash(stored.CanonicalMapLibreJson!));
+        var route = $"/ogc/styles/{Uri.EscapeDataString(styleId)}";
+        using var client = _fixture.CreateClient();
+        using var first = await client.GetAsync(route);
+        var servedTag = first.Headers.ETag!;
+        servedTag.ToString().Should().NotBe(tagWithoutGlyphs, "the served style names glyphs the stored one lacks");
+
+        using var revalidation = new HttpRequestMessage(HttpMethod.Get, route);
+        revalidation.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(tagWithoutGlyphs));
+        using var revalidated = await client.SendAsync(revalidation);
+
+        revalidated.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var impact = JsonDocument.Parse(await _admin.GetStringAsync($"{route}/impact"));
+        impact.RootElement.GetProperty("etag").GetString().Should().Be(servedTag.ToString());
+        using var save = new HttpRequestMessage(HttpMethod.Put, route)
+        {
+            Content = Body(LabelledMapLibreStyle, "application/vnd.mapbox.style+json")
+        };
+        save.Headers.IfMatch.Add(servedTag);
+        using var saved = await _admin.SendAsync(save);
+        saved.StatusCode.Should().Be(HttpStatusCode.NoContent, await saved.Content.ReadAsStringAsync());
     }
 
     private static string AdminStyleRoute => $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/style";
