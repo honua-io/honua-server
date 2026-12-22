@@ -1,0 +1,267 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Xml.Linq;
+using FluentAssertions;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+
+namespace Honua.Server.Tests.Features.Protocols;
+
+// A publication renames the geometry field geom_4326 to shape and population to residents, and declares a
+// computed field. WFS and OGC API Features expose only the published names, accept them in queries, and
+// evaluate the computed field; FeatureServer keeps the physical field names and their own aliases.
+[Collection("Database")]
+[Operation(Operations.Query)]
+public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
+{
+    private const string PhysicalGeometryName = "geom_4326";
+    private const string ExposedGeometryName = "shape";
+    private const string PhysicalPopulationName = "population";
+    private const string ExposedPopulationName = "residents";
+    private const string ComputedFieldName = "population_thousands";
+    private const string PopulationFieldAlias = "Population";
+    private const string TypeName = WebAppFixture.TestOgcLayerName;
+    private const string CollectionId = "0";
+    private const string FesFilterStart =
+        "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\">";
+    private static readonly (string Name, int Population, double Coordinate)[] SeededFeatures =
+    [
+        ("Alpha", 1000, 10d),
+        ("Beta", 2500, 20d),
+        ("Gamma", 4000, 30d),
+    ];
+
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+
+    public async Task InitializeAsync()
+    {
+        await _fixture.InitializeAsync();
+        await SeedFeaturesAsync();
+        PublishAliasesAndComputedField();
+    }
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
+    [Endpoint("GET /wfs")]
+    public async Task DescribeFeatureType_PublicationAliasesAndComputedField_DeclaresExposedNames()
+    {
+        var schema = await ReadXmlAsync($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={TypeName}");
+
+        var declared = schema.Descendants().Where(static e => e.Name.LocalName == "element")
+            .Select(static e => (string?)e.Attribute("name")).ToArray();
+        declared.Should().Contain([ExposedGeometryName, ExposedPopulationName, ComputedFieldName]);
+        declared.Should().NotContain([PhysicalGeometryName, PhysicalPopulationName]);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task GetFeatureGml_AliasedPropertyNamesInProjectionSortAndFilter_ReturnsExposedMembers()
+    {
+        var filter = Fes($"<fes:PropertyIsGreaterThan><fes:ValueReference>{ExposedPopulationName}</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsGreaterThan>");
+        var gml = await ReadXmlAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&PROPERTYNAME={ExposedPopulationName},{ComputedFieldName},{ExposedGeometryName}" +
+            $"&SORTBY={ExposedPopulationName}%20DESC&FILTER={Uri.EscapeDataString(filter)}");
+
+        var members = gml.Descendants().Where(static e => e.Name.LocalName == "member")
+            .Select(static member => member.Elements().Single()).ToArray();
+        members.Select(member => ChildValue(member, ExposedPopulationName)).Should().Equal("4000", "2500");
+        members.Select(member => double.Parse(ChildValue(member, ComputedFieldName)!, CultureInfo.InvariantCulture))
+            .Should().Equal(4d, 2.5d);
+        members.Should().OnlyContain(member => member.Elements().Any(child => child.Name.LocalName == ExposedGeometryName));
+        gml.Descendants().Select(static e => e.Name.LocalName).Should().NotContain([PhysicalGeometryName, PhysicalPopulationName]);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task GetFeatureGeoJson_PublicationAliasesAndComputedField_ReturnsExposedProperties()
+    {
+        using var document = await ReadJsonAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&OUTPUTFORMAT={Uri.EscapeDataString("application/geo+json")}&SORTBY={ExposedPopulationName}");
+
+        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
+        features.Should().HaveCount(SeededFeatures.Length);
+        foreach (var (feature, seeded) in features.Zip(SeededFeatures))
+        {
+            var properties = feature.GetProperty("properties");
+            properties.GetProperty(ExposedPopulationName).GetInt32().Should().Be(seeded.Population);
+            properties.GetProperty(ComputedFieldName).GetDouble().Should().Be(seeded.Population / 1000d);
+            properties.TryGetProperty(PhysicalPopulationName, out _).Should().BeFalse();
+            properties.TryGetProperty(PhysicalGeometryName, out _).Should().BeFalse();
+            feature.GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
+        }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task GetFeatureGeoJson_SpatialFilterOnAliasedGeometry_ReturnsMatchingFeature()
+    {
+        var filter = Fes(
+            $"<fes:BBOX><fes:ValueReference>{ExposedGeometryName}</fes:ValueReference>" +
+            "<gml:Envelope srsName=\"urn:ogc:def:crs:EPSG::4326\"><gml:lowerCorner>15 15</gml:lowerCorner>" +
+            "<gml:upperCorner>25 25</gml:upperCorner></gml:Envelope></fes:BBOX>");
+        using var document = await ReadJsonAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&OUTPUTFORMAT={Uri.EscapeDataString("application/geo+json")}" +
+            $"&PROPERTYNAME=name,{ComputedFieldName}&FILTER={Uri.EscapeDataString(filter)}");
+
+        var feature = document.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+        var properties = feature.GetProperty("properties");
+        properties.GetProperty("name").GetString().Should().Be("Beta");
+        properties.GetProperty(ComputedFieldName).GetDouble().Should().Be(2.5d);
+        properties.TryGetProperty(ExposedPopulationName, out _).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_AliasedNamesInPropertiesSortbyAndFilter_ReturnsExposedProperties()
+    {
+        using var document = await ReadJsonAsync(
+            $"/ogc/features/collections/{CollectionId}/items?properties={ExposedPopulationName},{ComputedFieldName}" +
+            $"&sortby=-{ExposedPopulationName}&filter-lang=cql2-text&filter={Uri.EscapeDataString($"{ExposedPopulationName} > 2000")}");
+
+        var properties = document.RootElement.GetProperty("features").EnumerateArray()
+            .Select(static feature => feature.GetProperty("properties")).ToArray();
+        properties.Select(p => p.GetProperty(ExposedPopulationName).GetInt32()).Should().Equal(4000, 2500);
+        properties.Select(p => p.GetProperty(ComputedFieldName).GetDouble()).Should().Equal(4d, 2.5d);
+        properties.Should().OnlyContain(p => p.EnumerateObject().All(member =>
+            member.Name == ExposedPopulationName || member.Name == ComputedFieldName));
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_SpatialFilterOnAliasedGeometry_ReturnsMatchingFeature()
+    {
+        using var document = await ReadJsonAsync(
+            $"/ogc/features/collections/{CollectionId}/items?filter-lang=cql2-text" +
+            $"&filter={Uri.EscapeDataString($"S_INTERSECTS({ExposedGeometryName}, BBOX(15, 15, 25, 25))")}");
+
+        var feature = document.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+        feature.GetProperty("properties").GetProperty("name").GetString().Should().Be("Beta");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiFeatures)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/queryables")]
+    public async Task GetQueryables_PublicationAliasesAndComputedField_ListsExposedNames()
+    {
+        using var document = await ReadJsonAsync($"/ogc/features/collections/{CollectionId}/queryables");
+
+        var names = document.RootElement.GetProperty("properties").EnumerateObject().Select(static p => p.Name).ToArray();
+        names.Should().Contain([ExposedGeometryName, ExposedPopulationName]);
+        names.Should().NotContain([PhysicalGeometryName, PhysicalPopulationName]);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
+    public async Task GetFeatureServerLayer_PublicationAliasesPresent_KeepsPhysicalNamesAndFieldAlias()
+    {
+        using var document = await ReadJsonAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}?f=json");
+
+        var population = document.RootElement.GetProperty("fields").EnumerateArray()
+            .Single(static field => field.GetProperty("name").GetString() == PhysicalPopulationName);
+        population.GetProperty("alias").GetString().Should().Be(PopulationFieldAlias);
+        document.RootElement.GetProperty("fields").EnumerateArray()
+            .Select(static field => field.GetProperty("name").GetString())
+            .Should().NotContain(ExposedPopulationName);
+    }
+
+    private static string Fes(string predicate) => $"{FesFilterStart}{predicate}</fes:Filter>";
+
+    private static string? ChildValue(XElement member, string localName)
+        => member.Elements().FirstOrDefault(child => child.Name.LocalName == localName)?.Value;
+
+    private async Task SeedFeaturesAsync()
+    {
+        var rows = string.Join(
+            ",",
+            SeededFeatures.Select(static seeded => string.Create(
+                CultureInfo.InvariantCulture,
+                $"({WebAppFixture.TestLayerId}, ST_SetSRID(ST_MakePoint({seeded.Coordinate}, {seeded.Coordinate}), 4326), jsonb_build_object('name', '{seeded.Name}', '{PhysicalPopulationName}', {seeded.Population}))")));
+        await _fixture.Postgres.ExecuteAsync(
+            $"""
+             DELETE FROM features WHERE layer_id = {WebAppFixture.TestLayerId};
+             INSERT INTO features (layer_id, geometry, attributes) VALUES {rows};
+             """,
+            _fixture.CurrentSchema);
+    }
+
+    private void PublishAliasesAndComputedField()
+    {
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var publication = snapshot.Graph.Publications.First(static p => p.LayerIndex == WebAppFixture.TestLayerId);
+        var resource = snapshot.Graph.Resources.Single(r => r.Metadata.Id == publication.ResourceId);
+        MetadataV2Field[] fields =
+        [
+            .. resource.SchemaFields.Select(static field => field.Name switch
+            {
+                ExposedGeometryName => field with { Name = PhysicalGeometryName },
+                PhysicalPopulationName => field with { Alias = PopulationFieldAlias },
+                _ => field,
+            }),
+            new MetadataV2Field
+            {
+                Name = ComputedFieldName,
+                Type = MetadataV2FieldType.Double,
+                Nullable = true,
+                Expression = $"$feature.{PhysicalPopulationName} / 1000",
+            },
+        ];
+        var aliases = new Dictionary<string, string>
+        {
+            [PhysicalGeometryName] = ExposedGeometryName,
+            [PhysicalPopulationName] = ExposedPopulationName,
+        };
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(r => r.Metadata.Id == resource.Metadata.Id ? Renamed(r, fields) : r)],
+            Publications = [.. graph.Publications.Select(p => p.ResourceId == resource.Metadata.Id ? p with { FieldAliases = aliases } : p)],
+        });
+    }
+
+    private static MetadataV2Object Renamed(MetadataV2Object resource, MetadataV2Field[] fields) => resource with
+    {
+        SchemaFields = fields,
+        Spatial = resource.Spatial! with { PrimaryGeometryField = PhysicalGeometryName },
+    };
+
+    private async Task<XDocument> ReadXmlAsync(string path)
+    {
+        using var response = await _fixture.Client.GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return XDocument.Parse(body);
+    }
+
+    private async Task<JsonDocument> ReadJsonAsync(string path)
+    {
+        using var response = await _fixture.Client.GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonDocument.Parse(body);
+    }
+}
