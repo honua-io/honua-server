@@ -8,7 +8,9 @@ Honua API.
 |---|---|
 | `scenarios.v1.json` | The scenarios: reads R01 to R17, UI U01 to U03, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
-| `test_*.py` | Checks on the list |
+| `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
+| `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
+| `test_*.py` | Checks on the list and the seed |
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
 
@@ -48,8 +50,39 @@ Values that can exceed 2^53, and decimal sums, are strings in `expected.json`.
   `scenarios.v2.json`.
 - A wording change that does not alter what a runner does raises the patch version.
 
+## Seeding
+
+The server owns the schema, so start it against an empty PostGIS database first and wait for `/healthz/ready`. Then:
+
+```bash
+pip install "psycopg[binary]"
+python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua password=honua dbname=honua_test"
+```
+
+`seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It writes nothing and
+exits with status 1 when a row count differs from the scenario list or a scenario refers to a key the answer key does
+not hold. It can run again at any time and gives the same bytes. A running server picks the service up without a
+restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
+does, so use a database that holds test data only.
+
+| Layer | Id | Rows | Contents |
+|---|---:|---:|---|
+| `points_50k` | 72001 | 50,250 | Seven groups, nulls, booleans, times, 64-bit values above 2^53 |
+| `points_100k` | 72002 | 100,500 | One number per row |
+| `edge` | 72003 | 250 | Ids above 2^53, null geometry, parts and holes, decimals, JSON, null and empty text |
+| `zones_utm` | 72004 | 500 | Squares stored in EPSG:26904 |
+| `points_filtered` | 72005 | 600 | A permanent layer filter hides 400 more stored rows |
+| `editable` | 72006 | 100 | Edits and attachments |
+| `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
+
+The first five layers refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
+type; every seeded decimal has at most 11 significant digits and survives that type.
+
 ## Tests
 
 ```bash
 python3 -m pytest tests/sdk-conformance
+SDK_CONFORMANCE_DSN="$DSN" python3 -m pytest tests/sdk-conformance
 ```
+
+The first form needs no database. The second also seeds the database twice, compares the answer keys.
