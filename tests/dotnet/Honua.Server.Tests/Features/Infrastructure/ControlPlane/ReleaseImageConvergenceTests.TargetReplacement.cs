@@ -167,6 +167,27 @@ public sealed partial class ReleaseImageConvergenceTests
     public async Task EcsObservation_ExposedServiceUnsettledForLongerThanTheLimit_RollsBack()
         => (await ObserveUnsettledServiceAsync(unsettledMinutes: 16)).RollbackRecommended.Should().BeTrue();
 
+    [Theory]
+    [InlineData(EcsServiceLayout.CanaryWithStableService)]
+    [InlineData(EcsServiceLayout.SingleService)]
+    public async Task EcsObservation_UnsettledServiceWithoutHealthyTargets_RollsBackAfterTheGracePeriod(EcsServiceLayout layout)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), layout);
+        ecs.RolloutState = "IN_PROGRESS";
+        alb.HealthyTargets = 0;
+
+        var first = await Backend(alb, ecs).ObserveAsync(exposed);
+        var expired = await Backend(alb, ecs).ObserveAsync(
+            WithTargetReplacementStartedAt(exposed, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(4)));
+
+        first.RollbackRecommended.Should().BeFalse();
+        first.UpdatedDeployParameters.Should().ContainKeys(
+            AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey, AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey);
+        expired.RollbackRecommended.Should().BeTrue();
+    }
+
     private static async Task<DeployObservation> ObserveUnsettledServiceAsync(int unsettledMinutes)
     {
         var alb = new DigestAlbClient();

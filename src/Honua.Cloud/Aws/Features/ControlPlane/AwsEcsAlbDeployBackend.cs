@@ -1019,7 +1019,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         if (!convergence.IsConverged)
         {
-            return await ObserveUnsettledCanaryAsync(operation, new DeployObservation
+            return await ObserveUnsettledTargetsAsync(operation, new DeployObservation
             {
                 Status = WorkflowOperationStatus.Reconciling,
                 ProviderOperationId = operation.ProviderOperationId,
@@ -1113,7 +1113,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         var primaryRevision = convergence.PrimaryTaskDefinitionArn ?? serviceState.TaskDefinitionArn;
         if (!convergence.IsConverged)
         {
-            return ObserveUnsettledService(operation, new DeployObservation
+            return await ObserveUnsettledTargetsAsync(operation, new DeployObservation
             {
                 Status = operation.Deploy?.TrafficExposedAt is null
                     ? WorkflowOperationStatus.Submitted
@@ -1121,7 +1121,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = primaryRevision,
                 Message = $"ECS service '{target.CanaryService}' is rolling to '{desiredTaskDefinition}': {convergence.Reason}."
-            });
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         var healthy = serviceState.DesiredCount > 0 && serviceState.RunningCount >= serviceState.DesiredCount;

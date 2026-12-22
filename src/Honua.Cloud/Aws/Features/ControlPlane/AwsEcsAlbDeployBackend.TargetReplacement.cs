@@ -28,7 +28,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         string? observedRevision,
         DeployObservation rollback)
     {
-        var parameters = WithoutUnsettledTime(operation.Deploy!.Parameters);
+        var parameters = rollback.UpdatedDeployParameters ?? WithoutUnsettledTime(operation.Deploy!.Parameters);
         var now = DateTimeOffset.UtcNow;
         if (ReadTimestamp(parameters, TargetReplacementStartedAtParameterKey) is not { } startedAt)
         {
@@ -89,23 +89,23 @@ internal sealed partial class AwsEcsAlbDeployBackend
             : observation with { UpdatedDeployParameters = spec.Parameters };
     }
 
-    // A canary without any healthy target fails its whole share of traffic, so it gets the short replacement grace
-    // period instead of the time allowed for a rollout.
-    private async Task<DeployObservation> ObserveUnsettledCanaryAsync(
+    // Without any healthy target the candidate fails all of its traffic, so it gets the short replacement grace period
+    // instead of the time allowed for a rollout. The rollout time keeps running meanwhile.
+    private async Task<DeployObservation> ObserveUnsettledTargetsAsync(
         WorkflowOperationRecord operation, DeployObservation observation, CancellationToken cancellationToken)
     {
-        var spec = operation.Deploy!;
-        if (spec.TrafficExposedAt is not null)
+        var unsettled = ObserveUnsettledService(operation, observation);
+        var target = ResolveTarget(operation.Deploy!);
+        var targetGroupArn = target.CanaryTargetGroupArn ?? target.StableTargetGroupArn;
+        if (operation.Deploy!.TrafficExposedAt is null || unsettled.RollbackRecommended || string.IsNullOrWhiteSpace(targetGroupArn))
         {
-            var target = ResolveTarget(spec);
-            var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
-            if (health.HealthyCount == 0)
-            {
-                return ObserveTargetReplacement(operation, observation.ObservedRevision, observation with { RollbackRecommended = true });
-            }
+            return unsettled;
         }
 
-        return ObserveUnsettledService(operation, observation);
+        var health = await AlbClient.DescribeTargetHealthAsync(targetGroupArn, target.Region, cancellationToken).ConfigureAwait(false);
+        return health.HealthyCount > 0
+            ? unsettled
+            : ObserveTargetReplacement(operation, observation.ObservedRevision, unsettled with { RollbackRecommended = true });
     }
 
     private enum CandidateReadiness
