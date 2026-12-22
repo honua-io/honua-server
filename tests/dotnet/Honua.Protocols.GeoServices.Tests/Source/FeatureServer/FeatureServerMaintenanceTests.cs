@@ -132,7 +132,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             requestContent);
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -205,7 +205,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             requestContent);
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -517,7 +517,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             "/rest/services/nonexistent/FeatureServer/queryDomains?f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -547,7 +547,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             "/rest/services/nonexistent/FeatureServer/relationships?f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -610,7 +610,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             "/rest/services/nonexistent/FeatureServer/0/validateSQL?where=1%3D1&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     // validateSQL must accept the GSR `sql` parameter
@@ -923,6 +923,6 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
             $"/rest/services/nonexistent/FeatureServer/validateSQL?sql={Uri.EscapeDataString("objectid > 0")}&sqlType=where&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 }

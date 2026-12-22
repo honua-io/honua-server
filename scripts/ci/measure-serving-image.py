@@ -40,7 +40,7 @@ NON_PRODUCTION_SETTINGS = (
 
 
 # Measured PostGIS Native AOT floor: 285.3 MB arm64 (Size + method-body folding) and 332.4 MB
-# amd64 (Speed, no full folding) uncompressed; see docs/internal/ci/aot-image-size.md.
+# amd64 (Speed, no full folding) uncompressed.
 # The ga budget is 350 MB.
 IMAGE_SIZE_BUDGETS = {'rc': 370_000_000, 'ga': 350_000_000}
 

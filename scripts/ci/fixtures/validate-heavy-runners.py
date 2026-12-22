@@ -19,10 +19,10 @@ HEAVY_JOBS = {
     "docker-build", "quickstart-console-smoke",
 }
 HOSTED_JOBS = {
-    "pr-template-check", "pr-readiness", "supersede-trailing-runs", "changes", "targeted-shards",
+    "supersede-trailing-runs", "changes", "targeted-shards",
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
     "maplibre-compat", "test-all",
-    "merge-queue-gate", "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
+    "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
     "release-promise-receipt",
 }
 REUSABLE_JOBS = {
