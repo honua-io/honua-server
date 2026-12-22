@@ -13,6 +13,7 @@ internal static class MvtTileCacheAddress
 {
     internal const string ServiceKey = "layers";
 
+    // Metadata ids may contain the separator, so the resource id is preceded by its length.
     internal static string LayerKey(int storageLayerId, string? resourceId, string? storageBindingId)
-        => string.Create(CultureInfo.InvariantCulture, $"{storageLayerId}:{resourceId}:{storageBindingId}");
+        => string.Create(CultureInfo.InvariantCulture, $"{storageLayerId}:{resourceId?.Length}:{resourceId}:{storageBindingId}");
 }

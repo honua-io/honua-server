@@ -123,6 +123,31 @@ public sealed class TileSeedCachePersistenceTests
             default, default, default, default, default, default!, default!, default, default);
     }
 
+    [UnitTest]
+    public void LayerKey_IdsContainingTheSeparator_ProduceDistinctKeys()
+        => MvtTileCacheAddress.LayerKey(41, "parcels:east", "binding")
+            .Should().NotBe(MvtTileCacheAddress.LayerKey(41, "parcels", "east:binding"));
+
+    [UnitTest]
+    public async Task For_TwoPublicationsOfOneResourceOverDifferentBindings_KeepsTheirBindings()
+    {
+        var snapshot = await new TestMetadataV2GraphBuilder()
+            .AddConnection("east", "east", provider: DataProviderNames.Postgis)
+            .AddConnection("west", "west", provider: DataProviderNames.Postgis)
+            .AddResource("resource", "parcels")
+            .AddStorageBinding("east-binding", "resource", "public.parcels", connectionId: "east", storageLayerId: 41)
+            .AddStorageBinding("west-binding", "resource", "public.parcels", connectionId: "west", storageLayerId: 41)
+            .AddService("service", "parcels")
+            .AddPublication("east-layer", "service", "resource", layerIndex: 0, storageBindingId: "east-binding")
+            .AddPublication("west-layer", "service", "resource", layerIndex: 1, storageBindingId: "west-binding")
+            .BuildProvider()
+            .GetCurrentAsync(CancellationToken.None);
+
+        snapshot.PublicationsForService("service")
+            .Select(publication => TileLayerSource.For(snapshot, publication, snapshot.ResolveResource(publication)!).StorageBindingId)
+            .Should().BeEquivalentTo("east-binding", "west-binding");
+    }
+
     private static TileLayerSource SeededLayer(MetadataV2GraphSnapshot snapshot)
     {
         var publication = snapshot.PublicationsForService("service").Single();
