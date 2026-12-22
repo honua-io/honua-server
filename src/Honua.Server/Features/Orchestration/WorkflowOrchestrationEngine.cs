@@ -291,6 +291,11 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
         };
 
         var created = await _runStore.TryCreateAsync(run, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!created && request.RefusesStoredRun)
+        {
+            throw new GeoprocessingIdempotencyConflictException();
+        }
+
         if (!created)
         {
             return await _runStore.GetAsync(runId, cancellationToken).ConfigureAwait(false)

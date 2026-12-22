@@ -541,6 +541,8 @@ internal sealed class WorkflowPackageService(
         {
             if (enabled)
             {
+                await store.SetPublicationStatusAsync(
+                    publication.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken).ConfigureAwait(false);
                 throw new WorkflowPublicationScheduleMissingException(publication.PublicationId);
             }
 
@@ -1354,7 +1356,7 @@ internal sealed class WorkflowPublicationConflictException(string publicationId)
 // The server stopped while the publication was being stored, so it has no schedule that could be armed.
 internal sealed class WorkflowPublicationScheduleMissingException(string publicationId)
     : InvalidOperationException(
-        $"Workflow publication '{publicationId}' has no stored schedule and cannot be activated. Delete it and publish the workflow again.");
+        $"Workflow publication '{publicationId}' has no stored schedule, so it was disabled. Delete it and publish the workflow again.");
 
 // Publish is refused when the durable store was never composed, and this exception carries no licence receipt.
 internal sealed class WorkflowPublicationDependencyUnavailableException()

@@ -67,7 +67,7 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     }
 
     [UnitTest]
-    public async Task SetPublicationStatus_ServerStoppedBeforeTheScheduleWasStored_RefusesToActivate()
+    public async Task SetPublicationStatus_ServerStoppedBeforeTheScheduleWasStored_RefusesToActivateAndShowsDisabled()
     {
         var harness = CreateHarness();
         var version = await PublishableVersionAsync(harness);
@@ -78,12 +78,9 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         await harness.Definitions.DeleteAsync(
             WorkflowPackageService.ScheduleWorkflowDefinitionId(version.PackageId, version.Version, "pub-cut"));
 
-        var disabled = await harness.Service.SetPublicationStatusAsync(
-            "pub-cut", WorkflowPublicationStatus.Disabled, CancellationToken.None);
         var refused = await Assert.ThrowsAsync<WorkflowPublicationScheduleMissingException>(
             () => harness.Service.SetPublicationStatusAsync("pub-cut", WorkflowPublicationStatus.Active, CancellationToken.None));
 
-        Assert.Equal(WorkflowPublicationStatus.Disabled, disabled!.Status);
         Assert.Contains("publish the workflow again", refused.Message, StringComparison.Ordinal);
         Assert.Equal(WorkflowPublicationStatus.Disabled, (await harness.Packages.GetPublicationAsync("pub-cut"))!.Status);
         Assert.NotNull(await harness.Service.DeletePublicationAsync("pub-cut", CancellationToken.None));

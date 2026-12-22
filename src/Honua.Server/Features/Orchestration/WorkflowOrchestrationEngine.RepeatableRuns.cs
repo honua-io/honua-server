@@ -14,7 +14,11 @@ internal sealed record WorkflowRunRequest(
     string RunId,
     WorkflowTriggerKind TriggerKind,
     ClaimsPrincipal Principal,
-    IReadOnlyDictionary<string, string>? Metadata);
+    IReadOnlyDictionary<string, string>? Metadata)
+{
+    // Set when the caller cannot be recognised, so nothing proves that a stored run answers this request.
+    public bool RefusesStoredRun { get; init; }
+}
 
 internal sealed partial class WorkflowOrchestrationEngine
 {
@@ -42,16 +46,13 @@ internal sealed partial class WorkflowOrchestrationEngine
         var tenantId = JobSecurityContextCapture.Capture(request.Principal, _rbacOptions, tenantContext).TenantId;
         var owner = JobOwnershipSecurity.ResolveOwner(request.Principal);
         var runId = JobOwnershipSecurity.CreateJobId("wf", request.IdempotencyKey, owner, tenantId);
-        if (owner is null && await _runStore.GetAsync(runId, cancellationToken).ConfigureAwait(false) is not null)
+        var runRequest = new WorkflowRunRequest(runId, WorkflowTriggerKind.Manual, request.Principal, request.Metadata)
         {
-            // Nothing proves that this caller sent the first request.
-            throw new GeoprocessingIdempotencyConflictException();
-        }
-
-        var run = await CreateRunOnceAsync(
-            definition,
-            new WorkflowRunRequest(runId, WorkflowTriggerKind.Manual, request.Principal, request.Metadata),
-            cancellationToken).ConfigureAwait(false);
+            RefusesStoredRun = owner is null,
+        };
+        var run = owner is null
+            ? await CreateRunAsync(definition, runRequest, cancellationToken).ConfigureAwait(false)
+            : await CreateRunOnceAsync(definition, runRequest, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(run.WorkflowId, definition.WorkflowId, StringComparison.Ordinal)
             || !HasMetadata(run, request.Metadata))
         {

@@ -88,7 +88,7 @@ A workflow package is a graph of nodes (each node is a catalog process, node typ
 
 5. Trigger a run on demand and watch it. The run id doubles as an operation id on the admin progress API:
 
-   Run `POST /api/v1/console/workflow-publications/{publicationId}/runs` with `{}`, or with an `idempotencyKey` so that a retry returns the first run instead of starting another. Then use the returned `workflowRunId` in `GET /api/v1/admin/operations/{runId}`.
+   Run `POST /api/v1/console/workflow-publications/{publicationId}/runs` with `{}`, or with an `idempotencyKey` so that a retry returns the first run, while it is kept, instead of starting another. Then use the returned `workflowRunId` in `GET /api/v1/admin/operations/{runId}`.
 
    `GET /api/v1/console/workflow-publications` lists publications; `GET /api/v1/admin/operations/active` lists in-flight runs; `POST /api/v1/admin/operations/{runId}/cancel` cancels a run (cascading to its child jobs).
 
