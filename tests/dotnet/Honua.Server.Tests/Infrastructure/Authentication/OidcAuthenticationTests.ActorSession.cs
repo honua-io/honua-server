@@ -31,6 +31,7 @@ public partial class OidcAuthenticationTests
         {
             ["Authentication:PortalCredentialVerifier:UseOidc"] = "true",
             ["Oidc:TokenValidation:ValidIssuers:0"] = otherIssuer,
+            ["Oidc:TokenValidation:ValidAudiences:0"] = TestAudience,
             ["MultiTenancy:Enabled"] = "true",
         });
         using var factory = CreateActorSessionFactory(settings);
