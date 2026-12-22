@@ -65,7 +65,6 @@ internal sealed partial class FeatureServerQueryHandler(
     private const string FeatureServerProtocol = "FeatureServer";
     private const string MapServerProtocol = "MapServer";
     private const string InvalidTimeParameterMessage = "Invalid time parameter.";
-    private const string InvalidOutStatisticsJsonMessage = "outStatistics must be a valid JSON array.";
 
     private sealed record QueryLayerContext(
         MetadataV2Service Service,
@@ -671,7 +670,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 {
                     return StandardErrorHelpers.CreateBadRequest(context,
                         "Invalid outStatistics",
-                        [statsError ?? InvalidOutStatisticsJsonMessage]);
+                        [statsError ?? OutStatisticsJsonParser.InvalidJsonMessage]);
                 }
 
                 ImmutableArray<string>? groupByFields = null;
@@ -1971,7 +1970,7 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             if (!TryParseStatisticsDefinitions(validatedParams.OutStatistics, queryLayer.Resource, out var statisticsDefs, out var statsError))
             {
-                throw new ArgumentException(statsError ?? InvalidOutStatisticsJsonMessage);
+                throw new ArgumentException(statsError ?? OutStatisticsJsonParser.InvalidJsonMessage);
             }
 
             ImmutableArray<string>? groupByFields = null;
@@ -2861,127 +2860,85 @@ internal sealed partial class FeatureServerQueryHandler(
         out ImmutableArray<StatisticDefinition> definitions,
         out string? error)
     {
-        error = null;
         definitions = default;
 
-        try
+        if (!OutStatisticsJsonParser.TryParse(
+                outStatisticsJson,
+                out var parsedDefinitions,
+                out error,
+                requireNonEmpty: true))
         {
-            using var document = JsonDocument.Parse(outStatisticsJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                error = "outStatistics must be a JSON array.";
-                return false;
-            }
-
-            var defs = new List<StatisticDefinition>();
-            var fieldNames = new HashSet<string>(
-                resource.VisibleSchemaFields().Select(f => f.Name),
-                StringComparer.OrdinalIgnoreCase);
-            var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
-            foreach (var schemaField in resource.VisibleSchemaFields())
-            {
-                fieldTypes[schemaField.Name] = schemaField.Type;
-            }
-
-            var objectIdFieldName = StatisticsObjectIdField(resource);
-            if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
-            {
-                fieldNames.Add(aggregatableObjectId);
-            }
-
-            foreach (var element in document.RootElement.EnumerateArray())
-            {
-                if (element.ValueKind != JsonValueKind.Object ||
-                    !element.TryGetProperty("statisticType", out _) ||
-                    !element.TryGetProperty("onStatisticField", out _) ||
-                    !element.TryGetProperty("outStatisticFieldName", out _))
-                {
-                    error = "Each statistic definition must have statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
-                var statisticTypeStr = FeatureServerJsonMembers.ReadString(element, "statisticType");
-                var onField = FeatureServerJsonMembers.ReadString(element, "onStatisticField");
-                var outAlias = FeatureServerJsonMembers.ReadString(element, "outStatisticFieldName");
-
-                if (string.IsNullOrWhiteSpace(statisticTypeStr) ||
-                    string.IsNullOrWhiteSpace(onField) ||
-                    string.IsNullOrWhiteSpace(outAlias))
-                {
-                    error = "statisticType, onStatisticField, and outStatisticFieldName must not be empty.";
-                    return false;
-                }
-
-                if (!SqlIdentifier.IsUnicodeIdentifier(outAlias))
-                {
-                    error = $"outStatisticFieldName '{outAlias}' must start with a letter or underscore and contain only letters, combining marks, digits and underscores, at most 63 bytes.";
-                    return false;
-                }
-
-                if (!TryParseStatisticType(statisticTypeStr, out var statisticType))
-                {
-                    error = $"Unsupported statisticType: '{statisticTypeStr}'. Supported types: count, sum, min, max, avg, stddev, var.";
-                    return false;
-                }
-
-                // The protocol represents a row count as count on "*". Normalize it to
-                // the resource's object-id field so every provider emits COUNT on a
-                // real column without accepting the wildcard as a general field.
-                // DuckDB and Databricks quote OnStatisticField verbatim, and their
-                // primary key defaults to "id" (or a custom column), so the canonical
-                // name "objectid" is not a column on those layers.
-                var countsRows = statisticType == StatisticType.Count && onField == "*";
-                if (countsRows)
-                {
-                    onField = objectIdFieldName;
-                }
-
-                if (!countsRows && !fieldNames.Contains(onField))
-                {
-                    error = $"Field '{onField}' does not exist on the layer.";
-                    return false;
-                }
-
-                // Numeric aggregates (sum/avg/stddev/var) are only meaningful over a
-                // numeric column; applying them to a string field is a type mismatch
-                // that the database would otherwise raise at execution time as a 500.
-                // count/min/max are valid on any comparable type, so they are exempt.
-                // ObjectId is always numeric, so its type need not be looked up.
-                if (RequiresNumericField(statisticType) &&
-                    fieldTypes.TryGetValue(onField, out var onFieldType) &&
-                    !IsNumericFieldType(onFieldType))
-                {
-                    error = $"Statistic '{statisticTypeStr}' requires a numeric field; '{onField}' is not numeric.";
-                    return false;
-                }
-
-                defs.Add(new StatisticDefinition
-                {
-                    StatisticType = statisticType,
-                    OnStatisticField = onField,
-                    OutStatisticFieldName = outAlias,
-                    FieldType = fieldTypes.TryGetValue(onField, out var resolvedFieldType)
-                        ? resolvedFieldType
-                        : string.Equals(onField, objectIdFieldName, StringComparison.OrdinalIgnoreCase)
-                            ? MetadataV2FieldType.BigInteger
-                            : null
-                });
-            }
-
-            if (defs.Count == 0)
-            {
-                error = "outStatistics array must not be empty.";
-                return false;
-            }
-
-            definitions = defs.ToImmutableArray();
-            return true;
-        }
-        catch (JsonException)
-        {
-            error = InvalidOutStatisticsJsonMessage;
             return false;
         }
+
+        var defs = new List<StatisticDefinition>(parsedDefinitions.Length);
+        var fieldNames = new HashSet<string>(
+            resource.VisibleSchemaFields().Select(f => f.Name),
+            StringComparer.OrdinalIgnoreCase);
+        var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var schemaField in resource.VisibleSchemaFields())
+        {
+            fieldTypes[schemaField.Name] = schemaField.Type;
+        }
+
+        var objectIdFieldName = StatisticsObjectIdField(resource);
+        if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
+        {
+            fieldNames.Add(aggregatableObjectId);
+        }
+
+        foreach (var parsed in parsedDefinitions)
+        {
+            var statisticType = parsed.StatisticType;
+            var onField = parsed.OnStatisticField;
+            var outAlias = parsed.OutStatisticFieldName;
+
+            // The protocol represents a row count as count on "*". Normalize it to
+            // the resource's object-id field so every provider emits COUNT on a
+            // real column without accepting the wildcard as a general field.
+            // DuckDB and Databricks quote OnStatisticField verbatim, and their
+            // primary key defaults to "id" (or a custom column), so the canonical
+            // name "objectid" is not a column on those layers.
+            var countsRows = statisticType == StatisticType.Count && onField == "*";
+            if (countsRows)
+            {
+                onField = objectIdFieldName;
+            }
+
+            if (!countsRows && !fieldNames.Contains(onField))
+            {
+                error = $"Field '{onField}' does not exist on the layer.";
+                return false;
+            }
+
+            // Numeric aggregates (sum/avg/stddev/var) are only meaningful over a
+            // numeric column; applying them to a string field is a type mismatch
+            // that the database would otherwise raise at execution time as a 500.
+            // count/min/max are valid on any comparable type, so they are exempt.
+            // ObjectId is always numeric, so its type need not be looked up.
+            if (RequiresNumericField(statisticType) &&
+                fieldTypes.TryGetValue(onField, out var onFieldType) &&
+                !IsNumericFieldType(onFieldType))
+            {
+                error = $"Statistic '{statisticType.ToString().ToLowerInvariant()}' requires a numeric field; '{onField}' is not numeric.";
+                return false;
+            }
+
+            defs.Add(new StatisticDefinition
+            {
+                StatisticType = statisticType,
+                OnStatisticField = onField,
+                OutStatisticFieldName = outAlias,
+                FieldType = fieldTypes.TryGetValue(onField, out var resolvedFieldType)
+                    ? resolvedFieldType
+                    : string.Equals(onField, objectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                        ? MetadataV2FieldType.BigInteger
+                        : null
+            });
+        }
+
+        definitions = defs.ToImmutableArray();
+        return true;
     }
 
     // Parses a GeoServices `having` expression into structured aggregate
@@ -3044,7 +3001,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            if (!TryParseStatisticType(match.Groups["agg"].Value, out var statisticType))
+            if (StatisticTypeParser.TryParse(match.Groups["agg"].Value) is not { } statisticType)
             {
                 error = $"Unsupported aggregate function in having: '{match.Groups["agg"].Value}'.";
                 return false;
@@ -3332,54 +3289,6 @@ internal sealed partial class FeatureServerQueryHandler(
             or MetadataV2FieldType.Double
             or MetadataV2FieldType.Float
             or MetadataV2FieldType.Decimal;
-
-    private static bool TryParseStatisticType(string value, out StatisticType statisticType)
-    {
-        statisticType = default;
-        if (string.Equals(value, "count", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Count;
-            return true;
-        }
-
-        if (string.Equals(value, "sum", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Sum;
-            return true;
-        }
-
-        if (string.Equals(value, "min", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Min;
-            return true;
-        }
-
-        if (string.Equals(value, "max", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Max;
-            return true;
-        }
-
-        if (string.Equals(value, "avg", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Avg;
-            return true;
-        }
-
-        if (string.Equals(value, "stddev", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Stddev;
-            return true;
-        }
-
-        if (string.Equals(value, "var", StringComparison.OrdinalIgnoreCase))
-        {
-            statisticType = StatisticType.Var;
-            return true;
-        }
-
-        return false;
-    }
 
     private static IResult CreateInvalidParameterResult(HttpContext context, Exception exception)
         => GeoServicesParameterErrors.NamesInvalidParameterValue(exception)
