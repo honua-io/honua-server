@@ -178,7 +178,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
             new ComparisonProbeRequest
             {
                 Layer = layer,
-                CompiledQuery = await queryTask.ConfigureAwait(false),
+                QueryTask = queryTask,
                 TargetCount = targetCount,
                 GeometryOutputSrid = geometryOutputSrid,
                 Options = options

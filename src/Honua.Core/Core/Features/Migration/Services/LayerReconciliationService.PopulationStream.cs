@@ -12,7 +12,7 @@ public sealed partial class LayerReconciliationService
     private sealed class ComparisonProbeRequest
     {
         public required LayerReconciliationLayerInput Layer { get; init; }
-        public required FeatureQuery CompiledQuery { get; init; }
+        public required Task<FeatureQuery> QueryTask { get; init; }
         public long? TargetCount { get; init; }
         public int? GeometryOutputSrid { get; init; }
         public required LayerReconciliationOptions Options { get; init; }
@@ -60,15 +60,16 @@ public sealed partial class LayerReconciliationService
         var layer = request.Layer;
         try
         {
+            var compiledQuery = await request.QueryTask.ConfigureAwait(false);
             if (layer.SourceGeometry is not null && layer.SourceHasGeometry)
             {
-                await ReadStreamedComparisonAsync(result, ToPopulationScanRequest(request), cancellationToken)
+                await ReadStreamedComparisonAsync(result, ToPopulationScanRequest(request, compiledQuery), cancellationToken)
                     .ConfigureAwait(false);
             }
             else
             {
                 var limit = Math.Clamp(request.Options.SampleSize, MinSampleSize, MaxSampleSize);
-                var query = request.CompiledQuery with { Limit = limit, OutputSrid = request.GeometryOutputSrid };
+                var query = compiledQuery with { Limit = limit, OutputSrid = request.GeometryOutputSrid };
                 result.Sample = await _featureReader.QueryAsync(layer.TargetHonuaLayerId!.Value, query, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -82,11 +83,11 @@ public sealed partial class LayerReconciliationService
         return result;
     }
 
-    private static PopulationScanRequest ToPopulationScanRequest(ComparisonProbeRequest request)
+    private static PopulationScanRequest ToPopulationScanRequest(ComparisonProbeRequest request, FeatureQuery compiledQuery)
         => new()
         {
             TargetLayerId = request.Layer.TargetHonuaLayerId!.Value,
-            CompiledQuery = request.CompiledQuery,
+            CompiledQuery = compiledQuery,
             KnownPopulation = request.TargetCount,
             OutputSrid = request.GeometryOutputSrid,
             Census = request.Layer.SourceGeometry!
