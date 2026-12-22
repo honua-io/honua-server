@@ -32,7 +32,8 @@ public sealed class SupportTelemetryFindingsStatusTests
         {
             EvaluatedAt = now,
             Findings = [],
-            Posture = EvidencePostureFactory.Build(now, Source("alerts", status, now), Source("optional", "notConfigured", now)),
+            Posture = EvidencePostureFactory.Build(now, 
+                Source("honua_ops_findings", "unavailable", now), Source("compose", status, now), Source("optional", "notConfigured", now)),
         });
 
         var snapshot = await CollectAsync(findings);
@@ -72,7 +73,7 @@ public sealed class SupportTelemetryFindingsStatusTests
     private static EvidenceSourceEnvelope Source(string id, string completeness, DateTimeOffset observedAt) => new()
     {
         SourceId = id,
-        BackendKind = EvidencePostureVocabulary.BackendKinds.DurableStore,
+        BackendKind = EvidencePostureVocabulary.BackendKinds.Composite,
         BackendId = $"{id}-store",
         Completeness = completeness,
         ReasonCodes = completeness switch
