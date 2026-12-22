@@ -42,6 +42,9 @@ internal sealed partial class HonuaFeatureService
         EnsureEditLimits(batch, _editLimits);
         // Dropped before the storability check, so a forged value of any wire type is ignored.
         batch = GrpcEditorTracking.OmitClientValues(layer.Resource, batch);
+        var masked = await MaskedFieldNamesAsync(
+            layer.Resource, call.Context.GetHttpContext().RequestServices, call.Context.CancellationToken).ConfigureAwait(false);
+        call = call with { HidesStoredValues = masked.Count > 0 || layer.HiddenFields.Count > 0 };
         (batch, var globalIds) = await PrepareGlobalIdsAsync(call, batch).ConfigureAwait(false);
         var validated = await ValidateGrpcMutationsAsync(call, batch).ConfigureAwait(false);
         if (layer.Snapshot is { } snapshot)
@@ -239,7 +242,7 @@ internal sealed partial class HonuaFeatureService
                 SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, FeatureEditGate.ValidationSnapshot(stored).Attributes)));
             if (!result.IsValid)
             {
-                var message = FeatureEditGate.HidesStoredValues(stored) ? FeatureEditGate.UnreadableDomainMessage : result.ErrorMessage;
+                var message = edit.Call.HidesStoredValues ? FeatureEditGate.UnreadableDomainMessage : result.ErrorMessage;
                 yield return new(FeatureEditOperationKind.Update, index, BoundEditValidationMessage(message, "Invalid feature data."));
             }
         }

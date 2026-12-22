@@ -90,7 +90,10 @@ internal sealed partial class HonuaFeatureService
         return AssignInsertGlobalIds(new GlobalIdEdit(call.Request, call.Layer, services) { Field = field }, batch);
     }
 
-    private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context);
+    private readonly record struct EditCall(Proto.ApplyEditsRequest Request, GrpcLayerContext Layer, ServerCallContext Context)
+    {
+        public bool HidesStoredValues { get; init; }
+    }
 
     // The layer's global-ID field when the caller may see it: not schema-hidden and not masked.
     private static async Task<string?> VisibleGlobalIdFieldAsync(

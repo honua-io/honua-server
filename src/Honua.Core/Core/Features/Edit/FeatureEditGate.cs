@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.AttributeRules;
@@ -16,7 +15,8 @@ public sealed record FeatureEditCheck(MetadataV2Object Resource, FeatureEditHook
 
     public IUnsupportedExpressionSink? UnsupportedExpressions { get; init; }
 
-    public IReadOnlySet<long> PartlyReadableRows { get; init; } = FrozenSet<long>.Empty;
+    // The caller cannot read every field of the rows it updates.
+    public bool HidesStoredValues { get; init; }
 
     public IReadOnlyList<FeatureEditHookRejection> Rejections { get; init; } = [];
 }
@@ -33,12 +33,8 @@ public static partial class FeatureEditGate
     // The usual message can name the subtype or a stored value, which a caller who cannot read that field must not learn.
     public const string UnreadableDomainMessage = "A field value is outside the domain that applies to this feature.";
 
-    public static bool HidesStoredValues(Feature stored)
-        => stored.EditValidationAttributes is { } full &&
-           full.Keys.Except(stored.Attributes.Keys, StringComparer.OrdinalIgnoreCase).Any();
-
     private static string DomainMessage(FeatureEditCheck check, FeatureEditRow row, string message)
-        => row.ObjectId is { } id && check.PartlyReadableRows.Contains(id) ? UnreadableDomainMessage : message;
+        => check.HidesStoredValues && row.Kind == FeatureEditOperationKind.Update ? UnreadableDomainMessage : message;
 
     private static IEnumerable<FeatureEditHookRejection> SubtypeDomainRejections(FeatureEditCheck check)
     {

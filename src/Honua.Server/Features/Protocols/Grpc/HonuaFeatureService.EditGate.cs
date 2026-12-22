@@ -40,8 +40,8 @@ internal sealed partial class HonuaFeatureService
         IReadOnlyDictionary<long, Feature> storedRows)
     {
         var batch = prepared.Batch;
-        var partlyReadable = PartlyReadableRows(storedRows);
         storedRows = ValidationSnapshots(storedRows);
+
         var httpContext = call.Context.GetHttpContext();
         var hooks = httpContext.RequestServices?.GetService<IFeatureEditHooks>() ?? NoOpFeatureEditHooks.Instance;
         var scope = EditScope(call, storedRows);
@@ -49,7 +49,7 @@ internal sealed partial class HonuaFeatureService
         {
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
             Rejections = prepared.Rejections,
-            PartlyReadableRows = partlyReadable,
+            HidesStoredValues = call.HidesStoredValues,
         };
         var rejections = await FeatureEditGate.CheckAsync(hooks, check, call.Context.CancellationToken)
             .ConfigureAwait(false);
@@ -88,7 +88,7 @@ internal sealed partial class HonuaFeatureService
         {
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, snapshots),
             UnsupportedExpressions = new AttributeRuleWarningSink(_logger),
-            PartlyReadableRows = PartlyReadableRows(storedRows),
+            HidesStoredValues = call.HidesStoredValues,
         });
     }
 
@@ -102,9 +102,6 @@ internal sealed partial class HonuaFeatureService
 
     private static Dictionary<long, Feature> ValidationSnapshots(IReadOnlyDictionary<long, Feature> storedRows)
         => storedRows.ToDictionary(static pair => pair.Key, static pair => FeatureEditGate.ValidationSnapshot(pair.Value));
-
-    private static HashSet<long> PartlyReadableRows(IReadOnlyDictionary<long, Feature> storedRows)
-        => storedRows.Where(static pair => FeatureEditGate.HidesStoredValues(pair.Value)).Select(static pair => pair.Key).ToHashSet();
 
     private static void ValidateUniqueUpdateTargets(FeatureEditBatch batch, HashSet<int> invalidUpdates)
     {

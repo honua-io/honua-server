@@ -56,23 +56,70 @@ public sealed partial class GrpcApplyEditsGateTests
         response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeTrue();
     }
 
-    // Under red the subtype's own domain refuses the value; under blue the field's does.
+    // Under red the subtype's own domain refuses the value; under blue, or with no stored subtype, the field's does.
     [UnitTheory]
-    [InlineData("red", "S")]
-    [InlineData("blue", "XL")]
+    [InlineData("red", "red", "S")]
+    [InlineData("blue", "red", "XL")]
+    [InlineData("blue", null, "XL")]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
-    public async Task PartialUpdate_WithAMaskedSubtype_IsRefusedWithoutDescribingIt(string restrictingSubtype, string size)
+    public async Task PartialUpdate_WithAMaskedSubtype_IsRefusedWithoutDescribingIt(
+        string restrictingSubtype, string? storedSubtype, string size)
     {
-        var full = ImmutableDictionary<string, object?>.Empty.Add("name", "stored").Add("color", "red").Add("size", "S");
-        var reader = Substitute.For<IFeatureReader>();
-        reader.GetAsync(Arg.Any<int>(), StoredId, Arg.Any<CancellationToken>()).Returns(
-            Feature.Create(StoredId, null, full.Remove("color")) with { EditValidationAttributes = full });
-        var harness = Harness(reader, SubtypedShirtResource(restrictingSubtype));
+        var visible = ImmutableDictionary<string, object?>.Empty.Add("name", "stored").Add("size", "S");
+        var full = storedSubtype is null ? visible : visible.Add("color", storedSubtype);
+        var harness = MaskedHarness(StoredReader(visible, full), SubtypedShirtResource(restrictingSubtype));
 
         var refused = await CallAsync(harness, RollbackRequest(updates: [Update(size)]));
 
         refused!.Status.Detail.Should().EndWith(FeatureEditGate.UnreadableDomainMessage);
         _written.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_CalculatedUnderAMaskedSubtype_IsRefusedWithoutDescribingIt()
+    {
+        var resource = SubtypedShirtResource("blue") with
+        {
+            AttributeRules =
+            [
+                new MetadataV2AttributeRule
+                {
+                    Name = "calculate-size",
+                    Type = MetadataV2AttributeRuleType.Calculation,
+                    TargetField = "size",
+                    ScriptExpression = "'XL'",
+                    IsEnabled = true,
+                },
+            ],
+        };
+        var visible = ImmutableDictionary<string, object?>.Empty.Add("name", "stored").Add("size", "S");
+        var harness = MaskedHarness(StoredReader(visible, visible.Add("color", "red")), resource);
+
+        var refused = await CallAsync(harness, RollbackRequest(updates: [Update("S")]));
+
+        refused!.Status.Detail.Should().EndWith(FeatureEditGate.UnreadableDomainMessage);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_OfARowWithAnUndeclaredStoredKey_StillExplainsTheRefusal()
+    {
+        var visible = ImmutableDictionary<string, object?>.Empty.Add("name", "stored").Add("color", "red").Add("size", "S");
+        var harness = Harness(StoredReader(visible, visible.Add("dropped", "old")), SubtypedShirtResource("red"));
+
+        var refused = await CallAsync(harness, RollbackRequest(updates: [Update("S")]));
+
+        refused!.Status.Detail.Should().Contain("size").And.NotContain(FeatureEditGate.UnreadableDomainMessage);
+    }
+
+    private static IFeatureReader StoredReader(
+        ImmutableDictionary<string, object?> visible, ImmutableDictionary<string, object?> full)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), StoredId, Arg.Any<CancellationToken>()).Returns(
+            Feature.Create(StoredId, null, visible) with { EditValidationAttributes = full });
+        return reader;
     }
 
     // The stored subtype allows S and refuses XL.

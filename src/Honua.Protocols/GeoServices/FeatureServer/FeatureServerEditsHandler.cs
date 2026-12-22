@@ -2167,11 +2167,10 @@ internal sealed partial class FeatureServerEditsHandler(
             return visibleRejections;
         }
 
-        // The usual message can name the subtype or a stored value, which a caller who cannot read that field must not learn.
         var storedRows = rowBatch.Updates.ToDictionary(row => row.Id, row => Feature.Create(row.Id, null, carriedOver));
         return FeatureEditGate
             .ValidateSubtypeDomains(resource, rowBatch, row => FeatureEditGate.EffectiveAttributes(row, storedRows))
-            .Select(rejection => rejection with { Message = "A field value is outside the domain that applies to this feature." });
+            .Select(rejection => rejection with { Message = FeatureEditGate.UnreadableDomainMessage });
     }
 
     internal static Feature MarkPartialGeoServicesUpdate(Feature edited, bool isPartialUpdate)
