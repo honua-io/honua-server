@@ -111,6 +111,39 @@ public sealed class PostgresGeometryCrsMetricsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ProjectToBufferPlaneAsync_PointsOnBothSidesOfTheAntimeridian_AreAsCloseAsOnTheGround()
+    {
+        var points = new MultiPoint([new Point(179.999, 0), new Point(-179.999, 0)]);
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(new WKBWriter().Write(points), 4326);
+
+        plane.MetersPerUnit.Should().Be(1);
+        new WKBReader().Read(plane.Wkb).EnvelopeInternal.Width.Should().BeApproximately(222.6, 1);
+    }
+
+    [Fact]
+    public async Task ProjectToBufferPlaneAsync_PlanarOnWebMercator_MeasuresGroundMetres()
+    {
+        var center = GeodesicTestOracle.LonLatToWebMercator(-122, 60);
+        var line = new LineString([new Coordinate(center.X, center.Y), new Coordinate(center.X + 200, center.Y)]);
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(new WKBWriter().Write(line), 3857);
+
+        new WKBReader().Read(plane.Wkb).Length.Should().BeApproximately(100, 1);
+    }
+
+    [Fact]
+    public async Task ProjectToBufferPlaneAsync_ProjectedInFeet_KeepsTheInputAndReportsItsUnit()
+    {
+        var wkb = new WKBWriter().Write(new Point(6_000_000, 2_000_000));
+
+        var plane = await _service!.ProjectToBufferPlaneAsync(wkb, 2227);
+
+        plane.Wkb.Should().Equal(wkb);
+        plane.MetersPerUnit.Should().BeApproximately(1200d / 3937d, 1e-9);
+    }
+
+    [Fact]
     public async Task AreaAsync_WebMercatorSquareOfOneGroundKilometre_IsOneMillionSquareMetres()
     {
         var south = GeodesicTestOracle.LonLatToWebMercator(0, 45);
