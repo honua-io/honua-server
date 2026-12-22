@@ -380,11 +380,7 @@ internal sealed partial class GeoservicesImportService
             return null;
         }
 
-        var query = new RelationshipPartnerQuery(
-            record,
-            record.Metadata["relationshipId"],
-            isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin",
-            missingKey);
+        var query = CreatePartnerQuery(record, isOrigin, missingKey);
         var matches = relationshipIndices
             .Where(otherIndex => otherIndex != index)
             .Select(otherIndex => classifications[otherIndex])
@@ -404,11 +400,25 @@ internal sealed partial class GeoservicesImportService
         };
     }
 
-    private sealed record RelationshipPartnerQuery(
-        MigrationFidelityClassificationRecord Record,
-        string RelationshipId,
-        string PartnerRole,
-        string KeyName);
+    private static RelationshipPartnerQuery CreatePartnerQuery(
+        MigrationFidelityClassificationRecord record,
+        bool isOrigin,
+        string keyName)
+        => new()
+        {
+            Record = record,
+            RelationshipId = record.Metadata["relationshipId"],
+            PartnerRole = isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin",
+            KeyName = keyName
+        };
+
+    private sealed record RelationshipPartnerQuery
+    {
+        public required MigrationFidelityClassificationRecord Record { get; init; }
+        public required string RelationshipId { get; init; }
+        public required string PartnerRole { get; init; }
+        public required string KeyName { get; init; }
+    }
 
     private static bool IsMatchingPartnerRelationship(
         RelationshipPartnerQuery query,

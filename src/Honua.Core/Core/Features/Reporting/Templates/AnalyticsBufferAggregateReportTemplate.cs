@@ -87,7 +87,7 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(new(distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea))
+            DeterministicText = BuildDeterministicSummary(new() { Distance = distance, Unit = unit, Dissolve = dissolve, BufferedCount = bufferedCount, DissolvedCount = dissolvedCount, TotalArea = totalArea })
         };
 
         return new AnalysisReportDraft
@@ -102,35 +102,36 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         };
     }
 
-    private sealed record BufferSummaryMetrics(
-        double? Distance,
-        string? Unit,
-        string? Dissolve,
-        double? BufferedCount,
-        double? DissolvedCount,
-        double? TotalArea);
+    private sealed record BufferSummaryMetrics
+    {
+        public double? Distance { get; init; }
+        public string? Unit { get; init; }
+        public string? Dissolve { get; init; }
+        public double? BufferedCount { get; init; }
+        public double? DissolvedCount { get; init; }
+        public double? TotalArea { get; init; }
+    }
 
     private static string BuildDeterministicSummary(BufferSummaryMetrics metrics)
     {
-        var (distance, unit, dissolve, bufferedCount, dissolvedCount, totalArea) = metrics;
-        var unitLabel = unit ?? "not recorded";
-        var distancePhrase = distance is { } d
-            ? (unit is null
+        var unitLabel = metrics.Unit ?? "not recorded";
+        var distancePhrase = metrics.Distance is { } d
+            ? (metrics.Unit is null
                 ? $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} (unit not recorded)"
-                : $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} {unit}")
+                : $"a buffer of {TemplateBuildHelpers.FormatNumber(d)} {metrics.Unit}")
             : $"a buffer (distance unrecorded; unit {unitLabel})";
 
-        var bufferedPhrase = bufferedCount is { } bc
+        var bufferedPhrase = metrics.BufferedCount is { } bc
             ? $"buffered {bc.ToString("N0", CultureInfo.InvariantCulture)} feature(s)"
             : "buffered the input features";
 
-        var dissolvedPhrase = dissolvedCount is { } dc
+        var dissolvedPhrase = metrics.DissolvedCount is { } dc
             ? $"and dissolved them into {dc.ToString("N0", CultureInfo.InvariantCulture)} group(s)"
-            : bool.TryParse(dissolve, out var dissolveFlag)
+            : bool.TryParse(metrics.Dissolve, out var dissolveFlag)
                 ? (dissolveFlag ? "with dissolution enabled (group count not recorded)" : "without dissolution")
                 : "(dissolution status not recorded)";
 
-        var areaPhrase = totalArea is { } area
+        var areaPhrase = metrics.TotalArea is { } area
             ? $"covering {TemplateBuildHelpers.FormatNumber(area)} m²"
             : null;
 
