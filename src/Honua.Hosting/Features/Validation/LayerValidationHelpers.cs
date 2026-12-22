@@ -411,7 +411,7 @@ internal static partial class LayerValidationHelpers
         return bestEnabled ?? firstVisible;
     }
 
-    private static bool MatchesCollectionCandidate(
+    public static bool MatchesCollectionCandidate(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
         string collectionId)

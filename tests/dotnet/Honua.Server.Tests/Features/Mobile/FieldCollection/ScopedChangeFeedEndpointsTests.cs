@@ -158,6 +158,40 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
         options.MaxPageSize.Should().Be(200);
     }
 
+    public sealed record PageSizeResolutionCase
+    {
+        public required string MaxPageSize { get; init; }
+        public string? DefaultPageSize { get; init; }
+        public required int ExpectedDefault { get; init; }
+        public required int ExpectedMax { get; init; }
+    }
+
+    public static TheoryData<PageSizeResolutionCase> PageSizeResolutionCases => new()
+    {
+        new() { MaxPageSize = "50", DefaultPageSize = null, ExpectedDefault = 50, ExpectedMax = 50 },
+        new() { MaxPageSize = "50", DefaultPageSize = "80", ExpectedDefault = 50, ExpectedMax = 50 },
+        new() { MaxPageSize = "0", DefaultPageSize = null, ExpectedDefault = 100, ExpectedMax = 1000 },
+        new() { MaxPageSize = "200", DefaultPageSize = "-1", ExpectedDefault = 100, ExpectedMax = 200 },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(PageSizeResolutionCases))]
+    public void ResolveOptions_PageSizesThatDisagree_YieldAUsableFeed(PageSizeResolutionCase scenario)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["FieldCollection:ChangeFeed:MaxPageSize"] = scenario.MaxPageSize,
+                ["FieldCollection:ChangeFeed:DefaultPageSize"] = scenario.DefaultPageSize
+            })
+            .Build();
+
+        var options = ScopedChangeFeedEndpoints.ResolveOptions(config);
+
+        options.DefaultPageSize.Should().Be(scenario.ExpectedDefault);
+        options.MaxPageSize.Should().Be(scenario.ExpectedMax);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
     public async Task AccessEvaluator_LayerWithJsonFieldAndSrid_PopulatesSecuredQuery()

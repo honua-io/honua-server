@@ -5883,7 +5883,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.ListReplicas_AfterCreate_ReturnsRegisteredReplica",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.ListReplicas_ForUnknownService_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.ListReplicas_WhenNoneRegistered_ReturnsEmptyCollection",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.ListReplicas_WithoutAdminAuthorization_IsRejected"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.ListReplicas_WithoutAdminAuthorization_IsRejected",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -5903,7 +5904,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaConflictReviewEndpointTests.GetReplica_WhenLastSyncIsStale_ReportsExpiredStatus",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.GetReplica_ForRegisteredReplica_ReturnsDetail",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.GetReplica_ForUnknownReplica_ReturnsNotFound",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.GetReplica_WithoutAdminAuthorization_IsRejected"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.GetReplica_WithoutAdminAuthorization_IsRejected",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -13943,7 +13945,9 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.CreateReplica_UnsupportedDataFormat_ReturnsHttp400WithEsriErrorEnvelope",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaSyncTests.Replicas_AfterCreateAndUnregister_ReflectsLiveRegistryImmediately",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicationTests.Replicas_WhenReplicaExists_ReturnsReplicaList",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaOwnershipEndpointTests.Replicas_AreScopedToTheirOwningPrincipal"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaOwnershipEndpointTests.Replicas_AreScopedToTheirOwningPrincipal",
+        "Honua.Server.Tests.Realtime.PostgresReplicaStoreDurabilityTests.ListByService_IgnoresTheCaseOfTheServiceName"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-server",
@@ -13961,6 +13965,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.CreateReplica_GeometryLayerQueriesAndReplicaSR_ScopeDataDeltasAndReplicaInfo",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicationTests.ReplicaInfo_PerLayerReplica_EmitsLayerServerGensAsArray",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicationTests.ReplicaInfo_WhenReplicaExists_ReturnsReplicaMetadata",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaManagementEndpointTests.Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ReplicaOwnershipEndpointTests.Replicas_AreScopedToTheirOwningPrincipal"
       ],
       "security_tests": [],
@@ -16135,6 +16140,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_ZoomedOutRenders_DrawTheFeature",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterPublish_IsDrawn",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterTileWasServed_IsDrawn",
         "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsWmtsEndpointTests.GetCapabilities_LayerExtentCannotBeComputed_OmitsLayerAndAdminListsWmtsOmission",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicFeatureInfoHiddenFieldTests.Wmts_GetFeatureInfo_OmitsHiddenFields",
@@ -19424,6 +19430,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.VectorTile_RowInsertedAfterTileWasServed_IsIncluded",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.MVT_GetTile_ShouldReturnProtobuf",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
         "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateProtocols_DisableFeatureServer_BlocksLayerTiles",
@@ -20428,7 +20435,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupLifecycle_MembershipChanges_SyncRoles",
-        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_OverlongPersistedFields_ReturnInvalidValue"
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_OverlongPersistedFields_ReturnInvalidValue",
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.PatchGroup_MemberValueShapes_AreAppliedOrRefused"
       ],
       "security_tests": [],
       "proof_ledger_surface": "scim-provisioning",
@@ -22637,6 +22645,7 @@
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithEmptyFile_Returns400",
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithInvalidTiffHeader_Returns415",
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithValidTiffHeader_AcceptsFormat",
+        "Honua.Server.Tests.Import.ImportEndpointDisconnectIdempotencyTests.Raster_ClientDisconnectsAfterTheImportCommits_RetryReplaysTheFirstAnswer",
         "Honua.Server.Tests.Import.ImportUploadIdempotencyTests.Raster_RetriedWithSameKey_ImportsOnce",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_AbovePixelCeiling_Returns413NamingTheLimit",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_PngWithSridButNoWorldFile_Returns400",
@@ -22857,6 +22866,7 @@
         "Honua.Server.Tests.Import.ImportAuthorizationParityTests.BearerAdminGrant_ScopeCanOnlyNarrowBothImportTransports",
         "Honua.Server.Tests.Import.ImportAuthorizationParityTests.ImportAuthority_RealTransportTenCaseMatrix_MatchesRestAdminWriteContract",
         "Honua.Server.Tests.Import.ImportEndpointBackgroundRefusalTests.ForcedBackgroundImport_OnHostWithoutRunner_ReturnsTyped503BeforeStaging",
+        "Honua.Server.Tests.Import.ImportEndpointDisconnectIdempotencyTests.Upload_AnswerLostAfterTheRowsCommitted_RetryWithTheSameKeyDoesNotAppendAgain",
         "Honua.Server.Tests.Import.ImportEndpointDurableRunnerWithoutRedisTests.UploadImport_ForcedBackgroundOnHostWithoutRedis_SucceedsOnDurableRunnerAndRowsAreReadable",
         "Honua.Server.Tests.Import.ImportEndpointLoadModeTests.Upload_SameFileTwiceWithAppendStated_DoublesTheRowsAndReportsTheAppend",
         "Honua.Server.Tests.Import.ImportEndpointLoadModeTests.Upload_SameFileTwiceWithNoLoadMode_RefusesTheSecondAndKeepsTheRows",
@@ -22948,6 +22958,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Import.ImportEndpointDisconnectIdempotencyTests.UploadObject_ClientDisconnectsAfterTheRowsCommit_RetryReplaysTheFirstAnswer",
+        "Honua.Server.Tests.Import.ImportEndpointDisconnectIdempotencyTests.UploadObject_SameKeyAfterTheObjectWasReplaced_AppendsTheNewContent",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFileFromObjectStore_WithARawSourceUri_IsRefused",
         "Honua.Server.Tests.Import.ImportEndpointTests.ImportFileFromObjectStore_WithAnUnknownConnection_ReturnsNotFound",
         "Honua.Server.Tests.Import.UploadRequestHandlingTests.JsonImport_PropertyNotUnderstood_IsRefusedNamingTheField"
@@ -25775,6 +25787,7 @@
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedUpdateRejectedByConstraintRule_DoesNotWriteCompletion",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedUpdate_StampsEditorTracking",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedValueOutsideFieldDomain_DoesNotWriteCompletion",
+        "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedValue_IsJudgedByTheStoredSubtypesDomain",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedWriteFails_RollsBackFeatureAndOutbox",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MappedWriteback_RunsAfterEditHooksOnlyWhenWriteCommits",
         "Honua.Server.Tests.Features.Assets.WorkTaskCompletionTests.Complete_MixedReadyAndPendingAttachments_RollsBackPartialClaims",
@@ -28268,6 +28281,8 @@
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.WritableFeatureGuard_PublicPathsWithoutWriteToken_RequireAuthorization",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaDeliveryWindowTests.CreateReplica_ScopeLargerThanQueryAndChangeLimits_DeliversEveryFeatureInBoundedWindows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaDeliveryWindowTests.SynchronizeReplica_BacklogLargerThanChangeLimit_AdvancesInWindowsAndConverges",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaDeliveryWindowTests.SynchronizeReplica_RetryFromAnOlderGenerationWithALargeBacklog_ReportsOnlyTheGenerationItDelivered",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaDeliveryWindowTests.SynchronizeReplica_UploadBetweenRetriedWindows_DoesNotReportAnUndeliveredGeneration",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.CreateReplica_GeometryLayerQueriesAndReplicaSR_ScopeDataDeltasAndReplicaInfo",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaEsriParityTests.SynchronizeReplica_UpdateAcrossTheScopeBoundary_DeletesRowsThatLeftTheScope",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerReplicaMaskedFieldEditTests.ResolveConflict_AcceptClientOnRowWithMaskedField_Applies",
@@ -28415,6 +28430,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.WritableFeatureGuard_PublicPathsWithoutWriteToken_RequireAuthorization",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertAgainstALayerHoldingTheKeyTwice_IsRefusedNamingTheKey",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertOnAFloatField_UpdatesTheEqualKeyAndAddsTheNeighbouringOne",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertOnALayerPublishedFromASourceTable_IsRefusedBeforeAnyKeyLookup",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAppendUpsertTests.Append_UpsertWithANewKeyTwiceInOneBatch_IsRefusedNamingTheKeyAndAddsNothing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.LayerAppend_InvalidEditsJson_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerMaintenanceTests.LayerAppend_MissingEdits_ReturnsBadRequest",
@@ -30720,6 +30737,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithAdminDisplayName_GrantsRoleAndRejectsCaseDuplicate",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.CreateGroup_WithMembers_MapsRoleToMembers",
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_MemberWithoutAReadableValue_ReturnInvalidValueAndKeepTheMembers",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_OverlongPersistedFields_ReturnInvalidValue"
       ],
       "security_tests": [
@@ -33468,6 +33486,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupLifecycle_MembershipChanges_SyncRoles",
+        "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_MemberWithoutAReadableValue_ReturnInvalidValueAndKeepTheMembers",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.GroupWrites_OverlongPersistedFields_ReturnInvalidValue",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.ReplaceGroup_DuplicateDisplayName_ReturnsConflict"
       ],

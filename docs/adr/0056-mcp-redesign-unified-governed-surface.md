@@ -26,8 +26,8 @@ updated 2026-12-21).
 >   (`honua://catalog/features`). No stdio transport lives in this repo.
 > - Legacy `MapsPrefix` (`honua://maps/`) and `AppsPrefix` (`honua://apps/`)
 >   constants still exist in `McpResourceUris.cs` pending cleanup.
-> - Historical `ADR-0026` references below are superseded by
->   [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).
+> - `ADR-0026`, referenced below, is not restored. [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md)
+>   retired the app-building tools it described.
 
 This ADR is the **decomposition / implementation plan** for the MCP
 redesign epic [#1948](https://github.com/honua-io/honua-server/issues/1948). It

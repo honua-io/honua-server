@@ -15,8 +15,11 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
     private static readonly FrozenSet<string> CodesWithSafeMessages = FrozenSet.Create(
         StringComparer.Ordinal,
         ImportFailureCodes.TargetIdsExhausted,
+        ImportFailureCodes.SourceUnreadable,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
+        ImportValidationErrorCodes.EmptyDataset,
+        ImportValidationErrorCodes.InvalidGeoJson,
         ImportValidationErrorCodes.TargetSchemaNotOperational);
 
     public static BackgroundImportFailure From(ImportResult result) => result.ErrorCode switch
