@@ -62,7 +62,8 @@ internal sealed partial class CoordinatedReleaseReconciler(
                 ? await UnwindAsync(operation, token).ConfigureAwait(false)
                 : await AdvanceForwardAsync(operation, token).ConfigureAwait(false);
 
-            if (!ReferenceEquals(updated, operation) && !Equals(updated, operation))
+            updated = updated with { TransientFailureSince = null };
+            if (!Equals(updated, operation))
             {
                 await PersistProgressAsync(operation, updated, token).ConfigureAwait(false);
             }
@@ -70,10 +71,18 @@ internal sealed partial class CoordinatedReleaseReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!callerCancellation.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            if (ReleaseReconciliationTransientErrors.ShouldDefer(ex, callerCancellation, reconciliationCancellation))
+            if (ReleaseReconciliationTransientErrors.MayRetry(ex, reconciledVersion))
+            {
                 Log.CoordinatedReleaseDeferred(logger, operationId, ex.GetType().Name);
+                await ReleaseReconciliationTransientErrors
+                    .RecordDeferralAsync(workflowStore, reconciledVersion, reconciliationCancellation.Token)
+                    .ConfigureAwait(false);
+            }
             else
+            {
                 await MarkFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
+            }
+
             throw;
         }
     }

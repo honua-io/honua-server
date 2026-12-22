@@ -602,8 +602,12 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         }
 
+        // An accepted rollback whose provider call failed transiently still has to reach the provider.
+        var awaitsProviderEvidence = current.Status == WorkflowOperationStatus.RollbackRequested &&
+            !HasPendingRollbackRetry(previous);
         if (string.IsNullOrWhiteSpace(rollbackReason) ||
-            current.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack)
+            awaitsProviderEvidence ||
+            current.Status == WorkflowOperationStatus.RolledBack)
         {
             return current;
         }
@@ -634,9 +638,9 @@ internal sealed partial class DeployWorkflowReconciler(
         //     persistently-failing rollback still pages loudly rather than looping forever.
         //
         // Progress statuses (RollbackRequested/RolledBack) fall through to the success path below.
-        var rollbackTerminallyFailed = rollbackObservation.Status
+        var rollbackTerminallyFailed = !rollbackObservation.IsTransientFailure && rollbackObservation.Status
             is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired;
-        var rollbackInProgress = rollbackObservation.Status
+        var rollbackInProgress = !rollbackObservation.IsTransientFailure && rollbackObservation.Status
             is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack;
         var rollbackTransientlyFailed = !rollbackTerminallyFailed && !rollbackInProgress;
 
@@ -645,9 +649,7 @@ internal sealed partial class DeployWorkflowReconciler(
             // Count this cycle's transient failure. The attempt budget is carried in the deploy spec
             // parameters (mirroring the telemetry breach-streak pattern) so it survives to the next
             // reconcile without a separate store. While there is retry budget remaining we keep the
-            // operation in a re-drivable non-terminal status (Reconciling) — the RollbackRequested
-            // guard above only short-circuits RollbackRequested/RolledBack, so Reconciling re-enters
-            // RollbackAsync next cycle and the transient blip self-heals.
+            // operation non-terminal with its attempt count, which re-enters RollbackAsync next cycle.
             var attempts = ReadRollbackAttempts(deploySpec) + 1;
             var budget = ResolveRollbackRetryBudget(deploySpec);
             var transientDetail = rollbackObservation.Message ?? rollbackReason;
@@ -658,7 +660,9 @@ internal sealed partial class DeployWorkflowReconciler(
             {
                 return current with
                 {
-                    Status = WorkflowOperationStatus.Reconciling,
+                    Status = current.Status == WorkflowOperationStatus.RollbackRequested
+                        ? WorkflowOperationStatus.RollbackRequested
+                        : WorkflowOperationStatus.Reconciling,
                     UpdatedAt = updatedAt,
                     CompletedAt = null,
                     ProviderOperationId = rollbackObservation.ProviderOperationId ?? current.ProviderOperationId,
@@ -781,7 +785,9 @@ internal sealed partial class DeployWorkflowReconciler(
             return current with { Deploy = WithoutProtection(WithoutRollbackAttempts(current.Deploy)) };
         }
 
-        if (observation.Status != WorkflowOperationStatus.RollbackRequested)
+        // The bound follows the preserved rollback intent, so a backend that keeps reporting a forward
+        // status cannot hold the operation open indefinitely.
+        if (current.Status != WorkflowOperationStatus.RollbackRequested)
         {
             return current;
         }
@@ -1056,7 +1062,7 @@ internal sealed partial class DeployWorkflowReconciler(
         return DefaultRollbackRetryBudget;
     }
 
-    private static DeployOperationSpec WithRollbackAttempts(DeployOperationSpec spec, int attempts)
+    internal static DeployOperationSpec WithRollbackAttempts(DeployOperationSpec spec, int attempts)
         => spec with
         {
             Parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal)
@@ -1086,7 +1092,7 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         };
 
-    private static DeployOperationSpec WithoutRollbackAttempts(DeployOperationSpec spec)
+    internal static DeployOperationSpec WithoutRollbackAttempts(DeployOperationSpec spec)
     {
         if (!spec.Parameters.ContainsKey(RollbackTransientAttemptsParameterKey) &&
             !spec.Parameters.ContainsKey(RollbackObservationStartedAtParameterKey))

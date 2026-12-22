@@ -9,11 +9,11 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.U12ControlPlaneTestFixtures;
+using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.ReleaseRecoveryTestFixtures;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class U12ReleaseWorkflowRegressionTests
+public sealed class ReleaseReconciliationRecoveryTests
 {
     [UnitTest]
     public async Task CoordinatedMetadataRollbackAsync_ConcurrentAdvance_PreservesMetadataAndUsesCas()
@@ -54,6 +54,87 @@ public sealed class U12ReleaseWorkflowRegressionTests
         stored.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
         stored.MetadataRelease!.CurrentStage.Should().Be(MetadataReleaseStage.Failed);
         harness.UnconditionalSetCalls.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task CoordinatedMetadataRollbackAsync_FailedChild_ClaimsRollbackSoTheContainerCanUnwind()
+    {
+        var harness = new RecordingWorkflowHarness();
+        const string childId = "meta-child-failed";
+        await harness.Store.TryCreateAsync(CreateMetadataOperation(childId, WorkflowOperationStatus.Failed, MetadataReleaseStage.Failed) with
+        {
+            CompletedAt = DateTimeOffset.UtcNow
+        });
+        var reconciler = Substitute.For<IMetadataReleaseOperationReconciler>();
+
+        await new CoordinatedMetadataStepExecutor(null!, reconciler, [harness.Store]).RollbackAsync(childId);
+
+        var stored = (await harness.Store.GetAsync(childId))!;
+        stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        stored.CompletedAt.Should().BeNull();
+        await reconciler.Received(1).ReconcileMetadataReleaseAsync(childId, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task MetadataReleaseReconciler_SloWatchHitsPermanentDatabaseError_RequestsRollback()
+    {
+        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: false), transientFailureSince: null);
+
+        stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+    }
+
+    [UnitTest]
+    public async Task MetadataReleaseReconciler_SloWatchKeepsFailingTransientlyPastTheRetryLimit_RequestsRollback()
+    {
+        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: true), PastRetryLimit());
+
+        stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        stored.TransientFailureSince.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task MetadataReleaseReconciler_SloWatchFailsTransiently_StartsTheRetryWindowAndKeepsTheRevision()
+    {
+        var stored = await RunFailingSloWatchAsync(new ProviderDatabaseException(isTransient: true), transientFailureSince: null);
+
+        stored.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        stored.TransientFailureSince.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task CoordinatedReleaseReconciler_KeepsFailingTransientlyPastTheRetryLimit_RequiresManualIntervention()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var op = CreateCoordinatedOperation("coord-retry-limit") with { TransientFailureSince = PastRetryLimit() };
+        await harness.Store.TryCreateAsync(op);
+        var container = Substitute.For<ICoordinatedContainerStepExecutor>();
+        container.ObserveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<CoordinatedStepResult>>(_ => throw new HttpRequestException("still unreachable"));
+        var reconciler = new CoordinatedReleaseReconciler(
+            harness.Store, container, Substitute.For<ICoordinatedMetadataStepExecutor>(), NullLogger<CoordinatedReleaseReconciler>.Instance);
+
+        await ((Func<Task>)(() => reconciler.ReconcileCoordinatedReleaseAsync(op.OperationId))).Should().ThrowAsync<HttpRequestException>();
+
+        (await harness.Store.GetAsync(op.OperationId))!.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
+    }
+
+    [UnitTest]
+    public async Task CoordinatedReleaseReconciler_PassCompletesAfterTransientFailure_ClearsTheRetryWindow()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var op = CreateCoordinatedOperation("coord-recovered") with { TransientFailureSince = DateTimeOffset.UtcNow.AddMinutes(-5) };
+        await harness.Store.TryCreateAsync(op);
+        var container = Substitute.For<ICoordinatedContainerStepExecutor>();
+        container.ObserveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new CoordinatedStepResult { Outcome = CoordinatedStepOutcome.Pending });
+
+        await new CoordinatedReleaseReconciler(
+                harness.Store, container, Substitute.For<ICoordinatedMetadataStepExecutor>(), NullLogger<CoordinatedReleaseReconciler>.Instance)
+            .ReconcileCoordinatedReleaseAsync(op.OperationId);
+
+        var stored = (await harness.Store.GetAsync(op.OperationId))!;
+        stored.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        stored.TransientFailureSince.Should().BeNull();
     }
 
     [UnitTest]
@@ -211,6 +292,40 @@ public sealed class U12ReleaseWorkflowRegressionTests
         var stored = (await harness.Store.GetAsync(op.OperationId))!;
         stored.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         stored.MetadataRelease!.CurrentStage.Should().Be(MetadataReleaseStage.RollbackRequested);
+    }
+
+    private static DateTimeOffset PastRetryLimit()
+        => DateTimeOffset.UtcNow - ReleaseReconciliationTransientErrors.RetryLimit - TimeSpan.FromMinutes(1);
+
+    private static async Task<WorkflowOperationRecord> RunFailingSloWatchAsync(Exception smokeFailure, DateTimeOffset? transientFailureSince)
+    {
+        var harness = new RecordingWorkflowHarness();
+        var op = CreateMetadataOperation("meta-slo-database", WorkflowOperationStatus.Reconciling, MetadataReleaseStage.SloWatch) with
+        {
+            TransientFailureSince = transientFailureSince
+        };
+        await harness.Store.TryCreateAsync(op);
+        var activator = Substitute.For<IMetadataReleaseActivator>();
+        activator.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(CreateMinimalSnapshot(2, "etag-2"));
+        var smoke = Substitute.For<IMetadataReleaseSmokeChecker>();
+        smoke.RunAsync(Arg.Any<MetadataReleaseExecutionPlan>(), Arg.Any<MetadataReleaseSmokeRequest>(), Arg.Any<CancellationToken>())
+            .Returns<Task<MetadataReleaseSmokeResult>>(_ => throw smokeFailure);
+        try
+        {
+            await CreateMetadataReconciler(harness.Store, new ReconcilerDeps { Activator = activator, Smoke = smoke })
+                .ReconcileMetadataReleaseAsync(op.OperationId);
+        }
+        catch (ProviderDatabaseException deferred)
+        {
+            deferred.Should().BeSameAs(smokeFailure);
+        }
+
+        return (await harness.Store.GetAsync(op.OperationId))!;
+    }
+
+    private sealed class ProviderDatabaseException(bool isTransient) : System.Data.Common.DbException("provider error")
+    {
+        public override bool IsTransient { get; } = isTransient;
     }
 
     private static void InstallConcurrentMetadataAdvance(RecordingWorkflowHarness harness, string childId)

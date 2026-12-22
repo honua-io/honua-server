@@ -284,12 +284,13 @@ internal sealed class CoordinatedMetadataStepExecutor(
     {
         // Flip the metadata operation into RollbackRequested using optimistic concurrency so it
         // reactivates the prior revision and executes the inverse script without clobbering updates.
+        // A failed child is claimed too: settling it as rolled back is what lets the container unwind.
         const int maxClaimAttempts = 5;
         for (var attempt = 0; attempt < maxClaimAttempts; attempt++)
         {
             var metadata = await _workflowStore!.GetAsync(childOperationId, cancellationToken).ConfigureAwait(false);
             if (metadata is null || metadata.MetadataRelease is null
-                || metadata.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired)
+                || metadata.Status == WorkflowOperationStatus.ManualInterventionRequired)
             {
                 return false;
             }
@@ -303,6 +304,7 @@ internal sealed class CoordinatedMetadataStepExecutor(
             {
                 Status = WorkflowOperationStatus.RollbackRequested,
                 UpdatedAt = DateTimeOffset.UtcNow,
+                CompletedAt = null,
                 CurrentPhase = "Coordinated rollback unwinding the metadata/schema step.",
                 MetadataRelease = metadata.MetadataRelease with { CurrentStage = MetadataReleaseStage.RollbackRequested }
             };

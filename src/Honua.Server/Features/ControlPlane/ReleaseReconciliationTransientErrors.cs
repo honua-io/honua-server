@@ -3,37 +3,50 @@
 
 using System.Data.Common;
 using System.Net.Sockets;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.ControlPlane;
 
 internal static class ReleaseReconciliationTransientErrors
 {
-    public static bool ShouldDefer(Exception exception, CancellationToken callerCancellation, CancellationTokenSource reconciliationCancellation)
-        => callerCancellation.IsCancellationRequested || reconciliationCancellation.IsCancellationRequested
-            ? IsTransientInfrastructure(exception)
-            : IsTransient(exception);
+    internal static readonly TimeSpan RetryLimit = TimeSpan.FromMinutes(30);
+
+    public static bool MayRetry(Exception exception, WorkflowOperationRecord? operation)
+        => IsTransient(exception) &&
+            (operation?.TransientFailureSince is not { } since || DateTimeOffset.UtcNow - since < RetryLimit);
+
+    public static async Task RecordDeferralAsync(
+        IWorkflowOperationStore workflowStore,
+        WorkflowOperationRecord? operation,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested || operation is null or { TransientFailureSince: not null })
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            await workflowStore
+                .TrySetAsync(operation with { TransientFailureSince = now, UpdatedAt = now }, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsTransient(ex))
+        {
+            // The store is unavailable too, so the retry window starts on a later pass.
+        }
+    }
 
     public static bool IsTransient(Exception exception)
         => exception switch
         {
-            OperationCanceledException => true,
             AggregateException aggregate => aggregate.InnerExceptions.Any(IsTransient),
-            _ => IsTransientCore(exception) || (exception.InnerException is { } inner && IsTransient(inner))
+            // The provider's own verdict separates an outage from a permanent error such as a missing column.
+            DbException database => database.IsTransient,
+            OperationCanceledException or TimeoutException or SocketException or HttpRequestException
+                or IOException or DeployProviderTransientException => true,
+            _ => exception.InnerException is { } inner && IsTransient(inner)
         };
-
-    public static bool IsTransientInfrastructure(Exception exception)
-        => exception switch
-        {
-            AggregateException aggregate => aggregate.InnerExceptions.Any(IsTransientInfrastructure),
-            _ => IsTransientCore(exception) || (exception.InnerException is { } inner && IsTransientInfrastructure(inner))
-        };
-
-    private static bool IsTransientCore(Exception exception)
-        => exception is TimeoutException
-            or SocketException
-            or HttpRequestException
-            or IOException
-            or DbException
-            or DeployProviderTransientException;
 }

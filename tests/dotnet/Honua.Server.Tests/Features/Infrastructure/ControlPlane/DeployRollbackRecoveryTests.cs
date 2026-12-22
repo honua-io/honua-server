@@ -10,11 +10,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
-using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.U12ControlPlaneTestFixtures;
+using static Honua.Server.Tests.Features.Infrastructure.ControlPlane.ReleaseRecoveryTestFixtures;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class U12DeployRestoreRegressionTests
+public sealed class DeployRollbackRecoveryTests
 {
     [UnitTest]
     public async Task DurableRestoreReconcileAsync_ReleaseCellThrowsAfterSucceeded_KeepsSucceeded()
@@ -75,6 +75,68 @@ public sealed class U12DeployRestoreRegressionTests
         updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         updated.CurrentPhase.Should().Contain("retry");
         updated.ErrorMessage.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTest]
+    public async Task RequestRollbackAsync_TransientProviderFailure_IsReDrivenByTheReconciler()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("aws-lambda-gitops");
+        backend.TargetKind.Returns(DeployTargetKind.AwsLambda);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
+        backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, Message = "Alias still serves the candidate." });
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(
+            new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." },
+            new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." },
+            new DeployObservation { Status = WorkflowOperationStatus.RolledBack, ObservedRevision = "sha256:old" });
+        var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
+        var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-redrive", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
+        await harness.Store.TryCreateAsync(operation);
+        await CreateDeployService(harness.Store, backend, registry).RequestRollbackAsync(operation.OperationId, "alice", "bad deploy");
+        var reconciler = new DeployWorkflowReconciler(
+            harness.Store, registry, [backend], Substitute.For<IDeployTelemetrySignalEvaluator>(), NullLogger<DeployWorkflowReconciler>.Instance);
+
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+        (await harness.Store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        (await harness.Store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.RolledBack);
+        await backend.Received(3).RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task DeployReconciler_ForwardStatusOutlastsTheRollbackTimeout_RequiresManualIntervention()
+    {
+        var harness = new RecordingWorkflowHarness();
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("honua-gitops-kubernetes");
+        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
+        backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployObservation { Status = WorkflowOperationStatus.Succeeded, ObservedRevision = "sha256:new" });
+        var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-stuck", TargetId = "k8s-prod", Kind = DeployTargetKind.Kubernetes, Backend = "honua-gitops-kubernetes", Status = WorkflowOperationStatus.RollbackRequested });
+        await harness.Store.TryCreateAsync(operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                Parameters = new Dictionary<string, string>
+                {
+                    [DeployWorkflowReconciler.RollbackObservationStartedAtParameterKey] = DateTimeOffset.UtcNow.AddHours(-1).ToString("O")
+                }
+            }
+        });
+
+        await new DeployWorkflowReconciler(
+                harness.Store,
+                CreateTargetRegistry("k8s-prod", DeployTargetKind.Kubernetes, "honua-gitops-kubernetes"),
+                [backend],
+                Substitute.For<IDeployTelemetrySignalEvaluator>(),
+                NullLogger<DeployWorkflowReconciler>.Instance)
+            .ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        (await harness.Store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
     [UnitTest]

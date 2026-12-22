@@ -15,7 +15,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-internal static class U12ControlPlaneTestFixtures
+internal static class ReleaseRecoveryTestFixtures
 {
     public const string NewField = "owner_email";
 

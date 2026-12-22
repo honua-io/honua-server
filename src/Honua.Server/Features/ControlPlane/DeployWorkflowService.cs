@@ -1112,6 +1112,7 @@ internal sealed partial class DeployWorkflowService
                     CompletedAt = null,
                     CurrentPhase = RollbackSubmissionPendingPhase,
                     ErrorMessage = null,
+                    Deploy = DeployWorkflowReconciler.WithoutRollbackAttempts(operation.Deploy),
                     Audit = operation.Audit with
                     {
                         RequestedBy = requestedBy ?? operation.Audit.RequestedBy,
@@ -1186,11 +1187,15 @@ internal sealed partial class DeployWorkflowService
                 ?? (observation.IsTransientFailure
                     ? "Rollback provider submission encountered a transient error and will be retried."
                     : $"Rollback backend returned unexpected status '{observation.Status}'; retry is allowed."),
-            Deploy = DeployWorkflowReconciler.WithProtectionPhase(
-                rollbackClaim.Deploy!,
-                DeployProtectionPhase.Recovering,
-                "rollback-retry-pending")
+            Deploy = PendingRollbackRetry(rollbackClaim.Deploy!)
         };
+
+    // The recorded attempt makes the reconciler re-drive the provider rollback on its bounded budget.
+    private static DeployOperationSpec PendingRollbackRetry(DeployOperationSpec deploy)
+        => DeployWorkflowReconciler.WithProtectionPhase(
+            DeployWorkflowReconciler.WithRollbackAttempts(deploy, 1),
+            DeployProtectionPhase.Recovering,
+            "rollback-retry-pending");
 
     private static WorkflowOperationRecord BuildConfirmedRollbackRecord(
         WorkflowOperationRecord rollbackClaim,
@@ -1242,7 +1247,8 @@ internal sealed partial class DeployWorkflowService
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentPhase = RollbackSubmissionRetryablePhase,
-                ErrorMessage = $"Rollback provider submission was not confirmed ({submissionException.GetType().Name})."
+                ErrorMessage = $"Rollback provider submission was not confirmed ({submissionException.GetType().Name}).",
+                Deploy = PendingRollbackRetry(current.Deploy!)
             };
 
             if (await workflowStore.TrySetAsync(retryable, cancellationToken: CancellationToken.None).ConfigureAwait(false))

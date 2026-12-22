@@ -486,6 +486,9 @@ public sealed record WorkflowOperationRecord
     public CoordinatedReleaseContext? CoordinatedRelease { get; init; }
 
     public PreMigrationRestoreContext? PreMigrationRestore { get; init; }
+
+    // Start of the current streak of transient release-reconciliation failures; null once a pass completes.
+    public DateTimeOffset? TransientFailureSince { get; init; }
 }
 
 public sealed record PreMigrationRestoreContext
