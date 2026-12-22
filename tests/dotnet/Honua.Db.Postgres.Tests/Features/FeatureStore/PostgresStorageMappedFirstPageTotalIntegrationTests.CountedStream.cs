@@ -49,13 +49,18 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     public async Task TryOpenCountedPageAsync_OffsetStream_PreservesBoundedProjection(int limit)
     {
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
-        var reader = CreateReader("shapes", Reads.OnePass);
+        await fixture.ExecuteAsync($"""
+            CREATE VIEW {_schema}.expanded_shapes AS
+            SELECT id + 250 * n AS id, name, geom
+            FROM {_schema}.shapes CROSS JOIN generate_series(0, 4) AS n;
+            """);
+        var reader = CreateReader("expanded_shapes", Reads.OnePass);
         var query = OrderedViewport(49, 4) with { Limit = limit, Offset = 10 };
 
         await using var page = await reader.TryOpenCountedPageAsync(1, query);
-        page!.TotalCount.Should().Be(250);
+        page!.TotalCount.Should().Be(1250);
         var rows = await page.StreamWithProbeAsync().ToArrayAsync();
-        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(11, Math.Min(240, limit + 1)).Select(i => (long)i));
+        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(11, limit + 1).Select(i => (long)i));
 
         var statement = await PreparedGeometrySelectAsync();
         statement.Should().Contain("::box3d");
