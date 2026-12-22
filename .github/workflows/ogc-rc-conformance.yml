@@ -58,6 +58,9 @@ jobs:
       source_sha: ${{ inputs.source_sha }}
   cite-wfs20-conformance:
     uses: ./.github/workflows/cite-wfs20-conformance.yml
+    with:
+      server_image: ${{ inputs.server_image }}
+      source_sha: ${{ inputs.source_sha }}
   cite-wms-conformance:
     uses: ./.github/workflows/cite-wms-conformance.yml
     with:

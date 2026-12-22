@@ -109,6 +109,53 @@ public sealed partial class StructuredLoggingConfigurationTests
     }
 
     [UnitTest]
+    public async Task StructuredLogging_ExportsRedactedExceptionDetailsOverOtlpHttpProtobuf()
+    {
+        var payloads = new ConcurrentQueue<byte[]>();
+        await using var receiver = await StartOtlpReceiverAsync(payloads);
+        var builder = CreateOtlpProductionBuilder(receiver.Urls.Single() + "/v1/logs");
+        var exception = CreateExceptionWithCredentialMarkers();
+
+        await using (var app = builder.Build())
+        {
+            LogProcessing(
+                app.Services.GetRequiredService<ILogger<StructuredLoggingConfigurationTests>>(),
+                "safe-value",
+                exception);
+            Assert.True(app.Services.GetRequiredService<LoggerProvider>().ForceFlush(10_000));
+        }
+
+        var combined = string.Join('\n', payloads.Select(payload => Encoding.UTF8.GetString(payload)));
+        Assert.Contains("InvalidOperationException", combined, StringComparison.Ordinal);
+        foreach (var marker in new[] { "PgSecret99", "DbPasswordMarker", "bearer-marker-value", "jwtSignatureMarker", "download-token-marker" })
+        {
+            Assert.DoesNotContain(marker, combined, StringComparison.Ordinal);
+        }
+    }
+
+    private static WebApplicationBuilder CreateOtlpProductionBuilder(string endpoint)
+    {
+        var builder = CreateBuilder(Environments.Production);
+        builder.ConfigureStructuredLogging();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint,
+            ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
+        });
+        builder.Services.AddHttpClient();
+        builder.AddTelemetryDefaults();
+        return builder;
+    }
+
+    private static InvalidOperationException CreateExceptionWithCredentialMarkers()
+        => new(
+            "Failed connecting to postgres://admin:PgSecret99@db.local:5432/honua with " +
+            "Host=db.local;Password=DbPasswordMarker;Database=honua, " +
+            "Bearer bearer-marker-value, " +
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIn0.jwtSignatureMarker, " +
+            "and /api/v1/attachments/downloads/download-token-marker");
+
+    [UnitTest]
     public void ConfigureLogLevels_BindsDefaultAndCategoryOverridesFromConfiguration()
     {
         var configuration = new ConfigurationBuilder()

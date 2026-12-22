@@ -69,6 +69,20 @@ public sealed class ZarrSubsetReader
                 : plan.CopyContext.Output);
     }
 
+    public static void ValidateSubsetLimits(
+        ZarrArrayMetadata array,
+        ZarrSubsetRequest request,
+        ZarrSubsetReadLimits? limits = null)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        ArgumentNullException.ThrowIfNull(request);
+
+        ValidateRequest(array, request);
+        ValidateCodec(array);
+        _ = ComputeSubsetDimensions(array, request, limits ?? DefaultLimits);
+        _ = ComputeChunkBounds(array, request);
+    }
+
     private static SubsetReadPlan PrepareReadPlan(ZarrSubsetReadParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters.Reader);

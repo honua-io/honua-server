@@ -21,6 +21,11 @@ namespace Honua.Server.Tests.Infrastructure.Middleware;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class EndpointDeclaredLimitsTests
 {
+    private static readonly TimeSpan WellPastTheTimeout = TimeSpan.FromMilliseconds(200);
+
+    // Cancellation ends this wait early; the length only leaves room for a late timer on a busy machine.
+    private static readonly TimeSpan UntilCancelled = TimeSpan.FromSeconds(30);
+
     private const long ArtifactCeiling = 64L * 1024 * 1024;
 
     public static TheoryData<string, object> UntimedEndpoints => new()
@@ -34,14 +39,14 @@ public sealed class EndpointDeclaredLimitsTests
     [MemberData(nameof(UntimedEndpoints))]
     public async Task RequestTimeout_OnUntimedEndpoint_LeavesTheResponseRunning(string kind, object metadata)
     {
-        var cancelled = await RunPastRequestTimeoutAsync(metadata);
+        var cancelled = await RunPastRequestTimeoutAsync(metadata, WellPastTheTimeout);
 
         cancelled.Should().BeFalse("a {0} outlives the request timeout", kind);
     }
 
     [UnitTest]
     public async Task RequestTimeout_OnUnaryGrpcCall_CancelsTheRequest()
-        => (await RunPastRequestTimeoutAsync(GrpcMethod(MethodType.Unary))).Should().BeTrue();
+        => (await RunPastRequestTimeoutAsync(GrpcMethod(MethodType.Unary), UntilCancelled)).Should().BeTrue();
 
     [UnitTest]
     public async Task RequestTimeout_AfterAResponseWithAKnownLengthStarts_LetsTheTransferFinish()
@@ -63,8 +68,7 @@ public sealed class EndpointDeclaredLimitsTests
         {
             current.Response.ContentLength = contentLength;
             await response.StartAsync();
-            await Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None);
-            cancelled = current.RequestAborted.IsCancellationRequested;
+            cancelled = await IsCancelledAsync(current, contentLength is null ? UntilCancelled : WellPastTheTimeout);
         }).InvokeAsync(context);
 
         return cancelled;
@@ -129,16 +133,21 @@ public sealed class EndpointDeclaredLimitsTests
         return called;
     }
 
-    private static async Task<bool> RunPastRequestTimeoutAsync(object metadata)
+    private static async Task<bool> RunPastRequestTimeoutAsync(object metadata, TimeSpan longestWait)
     {
         var limits = new LimitsOptions { Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) } };
         var cancelled = false;
         await Limits(limits, async current =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None);
-            cancelled = current.RequestAborted.IsCancellationRequested;
+            cancelled = await IsCancelledAsync(current, longestWait);
         }).InvokeAsync(Request(HttpMethods.Get, metadata));
         return cancelled;
+    }
+
+    private static async Task<bool> IsCancelledAsync(HttpContext current, TimeSpan longestWait)
+    {
+        await Task.Delay(longestWait, current.RequestAborted).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return current.RequestAborted.IsCancellationRequested;
     }
 
     private static LimitsEnforcementMiddleware Limits(LimitsOptions limits, RequestDelegate next)

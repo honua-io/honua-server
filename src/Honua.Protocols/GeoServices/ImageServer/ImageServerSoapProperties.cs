@@ -53,11 +53,11 @@ internal static partial class ImageServerSoapEndpoints
         }
 
         var rasterStore = request.HttpContext.RequestServices.GetRequiredService<IRasterStore>();
-        var rasters = await rasterStore.ListRastersAsync(
-            revalidation.Resolution.LayerId, cancellationToken).ConfigureAwait(false);
+        var (rasters, cogLayer, cogError) = await ReadRastersOrCogsAsync(
+            request with { Resolution = revalidation.Resolution }, rasterStore, cancellationToken).ConfigureAwait(false);
         if (rasters.Length == 0)
         {
-            return CreateSoapFault("Image service has no rasters.", StatusCodes.Status404NotFound, request.SoapNamespace);
+            return cogError ?? CreateSoapFault("Image service has no rasters.", StatusCodes.Status404NotFound, request.SoapNamespace);
         }
 
         var extent = ImageServerMosaicHelpers.ComputeAggregateExtent(rasters);
@@ -89,6 +89,13 @@ internal static partial class ImageServerSoapEndpoints
         {
             statistics = ImageServerCoverageRaster.Statistics(coverageGrid);
             histograms = ([], null);
+        }
+        else if (cogLayer is not null)
+        {
+            var computed = await ReadCogStatisticsAsync(
+                request, CogStatisticsOf(cogLayer, selectedBands?.Distinct().Order().ToArray()), cancellationToken).ConfigureAwait(false);
+            statistics = computed.Statistics;
+            histograms = (computed.Histograms, null);
         }
         else
         {

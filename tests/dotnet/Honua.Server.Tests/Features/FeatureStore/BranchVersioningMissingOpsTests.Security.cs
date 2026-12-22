@@ -56,6 +56,28 @@ public sealed partial class BranchVersioningMissingOpsTests
 
     [IntegrationTest]
     [Operation(Operations.VersionManagement)]
+    public async Task GetDifferencesAsync_LayerFirstEditedDuringTheRead_IsNotReturned()
+    {
+        var store = CreateFeatureStore();
+        var version = await CreateVersionManager().CreateAsync(
+            new CreateVersionRequest($"LateLayer{Guid.NewGuid():N}", "alice", VersionAccess.Public));
+        var ctx = VersionContext.ForVersion(version);
+        await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
+            creates: [BuildRegionFeature(("early", "north"), (1, 1))], versionContext: ctx));
+        var manager = CreateRegionScopedVersionManager("north", whileResolving: () => store.ApplyEditsAsync(
+            SecondaryLayerId,
+            FeatureEditBatch.Create(creates: [BuildRegionFeature(("late", "south"), (2, 2))], versionContext: ctx)));
+
+        var diffs = await manager.GetDifferencesAsync(
+            new VersionDifferencesRequest { VersionId = version.VersionId, Limit = 10 }, CancellationToken.None);
+
+        (await CountOverlayRowsAsync(version.VersionId)).Should().Be(2);
+        diffs.TotalCount.Should().Be(1);
+        diffs.Differences.Should().ContainSingle().Which.LayerId.Should().Be(PointsLayerId);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     public async Task RestoreRowsAsync_EnforcesRowLevelWritePolicy_AndRollsBackOnViolation()
     {
         var store = CreateFeatureStore();
@@ -274,7 +296,17 @@ public sealed partial class BranchVersioningMissingOpsTests
         return (version, edit.CreatedIds[0], edit.CreatedIds[1], movedIn.Id);
     }
 
-    private PostgresVersionManager CreateRegionScopedVersionManager(string allowedRegion)
+    private static async Task<SqlFragment?> BuildRegionFilterAsync(string allowedRegion, Func<Task>? whileResolving)
+    {
+        if (whileResolving is not null)
+        {
+            await whileResolving();
+        }
+
+        return new SqlFragment("attributes->>'region' = @p0", [allowedRegion]);
+    }
+
+    private PostgresVersionManager CreateRegionScopedVersionManager(string allowedRegion, Func<Task>? whileResolving = null)
     {
         var resource = new MetadataV2Object
         {
@@ -291,7 +323,7 @@ public sealed partial class BranchVersioningMissingOpsTests
         var graph = new TestMetadataV2GraphProvider(new MetadataV2Graph { Resources = [resource], StorageBindings = [binding] });
         var rls = Substitute.For<IRowLevelSecurityFilterSource>();
         rls.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(_ => new SqlFragment("attributes->>'region' = @p0", [allowedRegion]));
+            .Returns(_ => BuildRegionFilterAsync(allowedRegion, whileResolving));
         var resolver = new LayerReadSecurityResolver(graph, filterExpressionService: null, rls, fieldMaskSource: null);
         return new PostgresVersionManager(
             new Honua.Server.Tests.Infrastructure.TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema),
