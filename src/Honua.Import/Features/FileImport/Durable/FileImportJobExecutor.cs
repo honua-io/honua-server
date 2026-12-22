@@ -127,53 +127,21 @@ internal sealed partial class FileImportJobExecutor(
                     var active = request;
                     if (active.UsesObjectStore)
                     {
-                        var cloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
-                        var validatingReader = new ValidatingObjectStoreReader(
-                            scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
-                            active.FileName,
-                            fileSize);
-                        var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
-                            new ImportObjectStoreMaterializer.Source
-                            {
-                                Request = active,
-                                Reader = validatingReader,
-                                Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
-                                CloudStorage = cloud,
-                                ContentLength = fileSize > 0 ? fileSize : null,
-                            },
-                            cancellationToken).ConfigureAwait(false);
-                        active = materialized.Request;
-                        if (materialized.DisposeStream)
-                        {
-                            materializedStream = active.FileStream;
-                        }
-
-                        if (materialized.DeleteLocalFile)
-                        {
-                            materializedTemp = active.LocalFilePath;
-                        }
-
-                        if (materialized.DeleteCloudFile && cloud is not null)
-                        {
-                            stagedCloud = cloud;
-                            stagedCloudFileId = active.CloudFileId;
-                            stagedCopyIsReproducible = true;
-                        }
-
-                        if (validatingReader.NeedsFullTextScan)
+                        var prepared = await MaterializeObjectStoreInputAsync(
+                            new(scope.ServiceProvider, active, fileSize), cancellationToken).ConfigureAwait(false);
+                        active = prepared.Request;
+                        materializedStream = prepared.MaterializedStream;
+                        materializedTemp = prepared.MaterializedTemp;
+                        stagedCloud = prepared.StagedCloud;
+                        stagedCloudFileId = prepared.StagedCloudFileId;
+                        stagedCopyIsReproducible = prepared.StagedCopyIsReproducible;
+                        if (prepared.NeedsFullTextScan)
                         {
                             (active, materializedStream, materializedTemp, var contentError) = await ValidateMaterializedTextContentAsync(
-                                active,
-                                materializedStream,
-                                materializedTemp,
-                                fileSize,
-                                cancellationToken).ConfigureAwait(false);
+                                active, materializedStream, materializedTemp, fileSize, cancellationToken).ConfigureAwait(false);
                             if (contentError is not null)
                             {
-                                result = ImportResult.CreateFailure(
-                                    request.TableName,
-                                    SupportedFileFormat.GeoJson,
-                                    contentError);
+                                result = ImportResult.CreateFailure(request.TableName, SupportedFileFormat.GeoJson, contentError);
                                 goto AfterImport;
                             }
                         }
@@ -275,6 +243,43 @@ internal sealed partial class FileImportJobExecutor(
                 await DeleteStagedCopyAsync(jobId, stagedCloud, stagedCloudFileId).ConfigureAwait(false);
             }
         }
+    }
+
+    private sealed record MaterializeObjectStoreArgs(IServiceProvider Services, ImportRequest Request, long FileSize);
+
+    private sealed record MaterializedObjectStoreInput(
+        ImportRequest Request,
+        Stream? MaterializedStream,
+        string? MaterializedTemp,
+        ICloudFileStorage? StagedCloud,
+        string? StagedCloudFileId,
+        bool StagedCopyIsReproducible,
+        bool NeedsFullTextScan);
+
+    private static async Task<MaterializedObjectStoreInput> MaterializeObjectStoreInputAsync(
+        MaterializeObjectStoreArgs args,
+        CancellationToken cancellationToken)
+    {
+        var cloud = args.Services.GetService<ICloudFileStorage>();
+        var validatingReader = new ValidatingObjectStoreReader(
+            args.Services.GetRequiredService<IImportObjectStoreReader>(),
+            args.Request.FileName,
+            args.FileSize);
+        var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
+            new ImportObjectStoreMaterializer.Source
+            {
+                Request = args.Request,
+                Reader = validatingReader,
+                Connections = args.Services.GetRequiredService<IObjectStorageConnectionResolver>(),
+                CloudStorage = cloud,
+                ContentLength = args.FileSize > 0 ? args.FileSize : null,
+            },
+            cancellationToken).ConfigureAwait(false);
+        var active = materialized.Request;
+        var stream = materialized.DisposeStream ? active.FileStream : null;
+        var temp = materialized.DeleteLocalFile ? active.LocalFilePath : null;
+        var deleteCloud = materialized.DeleteCloudFile && cloud is not null;
+        return new(active, stream, temp, deleteCloud ? cloud : null, deleteCloud ? active.CloudFileId : null, deleteCloud, validatingReader.NeedsFullTextScan);
     }
 
     private static JobExecutionResult Completed(IReadOnlyList<string>? warnings)

@@ -34,21 +34,21 @@ internal sealed partial class StreamingFileImportService
         }
 
         await using var transaction = await connection.BeginTransactionAsync(CancellationToken.None);
-        var stored = await WriteKeyFieldAsync(transaction, target, key, CancellationToken.None);
+        var scope = new ImportKeyScope(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table));
+        var stored = await WriteKeyFieldAsync(scope, key, CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
         return stored ? [] : [$"The key field '{key.Name}' could not be recorded on the Dataset; name it again on the next import."];
     }
 
-    private async Task<bool> WriteKeyFieldAsync(
-        NpgsqlTransaction transaction, (string Schema, string Table) target, ImportKeyField key, CancellationToken cancellationToken)
+    private async Task<bool> WriteKeyFieldAsync(ImportKeyScope scope, ImportKeyField key, CancellationToken cancellationToken)
     {
-        if (!await ImportKeyFields.WriteAsync(
-            new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, cancellationToken))
+        if (!await ImportKeyFields.WriteAsync(scope, key, cancellationToken))
         {
             return false;
         }
 
-        await EnsureUpsertKeyAsync(transaction.Connection!, target.Schema, target.Table, [.. key.Names], cancellationToken, transaction);
+        await EnsureUpsertKeyAsync(
+            scope.Transaction.Connection!, scope.Target.Schema, scope.Target.Table, [.. key.Names], cancellationToken, scope.Transaction);
         return true;
     }
 

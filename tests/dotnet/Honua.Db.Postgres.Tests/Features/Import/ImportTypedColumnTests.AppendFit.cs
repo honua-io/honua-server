@@ -142,23 +142,28 @@ public sealed partial class ImportTypedColumnTests
         public string PhysicalTable { get; set; } = string.Empty;
 
         public Task<ImportResult> AppendAsync(string fileName, string content, string? appendOnceId = null)
-            => LoadAsync(ImportLoadMode.Append, fileName, content, appendOnceId);
+            => LoadAsync(new LoadInput(ImportLoadMode.Append, fileName, content, appendOnceId));
 
-        public async Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content, string? appendOnceId = null)
+        public Task<ImportResult> LoadAsync(ImportLoadMode mode, string fileName, string content)
+            => LoadAsync(new LoadInput(mode, fileName, content));
+
+        private async Task<ImportResult> LoadAsync(LoadInput input)
         {
-            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(input.Content));
             return await Service.ImportFileAsync(new ImportRequest
             {
                 FileStream = stream,
-                FileName = fileName,
+                FileName = input.FileName,
                 TableName = LogicalName,
                 TargetSchema = Schema,
                 SourceSrid = 4326,
                 TargetSrid = 4326,
-                LoadMode = mode,
-                AppendOnceId = appendOnceId,
-                KeyColumns = mode == ImportLoadMode.Upsert ? ["name"] : []
+                LoadMode = input.Mode,
+                AppendOnceId = input.AppendOnceId,
+                KeyColumns = input.Mode == ImportLoadMode.Upsert ? ["name"] : []
             });
         }
+
+        private sealed record LoadInput(ImportLoadMode Mode, string FileName, string Content, string? AppendOnceId = null);
     }
 }

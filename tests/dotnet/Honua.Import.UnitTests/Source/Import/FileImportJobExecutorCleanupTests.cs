@@ -297,8 +297,6 @@ public sealed class FileImportJobExecutorCleanupTests
     private static Task<JobExecutionResult> ExecuteAsync(Execution execution)
     {
         var (storage, importer, fileSize) = execution;
-        var progress = execution.Progress;
-        var cancellationToken = execution.CancellationToken;
         var request = execution.Request ?? new ImportRequest
         {
             ObjectStoreUri = "s3://bucket/layers/roads.gpkg",
@@ -330,10 +328,10 @@ public sealed class FileImportJobExecutorCleanupTests
         storage.Scope = scope;
         var executor = new FileImportJobExecutor(
             new SingleScopeFactory(scope),
-            progress ?? new MemoryProgress(),
+            execution.Progress ?? new MemoryProgress(),
             NullLogger<FileImportJobExecutor>.Instance,
             licensePolicy: execution.LicensePolicy);
-        return executor.ExecuteAsync(job, new RecordingContext("job-1"), cancellationToken);
+        return executor.ExecuteAsync(job, new RecordingContext("job-1"), execution.CancellationToken);
     }
 
     private sealed class ScriptedImporter(
