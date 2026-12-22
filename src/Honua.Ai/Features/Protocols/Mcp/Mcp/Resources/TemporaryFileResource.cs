@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Geoprocessing;
@@ -74,12 +75,8 @@ internal sealed class TemporaryFileResource : IMcpResource
 
     public async Task<McpResourcesReadResult> ReadAsync(HttpContext httpContext, string uri, CancellationToken cancellationToken)
     {
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        // Match the render producer's grant and OAuth scope check before any
-        // artifact lookup; ownership alone cannot widen a narrowed bearer token.
-        await _jobService.EnsureCallerAuthorizedAsync(
-                principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
+        // The render tool's own check, before any artifact lookup: ownership alone cannot widen a narrowed bearer token.
+        var principal = McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
         if (!CanHandle(uri))
         {
             throw new GeoprocessingNotFoundException("Temporary artifact not found or expired.");
@@ -88,7 +85,9 @@ internal sealed class TemporaryFileResource : IMcpResource
         var store = httpContext.RequestServices.GetService<ITemporaryFileService>()
             ?? throw new GeoprocessingStoreUnavailableException("Temporary artifact storage is unavailable.");
         McpLog.ResourceRead(_logger, Family, uri);
-        var file = await store.GetTemporaryFileAsync(GetFileName(uri).ToString(), principal, cancellationToken).ConfigureAwait(false)
+        var fileName = GetFileName(uri).ToString();
+        var file = await store.GetOwnedTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false)
+            ?? await ReadAsOperatorAsync(store, fileName, principal, cancellationToken).ConfigureAwait(false)
             ?? throw new GeoprocessingNotFoundException("Temporary artifact not found or expired.");
         // Refuse before allocating base64 if the artifact cannot fit even an
         // explicit maximum-size read. Smaller request budgets are checked by
@@ -102,5 +101,15 @@ internal sealed class TemporaryFileResource : IMcpResource
         {
             Contents = [new McpResourceContent { Uri = uri, MimeType = file.contentType, Blob = Convert.ToBase64String(file.data) }]
         };
+    }
+
+    // Whatever is not proven to be the caller's own, such as an anonymous export, needs the operator grant.
+    private async Task<(byte[] data, string contentType)?> ReadAsOperatorAsync(
+        ITemporaryFileService store, string fileName, ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        await _jobService.EnsureCallerAuthorizedAsync(
+                principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
+            .ConfigureAwait(false);
+        return await store.GetTemporaryFileAsync(fileName, principal, cancellationToken).ConfigureAwait(false);
     }
 }

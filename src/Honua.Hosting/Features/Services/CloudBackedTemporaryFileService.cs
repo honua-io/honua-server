@@ -250,21 +250,30 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
             _options.StorageFullRetryAfterSeconds);
     }
 
-    public async Task<(byte[] data, string contentType)?> GetTemporaryFileAsync(
+    public Task<(byte[] data, string contentType)?> GetTemporaryFileAsync(
         string fileId,
         ClaimsPrincipal? principal = null,
         CancellationToken cancellationToken = default)
     {
         principal ??= _httpContextAccessor?.HttpContext?.User;
+        return UseCloudStorage
+            ? ReadCloudAsync(fileId, ownerKey => TemporaryFilePrincipalKey.IsAuthorized(ownerKey, principal), cancellationToken)
+            : _localFileService.GetTemporaryFileAsync(fileId, principal, cancellationToken);
+    }
 
-        if (!UseCloudStorage)
-        {
-            return await _localFileService.GetTemporaryFileAsync(
-                fileId,
-                principal,
-                cancellationToken).ConfigureAwait(false);
-        }
+    public Task<(byte[] data, string contentType)?> GetOwnedTemporaryFileAsync(
+        string fileId,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+        => UseCloudStorage
+            ? ReadCloudAsync(fileId, ownerKey => TemporaryFilePrincipalKey.IsOwner(ownerKey, principal), cancellationToken)
+            : _localFileService.GetOwnedTemporaryFileAsync(fileId, principal, cancellationToken);
 
+    private async Task<(byte[] data, string contentType)?> ReadCloudAsync(
+        string fileId,
+        Func<string?, bool> mayRead,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var publicToken = Path.GetFileNameWithoutExtension(fileId);
@@ -293,7 +302,8 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
                 return null;
             }
 
-            if (!IsPrincipalAuthorized(metadata.Metadata, principal))
+            _ = TryGetMetadataValue(metadata.Metadata, AuthorizedPrincipalMetadataKey, out var ownerKey);
+            if (!mayRead(ownerKey))
             {
                 return null;
             }
@@ -460,18 +470,7 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
             : metadata.Add(AuthorizedPrincipalMetadataKey, principalKey);
     }
 
-    private static bool IsPrincipalAuthorized(IReadOnlyDictionary<string, string> metadata, ClaimsPrincipal? principal)
-    {
-        if (!TryGetMetadataValue(metadata, AuthorizedPrincipalMetadataKey, out var authorizedPrincipalKey)
-            || string.IsNullOrWhiteSpace(authorizedPrincipalKey))
-        {
-            return true;
-        }
-
-        return TemporaryFilePrincipalKey.IsAuthorized(authorizedPrincipalKey, principal);
-    }
-
-    private static bool TryGetMetadataValue(IReadOnlyDictionary<string, string> metadata, string key, out string? value)
+    private static bool TryGetMetadataValue(ImmutableDictionary<string, string> metadata, string key, out string? value)
     {
         if (metadata.TryGetValue(key, out var directValue))
         {
