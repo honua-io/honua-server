@@ -100,7 +100,11 @@ internal static class PostgresTemplateDatabase
 
     internal static async Task MigrateAsync(string connectionString, CancellationToken cancellationToken)
     {
-        await using (var connection = new NpgsqlConnection(connectionString))
+        var unpooledConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Pooling = false,
+        }.ConnectionString;
+        await using (var connection = new NpgsqlConnection(unpooledConnectionString))
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await ExecuteAsync(connection, ProvisionedExtensionsSql, cancellationToken).ConfigureAwait(false);
@@ -115,8 +119,6 @@ internal static class PostgresTemplateDatabase
                 $"The production migration runner could not build the test template database: {result.Error?.Message ?? result.ErrorMessage}",
                 result.Error);
         }
-
-        NpgsqlConnection.ClearAllPools();
     }
 
     // Templates of other migration sets and run databases a killed test process left behind.
