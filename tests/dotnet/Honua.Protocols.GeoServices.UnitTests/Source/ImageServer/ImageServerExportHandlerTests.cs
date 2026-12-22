@@ -506,9 +506,8 @@ public class ImageServerExportHandlerTests
             .Returns(new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 });
 
         var context = CreateImageServerContext();
-        // 0-based [2,3] -> 1-based visible=3, infrared=4.
         var request = CreateRequest(
-            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":3,\"BandIndexes\":[2,3]}}");
+            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":1,\"BandIndexes\":\"4 3\"}}");
         var result = await _handler.ExportImageAsync(context, 1, request);
 
         result.Should().BeOfType<JsonHttpResult<ExportImageResponse>>();
@@ -527,7 +526,7 @@ public class ImageServerExportHandlerTests
 
         var context = CreateImageServerContext();
         var request = CreateRequest(
-            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":1,\"BandIndexes\":[0,1]}}");
+            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":3,\"BandIndexes\":\"2 1\"}}");
         var result = await _handler.ExportImageAsync(context, 1, request);
         // Not-implemented operations surface body error.code 501 (pass-through), not the 500 collapse.
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
@@ -543,7 +542,7 @@ public class ImageServerExportHandlerTests
 
         var context = CreateImageServerContext();
         var request = CreateRequest(
-            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":3,\"BandIndexes\":[0,1,2]}}");
+            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":1,\"BandIndexes\":\"1 2 3\"}}");
         var result = await _handler.ExportImageAsync(context, 1, request);
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
         await _rasterStore.DidNotReceive()
@@ -559,7 +558,7 @@ public class ImageServerExportHandlerTests
         var context = CreateImageServerContext();
         // BandArithmetic selects its own source bands; combining with bandIds is ambiguous.
         var request = CreateRequest(
-            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":3,\"BandIndexes\":[0,1]}}",
+            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":1,\"BandIndexes\":\"2 1\"}}",
             bandIds: "0,1");
         var result = await _handler.ExportImageAsync(context, 1, request);
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
@@ -1068,7 +1067,7 @@ public class ImageServerExportHandlerTests
 
         var context = CreateImageServerContext();
         var request = CreateMultidimRequest(
-            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":3,\"BandIndexes\":[2,3]}}");
+            renderingRule: "{\"rasterFunction\":\"BandArithmetic\",\"rasterFunctionArguments\":{\"Method\":1,\"BandIndexes\":\"4 3\"}}");
         var result = await _handler.ExportImageAsync(context, 1, request);
 
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
