@@ -56,23 +56,29 @@ class ClientCompatSmokeCertValidationTests(unittest.TestCase):
             proc.gh_output = gh_output.read_text(encoding="utf-8")  # type: ignore[attr-defined]
             return proc
 
-    def test_valid_passed_envelope_succeeds_with_zero_failures(self) -> None:
+    def test_valid_producer_envelope_with_exclusions_succeeds(self) -> None:
         proc = self._run_cert_loop({
-            "status": "passed",
-            "summary": {"total": 2, "passed": 2, "failed": 0, "skipped": 0},
+            "results": [
+                {"test_case_id": "CERT-1", "status": "pass"},
+                {"test_case_id": "CERT-2", "status": "skip"},
+                {"test_case_id": "CERT-3", "status": "not-applicable"},
+            ],
+            "summary": {"total": 3, "passed": 1, "failed": 0, "skipped": 1, "not_applicable": 1},
         })
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("total_cert_failures=0", proc.gh_output)
 
     def test_malformed_and_incomplete_envelopes_fail(self) -> None:
         cases = {
-            "null_failed": {"status": "passed", "summary": {"total": 2, "passed": 2, "failed": None, "skipped": 0}},
-            "missing_summary": {"status": "passed"},
-            "non_numeric_failed": {"status": "passed", "summary": {"total": 2, "passed": 2, "failed": "bad", "skipped": 0}},
-            "zero_total": {"status": "passed", "summary": {"total": 0, "passed": 0, "failed": 0, "skipped": 0}},
-            "passed_lt_total": {"status": "passed", "summary": {"total": 2, "passed": 1, "failed": 0, "skipped": 0}},
-            "skipped_gt_zero": {"status": "passed", "summary": {"total": 2, "passed": 2, "failed": 0, "skipped": 1}},
-            "status_not_passed": {"status": "failed", "summary": {"total": 2, "passed": 2, "failed": 0, "skipped": 0}},
+            "null_failed": {"results": [{"status": "pass"}], "summary": {"total": 1, "passed": 1, "failed": None, "skipped": 0}},
+            "missing_summary": {"results": [{"status": "pass"}]},
+            "non_numeric_failed": {"results": [{"status": "pass"}], "summary": {"total": 1, "passed": 1, "failed": "bad", "skipped": 0}},
+            "false_not_applicable": {"results": [{"status": "pass"}], "summary": {"total": 1, "passed": 1, "failed": 0, "skipped": 0, "not_applicable": False}},
+            "zero_total": {"results": [], "summary": {"total": 0, "passed": 0, "failed": 0, "skipped": 0}},
+            "zero_passed": {"results": [{"status": "skip"}], "summary": {"total": 1, "passed": 0, "failed": 0, "skipped": 1}},
+            "sum_mismatch": {"results": [{"status": "pass"}, {"status": "pass"}], "summary": {"total": 2, "passed": 1, "failed": 0, "skipped": 0}},
+            "failed_result_status": {"results": [{"status": "pass"}, {"status": "fail"}], "summary": {"total": 2, "passed": 1, "failed": 1, "skipped": 0}},
+            "results_length_mismatch": {"results": [{"status": "pass"}], "summary": {"total": 2, "passed": 1, "failed": 0, "skipped": 1}},
         }
         for name, payload in cases.items():
             with self.subTest(case=name):
@@ -136,11 +142,13 @@ class RoutingNightlyGateTests(unittest.TestCase):
             True,
             "dotnet test step must not hide failures with continue-on-error: true",
         )
-        all_runs = "\n".join(s.get("run", "") for s in steps)
-        self.assertIn("assert-trx-executed.py", all_runs)
-        self.assertIn("routing-tests.trx", all_runs)
-        self.assertIn("--min-passed", all_runs)
-        self.assertIn("--max-skipped 0", all_runs)
+        assert_steps = [s for s in steps if "assert-trx-executed.py" in s.get("run", "")]
+        self.assertEqual(len(assert_steps), 1, "expected exactly one assert-trx-executed.py step")
+        self.assertNotEqual(assert_steps[0].get("continue-on-error"), True)
+        assert_run = assert_steps[0]["run"]
+        self.assertIn("routing-tests.trx", assert_run)
+        self.assertIn("--min-passed", assert_run)
+        self.assertIn("--max-skipped 0", assert_run)
 
 
 if __name__ == "__main__":

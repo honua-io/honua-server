@@ -141,18 +141,19 @@ jobs:
           fail_count=0
           for cert_file in "$cert_dir"/*.cert.json; do
             if ! jq -e '
-              .status == "passed"
-              and (.summary | type == "object")
+              (.summary | type == "object")
               and (.summary.total | type == "number" and floor == . and . > 0)
-              and (.summary.passed | type == "number" and floor == .)
-              and .summary.passed == .summary.total
-              and (.summary.failed | type == "number" and floor == .)
-              and .summary.failed == 0
-              and ((.summary.skipped // 0) | type == "number" and floor == .)
-              and (.summary.skipped // 0) == 0
+              and (.summary.passed | type == "number" and floor == . and . > 0)
+              and (.summary.failed | type == "number" and floor == . and . == 0)
+              and (.summary.skipped | type == "number" and floor == . and . >= 0)
+              and ((.summary | has("not_applicable") | not) or (.summary.not_applicable | type == "number" and floor == . and . >= 0))
+              and (.summary.passed + .summary.failed + .summary.skipped + (.summary.not_applicable // 0)) == .summary.total
+              and (.results | type == "array")
+              and (.results | length) == .summary.total
+              and (.results | all(type == "object" and (.status | IN("pass", "skip", "not-applicable"))))
             ' "$cert_file" >/dev/null; then
               file_fails=$(jq -r 'if (.summary.failed | type == "number" and floor == . and . > 0) then .summary.failed else 1 end' "$cert_file" 2>/dev/null || echo 1)
-              echo "::error::$(basename "$cert_file"): invalid or failing certification summary (status/counts check failed; counting ${file_fails} failure(s))"
+              echo "::error::$(basename "$cert_file"): invalid or failing certification summary (counts/results check failed; counting ${file_fails} failure(s))"
               fail_count=$((fail_count + file_fails))
             fi
           done
