@@ -97,8 +97,10 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.ListReplicas)]
+    [Operation(Operations.ReplicaInfo)]
     [Endpoint("GET /api/v1/admin/services/{serviceId}/replicas")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas")]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/replicas/{replicaId}")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas/{replicaId}")]
     public async Task Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither()
     {
@@ -127,6 +129,7 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
     private async Task<string> ReadAsync(string path)
     {
         using var response = await _fixture.Client.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         return await response.Content.ReadAsStringAsync();
     }
 
