@@ -311,14 +311,14 @@ internal static partial class FeatureServerEndpoints
                     continue;
                 }
 
-                var servable = query with { EnforcedSqlFilter = resourceFilter ?? EveryRow };
-                var stored = await ReadRowsAsync(servable, cancellationToken).ConfigureAwait(false);
+                var exposed = query with { EnforcedSqlFilter = resourceFilter ?? EveryRow };
+                var stored = await ReadRowsAsync(exposed, cancellationToken).ConfigureAwait(false);
                 if (stored.Exists(row => batch.Contains(row.Key)))
                 {
                     return null;
                 }
 
-                absences.Add(new ExpectedAbsence(servable) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
+                absences.Add(new ExpectedAbsence(exposed) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
             }
 
             return absences.ToImmutable();
