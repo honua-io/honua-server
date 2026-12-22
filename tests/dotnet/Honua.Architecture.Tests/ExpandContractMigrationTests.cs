@@ -27,9 +27,15 @@ public sealed class ExpandContractMigrationTests
         baseline.Should().NotBeEmpty().And.BeSubsetOf(migrations.Keys.Select(ExpandContractMigrationRule.BaselineEntry));
 
         var rule = new ExpandContractMigrationRule(baseline);
-        var violations = migrations
-            .SelectMany(migration => rule.FindViolations(migration.Key, migration.Value).Select(violation => $"{migration.Key}: {violation}"))
-            .ToArray();
+        var existingTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var violations = new List<string>();
+        foreach (var migration in migrations.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
+        {
+            violations.AddRange(
+                rule.FindViolations(migration.Key, migration.Value, existingTables)
+                    .Select(violation => $"{migration.Key}: {violation}"));
+            existingTables.UnionWith(MigrationSafetyClassifier.FindCreatedTables(migration.Value));
+        }
 
         violations.Should().BeEmpty(
             "the previous release must keep working on the new schema (docs/adr/0093-two-step-schema-migrations.md). " +
@@ -87,11 +93,32 @@ public sealed class ExpandContractMigrationTests
     [InlineData("-- honua:compatibility-review reason=reviewed\nDROP TABLE honua.layers;", "drop-table")]
     [InlineData("-- honua:contract-completes migration=\nDROP TABLE honua.layers;", "drop-table")]
     [InlineData("-- honua:migration-phase contract\nSELECT 1;", "declared-contract-phase")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int REFERENCES honua.layers (id));", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int, FOREIGN KEY (layer_id) REFERENCES honua.layers (id));", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int REFERENCES honua.layers (id) ON DELETE RESTRICT);", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int NOT NULL REFERENCES honua.layers (id) ON DELETE SET NULL);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE layer_notes ADD COLUMN layer_id int REFERENCES honua.layers (id);", "constrain-existing-columns")]
+    [InlineData("ALTER TABLE layer_notes ADD COLUMN layer_id int, ADD CONSTRAINT fk_layers FOREIGN KEY (layer_id) REFERENCES honua.layers (id);", "constrain-existing-columns")]
+    [InlineData("CREATE TEMP TABLE layers (id int); ALTER TABLE layers ADD CONSTRAINT ck CHECK (name IS NOT NULL);", "constrain-existing-columns")]
+    [InlineData("CREATE TEMPORARY TABLE layers (id int); CREATE UNIQUE INDEX ux ON layers (name);", "constrain-existing-columns")]
     public void Rule_UnmarkedDestructiveOrNarrowingChange_IsRejected(string sql, string violation)
         => _rule.FindViolations(NewMigration, sql).Should().Contain(violation);
 
     [Theory]
+    [InlineData("CREATE TABLE IF NOT EXISTS $HonuaSchema$.layers (id int); ALTER TABLE $HonuaSchema$.layers ADD CONSTRAINT ck CHECK (name IS NOT NULL);")]
+    [InlineData("CREATE TABLE IF NOT EXISTS $HonuaSchema$.layers (id int); CREATE UNIQUE INDEX ux ON $HonuaSchema$.layers (name);")]
+    public void Rule_CreateTableIfNotExistsOnExistingTable_DoesNotExemptNarrowing(string sql)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "honua.layers" };
+        _rule.FindViolations(NewMigration, sql, existing).Should().Contain("constrain-existing-columns");
+    }
+
+    [Theory]
     [InlineData("CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL); CREATE UNIQUE INDEX ux ON notes (body);")]
+    [InlineData("CREATE TABLE IF NOT EXISTS $HonuaSchema$.new_notes (id bigint PRIMARY KEY, code text NOT NULL); CREATE UNIQUE INDEX ux ON $HonuaSchema$.new_notes (code);")]
+    [InlineData("CREATE TABLE parents (id bigint PRIMARY KEY); CREATE TABLE children (id bigint PRIMARY KEY, parent_id bigint REFERENCES parents (id));")]
+    [InlineData("CREATE TABLE layer_notes (id bigint PRIMARY KEY, layer_id bigint REFERENCES honua.layers (id) ON DELETE CASCADE);")]
+    [InlineData("CREATE TABLE layer_notes (id bigint PRIMARY KEY, layer_id bigint REFERENCES honua.layers (id) ON DELETE SET NULL);")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN IF NOT EXISTS note text;")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN revision bigint NOT NULL DEFAULT 0;")]
     [InlineData("ALTER TABLE honua.layers ADD COLUMN revision bigint, ADD CONSTRAINT ck CHECK (revision >= 0);")]

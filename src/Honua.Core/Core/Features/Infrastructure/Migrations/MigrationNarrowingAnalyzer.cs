@@ -13,6 +13,7 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
     private readonly string[] _statements;
     private readonly TableName[] _createdTables;
+    private readonly TableName[] _existingTables;
     private readonly AlterAction[] _actions;
     private readonly AddedColumn[] _addedColumns;
 
@@ -26,12 +27,18 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
     private sealed record AddedColumn(TableName Table, string Name, bool HasValueInExistingRows, bool IsUniquePerRow);
 
-    private MigrationNarrowingAnalyzer(string executableSql)
+    private MigrationNarrowingAnalyzer(string executableSql, IReadOnlySet<string>? existingTables = null)
     {
         _statements = executableSql.Split(';', StringSplitOptions.TrimEntries);
+        _existingTables = existingTables is null
+            ? []
+            : existingTables.Select(ParseTableName).ToArray();
         _createdTables = _statements
             .SelectMany(statement => CreateTable().Matches(statement))
-            .Select(ReadTable)
+            .Where(match => !match.Groups["temp"].Success)
+            .Select(match => (Table: ReadTable(match), IfNotExists: match.Groups["ifNotExists"].Success))
+            .Where(created => !created.IfNotExists || !_existingTables.Any(created.Table.Matches))
+            .Select(created => created.Table)
             .ToArray();
         _actions = _statements
             .SelectMany(statement => AlterTable().Matches(statement))
@@ -49,13 +56,22 @@ internal sealed partial class MigrationNarrowingAnalyzer
             .ToArray();
     }
 
-    internal static IReadOnlyList<string> Detect(string executableSql)
+    internal static IReadOnlySet<string> FindCreatedTables(string executableSql)
+        => executableSql.Split(';', StringSplitOptions.TrimEntries)
+            .SelectMany(statement => CreateTable().Matches(statement))
+            .Where(match => !match.Groups["temp"].Success)
+            .Select(ReadTable)
+            .Select(table => table.Schema.Length > 0 ? $"{table.Schema}.{table.Name}" : table.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    internal static IReadOnlyList<string> Detect(string executableSql, IReadOnlySet<string>? existingTables = null)
     {
-        var analyzer = new MigrationNarrowingAnalyzer(executableSql);
+        var analyzer = new MigrationNarrowingAnalyzer(executableSql, existingTables);
         return analyzer._actions
             .Where(action => !analyzer.IsCreatedHere(action.Table))
             .Select(analyzer.ClassifyAction)
             .Concat(analyzer.UniqueIndexesOnExistingColumns())
+            .Concat(analyzer.ForeignKeysReferencingExistingTables())
             .Concat(analyzer.NarrowedDomains())
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
@@ -107,7 +123,8 @@ internal sealed partial class MigrationNarrowingAnalyzer
             'N' or 'n' => false,
             'C' or 'c' => AcceptsPreviousWrites(table, FirstGroup(definition)),
             'P' or 'p' => KeyElements(definition).Any(element => KeyColumn(table, element) is { IsUniquePerRow: true }),
-            'F' or 'f' => KeyElements(definition).Any(element => KeyColumn(table, element) is { HasValueInExistingRows: false }),
+            'F' or 'f' => KeyElements(definition).Any(element => KeyColumn(table, element) is { HasValueInExistingRows: false })
+                && !ReferencesExistingTableBlockingDelete(definition),
             _ => KeyAcceptsExistingRows(table, definition),
         };
         return accepted ? null : ConstrainsExistingColumns;
@@ -117,9 +134,42 @@ internal sealed partial class MigrationNarrowingAnalyzer
     {
         var accepted = InlineCheck().Matches(action.Text)
                 .All(check => AcceptsPreviousWrites(action.Table, FirstGroup(check.Groups["definition"].Value)))
-            && (!InlineKey().IsMatch(action.Text) || KeyAcceptsExistingRows(action.Table, $"({column})"));
+            && (!InlineKey().IsMatch(action.Text) || KeyAcceptsExistingRows(action.Table, $"({column})"))
+            && !ReferencesExistingTableBlockingDelete(action.Text);
         return accepted ? null : ConstrainsExistingColumns;
     }
+
+    private IEnumerable<string> ForeignKeysReferencingExistingTables()
+        => _statements
+            .Where(statement => CreateTable().IsMatch(statement) && ReferencesExistingTableBlockingDelete(statement))
+            .Select(_ => ConstrainsExistingColumns);
+
+    private bool ReferencesExistingTableBlockingDelete(string sql)
+        => ForeignKeyReference().Matches(sql).Any(match =>
+        {
+            if (IsCreatedHere(ReadTable(match)))
+            {
+                return false;
+            }
+
+            var tail = match.Groups["tail"].Value;
+            if (OnDeleteCascade().IsMatch(tail))
+            {
+                return false;
+            }
+
+            if (OnDeleteSetNull().IsMatch(tail))
+            {
+                var segmentStart = Math.Max(sql.LastIndexOf(',', match.Index), sql.LastIndexOf('(', match.Index)) + 1;
+                var columnClause = sql[segmentStart..match.Index];
+                if (!ForeignKeyKeyword().IsMatch(columnClause) && !RequiredColumn().IsMatch(columnClause))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        });
 
     // The previous release leaves an added column at its default, or at NULL, which satisfies a CHECK unless it is tested for.
     private bool AcceptsPreviousWrites(TableName table, string condition)
@@ -231,8 +281,11 @@ internal sealed partial class MigrationNarrowingAnalyzer
     private static bool Same(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     private static TableName ReadTable(Match match)
+        => ParseTableName(match.Groups["table"].Value);
+
+    private static TableName ParseTableName(string raw)
     {
-        var parts = match.Groups["table"].Value.Replace("$HonuaSchema$", "honua", StringComparison.Ordinal).Split('.');
+        var parts = raw.Replace("$HonuaSchema$", "honua", StringComparison.Ordinal).Split('.');
         return new TableName(parts.Length > 1 ? parts[0].Trim('"') : string.Empty, parts[^1].Trim('"'));
     }
 
@@ -245,8 +298,20 @@ internal sealed partial class MigrationNarrowingAnalyzer
         "AND|OR|NOT|NULL|IS|IN|BETWEEN|LIKE|ILIKE|SIMILAR|TO|TRUE|FALSE|ANY|ALL|SOME|ARRAY|CASE|WHEN|THEN|ELSE|END|" +
         "DISTINCT|FROM|COLLATE|VALUE|INTERVAL|CURRENT_DATE|CURRENT_TIMESTAMP";
 
-    [GeneratedRegex(@"\bCREATE\s+(?:UNLOGGED\s+|(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?" + Table, Sql)]
+    [GeneratedRegex(@"\bCREATE\s+(?:UNLOGGED\s+|(?<temp>(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+))?TABLE\s+(?<ifNotExists>IF\s+NOT\s+EXISTS\s+)?" + Table, Sql)]
     private static partial Regex CreateTable();
+
+    [GeneratedRegex(@"\bREFERENCES\s+" + Table + @"(?:\s*\([^)]*\))?(?<tail>[^,)]*)", Sql)]
+    private static partial Regex ForeignKeyReference();
+
+    [GeneratedRegex(@"\bON\s+DELETE\s+CASCADE\b", Sql)]
+    private static partial Regex OnDeleteCascade();
+
+    [GeneratedRegex(@"\bON\s+DELETE\s+SET\s+NULL\b", Sql)]
+    private static partial Regex OnDeleteSetNull();
+
+    [GeneratedRegex(@"\bFOREIGN\s+KEY\b", Sql)]
+    private static partial Regex ForeignKeyKeyword();
 
     [GeneratedRegex(@"\bALTER\s+(?:FOREIGN\s+)?TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?" + Table + @"\s*\*?\s+(?<actions>.+)", Sql)]
     private static partial Regex AlterTable();

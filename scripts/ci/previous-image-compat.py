@@ -29,6 +29,7 @@ import urllib.request
 import uuid
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+RECEIPT_SCHEMA = "honua.previous-image-compatibility/v1"
 NIGHTLY_IMAGE = "ghcr.io/honua-io/honua-server:nightly-aot"
 RELEASED_SCHEMAS = "eng/schema/released-schemas.v1.json"
 POSTGIS_IMAGE = "postgis/postgis:18-3.6"
@@ -124,7 +125,14 @@ def pull_previous(previous):
         raise Incompatible(f"{previous['image']} does not name the commit it was built from")
     if previous["revision"] not in (None, labelled):
         raise Incompatible(f"{previous['image']} was built from {labelled}, not {previous['revision']}")
-    return {**previous, "revision": labelled, "digests": image.get("RepoDigests") or []}
+    digests = image.get("RepoDigests") or []
+    pinned_image = previous["image"]
+    if "@sha256:" not in pinned_image:
+        repository = pinned_image.split(":", 1)[0]
+        matching = next((digest for digest in digests if re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", digest)), None)
+        if matching:
+            pinned_image = matching
+    return {**previous, "image": pinned_image, "revision": labelled, "digests": digests}
 
 
 def free_port():
@@ -170,6 +178,15 @@ def server_settings(connection):
         "Security__ConnectionEncryption__MasterKey": "test-master-key-that-is-at-least-32-characters-long-for-security",
         "Security__ConnectionEncryption__Salt": "dGVzdC1zYWx0LWZvci1lbmNyeXB0aW9uLXRlc3RpbmctcHVycG9zZXM=",
     }
+
+
+def migrate_with_previous(database, network, image, output):
+    environment = [argument for key, value in server_settings(f"Host={database}").items() for argument in ("-e", f"{key}={value}")]
+    result = run(["docker", "run", "--rm", "--network", network, "--memory", "2g",
+                  *environment, "-e", "HONUA_MIGRATE_ONLY=true", image], check=False, timeout=900)
+    (output / "previous-migrate.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    if result.returncode:
+        raise Incompatible(f"the previous image migration run exited {result.returncode}; see previous-migrate.log")
 
 
 def migrate_with_candidate(dll, port, output):
@@ -244,9 +261,10 @@ def gather_evidence(arguments, receipt):
     try:
         docker("network", "create", network)
         start_postgis(database, network, database_port)
+        migrate_with_previous(database, network, receipt["previous"]["image"], arguments.output)
+        psql(database, (REPO_ROOT / SEED_SQL).read_text(encoding="utf-8"), timeout=600)
         migrate_with_candidate(arguments.candidate_dll.resolve(), database_port, arguments.output)
         receipt["journal"] = journal_of(database)
-        psql(database, (REPO_ROOT / SEED_SQL).read_text(encoding="utf-8"), timeout=600)
         start_previous(server, network, database, server_port, receipt["previous"]["image"])
         base = f"http://127.0.0.1:{server_port}"
         receipt["ready"] = wait_until_ready(server, base)
@@ -262,7 +280,7 @@ def gather_evidence(arguments, receipt):
 
 def execute(arguments):
     arguments.output.mkdir(parents=True, exist_ok=True)
-    receipt = {"candidate": git("rev-parse", "HEAD"), "outcome": "incomplete"}
+    receipt = {"schema": RECEIPT_SCHEMA, "candidate": git("rev-parse", "HEAD"), "outcome": "incomplete"}
     try:
         gather_evidence(arguments, receipt)
         shortfall = judge(receipt)
@@ -270,10 +288,19 @@ def execute(arguments):
         shortfall = str(error)
     except (subprocess.SubprocessError, OSError, LookupError, ValueError) as error:
         shortfall = f"the gate could not finish: {error} {(getattr(error, 'stderr', None) or '')[-800:]}".strip()
-    receipt.update(outcome="incompatible" if shortfall else COMPATIBLE, explanation=shortfall or "read, write and read-back passed")
-    (arguments.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     previous = receipt.get("previous") or {}
-    print(f"{receipt['outcome']}: {receipt['explanation']}\n"
+    is_nightly_fallback = previous.get("source") == "nightly"
+    receipt.update(
+        outcome="incompatible" if shortfall else COMPATIBLE,
+        explanation=shortfall or "read, write and read-back passed",
+        baseline="nightly-fallback" if is_nightly_fallback else ("released" if previous.get("source") else "unresolved"),
+    )
+    (arguments.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    warning = (
+        f"WARNING: {RELEASED_SCHEMAS} lists no released image; checked against nightly-aot fallback, not a published release.\n"
+        if is_nightly_fallback else ""
+    )
+    print(f"{warning}{receipt['outcome']}: {receipt['explanation']}\n"
           f"Previous image: {previous.get('image', 'unresolved')} ({previous.get('source')}, commit {previous.get('revision')})\n"
           f"Migrations added by this change: {', '.join(receipt.get('added_migrations') or []) or 'none'}")
     return int(receipt["outcome"] != COMPATIBLE)
