@@ -49,7 +49,7 @@ containing **all** rows and **all** attributes, for a caller who would have been
 restricted on a synchronous read of the same layer.
 
 Closing this requires capturing something at submit time (the only moment the principal
-exists) and carrying it to the worker. The durable job record is stored in PostgreSQL (amended 2026-12-21; originally replicated to Redis) and,
+exists) and carrying it to the worker. The durable job record is replicated to Redis and,
 for out-of-process backends, projected onto a worker payload, so *what* is carried is a
 security decision in its own right.
 

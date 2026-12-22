@@ -75,15 +75,15 @@ advertised in the capability manifest):
 - **AI Studio authoring** — the generate → validate → preview → publish package
   pipeline.
 - **Geoprocessing / GP** — the server-canonical engine and its protocol surfaces
-  (per [ADR-0057](0057-geoprocessing-capability-boundaries.md)).
-- **Core server** — OGC (WMS/WFS/WCS/WMTS + OGC API), Esri GeoServices REST
+  (per ADR-0057).
+- **Core server** — OGC (WMS/WFS/WCS/WMTS + OGC API), GeoServices REST
   (incl. GPServer), STAC, OData, and tiles/MVT, CITE-certified.
 - **Console Studio** — the `map` / `query` / `analysis` / `dashboard` / `report`
   / `app` package families.
 - **SDKs** — `honua-sdk-js`, `honua-sdk-dotnet`, `honua-sdk-python`.
 - **Single-environment deploy** — one deployable artifact, one origin, one
   environment.
-- **Migration / interop** — live Esri REST migration, FileGDB import, Esri REST
+- **Migration / interop** — live GeoServices REST migration, FileGDB import, GeoServices REST
   northbound interop (sufficient, not exhaustive parity).
 - **Data formats** — GeoParquet, GeoArrow, GeoBuf, and FileGDB read/serve
   support are **supported (in-scope)** for the first release. They were never
@@ -294,10 +294,8 @@ are tested and gated in.
   scope this in GTM.
 - **Follow-through.** honua-io/honua-server#2335 (Track B3) must add the §2 set
   to its disabled list at `maturity: experimental`; the cut-line doc must stop
-  asserting *unattended automatic* rollback as the non-negotiable floor.
-  _(Amended 2026-12-21: per the founder ruling above, deployments must still be
-  revertible and schema changes must use two-step expand/contract; only
-  unattended automatic rollback remains uncertified.)_
+  asserting rollback as the non-negotiable floor.
+  _(2026-12-21: see the amendment above; deployments must be revertible.)_
 
 ## References
 
@@ -305,7 +303,7 @@ are tested and gated in.
   catalog and maturity tiers (this ADR adds the `experimental` tier).
 - [ADR-0058](0058-unified-capability-registry-single-source-of-truth.md) — capability registry (`ICapabilityRegistry` /
   `CapabilityDescriptor`), the manifest lever.
-- [ADR-0057](0057-geoprocessing-capability-boundaries.md) — geoprocessing
+- ADR-0057 — geoprocessing
   capability boundaries (in-scope GP).
 - honua-io/honua-server#2335 — Track B3, registry-derived manifest + deferred /
   experimental capability disable.

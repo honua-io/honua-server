@@ -7,7 +7,7 @@ description: "Opt-in OAuth2 client_credentials grant, client registry, scope cat
 
 ## Status
 
-Accepted (amended 2026-12-21). Increments 1-4 are implemented: Increment 1 (opt-in / off-by-default
+Proposed. Increments 1-4 are implemented: Increment 1 (opt-in / off-by-default
 `client_credentials` over the Admin API-key store), Increment 2 (first-class OAuth2
 client registry + scope catalogue, #1888), Increment 3 (optional pluggable IdP/OIDC
 federation for `client_credentials`, #1889), and Increment 4 (optional JWT access
@@ -16,8 +16,7 @@ rollout below. The interactive named-user `authorization_code`+PKCE and
 `refresh_token` grants (#1242/#1484) remain shipped and unchanged.
 
 > **Amendment (2026-12-21):**
-> - Status updated from `Proposed` to `Accepted` (Increments 1–4 are live on
->   trunk).
+> - Status stays `Proposed`; Increments 1–4 are live on trunk.
 > - When PostgreSQL shared state is enabled, `IOAuthClientStore` and
 >   `IOAuthScopeCatalogue` are backed by `PostgresOAuthClientStore`
 >   (`src/Honua.Server/Program.cs`) and `PostgresOAuthScopeCatalogue`
@@ -27,11 +26,11 @@ rollout below. The interactive named-user `authorization_code`+PKCE and
 
 ## Context
 
-Honua already exposes an ArcGIS-compatible OAuth2 surface at
+Honua already exposes a GeoServices-compatible OAuth2 surface at
 `/sharing/rest/oauth2/{authorize,callback,token}`. As built (ADR-0049, #1242,
 #1484) that surface supports two grants for **interactive named users**:
 
-- `authorization_code` + PKCE — the ArcGIS Pro "Add Portal" / Field Maps
+- `authorization_code` + PKCE — the desktop GIS "Add Portal" / mobile field apps
   browser flow, with identity delegated to the operator's configured OIDC
   provider via `PortalOAuthBroker`, and
 - `refresh_token` — long-lived clients re-mint an access token without a new
@@ -39,7 +38,7 @@ Honua already exposes an ArcGIS-compatible OAuth2 surface at
 
 Parity gap **#1860** asks for full OAuth2 *named-user* authentication. The
 interactive half is shipped; the remaining standard OAuth2 grant that real
-deployments need — and that ArcGIS clients and downstream automation expect on
+deployments need — and that GeoServices clients and downstream automation expect on
 this endpoint — is **`client_credentials`**: a *service* (a CI job, an ETL
 worker, a backend integration) authenticating *as itself* with no interactive
 user and no browser. Today `oauth2/token` explicitly rejects it with
@@ -69,7 +68,7 @@ so the increments compose, and lands with the first conservative increment: the
 
 | Grant | Client | Status |
 |---|---|---|
-| `authorization_code` + PKCE | Interactive named users (ArcGIS Pro, Field Maps, SPAs) | **Shipped** (#1242/#1484) |
+| `authorization_code` + PKCE | Interactive named users (desktop GIS, mobile field apps, SPAs) | **Shipped** (#1242/#1484) |
 | `refresh_token` (rotating) | Long-lived interactive clients | **Shipped** (#1242/#1484) |
 | `client_credentials` | Service-to-service / named clients (no user) | **This ADR — first increment** |
 
@@ -105,14 +104,14 @@ existing API-key-equivalent automation reaches the request path. No refresh
 token is issued for `client_credentials` (RFC 6749 §4.4.3 — the client just
 re-requests with its credentials), avoiding a long-lived secondary credential.
 
-### 3. Mapping to ArcGIS client expectations
+### 3. Mapping to GeoServices client expectations
 
-ArcGIS clients hit `POST /sharing/rest/oauth2/token` with
+GeoServices clients hit `POST /sharing/rest/oauth2/token` with
 `grant_type=client_credentials` and `client_id`/`client_secret` and expect the
-Esri envelope `{ access_token, expires_in, token_type }`. We return exactly that
+GeoServices envelope `{ access_token, expires_in, token_type }`. We return exactly that
 (no `refresh_token`, consistent with the grant). `expires_in` is in **seconds**
 (the oauth2/token convention) — unchanged from the existing bridge responses.
-The endpoint already accepts both form-POST and query-string, so ArcGIS
+The endpoint already accepts both form-POST and query-string, so GeoServices
 "App login" registered-application flows work unmodified.
 
 ### 4. Token format: opaque + server-side validation (unchanged)
@@ -192,9 +191,9 @@ Increment 1 working unchanged.
   exactly once at registration. **Public** clients mint no secret.
 - Admin surface (admin-authorized): `GET/POST /api/v1/admin/oauth-clients`,
   `GET/DELETE /api/v1/admin/oauth-clients/{id}`.
-- Initially an in-memory store mirroring `IAdminApiKeyStore`; on current trunk,
-  `PostgresOAuthClientStore` and `PostgresOAuthScopeCatalogue` back both
-  interfaces when PostgreSQL shared state is enabled (amended 2026-12-21).
+- In-memory store, mirroring the established `IAdminApiKeyStore` pattern — **no
+  new durable token/identity store** (ADR-0049). Backing the registry with the
+  durable store is a non-breaking future change behind the same interface.
 
 ### Scope catalogue (`IOAuthScopeCatalogue`)
 
@@ -249,7 +248,7 @@ A first-class client not authorized for the grant returns `unauthorized_client`.
 ## Consequences
 
 **Easier:** closes the standard service-to-service OAuth2 gap with no new store
-and no new behaviour by default; ArcGIS "App login" works; one token format and
+and no new behaviour by default; GeoServices "App login" works; one token format and
 one validator preserved.
 
 **Harder / explicit trade-offs:** In Increment 1 `client_id` was a label, not an

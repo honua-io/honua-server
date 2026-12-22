@@ -15,12 +15,12 @@ Accepted (amended by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.m
 >   styling/rendering, geoprocessing, and the 8 read-only ops-evidence tools
 >   (all 8 remain live on trunk).
 > - **Tool inventory drift:** `honua_plan_analysis` is no longer a standalone
->   tool (`honua_apply_style_preset` and `honua_execute_plan` remain live;
->   44 `ToolName` definitions exist under `src/Honua.Ai/Features/Protocols/Mcp/`).
-> - **Public repo hygiene:** References to private external operator tooling
->   (including repository name, README quote, and internal tool inventory)
->   have been scrubbed; the evidence-vs-intelligence boundary and
->   `McpDataAccessSurface` rename stand unchanged.
+>   tool (`honua_apply_style_preset` and `honua_execute_plan` remain live),
+>   so the tool counts below are historical.
+> - **Operator tooling availability:** `honua-devops`, described below as private
+>   and proprietary, is now source-available under FCL-1.0-ALv2, and its README no
+>   longer contains the sentence quoted below. The evidence-vs-intelligence
+>   boundary and the `McpDataAccessSurface` rename stand unchanged.
 
 ## Context
 
@@ -30,13 +30,14 @@ the way it is wrong matters for licensing and positioning, not just aesthetics.
 
 What the surface actually dispatches:
 
-- **Data-access / discovery / analysis / publish tools** — `honua_render_map`,
+- **~27 studio / analysis / publish tools** — `honua_render_map`,
   `honua_get_style`, `honua_apply_style_preset`, `honua_list_layers`,
   `honua_query_features`, `honua_describe_layer`, the geocode/route tools, the
-  plan/execute tools (`honua_validate_plan`, `honua_dry_run_plan`,
-  `honua_execute_plan`, `honua_cancel_job`, `honua_list_jobs`, grounding), and
-  publishing tools. (Studio/app-builder authoring tools originally listed here
-  were retired by [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md).)
+  seven plan/execute tools (`honua_plan_analysis`, `honua_validate_plan`,
+  `honua_dry_run_plan`, `honua_execute_plan`, `honua_cancel_job`,
+  `honua_list_jobs`, grounding), and the authoring/packaging tools. This is the
+  implementation of the `geospatial-mcp` open standard, which is scoped to
+  *"analyst, map, and app-builder workflows"* — i.e. studio.
 - **8 bounded, read-only ops *evidence* tools** — `honua_ops_health`,
   `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`,
   `honua_platform_release_status`, `honua_deploy_operations`,
@@ -51,17 +52,19 @@ The real boundary is **evidence vs. intelligence**, not operator vs. studio.
 This repo serves bounded, read-only operational *evidence* openly. The
 *intelligence* that reasons over that evidence and acts on it — diagnose, tune,
 upgrade planning with rollback gates, GitOps rollout, remediation planning,
-requirements analysis — lives in private, external operator tooling outside
-this repository. That external tooling consumes the public evidence tools
-documented below rather than duplicating them inside `honua-server`.
+requirements analysis — lives in `honua-devops`, which is private and
+proprietary. `honua-devops` exposes its own ~35-tool operator surface over MCP
+stdio (`--mcp`) and consumes *our* evidence tools through its
+`honua_observe_diagnose_propose` day-2 loop.
 
 The name `McpOperatorSurface`, in the public repo, implies the operator surface
 is open-core. It is not. ADR-0024 (Open-Core Edition Model) draws this line
 explicitly: the open-core promise covers "the runtime, protocols, SDKs,
 deployment targets, and base MCP **data-access** surface"; "higher-level
-operator/copilot tooling may remain private." That private operator tooling is explicitly outside Honua's open-core runtime
-promise; public/open surfaces remain in `honua-server`, the official SDK repos,
-the mobile repos, and the base MCP data-access surface.
+operator/copilot tooling may remain private." `honua-devops`'s own README
+restates it: *"`honua-devops` is private operator tooling and is not part of
+Honua's open-core runtime promise… Public/open surfaces remain in `honua-server`,
+the official SDK repos, the mobile repos, and the base MCP data-access surface."*
 
 A dispatcher literally named for the *operator* surface, sitting in the public
 repo, invites the exact wrong conclusion about where the proprietary line sits.
@@ -80,16 +83,16 @@ so we do not choose a second name that ages as badly as the first.
 
 | | Evidence (open) | Intelligence (proprietary) |
 |---|---|---|
-| **Where** | `honua-server`, this MCP surface + the SDK data-access MCP package (`@honua/mcp-server`) | Private external operator tooling |
-| **What** | Data-access/discovery/publish tools + 8 bounded read-only ops-evidence tools | Diagnose, tune, upgrade planning with rollback gates, GitOps rollout, remediation planning, requirements analysis |
-| **Transport** | HTTP `POST /mcp` (Streamable HTTP), authenticated per ADR-0081 | Separate external client/tooling transport |
-| **Posture** | Read state; at most *propose* an action that a human approves through Console (ADR-0062) | Reasons over evidence and drives day-2 workflows by consuming the public evidence tools |
+| **Where** | `honua-server`, this MCP surface + the SDK data-access MCP package (`@honua/mcp-server`) | `honua-devops` (private) |
+| **What** | Studio/data-access tools + 8 bounded read-only ops-evidence tools | Diagnose, tune, upgrade planning with rollback gates, GitOps rollout, remediation planning, requirements analysis |
+| **Transport** | HTTP `POST /mcp` (Streamable HTTP), authenticated per ADR-0026 | MCP stdio (`--mcp`), ~35 operator tools |
+| **Posture** | Read state; at most *propose* an action that a human approves through Console (ADR-0062) | Reasons over evidence and drives the day-2 loop; consumes our evidence tools via `honua_observe_diagnose_propose` |
 | **Licensing** | Fair Source (FCL-1.0-ALv2), included in Community (ADR-0080) | Private enterprise tooling on top of the public control-plane API |
 
 The 8 ops-evidence tools are **correctly public**, not a leak across the line.
 They expose bounded, read-only operational *facts* and human-gated *proposals*;
 they contain none of the reasoning that constitutes the operator moat. Removing
-them would break the evidence path that external operator workflows depend
+them would break the evidence path that `honua_observe_diagnose_propose` depends
 on and would protect nothing that is actually proprietary. Evidence is the
 substrate the intelligence stands on; publishing the substrate is the open-core
 promise working as designed, consistent with the two-plane operability model
@@ -104,7 +107,8 @@ The dispatcher/registry type and its registration surface are renamed:
 - `MapMcpOperatorSurface` → `MapMcpDataAccessSurface`
 
 `DataAccessSurface` is the canonical open-core term already in use for exactly
-this thing: ADR-0024 calls it the **"base MCP data-access surface."** Naming the type to match the licensing language it
+this thing: ADR-0024 and the `honua-devops` README both call it the **"base MCP
+data-access surface."** Naming the type to match the licensing language it
 implements makes the boundary self-documenting — the public surface is named for
 the open side of the line, and nothing in the public repo claims the operator
 surface. The name describes what the surface *is* (bounded data access plus
@@ -120,7 +124,7 @@ This is a **mechanical rename plus documentation**. It does not:
   `/mcp` route, error contracts, and JSON-RPC framing are untouched;
 - move the 8 ops-evidence tools out of this repo (they are deliberately public);
 - split the MCP surface into two endpoints or two assemblies;
-- change anything in external private operator tooling; or
+- change anything in `honua-devops`; or
 - revisit ADR-0028 (no AI-driven data editing).
 
 ## Consequences
@@ -129,10 +133,11 @@ This is a **mechanical rename plus documentation**. It does not:
 
 - **The proprietary line is legible in the code.** A contributor, evaluator, or
   future maintainer reading the public tool registry no longer infers that the
-  operator surface is open-core. The type name now agrees with ADR-0024.
+  operator surface is open-core. The type name now agrees with ADR-0024 and the
+  `honua-devops` README.
 - **The moat is described accurately.** Evidence vs. intelligence names what is
-  actually proprietary (operator reasoning outside this repo) and what is
-  deliberately open (bounded evidence + data access), so competitive positioning stops turning on
+  actually defensible (the reasoning in `honua-devops`) and what is deliberately
+  open (bounded evidence + studio), so competitive positioning stops turning on
   a misread of the tool list.
 - **Cheap now, expensive later.** The name is corrected before it propagates
   further into docs, SDK-facing terminology, and third-party integrations.
@@ -156,6 +161,7 @@ This is a **mechanical rename plus documentation**. It does not:
 ### Related decisions
 
 - ADR-0024 — Open-Core Edition Model (the licensing line this rename honors).
+- ADR-0026 — AI-First Operator Contract (the authenticated MCP contract; superseded).
 - [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) — supersedes ADR-0026 and tightens the MCP surface boundary.
 - ADR-0059 — First-Release Scope and Fix-Forward Operate Model.
 - ADR-0060 — Two-Plane Operability Architecture.

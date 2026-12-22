@@ -9,8 +9,8 @@ description: "Fail-closed destructive-process classifier and reuse of control-pl
 
 Accepted (2026-07; amended 2026-12-21)
 
-> **Amendment (2026-12-21):** Removed the historical `Redis-free` qualifier
-> under Scope boundaries; Redis has been removed from the platform.
+> **Amendment (2026-12-21):** Redis has been removed from the platform, so the
+> `Redis-free` qualifier under Scope boundaries is historical.
 
 ## Context
 
@@ -108,7 +108,8 @@ mirroring the control-plane deploy/metadata-release proposals.
   cannot re-mint a custom-code scoped callback token without the live principal,
   so a gated custom-code submission continues to hard-fail. Custom-code trust is
   governed separately ([ADR-0063](0063-custom-code-execution-is-aws-batch-only.md)).
-- **When the durable proposal surface is unavailable** (lightweight hosts where no `IOperationGateway` is registered), submission hard-fails exactly
+- **When the durable proposal surface is unavailable** (lightweight/Redis-free
+  hosts where no `IOperationGateway` is registered), submission hard-fails exactly
   as before — the classifier still fails closed; there is simply no resume record.
 - **Feature-data editing via MCP stays forbidden**
   ([ADR-0028](0028-ai-data-editing-not-allowed.md)). This lane governs GP *process

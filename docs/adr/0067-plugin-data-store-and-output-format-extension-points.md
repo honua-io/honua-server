@@ -28,7 +28,7 @@ The SDK has **no data-store extension point and no output-format extension point
 with no exit. The pressure is real and already visible: the read/query-only cloud backends
 (Snowflake, Databricks, Redshift, Oracle) are gated behind compile-time build profiles
 (`eng/Honua.BuildProfiles.props`) precisely because we reached for a compile-time lever when
-the runtime one did not exist. GeoServer's fifteen-year modernization was made tractable in
+the runtime one did not exist. An established GIS server's fifteen-year modernization was made tractable in
 part because its `datastore` and output-format SPIs let modules be *evicted* from core to
 extensions rather than deleted — a move only possible because the seams existed.
 
@@ -164,7 +164,7 @@ additions are purely additive — new enum members and new types).
   read-path "contribute behavior" seams (`IComputedFieldProvider`), so a static data-store and
   output-format seam is feasible without an AOT-violating runtime SPI. The tension dissolves
   once the requirement is read as *static contribution* rather than *runtime discovery*.
-- **A parallel runtime data-store SPI with assembly scanning** (GeoServer-style dynamic SPI).
+- **A parallel runtime data-store SPI with assembly scanning** (dynamic classpath-style SPI).
   Rejected outright: breaks Native AOT and is an explicit non-goal (#2856).
 - **A brand-new data-store interface in the SDK package.** Rejected: it would duplicate the
   mature `IFeatureDataProvider`/ADR-0035 contract and fork the provider ecosystem. Reusing the

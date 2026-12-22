@@ -20,8 +20,9 @@ Clarified (2026-10): the local developer loop below is separate from server job 
 >   exist on trunk). Azure Batch and Kubernetes Job backends remain registered
 >   in `BatchAndDeployBackendsRegistration.cs` but are unsanctioned for custom
 >   code.
-> - **Single-tenant posture:** Certified deployments are single-tenant only;
->   qualification wording below reflects single-tenant production qualification.
+> - **Single-tenant posture:** Certified deployments are single-tenant only.
+>   The hostile multi-tenant qualification bar below still applies before any such
+>   isolation claim is made.
 
 ## Context
 
@@ -30,7 +31,7 @@ code (a Python entrypoint or a .NET `IGeoprocessingTool`) fetched from a pinned
 git commit and run as a geoprocessing job. This is the `custom-code` runtime
 profile in the geoprocessing job model
 (`Honua.Geoprocessing/.../CustomCode`). Unlike a built-in process
-([ADR-0057](0057-geoprocessing-capability-boundaries.md)), the code that runs is
+(ADR-0057), the code that runs is
 **operator-supplied and untrusted** from the server's perspective: it can read
 files, open sockets, spawn processes, and attempt to reach ambient cloud
 credentials.
@@ -138,7 +139,7 @@ sanctioning custom-code dispatch on Kubernetes, Azure, or the server host.
    authenticated, bounded server broker; no direct S3 credential transport is used.
    Changing worker images/server/IaC is a coordinated upgrade. Source and CI checks
    establish these enforced guards; live Fargate/IAM qualification remains required
-   before claiming hostile single-tenant production qualification.
+   before claiming hostile multi-tenant production qualification.
 4. **SDK exposes no local server-job execution path.** `honua-sdk-python` has **no**
    custom-code job-submission surface and cannot influence backend selection
    (backend is server configuration). Its ArcPy/ModelBuilder migration codemod
@@ -166,7 +167,7 @@ sanctioning custom-code dispatch on Kubernetes, Azure, or the server host.
 
 ## References
 
-- [ADR-0057: Geoprocessing capability boundaries](0057-geoprocessing-capability-boundaries.md)
+- ADR-0057: Geoprocessing capability boundaries
 - [ADR-0060: Two-Plane Operability Architecture — substrate-neutral executors](0060-two-plane-operability-architecture.md)
 - honua-io/honua-server#2672 (`LocalProcessCustomCodeBackend`) — evaluated and **closed** as a no-go (local-process custom-code execution)
 - Sanctioned worker images: `docker/worker-customcode-python`, `docker/worker-customcode-dotnet`

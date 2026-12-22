@@ -7,7 +7,7 @@ description: "Sequencing plan for the unified, governed MCP surface (amended by 
 
 ## Status
 
-Accepted in part / historical sequencing plan — amended by
+Proposed; amended by
 [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) (2026-12-12;
 updated 2026-12-21).
 
@@ -71,7 +71,7 @@ lands in; that sequencing decision is this ADR's purpose.
 | Live planner | `LivePlanAnalysisService` on the `IPlanAnalysisService` seam, config-gated by `WorkflowGeneration:DefaultProvider` (`ShouldUseLivePlanner`), `FixturePlanAnalysisService` fallback | #1955 (in flight) |
 | Discovery/query tools on HTTP `/mcp` | `MapTools/ListLayersTool`, `QueryFeaturesTool`, `RenderMapTool` — registered but **gated** on `IMetadataV2GraphProvider` / `IFeatureReader` / `IRasterMapRenderer` being composed first | #1950 (partial) |
 | Publish-by-chat tool | `PublishServiceTool` (`honua_publish_service`) routing through the canonical `IOperationInvoker` → `ServicePublishExecutor`, returning a structured "unavailable" handle when no operations toolset is composed | #1951 (partial) |
-| Promotion resources | `PublishedServiceResource`, `DeploymentResource`, `PromotionSurfaceIndexResource` (plus retired map/app promotion resources removed per ADR-0081); wired via `AddMcpPromotionSurface`, gated in `FeatureRegistrationExtensions` on `IPublishedServiceStore` + `IDeploymentStore` | #1951 (partial) |
+| Promotion resources | `PublishedServiceResource`, `DeploymentResource`, `MapPackageResource`, `AppPackageResource`, `PromotionSurfaceIndexResource` exist; wired via `AddMcpPromotionSurface`, gated in `FeatureRegistrationExtensions` on `IPublishedServiceStore` + `IDeploymentStore` | #1951 (partial) |
 | Policy decision point | `IOperationPolicyDecisionPoint` + `AllowAllPolicyDecisionPoint` (Community default), consulted in `OperationDispatcher` | #1952 (seam landed) |
 | Feature-catalog grounding resource | `FeatureCatalogResource` (`honua://catalog/features`), registered in the **default** composition (ADR-0054) | #1946 (landed) |
 | geospatial-mcp alignment | `McpTaxonomyAlignmentTests`, `McpGeospatialMcpSchemaConformanceTests` | #1957 (in flight) |
