@@ -72,9 +72,10 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         await context.ReportProgressAsync(50, "Writing quarantine artifact", cancellationToken).ConfigureAwait(false);
 
         long quarantined = 0;
+        string? stagedReference;
         try
         {
-            await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
+            stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
                 new GeoJsonFeatureCollectionWriteRequest
                 {
                     ResolvedPath = resolvedPath,
@@ -83,17 +84,21 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
                     WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
                     {
                         var tagged = Tag(feature, batchId, reasonField);
+                        IFeature emitted;
                         try
                         {
                             geoJsonWriter.Write(tagged, jsonWriter);
+                            emitted = tagged;
                         }
                         catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
                         {
                             // Even the dead-letter write must not abort the job — record a placeholder.
-                            geoJsonWriter.Write(Placeholder(batchId, reasonField, "Feature could not be serialized."), jsonWriter);
+                            emitted = Placeholder(batchId, reasonField, "Feature could not be serialized.");
+                            geoJsonWriter.Write(emitted, jsonWriter);
                         }
 
                         quarantined++;
+                        return emitted;
                     },
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -109,8 +114,14 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         await context.RecordCommittedEffectAsync(
             SinkResultArtifact.Build(HandledProcessId,
                 ("path", Path.GetRelativePath(outputRoot, resolvedPath)),
-                ("requestedPath", path), ("attempt", job.AttemptCount), ("committed", true), ("featuresQuarantined", quarantined)),
+                ("requestedPath", path), ("attempt", job.AttemptCount), ("committed", true),
+                ("staged", stagedReference is not null), ("featuresQuarantined", quarantined)),
             CancellationToken.None).ConfigureAwait(false);
+        if (stagedReference is not null)
+        {
+            await context.RecordCommittedEffectAsync(stagedReference, CancellationToken.None).ConfigureAwait(false);
+        }
+
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };

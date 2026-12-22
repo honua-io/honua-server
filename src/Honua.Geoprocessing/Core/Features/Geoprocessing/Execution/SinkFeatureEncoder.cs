@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using NetTopologySuite.Features;
 
@@ -69,25 +71,26 @@ internal static partial class SinkFeatureEncoder
     public static void WriteAttribute(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        WriteValue(writer, value);
+        WriteValue(writer, value, nullNonFinite: false);
     }
 
     public static void WriteAttributeWithNullNonFinite(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        if ((value is float floatValue && !float.IsFinite(floatValue))
-            || (value is double doubleValue && !double.IsFinite(doubleValue)))
+        WriteValue(writer, value, nullNonFinite: true);
+    }
+
+    private static void WriteValue(Utf8JsonWriter writer, object? value, bool nullNonFinite)
+    {
+        if (nullNonFinite
+            && ((value is float floatValue && !float.IsFinite(floatValue))
+                || (value is double doubleValue && !double.IsFinite(doubleValue))))
         {
             // NaN / +/-Infinity are not valid JSON numbers; write null to preserve numeric column typing.
             writer.WriteNullValue();
             return;
         }
 
-        WriteValue(writer, value);
-    }
-
-    private static void WriteValue(Utf8JsonWriter writer, object? value)
-    {
         if (TryWriteIntegralValue(writer, value) || TryWriteRealValue(writer, value))
         {
             return;
@@ -101,8 +104,14 @@ internal static partial class SinkFeatureEncoder
             case JsonElement jsonElement:
                 jsonElement.WriteTo(writer);
                 break;
+            case JsonNode jsonNode:
+                jsonNode.WriteTo(writer);
+                break;
             case string stringValue:
                 writer.WriteStringValue(stringValue);
+                break;
+            case byte[] bytes:
+                writer.WriteBase64StringValue(bytes);
                 break;
             case bool boolValue:
                 writer.WriteBooleanValue(boolValue);
@@ -115,6 +124,35 @@ internal static partial class SinkFeatureEncoder
                 break;
             case Guid guid:
                 writer.WriteStringValue(guid);
+                break;
+            case IAttributesTable nestedTable:
+                writer.WriteStartObject();
+                foreach (var nestedName in nestedTable.GetNames())
+                {
+                    writer.WritePropertyName(nestedName);
+                    WriteValue(writer, nestedTable.GetOptionalValue(nestedName), nullNonFinite);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case IDictionary dictionary:
+                writer.WriteStartObject();
+                foreach (DictionaryEntry entry in dictionary)
+                {
+                    writer.WritePropertyName(Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty);
+                    WriteValue(writer, entry.Value, nullNonFinite);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case IEnumerable enumerable:
+                writer.WriteStartArray();
+                foreach (var item in enumerable)
+                {
+                    WriteValue(writer, item, nullNonFinite);
+                }
+
+                writer.WriteEndArray();
                 break;
             default:
                 writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));

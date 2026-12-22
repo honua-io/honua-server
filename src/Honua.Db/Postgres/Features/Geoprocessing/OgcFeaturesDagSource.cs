@@ -54,7 +54,8 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
             if (page >= maxPages)
             {
                 Log.PageCapReached(_logger, SourceId, maxPages);
-                yield break;
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 
             page++;
@@ -71,7 +72,9 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
             if (page > 1 && fetched.FirstFeatureRaw is not null
                 && string.Equals(fetched.FirstFeatureRaw, previousFirstFeatureRaw, StringComparison.Ordinal))
             {
-                yield break;
+                Log.RepeatedPageDetected(_logger, SourceId, page);
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped because the upstream service repeated the first feature on page {page}.");
             }
 
             previousFirstFeatureRaw = fetched.FirstFeatureRaw;
@@ -142,5 +145,9 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         [LoggerMessage(9271, LogLevel.Warning,
             "DAG source {SourceId} stopped after reaching the page cap of {MaxPages}")]
         public static partial void PageCapReached(ILogger logger, string sourceId, int maxPages);
+
+        [LoggerMessage(9274, LogLevel.Warning,
+            "DAG source {SourceId} stopped because page {Page} repeated the first feature")]
+        public static partial void RepeatedPageDetected(ILogger logger, string sourceId, int page);
     }
 }

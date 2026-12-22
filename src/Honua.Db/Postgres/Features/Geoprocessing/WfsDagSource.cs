@@ -58,7 +58,8 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             if (page >= maxPages)
             {
                 Log.PageCapReached(_logger, SourceId, maxPages);
-                yield break;
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 
             page++;
@@ -75,8 +76,9 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             if (page > 1 && fetched.FirstFeatureRaw is not null
                 && string.Equals(fetched.FirstFeatureRaw, previousFirstFeatureRaw, StringComparison.Ordinal))
             {
-                // The server ignores startIndex (returns the same page); stop to avoid duplicates.
-                yield break;
+                Log.RepeatedPageDetected(_logger, SourceId, page);
+                throw new InvalidOperationException(
+                    $"{SourceId} stopped because the upstream service repeated the first feature on page {page} (startIndex may be ignored).");
             }
 
             previousFirstFeatureRaw = fetched.FirstFeatureRaw;
@@ -107,6 +109,7 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             "request=GetFeature",
             $"typeNames={Uri.EscapeDataString(request.CollectionId!)}",
             "outputFormat=application/json",
+            "srsName=urn%3Aogc%3Adef%3Acrs%3AOGC%3A1.3%3ACRS84",
             $"count={count.ToString(CultureInfo.InvariantCulture)}",
             $"startIndex={startIndex.ToString(CultureInfo.InvariantCulture)}"
         };
@@ -131,5 +134,9 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
         [LoggerMessage(9272, LogLevel.Warning,
             "DAG source {SourceId} stopped after reaching the page cap of {MaxPages}")]
         public static partial void PageCapReached(ILogger logger, string sourceId, int maxPages);
+
+        [LoggerMessage(9273, LogLevel.Warning,
+            "DAG source {SourceId} stopped because page {Page} repeated the first feature")]
+        public static partial void RepeatedPageDetected(ILogger logger, string sourceId, int page);
     }
 }
