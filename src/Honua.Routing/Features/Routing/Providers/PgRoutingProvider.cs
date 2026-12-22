@@ -1281,12 +1281,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             .ConfigureAwait(false) ?? string.Empty;
     }
 
-    private static string BuildMergeEdgeGeometrySql(string edgeTable, bool reverseLine)
-    {
-        var mergedLine = reverseLine
-            ? "ST_Reverse(ST_MakeLine(the_geom ORDER BY ord, part_ord))"
-            : "ST_MakeLine(the_geom ORDER BY ord, part_ord)";
-        return $"""
+    private static string BuildMergeEdgeGeometrySql(string edgeTable, string mergedLineExpression)
+        => $"""
             WITH steps AS (
                 SELECT e.gid, n.node, e.ord
                 FROM unnest(@edge_ids) WITH ORDINALITY AS e(gid, ord)
@@ -1310,11 +1306,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 WHERE GeometryType(d.geom) = 'LINESTRING'
             )
             SELECT
-                ST_AsGeoJSON(ST_Transform({mergedLine}, @out_srid)) AS geojson,
+                ST_AsGeoJSON(ST_Transform({mergedLineExpression}, @out_srid)) AS geojson,
                 COALESCE((SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented), 0) AS length_m
             FROM parts;
             """;
-    }
 
     private static async Task<(string GeometryGeoJson, double LengthMeters)> MergeEdgeGeometryAsync(
         IDatabaseSession session,
@@ -1327,7 +1322,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         // Thread the visited edge geometries into a single ordered LineString,
         // normalizing MultiLineString edges with ST_LineMerge/ST_Dump because
         // ST_MakeLine skips MultiLineString inputs, and summing geodesic length once per edge.
-        var sql = BuildMergeEdgeGeometrySql(dataset.EdgeTable, reverseLine);
+        var mergedLine = reverseLine
+            ? "ST_Reverse(ST_MakeLine(the_geom ORDER BY ord, part_ord))"
+            : "ST_MakeLine(the_geom ORDER BY ord, part_ord)";
+        var sql = BuildMergeEdgeGeometrySql(dataset.EdgeTable, mergedLine);
 
         var result = await session.QuerySingleOrDefaultAsync<(string GeometryGeoJson, double LengthMeters)>(
                 sql,

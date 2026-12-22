@@ -72,6 +72,7 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         await context.ReportProgressAsync(50, "Writing quarantine artifact", cancellationToken).ConfigureAwait(false);
 
         long quarantined = 0;
+        var tagOptions = new QuarantineTagOptions(batchId, reasonField);
         string? stagedReference;
         try
         {
@@ -84,7 +85,7 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
                     WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
                     {
                         quarantined++;
-                        return WriteTaggedOrPlaceholder(geoJsonWriter, jsonWriter, feature, batchId, reasonField);
+                        return WriteTaggedOrPlaceholder(geoJsonWriter, jsonWriter, new TaggedWriteInput(feature, tagOptions));
                     },
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -97,20 +98,25 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
 
         // The rename committed an immutable output. Preserve its receipt even when
         // cancellation arrives after commit, independently of the cancelled job token.
-        await RecordQuarantineEffectsAsync(context, job, read, stagedReference, quarantined).ConfigureAwait(false);
+        await RecordQuarantineEffectsAsync(context, job, new QuarantineOutcome(read, stagedReference, quarantined))
+            .ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
     }
 
+    private sealed record QuarantineTagOptions(string BatchId, string ReasonField);
+
+    private sealed record TaggedWriteInput(IFeature Feature, QuarantineTagOptions Options);
+
+    private sealed record QuarantineOutcome(FileSinkInputs Read, string? StagedReference, long Quarantined);
+
     private static Feature WriteTaggedOrPlaceholder(
         NetTopologySuite.IO.GeoJsonWriter geoJsonWriter,
         JsonTextWriter jsonWriter,
-        IFeature feature,
-        string batchId,
-        string reasonField)
+        TaggedWriteInput input)
     {
-        var tagged = Tag(feature, batchId, reasonField);
+        var tagged = Tag(input.Feature, input.Options.BatchId, input.Options.ReasonField);
         try
         {
             geoJsonWriter.Write(tagged, jsonWriter);
@@ -119,7 +125,7 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             // Even the dead-letter write must not abort the job — record a placeholder.
-            var placeholder = Placeholder(batchId, reasonField, "Feature could not be serialized.");
+            var placeholder = Placeholder(input.Options.BatchId, input.Options.ReasonField, "Feature could not be serialized.");
             geoJsonWriter.Write(placeholder, jsonWriter);
             return placeholder;
         }
@@ -128,19 +134,17 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
     private static async Task RecordQuarantineEffectsAsync(
         IJobExecutionContext context,
         ExecutionJobRecord job,
-        FileSinkInputs read,
-        string? stagedReference,
-        long quarantined)
+        QuarantineOutcome outcome)
     {
         await context.RecordCommittedEffectAsync(
             SinkResultArtifact.Build(HandledProcessId,
-                ("path", Path.GetRelativePath(read.OutputRoot, read.ResolvedPath)),
-                ("requestedPath", read.RequestedPath), ("attempt", job.AttemptCount), ("committed", true),
-                ("staged", stagedReference is not null), ("featuresQuarantined", quarantined)),
+                ("path", Path.GetRelativePath(outcome.Read.OutputRoot, outcome.Read.ResolvedPath)),
+                ("requestedPath", outcome.Read.RequestedPath), ("attempt", job.AttemptCount), ("committed", true),
+                ("staged", outcome.StagedReference is not null), ("featuresQuarantined", outcome.Quarantined)),
             CancellationToken.None).ConfigureAwait(false);
-        if (stagedReference is not null)
+        if (outcome.StagedReference is not null)
         {
-            await context.RecordCommittedEffectAsync(stagedReference, CancellationToken.None).ConfigureAwait(false);
+            await context.RecordCommittedEffectAsync(outcome.StagedReference, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
