@@ -1184,6 +1184,10 @@ internal sealed partial class JobExecutionService : BackgroundService
             effectiveStatus = ExecutionJobStatus.Cancelled;
         }
 
+        var stoppedByPolicy = effectiveStatus == ExecutionJobStatus.Cancelled && !hasCommittedCancellation
+            && ExecutionJobCancellationHelper.WasCancelledByPolicy(job);
+        effectiveStatus = stoppedByPolicy ? ExecutionJobStatus.Failed : effectiveStatus;
+
         var now = DateTimeOffset.UtcNow;
         var final = job with
         {
@@ -1192,6 +1196,7 @@ internal sealed partial class JobExecutionService : BackgroundService
             CompletedAt = now,
             ErrorMessage = effectiveStatus switch
             {
+                ExecutionJobStatus.Failed when stoppedByPolicy => job.ErrorMessage,
                 ExecutionJobStatus.Failed => SafeExecutionFailureMessage,
                 ExecutionJobStatus.Cancelled when hasCommittedCancellation => CommittedCancellationWarning,
                 ExecutionJobStatus.Cancelled => "Cancelled by operator (durable signal honoured at finalization).",

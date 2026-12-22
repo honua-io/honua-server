@@ -427,21 +427,12 @@ internal sealed partial class JobReconciliationService(
 
         if (IsProviderOwned(current))
         {
-            // The timeout is on record before the provider call, so whoever sees the job end keeps it as the cause.
-            var stamped = await StampTimeoutCancelAsync(current, freshNow, cancellationToken).ConfigureAwait(false);
-            if (IsStaleSnapshot(snapshot, stamped))
+            if (await CancelTimedOutProviderAsync(snapshot, current, freshNow).ConfigureAwait(false) is not { } stopped)
             {
                 return false;
             }
 
-            current = stamped!;
-
-            using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            if (!await TryCancelRemoteProviderAsync(current, cancelTimeout.Token).ConfigureAwait(false)
-                && ExecutionJobCancellationHelper.MayRetryProviderCancel(current, freshNow))
-            {
-                return false;
-            }
+            current = stopped;
         }
 
         var failed = current with
@@ -488,6 +479,25 @@ internal sealed partial class JobReconciliationService(
 
         await NotifyTerminalAsync(failed, CancellationToken.None).ConfigureAwait(false);
         return true;
+    }
+
+    // Returns the job once nothing is left to wait for, or null while the cancel is pending.
+    private async Task<ExecutionJobRecord?> CancelTimedOutProviderAsync(
+        ExecutionJobRecord snapshot,
+        ExecutionJobRecord current,
+        DateTimeOffset freshNow)
+    {
+        using var cancelTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        // The timeout is on record before the provider call, so whoever sees the job end keeps it as the cause.
+        var stamped = await StampTimeoutCancelAsync(current, freshNow, cancelTimeout.Token).ConfigureAwait(false);
+        if (IsStaleSnapshot(snapshot, stamped))
+        {
+            return null;
+        }
+
+        var stopped = await TryCancelRemoteProviderAsync(stamped!, cancelTimeout.Token).ConfigureAwait(false);
+        return stopped || !ExecutionJobCancellationHelper.MayRetryProviderCancel(stamped!, freshNow) ? stamped : null;
     }
 
     private async Task<ExecutionJobRecord?> StampTimeoutCancelAsync(

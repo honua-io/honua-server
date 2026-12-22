@@ -116,4 +116,25 @@ public sealed partial class JobExecutionServiceTests
         Assert.Equal(1, writes);
         Assert.Equal(ExecutionJobStatus.Running, durable.Status);
     }
+
+    [UnitTest]
+    public void Finalization_WorkerSucceedsWhileATimeoutCancelIsPending_EndsFailedWithTheTimeout()
+    {
+        var error = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}00:01:00.";
+        var timedOut = CreateProvisioningJob() with
+        {
+            Status = ExecutionJobStatus.Running,
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = error
+        };
+        using var service = new JobExecutionService(Substitute.For<IJobQueue>(), Substitute.For<IExecutionJobStore>(), [],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance);
+        var build = typeof(JobExecutionService).GetMethod("BuildFinalRecord", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        var (final, _) = ((ExecutionJobRecord, ExecutionJobStatus))build.Invoke(
+            service, [timedOut.OperationId, timedOut, JobExecutionResult.Succeeded()])!;
+
+        Assert.Equal(ExecutionJobStatus.Failed, final.Status);
+        Assert.Equal(error, final.ErrorMessage);
+    }
 }
