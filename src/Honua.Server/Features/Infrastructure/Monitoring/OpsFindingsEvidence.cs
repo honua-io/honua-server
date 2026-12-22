@@ -14,6 +14,10 @@ internal sealed record OpsFindingsEvaluation
     public required IReadOnlyList<OpsFinding> Findings { get; init; }
 
     public required EvidencePosture Posture { get; init; }
+
+    // Every source on its own, without the aggregate that summarises them.
+    public IEnumerable<EvidenceSourceEnvelope> IndividualSources
+        => Posture.Sources.Where(source => source.SourceId != EvidencePostureVocabulary.SourceIds.Findings);
 }
 
 internal interface IOpsFindingsEvidenceSource : IOpsFindingsService

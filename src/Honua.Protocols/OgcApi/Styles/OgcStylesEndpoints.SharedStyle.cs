@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.MultiTenancy;
-using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -191,16 +190,6 @@ public static partial class OgcStylesEndpoints
             ConsumerTenant = TenantOwnership.CreateScopeFilter(context.User, requestTenant, options),
             RequestTenant = requestTenant
         };
-    }
-
-    private static string? StoredStyleEntityTag(OgcStylesheet stylesheet)
-    {
-        if (stylesheet.CanonicalMapLibreJson is not { Length: > 0 } canonical)
-        {
-            return null;
-        }
-
-        return SharedStyleIdentity.EntityTag(stylesheet.StoredVersion, SharedStyleIdentity.ContentHash(canonical));
     }
 
     private static bool IfMatchAllows(StringValues header, string currentEntityTag)

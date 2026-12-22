@@ -356,7 +356,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         {
             ApprovedBy = approvedBy,
             ApprovedProposalId = proposal.ProposalId,
-            IdempotencyKey = ExecutionKey(proposal),
+            IdempotencyKey = ApprovedExecutionKey.For(proposal),
         };
         string? executionOperationId = null;
         var status = OperationProposalStatus.Failed;
@@ -1194,13 +1194,8 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         return renews;
     }
 
-    private static bool IsFindingProposal(OperationProposal proposal)
+    internal static bool IsFindingProposal(OperationProposal proposal)
         => !string.IsNullOrWhiteSpace(proposal.AutonomyMetadata?.FindingId);
-
-    // A finding keeps its key while its condition lasts, so each approved proposal executes under a key of its
-    // own. Otherwise the backend answers a repeated fix with the earlier, finished operation.
-    private static string? ExecutionKey(OperationProposal proposal)
-        => IsFindingProposal(proposal) ? proposal.ProposalId : proposal.Audit.IdempotencyKey;
 
     private static bool IsFinished(OperationProposalStatus status) => status is OperationProposalStatus.Succeeded
         or OperationProposalStatus.Failed
