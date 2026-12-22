@@ -3732,7 +3732,7 @@ internal sealed partial class GeometryServiceHandler(
                 }
 
                 var plane = bufferPlanes[i] ??= await _operationService
-                    .ProjectToBufferPlaneAsync(wkb, executionSrid, parameters.Geodesic, ct)
+                    .ProjectToBufferPlaneAsync(wkb, executionSrid, ct)
                     .ConfigureAwait(false);
                 parameters.OverlayBudget.CheckBuffer(plane.Wkb, distance / plane.MetersPerUnit);
 

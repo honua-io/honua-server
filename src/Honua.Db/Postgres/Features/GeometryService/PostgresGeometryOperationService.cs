@@ -117,11 +117,11 @@ internal sealed class PostgresGeometryOperationService(
         }
     }
 
-    public async Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, bool geodesic, CancellationToken ct = default)
+    public async Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, CancellationToken ct = default)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
         var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
-        if (!geodesic && !crsMetrics.MeasuresOnSpheroid)
+        if (!crsMetrics.MeasuresOnSpheroid)
         {
             return new BufferPlane(wkb, crsMetrics.MetersPerUnit);
         }

@@ -13,7 +13,7 @@ public interface IGeometryOperationService
 
     // The input in the plane where BufferAsync draws its offset curves, so that a caller can
     // measure those curves before asking for them.
-    Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, bool geodesic, CancellationToken ct = default)
+    Task<BufferPlane> ProjectToBufferPlaneAsync(byte[] wkb, int srid, CancellationToken ct = default)
         => throw new NotSupportedException();
 
     Task<byte[]> SimplifyAsync(byte[] wkb, double tolerance, bool preserveTopology, CancellationToken ct = default);
