@@ -435,14 +435,14 @@ internal sealed partial class JobReconciliationService(
             current = stopped;
         }
 
-        var failed = current with
+        var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(current, current with
         {
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,
             CompletedAt = now,
             ErrorMessage = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}{(current.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration}.",
             CurrentPhase = "Failed (timeout)"
-        };
+        });
         if (!await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             return false;

@@ -87,14 +87,14 @@ internal sealed partial class ExecutionJobReconciler(
                 reconcileOutcome = "backend_missing";
                 Log.BackendMissing(logger, operationId, job.Spec.Backend, job.Spec.TargetKind.ToString());
                 var failedAt = DateTimeOffset.UtcNow;
-                var missing = job with
+                var missing = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
                 {
                     Status = ExecutionJobStatus.Failed,
                     UpdatedAt = failedAt,
                     CompletedAt = failedAt,
                     CurrentPhase = "No batch compute backend is registered for this job.",
                     ErrorMessage = $"No batch compute backend registered for '{job.Spec.Backend}' ({job.Spec.TargetKind})."
-                };
+                });
                 if (await jobStore.TrySetAsync(missing, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false))
                 {
                     ControlPlaneTelemetry.RecordExecutionTransition(job, missing);
@@ -211,14 +211,14 @@ internal sealed partial class ExecutionJobReconciler(
             if (job != null && !job.Status.IsTerminal())
             {
                 var failedAt = DateTimeOffset.UtcNow;
-                var failed = job with
+                var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
                 {
                     Status = ExecutionJobStatus.Failed,
                     UpdatedAt = failedAt,
                     CompletedAt = failedAt,
                     CurrentPhase = "Execution-job reconciliation failed.",
                     ErrorMessage = $"Execution-job reconciliation failed due to {ex.GetType().Name}."
-                };
+                });
                 if (await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
                     ControlPlaneTelemetry.RecordExecutionTransition(job, failed);

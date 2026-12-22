@@ -272,6 +272,44 @@ public sealed class JobReconciliationRecoveryTests
         merged.PercentComplete.Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task ExpiredLicenseJob_AlsoTimesOut_KeepsTheLicenseFailure()
+    {
+        var job = CreateTimedOutJob("job-license-then-timeout") with
+        {
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = ExecutionJobCancellationHelper.LicenseExpiredError,
+            ArtifactReferences = ["artifact-1"]
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+        using var sweep = CreateSweep(store, CreateCancellingBackend(ExecutionJobStatus.Cancelled));
+
+        await sweep.SweepActiveJobsAsync(CancellationToken.None);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+        getPersisted()!.ErrorMessage.Should().Be(ExecutionJobCancellationHelper.LicenseExpiredError);
+        getPersisted()!.ArtifactReferences.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task TimedOutJob_BackendNoLongerRegistered_KeepsTheTimeoutFailure()
+    {
+        var error = $"{ExecutionJobCancellationHelper.TimeoutErrorPrefix}00:01:00.";
+        var job = CreateTimedOutJob("job-timeout-no-backend") with
+        {
+            CancellationRequestedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = error
+        };
+        var (store, getPersisted) = CreateJobStore(job);
+
+        await new ExecutionJobReconciler(
+                store, [], Substitute.For<IUniversalProgressStore>(), NullLogger<ExecutionJobReconciler>.Instance)
+            .ReconcileExecutionJobAsync(job.OperationId);
+
+        getPersisted()!.Status.Should().Be(ExecutionJobStatus.Failed);
+        getPersisted()!.ErrorMessage.Should().Be(error);
+    }
+
     private static ExecutionJobRecord CreateTimedOutJob(string operationId)
     {
         var now = DateTimeOffset.UtcNow;
