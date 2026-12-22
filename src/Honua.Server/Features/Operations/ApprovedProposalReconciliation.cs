@@ -32,17 +32,17 @@ internal sealed partial class ApprovedProposalReconciliation(
 
     internal const string Actor = "operation-proposal-janitor";
 
+    // Scoped to the one proposal this instance reconciles.
+    internal required IServiceProvider Services { get; init; }
+
     internal static bool Applies(OperationProposal proposal)
         => proposal.Status is OperationProposalStatus.Executing
             or OperationProposalStatus.Submitted
             or OperationProposalStatus.Reconciling;
 
-    internal async Task ReconcileAsync(
-        string proposalId,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    internal async Task ReconcileAsync(string proposalId, CancellationToken cancellationToken)
     {
-        var instances = services.GetService<IOperationInstanceStore>();
+        var instances = Services.GetService<IOperationInstanceStore>();
         var proposal = await proposalStore.GetAsync(proposalId, cancellationToken).ConfigureAwait(false);
         if (instances is null || proposal is null || !Applies(proposal))
         {
@@ -54,18 +54,17 @@ internal sealed partial class ApprovedProposalReconciliation(
             : null;
         if (instance is not null && SettledStatus(instance.Status) is { } settled)
         {
-            await SettleFromInstanceAsync(proposal, (instance, settled), services, cancellationToken).ConfigureAwait(false);
+            await SettleFromInstanceAsync(proposal, (instance, settled), cancellationToken).ConfigureAwait(false);
         }
         else if (proposal.UpdatedAt <= clock.GetUtcNow() - AbandonedAge)
         {
-            await RecoverAsync(proposal, instance, services, cancellationToken).ConfigureAwait(false);
+            await RecoverAsync(proposal, instance, cancellationToken).ConfigureAwait(false);
         }
     }
 
     private async Task SettleFromInstanceAsync(
         OperationProposal proposal,
         (OperationHandle Instance, OperationProposalStatus Status) outcome,
-        IServiceProvider services,
         CancellationToken cancellationToken)
     {
         var graceStart = clock.GetUtcNow() - ApprovalWriteGrace;
@@ -79,21 +78,17 @@ internal sealed partial class ApprovedProposalReconciliation(
         {
             ExecutionOperationId = outcome.Instance.JobId ?? proposal.ExecutionOperationId,
         };
-        await WriteAsync(settled, services, cancellationToken).ConfigureAwait(false);
+        await WriteAsync(settled, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task RecoverAsync(
-        OperationProposal proposal,
-        OperationHandle? instance,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    private async Task RecoverAsync(OperationProposal proposal, OperationHandle? instance, CancellationToken cancellationToken)
     {
         var tracked = instance is null
             ? null
-            : await TrackBackendJobAsync(proposal, instance, services, cancellationToken).ConfigureAwait(false);
+            : await TrackBackendJobAsync(proposal, instance, cancellationToken).ConfigureAwait(false);
         if (tracked is null)
         {
-            await AbandonAsync(proposal, instance, services, cancellationToken).ConfigureAwait(false);
+            await AbandonAsync(proposal, instance, cancellationToken).ConfigureAwait(false);
         }
         else if (proposal.Status == OperationProposalStatus.Executing)
         {
@@ -103,7 +98,7 @@ internal sealed partial class ApprovedProposalReconciliation(
                 ExecutionOperationId = tracked.JobId,
                 ResolvedAt = proposal.ResolvedAt ?? clock.GetUtcNow(),
             };
-            await WriteAsync(submitted, services, cancellationToken).ConfigureAwait(false);
+            await WriteAsync(submitted, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -111,7 +106,6 @@ internal sealed partial class ApprovedProposalReconciliation(
     private async Task<OperationHandle?> TrackBackendJobAsync(
         OperationProposal proposal,
         OperationHandle instance,
-        IServiceProvider services,
         CancellationToken cancellationToken)
     {
         if (instance.Status is OperationHandleStatus.Queued or OperationHandleStatus.Running
@@ -123,7 +117,7 @@ internal sealed partial class ApprovedProposalReconciliation(
         // A deploy records its id before it starts, so only the backend can say whether that job exists.
         if (string.IsNullOrWhiteSpace(proposal.ExecutionOperationId)
             || (proposal.Kind == OperationClass.Deploy
-                && !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, services, cancellationToken)
+                && !await BackendKnowsJobAsync(instance with { JobId = proposal.ExecutionOperationId }, cancellationToken)
                     .ConfigureAwait(false)))
         {
             return null;
@@ -136,21 +130,18 @@ internal sealed partial class ApprovedProposalReconciliation(
             JobId = proposal.ExecutionOperationId,
             UpdatedAt = clock.GetUtcNow(),
         };
-        await WriteInstanceAsync(queued, services, cancellationToken).ConfigureAwait(false);
+        await WriteInstanceAsync(queued, cancellationToken).ConfigureAwait(false);
         return queued;
     }
 
-    private static async Task<bool> BackendKnowsJobAsync(
-        OperationHandle instance,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    private async Task<bool> BackendKnowsJobAsync(OperationHandle instance, CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(instance.TenantId))
         {
-            services.GetRequiredService<RequestTenantContext>().Set(instance.TenantId, TenantContextSource.Default);
+            Services.GetRequiredService<RequestTenantContext>().Set(instance.TenantId, TenantContextSource.Default);
         }
 
-        var executor = services.GetServices<IOperationExecutor>()
+        var executor = Services.GetServices<IOperationExecutor>()
             .SingleOrDefault(candidate => string.Equals(candidate.OperationId, instance.OperationId, StringComparison.Ordinal));
 
         // An executor answers with the status it was given when its backend has no record of the job.
@@ -161,11 +152,7 @@ internal sealed partial class ApprovedProposalReconciliation(
                 .Status != OperationHandleStatus.Indeterminate;
     }
 
-    private async Task AbandonAsync(
-        OperationProposal proposal,
-        OperationHandle? instance,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    private async Task AbandonAsync(OperationProposal proposal, OperationHandle? instance, CancellationToken cancellationToken)
     {
         if (instance is not null)
         {
@@ -176,20 +163,16 @@ internal sealed partial class ApprovedProposalReconciliation(
                     Reason = OutcomeUnknown,
                     UpdatedAt = clock.GetUtcNow(),
                 },
-                services,
                 cancellationToken).ConfigureAwait(false);
         }
 
-        await WriteAsync(Settle(proposal, OperationProposalStatus.Failed, OutcomeUnknown), services, cancellationToken)
+        await WriteAsync(Settle(proposal, OperationProposalStatus.Failed, OutcomeUnknown), cancellationToken)
             .ConfigureAwait(false);
     }
 
-    private static async Task WriteInstanceAsync(
-        OperationHandle instance,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    private async Task WriteInstanceAsync(OperationHandle instance, CancellationToken cancellationToken)
     {
-        if (!await services.GetRequiredService<IOperationInstanceStore>()
+        if (!await Services.GetRequiredService<IOperationInstanceStore>()
                 .TrySetAsync(instance, instance.Version, cancellationToken).ConfigureAwait(false))
         {
             throw new InvalidOperationException("The operation instance changed while its proposal was being reconciled.");
@@ -205,9 +188,9 @@ internal sealed partial class ApprovedProposalReconciliation(
             ResolvedBy = proposal.ResolvedBy ?? Actor,
         };
 
-    private async Task WriteAsync(OperationProposal proposal, IServiceProvider services, CancellationToken cancellationToken)
+    private async Task WriteAsync(OperationProposal proposal, CancellationToken cancellationToken)
     {
-        var auditId = await services.GetRequiredService<IAuditLog>().RecordAsync(new AuditEvent
+        var auditId = await Services.GetRequiredService<IAuditLog>().RecordAsync(new AuditEvent
         {
             Timestamp = clock.GetUtcNow(),
             EventType = AuditEventType.AdminAction,

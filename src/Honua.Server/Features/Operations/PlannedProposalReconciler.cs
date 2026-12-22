@@ -97,8 +97,8 @@ internal sealed partial class PlannedProposalReconciler(
                 }
 
                 await using var scope = scopeFactory.CreateAsyncScope();
-                await new ApprovedProposalReconciliation(proposalStore, clock, logger)
-                    .ReconcileAsync(candidate.ProposalId, scope.ServiceProvider, sweepCancellation.Token)
+                await new ApprovedProposalReconciliation(proposalStore, clock, logger) { Services = scope.ServiceProvider }
+                    .ReconcileAsync(candidate.ProposalId, sweepCancellation.Token)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (sweepCancellation.IsCancellationRequested)
