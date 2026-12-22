@@ -6,11 +6,13 @@ on:
     branches: [trunk]
     paths:
       - 'tests/sdk-conformance/**'
+      - 'tests/seed/base-schema.sql'
       - '.github/workflows/sdk-conformance-suite.yml'
   push:
     branches: [trunk]
     paths:
       - 'tests/sdk-conformance/**'
+      - 'tests/seed/base-schema.sql'
       - '.github/workflows/sdk-conformance-suite.yml'
 
 permissions:
