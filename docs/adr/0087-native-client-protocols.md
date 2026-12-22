@@ -6,8 +6,8 @@ description: "Establishes gRPC and cloud-native files (PMTiles, GeoParquet, COG)
 # ADR-0087: Native client protocols are gRPC and cloud-native files; OGC API and GeoServices REST are compatibility surfaces
 
 ## Status
-Proposed (2026-11-13); amended 2026-12-21. Founder direction. Builds on ADR-0083
-(the CDN is the shared cache) and ADR-0085 (cross-node
+Proposed (2026-11-13); amended 2026-12-21. Founder direction. Builds on [ADR-0083](0083-cdn-is-the-shared-cache.md)
+(the CDN is the shared cache) and [ADR-0085](0085-postgres-realtime-event-log.md) (cross-node
 realtime on a PostgreSQL event log).
 
 > **Amendment (2026-12-21):** Verified against `origin/trunk`.
