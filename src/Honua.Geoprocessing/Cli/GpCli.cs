@@ -1460,6 +1460,7 @@ public static class GpCli
 
         return definition.Parameters.FirstOrDefault(parameter => parameter.AcceptsGeoJsonDataUri)
             ?? definition.Parameters.FirstOrDefault(parameter => parameter.IsInlineDocument())
+            ?? definition.Parameters.FirstOrDefault(parameter => parameter.AcceptsRasterSource)
             ?? definition.Parameters.FirstOrDefault(parameter => parameter.Required && IsFileLike(parameter));
     }
 
