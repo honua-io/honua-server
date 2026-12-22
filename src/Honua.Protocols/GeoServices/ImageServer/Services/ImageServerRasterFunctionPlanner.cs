@@ -558,7 +558,7 @@ internal sealed class ImageServerRasterFunctionPlanner
                 $"BandArithmetic requires exactly two band numbers. BandIndexes must be {BandIndexesFormat}.");
         }
 
-        if (!TryParseBandNumber(tokens[0], out var nearInfraredBand) || !TryParseBandNumber(tokens[1], out var visibleBand))
+        if (ParseBandNumber(tokens[0]) is not { } nearInfraredBand || ParseBandNumber(tokens[1]) is not { } visibleBand)
         {
             return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes entries must be whole band numbers of 1 or more.");
         }
@@ -572,8 +572,8 @@ internal sealed class ImageServerRasterFunctionPlanner
         return RenderingRuleMapping.Executable(null, null, null, null, bandArithmetic);
     }
 
-    private static bool TryParseBandNumber(string token, out int band)
-        => int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out band) && band >= 1;
+    private static int? ParseBandNumber(string token)
+        => int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var band) && band >= 1 ? band : null;
 
     private static bool TryGetBandArithmeticIndexes(Dictionary<string, object?> arguments, out JsonElement element)
     {

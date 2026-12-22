@@ -13,7 +13,7 @@ namespace Honua.Server.Features.PrintingTools.Models;
 internal sealed class WebMapSublayerIdConverter : JsonConverter<int?>
 {
     public override int? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => ReadId(ref reader);
+        => ReadId(JsonElement.ParseValue(ref reader));
 
     public override void Write(Utf8JsonWriter writer, int? value, JsonSerializerOptions options)
     {
@@ -27,19 +27,14 @@ internal sealed class WebMapSublayerIdConverter : JsonConverter<int?>
         }
     }
 
-    internal static int? ReadId(ref Utf8JsonReader reader)
-    {
-        switch (reader.TokenType)
+    internal static int? ReadId(JsonElement identifier)
+        => identifier.ValueKind switch
         {
-            case JsonTokenType.Number:
-                return reader.TryGetInt32(out var number) ? number : null;
-            case JsonTokenType.String:
-                return int.TryParse(reader.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
-            default:
-                reader.Skip();
-                return null;
-        }
-    }
+            JsonValueKind.Number when identifier.TryGetInt32(out var number) => number,
+            JsonValueKind.String when int.TryParse(
+                identifier.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => null
+        };
 }
 
 internal sealed class WebMapSublayerIdsConverter : JsonConverter<int[]?>
@@ -51,16 +46,7 @@ internal sealed class WebMapSublayerIdsConverter : JsonConverter<int[]?>
             throw new JsonException("visibleLayers must be an array.");
         }
 
-        var ids = new List<int>();
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-        {
-            if (WebMapSublayerIdConverter.ReadId(ref reader) is { } id)
-            {
-                ids.Add(id);
-            }
-        }
-
-        return [.. ids];
+        return [.. JsonElement.ParseValue(ref reader).EnumerateArray().Select(WebMapSublayerIdConverter.ReadId).OfType<int>()];
     }
 
     public override void Write(Utf8JsonWriter writer, int[]? value, JsonSerializerOptions options)

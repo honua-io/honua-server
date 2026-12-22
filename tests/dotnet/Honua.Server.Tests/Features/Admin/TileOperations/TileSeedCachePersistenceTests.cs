@@ -87,13 +87,13 @@ public sealed class TileSeedCachePersistenceTests
         var provider = CreateTileProvider(SampleMvt);
         var (storage, _) = CreateFakeStorage();
         using var services = CreateEnabledServices(provider, storage);
-        var seedResult = await ExecuteOperationAsync(services, "seed", serviceId: "seeded", layerId: 0);
+        var seedResult = await ExecuteOperationAsync(services, "seed", serviceId: "seeded");
         seedResult.Status.Should().Be(OperationStatus.Completed, seedResult.ErrorMessage);
         provider.ClearReceivedCalls();
 
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
         var result = await RequestTileAsync(
-            services, provider, SeededLayer(snapshot),
+            services, SeededLayer(snapshot),
             new TileRouteAddress(routeServiceId, routeLayerId, tileMatrixSetId));
 
         result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray().Should().Equal(SampleMvt);
@@ -109,7 +109,7 @@ public sealed class TileSeedCachePersistenceTests
         var provider = CreateTileProvider(SampleMvt);
         var (storage, _) = CreateFakeStorage();
         using var services = CreateEnabledServices(provider, storage);
-        (await ExecuteOperationAsync(services, "seed", serviceId: "seeded", layerId: 0)).Status.Should().Be(OperationStatus.Completed);
+        (await ExecuteOperationAsync(services, "seed", serviceId: "seeded")).Status.Should().Be(OperationStatus.Completed);
         provider.ClearReceivedCalls();
 
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
@@ -117,7 +117,7 @@ public sealed class TileSeedCachePersistenceTests
         var requested = differingId == "resource"
             ? seeded with { Resource = seeded.Resource with { Metadata = seeded.Resource.Metadata with { Id = "other-resource" } } }
             : seeded with { StorageBindingId = "other-connection-binding" };
-        await RequestTileAsync(services, provider, requested);
+        await RequestTileAsync(services, requested);
 
         await provider.ReceivedWithAnyArgs(1).GetMvtTileAsync(
             default, default, default, default, default, default!, default!, default, default);
@@ -155,12 +155,12 @@ public sealed class TileSeedCachePersistenceTests
     }
 
     private static async Task<IResult> RequestTileAsync(
-        ServiceProvider services, ITileProvider provider, TileLayerSource layer, TileRouteAddress route = default)
+        ServiceProvider services, TileLayerSource layer, TileRouteAddress route = default)
     {
         var context = new DefaultHttpContext { RequestServices = services };
         var query = await VectorTileQuery.ForLayerAsync(context, layer, VectorTileExecution.CreateQuery(4326));
         return await VectorTileExecution.ExecuteAsync(
-            context, provider, storageLayerId: 41, tileCol: 0, tileRow: 0, zoomLevel: 0, query,
+            context, services.GetRequiredService<ITileProvider>(), storageLayerId: 41, tileCol: 0, tileRow: 0, zoomLevel: 0, query,
             new TileOptions(), new TileLimits(), CancellationToken.None,
             serviceId: route.ServiceId, layerId: route.LayerId, tileMatrixSetId: route.TileMatrixSetId);
     }
@@ -213,8 +213,10 @@ public sealed class TileSeedCachePersistenceTests
     }
 
     private static Task<TileOperationProgress> ExecuteOperationAsync(
-        ServiceProvider services, string operation, string? serviceId = null, int layerId = 41)
+        ServiceProvider services, string operation, string? serviceId = null)
     {
+        // Within a service the layer is addressed by its index, otherwise by its storage layer id.
+        var layerId = serviceId is null ? 41 : 0;
         var core = new TileOperationExecutionCore(
             Substitute.For<IUniversalProgressStore>(),
             new OutputCacheInvalidationService(null, null, null,

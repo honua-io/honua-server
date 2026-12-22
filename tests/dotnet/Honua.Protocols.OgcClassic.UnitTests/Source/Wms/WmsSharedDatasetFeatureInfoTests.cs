@@ -80,22 +80,27 @@ public sealed class WmsSharedDatasetFeatureInfoTests
         return reader;
     }
 
+    private static readonly MetadataV2Status Active = new() { Lifecycle = MetadataV2LifecycleStatus.Active };
+
     private static ServiceProvider CreateServices()
+        => WmsCqlAndHtmlTests.BuildWmsServices(
+            CreateTwoLayerService(), CreateFilterEchoingReader(), Substitute.For<ISqlFilterTranslator>());
+
+    private static (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) CreateTwoLayerService()
     {
         var resource = WmsCqlAndHtmlTests.CreateResource();
-        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "test-service", Title = "Test Service" },
             Protocols = ["Wms"],
-            Status = active,
+            Status = Active,
             AccessPolicy = new AccessPolicy { AllowAnonymous = true },
             SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
         };
         var binding = new MetadataV2StorageBinding
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "binding-1", Name = "binding-1" },
-            Status = active,
+            Status = Active,
             ResourceId = resource.Metadata.Id,
             StorageType = MetadataV2StorageType.RelationalTable,
             Locator = "public.parcels",
@@ -106,28 +111,24 @@ public sealed class WmsSharedDatasetFeatureInfoTests
             Services = [service],
             Resources = [resource],
             StorageBindings = [binding],
-            Publications = [Layer(1, "open"), Layer(2, "closed")]
+            Publications = [CreateLayer(binding, 1, "open"), CreateLayer(binding, 2, "closed")]
         };
-        return WmsCqlAndHtmlTests.BuildWmsServices(
-            service,
-            new MetadataV2GraphSnapshot(graph, "\"test\"", DateTimeOffset.UtcNow),
-            CreateFilterEchoingReader(),
-            Substitute.For<ISqlFilterTranslator>());
-
-        MetadataV2Layer Layer(int index, string name) => new()
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{index}", Name = name },
-            ServiceId = service.Metadata.Id,
-            ResourceId = resource.Metadata.Id,
-            StorageBindingId = binding.Metadata.Id,
-            LayerIndex = index,
-            ServiceLocalId = name,
-            Status = active,
-            PermanentFilter = new MetadataV2PermanentFilter
-            {
-                Expression = $"status = '{name}'",
-                Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
-            }
-        };
+        return (service, new MetadataV2GraphSnapshot(graph, "\"test\"", DateTimeOffset.UtcNow));
     }
+
+    private static MetadataV2Layer CreateLayer(MetadataV2StorageBinding binding, int index, string name) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{index}", Name = name },
+        ServiceId = "svc-1",
+        ResourceId = binding.ResourceId,
+        StorageBindingId = binding.Metadata.Id,
+        LayerIndex = index,
+        ServiceLocalId = name,
+        Status = Active,
+        PermanentFilter = new MetadataV2PermanentFilter
+        {
+            Expression = $"status = '{name}'",
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        }
+    };
 }

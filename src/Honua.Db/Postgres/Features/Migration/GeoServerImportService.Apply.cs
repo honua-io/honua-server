@@ -113,23 +113,21 @@ internal sealed partial class GeoServerImportService
             .ConfigureAwait(false);
         stepResults.AddRange(dataSourceStepResults);
 
+        var stepScope = new ApplyStepScope
+        {
+            FilteredResources = filteredResources,
+            Request = request,
+            LayersById = layersById,
+            DataStoresByKey = dataStoresByKey,
+            LayerGroupsById = layerGroupsById,
+            PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId
+        };
         var orderedSteps = applyPlan.Steps.OrderBy(static item => item.Sequence).ToArray();
         foreach (var step in orderedSteps.Where(static item => !string.Equals(item.Kind, "style", StringComparison.Ordinal)))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var stepResult = await ExecuteApplyStepAsync(
-                    step,
-                    layersById,
-                    dataStoresByKey,
-                    layerGroupsById,
-                    stylesById,
-                    applyPlan,
-                    filteredResources,
-                    request,
-                    publishedLayerIdsBySourceId,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            var stepResult = await ExecuteApplyStepAsync(step, stepScope, cancellationToken).ConfigureAwait(false);
             stepResults.Add(stepResult);
             if (stepResult.HonuaLayerId is { } targetLayerId && string.Equals(step.Kind, "layer", StringComparison.Ordinal))
             {
@@ -191,16 +189,20 @@ internal sealed partial class GeoServerImportService
         };
     }
 
+    // What every layer and layer-group step of one apply run reads. PublishedLayerIdsBySourceId fills as layers publish.
+    private sealed record ApplyStepScope
+    {
+        public required FilteredResources FilteredResources { get; init; }
+        public required GeoServerImportRequest Request { get; init; }
+        public required IReadOnlyDictionary<string, GeoServerLayerInfo> LayersById { get; init; }
+        public required IReadOnlyDictionary<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
+        public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
+        public required IReadOnlyDictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
+    }
+
     private async Task<MigrationApplyExecutionStepResult> ExecuteApplyStepAsync(
         MigrationApplyPlanStep step,
-        Dictionary<string, GeoServerLayerInfo> layersById,
-        Dictionary<string, GeoServerDataStoreInfo> dataStoresByKey,
-        Dictionary<string, GeoServerLayerGroupInfo> layerGroupsById,
-        Dictionary<string, GeoServerStyleInfo> stylesById,
-        MigrationApplyPlanArtifact applyPlan,
-        FilteredResources filteredResources,
-        GeoServerImportRequest request,
-        IReadOnlyDictionary<string, int> publishedLayerIdsBySourceId,
+        ApplyStepScope scope,
         CancellationToken cancellationToken)
     {
         if (step.Disposition == "unsupported")
@@ -226,8 +228,8 @@ internal sealed partial class GeoServerImportService
         {
             // Defensive scoping: reject layer-group catalog writes whose
             // owning workspace is not part of the operator's requested scope.
-            if (layerGroupsById.TryGetValue(step.SourceId, out var scopeGroup) &&
-                !IsWorkspaceInScope(filteredResources, scopeGroup.WorkspaceName))
+            if (scope.LayerGroupsById.TryGetValue(step.SourceId, out var scopeGroup) &&
+                !IsWorkspaceInScope(scope.FilteredResources, scopeGroup.WorkspaceName))
             {
                 // IsWorkspaceInScope returns true (short-circuiting this branch) whenever
                 // WorkspaceName is null/whitespace, so reaching here guarantees it is set.
@@ -243,9 +245,9 @@ internal sealed partial class GeoServerImportService
                     new LayerGroupCatalogStepContext
                     {
                         Step = step,
-                        LayerGroupsById = layerGroupsById,
-                        Layers = filteredResources.Layers,
-                        Request = request
+                        LayerGroupsById = scope.LayerGroupsById,
+                        Layers = scope.FilteredResources.Layers,
+                        Request = scope.Request
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -259,7 +261,7 @@ internal sealed partial class GeoServerImportService
                 "This apply slice only publishes PostGIS-backed GeoServer feature layers; other item kinds are retained as review records.");
         }
 
-        if (!layersById.TryGetValue(step.SourceId, out var layer))
+        if (!scope.LayersById.TryGetValue(step.SourceId, out var layer))
         {
             return CreateExecutionStepResult(
                 step,
@@ -269,7 +271,7 @@ internal sealed partial class GeoServerImportService
 
         // Defensive scoping: reject layer catalog writes whose owning
         // workspace is not part of the operator's requested scope.
-        if (!IsWorkspaceInScope(filteredResources, layer.WorkspaceName))
+        if (!IsWorkspaceInScope(scope.FilteredResources, layer.WorkspaceName))
         {
             // IsWorkspaceInScope returns true (short-circuiting this branch) whenever
             // WorkspaceName is null/whitespace, so reaching here guarantees it is set.
@@ -289,7 +291,7 @@ internal sealed partial class GeoServerImportService
                 "The source layer is not backed by a GeoServer feature datastore; raster and virtual layers are not applied by this slice.");
         }
 
-        if (!dataStoresByKey.TryGetValue(GetStoreKey(layer.WorkspaceName, layer.DataStoreName), out var dataStore))
+        if (!scope.DataStoresByKey.TryGetValue(GetStoreKey(layer.WorkspaceName, layer.DataStoreName), out var dataStore))
         {
             return CreateExecutionStepResult(
                 step,
@@ -326,7 +328,7 @@ internal sealed partial class GeoServerImportService
         var publishSchema = target.Schema;
         var publishTable = target.Table;
         MigrationFeatureCopyOutcome? copyOutcome = null;
-        if (request.ApplyMode && _catalogWriter != null)
+        if (scope.Request.ApplyMode && _catalogWriter != null)
         {
             var copyTargetTable = BuildFeatureCopyTargetTable(target, step.SourceId);
             try
@@ -375,8 +377,8 @@ internal sealed partial class GeoServerImportService
                 Layer = layer,
                 Schema = publishSchema,
                 Table = publishTable,
-                SecurityRules = filteredResources.SecurityRules,
-                Request = request
+                SecurityRules = scope.FilteredResources.SecurityRules,
+                Request = scope.Request
             });
 
         try
@@ -411,7 +413,7 @@ internal sealed partial class GeoServerImportService
                         PublishRequest = publishRequest,
                         ExistingLayerId = ex.LayerId,
                         IsSourceTable = string.Equals(publishTable, target.Table, StringComparison.Ordinal),
-                        PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId
+                        PublishedLayerIdsBySourceId = scope.PublishedLayerIdsBySourceId
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
