@@ -100,6 +100,30 @@ public sealed class SubtypeDomainValidatorTests
             .IsValid.Should().BeFalse();
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.DateTime, "2026-01-01T02:00:00+02:00")]
+    [InlineData(MetadataV2FieldType.Date, "2026-01-01")]
+    public void CodedDate_DeclaredInstantInAnotherSpelling_IsAccepted(MetadataV2FieldType type, string submitted)
+        => ValidateCodedDate(type, submitted).Should().BeNull();
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.DateTime, "2026-01-01T00:00:00.0000001Z")]
+    [InlineData(MetadataV2FieldType.Date, "2026-01-02")]
+    public void CodedDate_AnotherInstant_IsRefused(MetadataV2FieldType type, string submitted)
+        => ValidateCodedDate(type, submitted).Should().Contain("coded-value domain");
+
+    private static string? ValidateCodedDate(MetadataV2FieldType type, string submitted)
+    {
+        var resource = PipeResource() with
+        {
+            SchemaFields = [new MetadataV2Field { Name = "installed", Type = type, Domain = CodedValues("2026-01-01T00:00:00Z") }],
+            Subtypes = null,
+        };
+
+        return FeatureAttributeValidator.Validate(
+            resource, new Dictionary<string, object?> { ["installed"] = submitted }, new AttributeValidationOptions()).ErrorMessage;
+    }
+
     // The stored row has subtype 2, which allows Y. Subtype 3 has no override, so the field's own domain, X, applies.
     [UnitTheory]
     [InlineData("X", 0)]

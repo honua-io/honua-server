@@ -52,6 +52,20 @@ public sealed partial class GrpcApplyEditsGateTests
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task PartialUpdate_RefusedByTheStoredSubtype_IsNotCheckedForOwnership()
+    {
+        var harness = Harness(resource: SubtypedShirtResource("blue") with
+        {
+            OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "name" },
+        });
+
+        var response = await harness.Service.ApplyEdits(PartialRequest(updates: [Update("XL")]), Context(harness));
+
+        response.UpdateResults.Should().ContainSingle().Which.Success.Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     public async Task Update_ChangingTheSubtype_IsJudgedByTheSubmittedSubtypesDomain()
     {
         var harness = Harness(resource: SubtypedShirtResource("blue"));
