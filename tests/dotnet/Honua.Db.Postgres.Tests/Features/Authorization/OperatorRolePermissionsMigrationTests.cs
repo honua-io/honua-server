@@ -4,7 +4,6 @@
 using FluentAssertions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Authorization;
 
@@ -17,12 +16,12 @@ public sealed class OperatorRolePermissionsMigrationTests(PostgresFixture fixtur
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(OperatorRolePermissionsMigrationTests));
         try
         {
-            await ExecuteAsync(schema, Seed);
-            var identity = await ScalarAsync(schema, IdentityFingerprint);
-            await ApplyMigrationAsync(schema);
-            await ApplyMigrationAsync(schema);
-            (await ScalarAsync(schema, IdentityFingerprint)).Should().Be(identity);
-            (await ScalarAsync(schema, """
+            await RbacMigrationTestHelper.ExecuteAsync(fixture, schema, Seed);
+            var identity = await RbacMigrationTestHelper.ScalarAsync(fixture, schema, RbacMigrationTestHelper.IdentityFingerprintSql);
+            await RbacMigrationTestHelper.ApplyMigrationAsync(fixture, schema, "*_PrefixLegacyOperatorRolePermissions.sql");
+            await RbacMigrationTestHelper.ApplyMigrationAsync(fixture, schema, "*_PrefixLegacyOperatorRolePermissions.sql");
+            (await RbacMigrationTestHelper.ScalarAsync(fixture, schema, RbacMigrationTestHelper.IdentityFingerprintSql)).Should().Be(identity);
+            (await RbacMigrationTestHelper.ScalarAsync(fixture, schema, """
                 SELECT string_agg(service || ':' || layer || ':' || operation, ',' ORDER BY service COLLATE "C", layer COLLATE "C", operation COLLATE "C")
                 FROM "{schema}".rbac_role_permissions
                 """)).Should().Be(
@@ -43,34 +42,6 @@ public sealed class OperatorRolePermissionsMigrationTests(PostgresFixture fixtur
             await fixture.DropSchemaAsync(schema);
         }
     }
-
-    private async Task ApplyMigrationAsync(string schema)
-    {
-        var directory = RepositoryPaths.Resolve("src", "Honua.Server", "Migrations");
-        var path = Directory.EnumerateFiles(directory, "*_PrefixLegacyOperatorRolePermissions.sql").Single();
-        await ExecuteAsync(schema, (await File.ReadAllTextAsync(path))
-            .Replace("$HonuaSchema$", "\"{schema}\"", StringComparison.Ordinal));
-    }
-
-    private async Task ExecuteAsync(string schema, string sql)
-    {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(sql.Replace("{schema}", schema, StringComparison.Ordinal), connection);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private async Task<string> ScalarAsync(string schema, string sql)
-    {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(sql.Replace("{schema}", schema, StringComparison.Ordinal), connection);
-        return (string)(await command.ExecuteScalarAsync())!;
-    }
-
-    private const string IdentityFingerprint = """
-        SELECT (SELECT string_agg(role_id::text || ':' || name, ',' ORDER BY role_id) FROM "{schema}".rbac_roles)
-            || '/' || (SELECT string_agg(role_id::text || ':' || user_id, ',' ORDER BY role_id, user_id)
-                      FROM "{schema}".rbac_role_memberships)
-        """;
 
     private const string Seed = """
         CREATE TABLE "{schema}".rbac_roles (role_id uuid PRIMARY KEY, name text NOT NULL);

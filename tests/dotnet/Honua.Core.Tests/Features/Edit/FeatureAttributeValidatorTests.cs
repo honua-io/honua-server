@@ -296,36 +296,7 @@ public sealed class FeatureAttributeValidatorTests
     [UnitTest]
     public void CodedValueDomain_ExactDecimalText_MatchesNumericallyWithFullPrecision()
     {
-        var resource = new MetadataV2Object
-        {
-            SchemaFields =
-            [
-                new MetadataV2Field
-                {
-                    Name = "rate",
-                    Type = MetadataV2FieldType.Decimal,
-                    Editable = true,
-                    Nullable = false,
-                    Domain = new MetadataV2FieldDomain
-                    {
-                        Type = "codedValue",
-                        CodedValues =
-                        [
-                            new MetadataV2CodedValue
-                            {
-                                Code = JsonElement.Parse("1.5"),
-                                Name = "OneAndHalf"
-                            },
-                            new MetadataV2CodedValue
-                            {
-                                Code = JsonElement.Parse("12345678901234567890.12345678"),
-                                Name = "ExactHighPrecision"
-                            }
-                        ]
-                    }
-                }
-            ]
-        };
+        var resource = CreateExactDecimalCodedResource("1.5", "12345678901234567890.12345678");
 
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "1.50" })
             .IsValid.Should().BeTrue();
@@ -336,6 +307,29 @@ public sealed class FeatureAttributeValidatorTests
         FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["rate"] = "2.5" })
             .IsValid.Should().BeFalse();
     }
+
+    private static MetadataV2Object CreateExactDecimalCodedResource(params string[] rawJsonCodes) => new()
+    {
+        SchemaFields =
+        [
+            new MetadataV2Field
+            {
+                Name = "rate",
+                Type = MetadataV2FieldType.Decimal,
+                Editable = true,
+                Nullable = false,
+                Domain = new MetadataV2FieldDomain
+                {
+                    Type = "codedValue",
+                    CodedValues = [.. rawJsonCodes.Select(code => new MetadataV2CodedValue
+                    {
+                        Code = JsonElement.Parse(code),
+                        Name = code
+                    })]
+                }
+            }
+        ]
+    };
 
     private static MetadataV2Object CreateCodedDomainAndBinaryResource() => new()
     {
