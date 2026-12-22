@@ -44,7 +44,8 @@ internal sealed partial class TileOperationExecutionCore
         public required string ScopeKey { get; init; }
         public TileOptions? TileOptions { get; init; }
 
-        public bool CanStoreTilesOf(TileSource source) => CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
+        public bool CanStoreTilesOf(TileSource source)
+            => source.TilesAreCacheable && CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
     }
 
     private sealed record TileSeedUnit
@@ -155,7 +156,7 @@ internal sealed partial class TileOperationExecutionCore
         var tileBytes = await unit.Source.Provider.GetMvtTileAsync(
             unit.Source.StorageLayerId, unit.X, unit.Y, unit.Z,
             servedQuery, _tileOptions, _tileLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (unit.Cache is null || target.ObjectKey is null || !unit.Source.TilesAreCacheable || tileBytes is not { Length: > 0 })
+        if (unit.Cache is null || target.ObjectKey is null || tileBytes is not { Length: > 0 })
         {
             return;
         }

@@ -6,6 +6,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Progress;
 using Honua.Server.Tests.Features.Admin.TileOperations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -62,15 +63,27 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
     public async Task SeededTile_OnePublicationHasAFilter_EachPublicationGetsItsOwnRows(string seededService)
     {
         RemoveFilterOfTheOtherPublication();
-        _ = new SchemaContext { CurrentSchema = _fixture.App.CurrentSchema };
-        using var scope = _fixture.App.Services.CreateScope();
 
-        var seeded = await TileSeedCachePersistenceTests.ExecuteOperationAsync(
-            scope.ServiceProvider, "seed", (seededService, PublishedLayerReadFixture.RelatedLayerId));
+        var seeded = await SeedAsync(seededService);
 
         seeded.SuccessfulTiles.Should().Be(1, seeded.ErrorMessage);
         (await ReadRowsAsync(UnfilteredTile)).Should().Be((true, true));
         (await ReadRowsAsync(FilteredTile)).Should().Be((true, false));
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    public async Task SeededTile_EveryPublicationHasAFilter_SaysThatNothingWasStored()
+        => (await SeedAsync(WebAppFixture.TestServiceId)).Warnings
+            .Should().ContainSingle(static warning => warning.Contains("not stored", StringComparison.Ordinal));
+
+    private async Task<TileOperationProgress> SeedAsync(string service)
+    {
+        _ = new SchemaContext { CurrentSchema = _fixture.App.CurrentSchema };
+        using var scope = _fixture.App.Services.CreateScope();
+        return await TileSeedCachePersistenceTests.ExecuteOperationAsync(
+            scope.ServiceProvider, "seed", (service, PublishedLayerReadFixture.RelatedLayerId));
     }
 
     private void RemoveFilterOfTheOtherPublication()
