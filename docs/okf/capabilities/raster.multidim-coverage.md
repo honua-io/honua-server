@@ -19,7 +19,7 @@ Register and serve cloud-hosted NetCDF4/HDF5/Zarr datacubes as multidimensional 
 | Status | ga |
 | Surface maturity | 14 implemented |
 | Registry entries | 14 |
-| Proving tests | 32 |
+| Proving tests | 38 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
