@@ -155,6 +155,7 @@ class WorkflowInputHardeningTests(unittest.TestCase):
         script = step["run"]
 
         digest = "sha256:" + ("a" * 64)
+        source_sha = "b" * 40
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bin_dir = tmp_path / "bin"
@@ -172,7 +173,7 @@ echo "gh $*" >> "{calls_log}"
 if [ "$1" = "api" ]; then
   printf '%s\\n' '{{"prerelease":true,"author":{{"login":"github-actions[bot]"}},"body":"digest {digest}"}}'
 elif [ "$1" = "release" ] && [ "$2" = "download" ]; then
-  printf 'components:\\n  honua-server:\\n    digest: {digest}\\n' > "{lock_dir}/platform-manifest.yaml"
+  printf 'components:\\n  honua-server:\\n    sha: {source_sha}\\n    digest: {digest}\\n' > "{lock_dir}/platform-manifest.yaml"
 elif [ "$1" = "attestation" ] && [ "$2" = "verify" ]; then
   if [ "${{FAIL_ATTEST_TARGET:-}}" = "manifest" ] && [[ "$3" == *platform-manifest.yaml ]]; then
     exit 1
@@ -189,7 +190,11 @@ fi
             write_executable(
                 bin_dir / "yq",
                 f"""#!/usr/bin/env bash
-printf '%s\\n' "{digest}"
+if [[ "$*" == *".sha"* ]]; then
+  printf '%s\\n' "${{FAKE_SOURCE_SHA:-{source_sha}}}"
+else
+  printf '%s\\n' "{digest}"
+fi
 """,
             )
 
@@ -216,6 +221,17 @@ printf '%s\\n' "{digest}"
                 self.assertNotEqual(res.returncode, 0, msg=f"Should fail when {fail_target} attestation fails")
                 self.assertFalse(output.exists())
 
+            output.unlink(missing_ok=True)
+            res = subprocess.run(
+                ["bash", "-c", script],
+                cwd=tmp_path,
+                env={**base_env, "FAKE_SOURCE_SHA": "not-a-sha"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res.returncode, 0, msg="Should fail when manifest server sha is malformed")
+            self.assertFalse(output.exists())
+
             calls_log.unlink(missing_ok=True)
             res = subprocess.run(
                 ["bash", "-c", script],
@@ -233,11 +249,33 @@ printf '%s\\n' "{digest}"
                 "--source-ref refs/heads/trunk --predicate-type https://slsa.dev/provenance/v1",
                 calls,
             )
+            expected_regex = (
+                "^https://github\\.com/honua-io/honua-server/\\.github/workflows/"
+                f"nightly-container-build\\.yml@refs/(heads/trunk|tags/nightly-candidate-{source_sha[:7]})$"
+            )
             self.assertIn(
                 f"attestation verify oci://ghcr.io/honua-io/honua-server@{digest} --repo honua-io/honua-server "
-                "--signer-workflow honua-io/honua-server/.github/workflows/nightly-container-build.yml "
-                "--source-ref refs/heads/trunk --predicate-type https://slsa.dev/provenance/v1",
+                f"--cert-identity-regex {expected_regex} "
+                f"--source-digest {source_sha} "
+                "--predicate-type https://slsa.dev/provenance/v1",
                 calls,
+            )
+            import re
+            self.assertRegex(
+                "https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/heads/trunk",
+                expected_regex,
+            )
+            self.assertRegex(
+                f"https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/tags/nightly-candidate-{source_sha[:7]}",
+                expected_regex,
+            )
+            self.assertNotRegex(
+                "https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/tags/nightly-candidate-0000000",
+                expected_regex,
+            )
+            self.assertNotRegex(
+                "https://github.com/honua-io/honua-server/.github/workflows/other.yml@refs/heads/trunk",
+                expected_regex,
             )
 
     def test_cite_common_replaces_raw_command_with_allowlisted_modes(self) -> None:
@@ -370,6 +408,12 @@ printf '%s\\n' "{digest}"
 
         for profile, duration in (
             ("invalid", ""),
+            ("nightly", "0"),
+            ("nightly", "0s"),
+            ("nightly", "00:00"),
+            ("nightly", "00:00:00"),
+            ("nightly", "99:99"),
+            ("nightly", "01:65"),
             ("nightly", "30m; id"),
             ("nightly", "$(id)"),
             ("nightly", "-1m"),

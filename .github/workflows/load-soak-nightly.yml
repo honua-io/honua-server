@@ -257,9 +257,11 @@ jobs:
               exit 1
               ;;
           esac
-          if [[ -n "$DURATION" && ! "$DURATION" =~ ^([0-9]+([smhd])?|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$ ]]; then
-            echo "::error::duration must be a positive timespan such as 30m, 1800, or 00:30:00" >&2
-            exit 1
+          if [[ -n "$DURATION" ]]; then
+            if [[ ! "$DURATION" =~ ^([0-9]+[smhd]?|[0-9]{1,2}:[0-5][0-9](:[0-5][0-9])?)$ || "$DURATION" =~ ^0+([smhd]|:00(:00)?)?$ ]]; then
+              echo "::error::duration must be a positive timespan such as 30m, 1800, or 00:30:00" >&2
+              exit 1
+            fi
           fi
           export HONUA_PROCESS_PID=$(cat artifacts/load-soak/server.pid)
           ARGS=(--base-url "$BASE_URL" --profile "$PROFILE" --report-dir artifacts/load-test-reports)

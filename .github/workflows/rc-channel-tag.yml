@@ -122,10 +122,13 @@ jobs:
           [ "$(printf '%s\n' "$digests" | grep -c .)" = 1 ] || { echo "::error::${LABEL} must pin exactly one ${IMAGE} digest; found: ${digests:-none}"; exit 1; }
           [[ "$digests" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::pinned digest is malformed: $digests"; exit 1; }
           if [ "$SOURCE" = rc-release ]; then
+            source_sha="$(yq -r '.components["honua-server"].sha // ""' lock/platform-manifest.yaml)"
+            [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::manifest server sha is missing or malformed: ${source_sha:-none}"; exit 1; }
+            cert_identity_regex="^https://github\\.com/honua-io/honua-server/\\.github/workflows/nightly-container-build\\.yml@refs/(heads/trunk|tags/nightly-candidate-${source_sha:0:7})\$"
             gh attestation verify "oci://${IMAGE}@${digests}" \
               --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/nightly-container-build.yml" \
-              --source-ref refs/heads/trunk \
+              --cert-identity-regex "$cert_identity_regex" \
+              --source-digest "$source_sha" \
               --predicate-type https://slsa.dev/provenance/v1
           fi
           echo "digest=${digests}" >> "$GITHUB_OUTPUT"
