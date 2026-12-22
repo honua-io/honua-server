@@ -30,10 +30,13 @@ def wfs20_step(name):
     return next(step for step in steps if step.get("name") == name)
 
 
-def wfs20_report(status="COMPLIANT", run=2, passed=2, failed=0, skipped=0, ignored=0):
-    return (f"<report><status>{status}</status><testsRun>{run}</testsRun><testsPassed>{passed}</testsPassed>"
-            f"<testsFailed>{failed}</testsFailed><testsSkipped>{skipped}</testsSkipped>"
-            f"<testsIgnored>{ignored}</testsIgnored></report>")
+PASSING_COUNTS = {"Run": 2, "Passed": 2, "Failed": 0, "Skipped": 0, "Ignored": 0}
+
+
+def wfs20_report(status="COMPLIANT", **counts):
+    totals = PASSING_COUNTS | {name.capitalize(): count for name, count in counts.items()}
+    elements = "".join(f"<tests{name}>{count}</tests{name}>" for name, count in totals.items())
+    return f"<report><status>{status}</status>{elements}</report>"
 
 
 def judge_wfs20_report(report):
