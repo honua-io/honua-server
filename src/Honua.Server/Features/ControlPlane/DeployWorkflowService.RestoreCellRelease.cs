@@ -36,7 +36,8 @@ internal sealed partial class DeployWorkflowService
                 Reason = command.Reason ?? restore.Audit.Reason
             }
         };
-        if (!await _workflowStore.TrySetAsync(released, cancellationToken: cancellationToken).ConfigureAwait(false))
+        // The cell owner still names this restore until the next admission reads the release, so both keep one retention.
+        if (!await _workflowStore.TrySetAsync(released, RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false))
         {
             throw new ResourceConflictException("The restore changed while its release was being approved.");
         }
