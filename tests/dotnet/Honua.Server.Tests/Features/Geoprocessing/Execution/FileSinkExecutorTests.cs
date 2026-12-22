@@ -8,8 +8,11 @@ using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -373,6 +376,112 @@ public sealed class FileSinkExecutorTests
 
         var json = new GeoJsonWriter().Write(collection);
         return DataUriPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+    }
+
+    [UnitTheory]
+    [InlineData("sink.geojson-file")]
+    [InlineData("sink.quarantine")]
+    public async Task FileSink_WithOutputStagingEnabled_StagesDownloadableDurableFeatureStream(string processId)
+    {
+        var root = CreateOutputRoot();
+        try
+        {
+            IJobExecutor executor = processId == "sink.quarantine"
+                ? new QuarantineSinkExecutor(Options(root)) : new GeoJsonFileSinkExecutor(Options(root));
+            var (store, getUploaded) = CreateRecordingObjectStore();
+            var (context, recorded) = CreateStagedContext(processId, store);
+
+            var result = await executor.ExecuteAsync(context.Job, context, CancellationToken.None);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+            result.CompletedWithCommittedEffects.Should().BeTrue();
+            recorded.Should().HaveCount(2);
+            Receipt(recorded[0]).GetProperty("staged").GetBoolean().Should().BeTrue();
+            GeoprocessingFeatureStreamResults.CanServe(recorded[1], store).Should().BeTrue();
+            Encoding.UTF8.GetString(getUploaded()!).Should().Contain("\"coordinates\":[42,7]");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [UnitTheory]
+    [InlineData("sink.geojson-file")]
+    [InlineData("sink.quarantine")]
+    public async Task FileSink_LeaseLostDuringStagingUpload_CommitsNoFile(string processId)
+    {
+        var root = CreateOutputRoot();
+        try
+        {
+            IJobExecutor executor = processId == "sink.quarantine"
+                ? new QuarantineSinkExecutor(Options(root)) : new GeoJsonFileSinkExecutor(Options(root));
+            var (store, getUploaded) = CreateRecordingObjectStore();
+            var (context, recorded) = CreateStagedContext(processId, store, leaseLost: () => getUploaded() is not null);
+
+            var act = () => executor.ExecuteAsync(context.Job, context, CancellationToken.None);
+
+            await act.Should().ThrowAsync<OperationCanceledException>();
+            getUploaded().Should().NotBeNull();
+            recorded.Should().BeEmpty();
+            Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static (IGeoprocessingOutputObjectStore Store, Func<byte[]?> GetUploaded) CreateRecordingObjectStore()
+    {
+        byte[]? uploaded = null;
+        var store = Substitute.For<IGeoprocessingOutputObjectStore>();
+        store.Provider.Returns(CloudStorageProvider.AwsS3);
+        store.StoreReference.Returns("bucket-ref");
+        store.WriteAsync(Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                using var copy = new MemoryStream();
+                await call.ArgAt<Stream>(1).CopyToAsync(copy);
+                uploaded = copy.ToArray();
+                var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(uploaded));
+                return new RasterContentIdentity
+                {
+                    SizeBytes = uploaded.Length,
+                    MediaType = call.ArgAt<string>(2),
+                    Checksum = new RasterChecksum("sha256", digest),
+                };
+            });
+        return (store, () => uploaded);
+    }
+
+    private static (ManagedFeatureStreamContext Context, List<string> Recorded) CreateStagedContext(
+        string processId,
+        IGeoprocessingOutputObjectStore store,
+        Func<bool>? leaseLost = null)
+    {
+        var inner = Substitute.For<IJobExecutionContext>();
+        inner.ThrowIfExecutionLeaseLostAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => leaseLost?.Invoke() == true
+                ? Task.FromException(new OperationCanceledException("Execution lease lost."))
+                : Task.CompletedTask);
+        inner.OperationId.Returns("op-staged");
+        var recorded = new List<string>();
+        inner.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => recorded.Add(call.ArgAt<string>(0)));
+        var job = Record(processId) with { OperationId = "op-staged", AttemptCount = 1 };
+        var stagingOptions = new GeoprocessingOutputStagingOptions
+        {
+            Enabled = true,
+            StoreReference = "bucket-ref",
+            KeyPrefix = "gp-outputs",
+        };
+        var context = new ManagedFeatureStreamContext(
+            inner, job, store, Substitute.For<IExecutionJobStore>(), stagingOptions);
+        return (context, recorded);
     }
 
     private static async Task<(ExecutionJobStatus Status, string? Uri)> RunAsync(
