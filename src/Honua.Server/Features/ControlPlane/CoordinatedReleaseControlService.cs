@@ -253,9 +253,17 @@ internal sealed partial class CoordinatedReleaseControlService(
         }
 
         var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", packageId);
-        return legacyId is null
-            ? null
-            : await _workflowStore.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        if (legacyId is null)
+        {
+            return null;
+        }
+
+        var legacy = await _workflowStore.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        return legacy is not null
+            && legacy.Kind == WorkflowOperationKind.CoordinatedRelease
+            && string.Equals(legacy.CoordinatedRelease?.PackageId.Trim(), packageId.Trim(), StringComparison.Ordinal)
+                ? legacy
+                : null;
     }
 
     private static IReadOnlyList<CoordinatedReleaseStepState> BuildInitialLedger(

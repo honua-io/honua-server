@@ -9,6 +9,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -75,7 +76,7 @@ public sealed class MetadataReleaseLifecycleFixTests
             .WithMessage($"*'{idempotencyKey}'*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CreateAsync_LegacyUnhashedMetadataReleaseExists_ReusesOnMatchAndConflictsOnMismatch()
     {
         var store = new InMemoryWorkflowOperationStore();
@@ -98,7 +99,7 @@ public sealed class MetadataReleaseLifecycleFixTests
         await act.Should().ThrowAsync<ResourceConflictException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CoordinatedRelease_LegacyUnhashedOperationId_FoundByPackageIdAndReusedOnCreate()
     {
         var store = new InMemoryWorkflowOperationStore();
@@ -126,6 +127,29 @@ public sealed class MetadataReleaseLifecycleFixTests
         var mismatched = CreatePlan(packageId: "pkg-coord-legacy", resourceSemanticId: "parcels", newFieldName: "owner_phone");
         var act = async () => await legacyService.CreateAsync(container, mismatched, "production", "tester", null, null, null);
         await act.Should().ThrowAsync<ResourceConflictException>();
+    }
+
+    [UnitTest]
+    public async Task CoordinatedRelease_LegacyUnhashedOperationId_DifferentPackageWithSameNormalizedKey_ReturnsNull()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var service = new CoordinatedReleaseControlService([(IWorkflowOperationStore)store]);
+        var container = new CoordinatedReleaseContainerSpec
+        {
+            TargetId = "ecs-prod",
+            DesiredImage = "ghcr.io/honua/server:2026.12.0"
+        };
+        var plan = CreatePlan(packageId: "pkg_A", resourceSemanticId: "parcels", newFieldName: "owner_email");
+        var current = await service.CreateAsync(container, plan, "production", "tester", null, null, null);
+        var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", plan.PackageId)!;
+
+        var legacyStore = new InMemoryWorkflowOperationStore();
+        await legacyStore.SetAsync(current with { OperationId = legacyId });
+        var legacyService = new CoordinatedReleaseControlService([(IWorkflowOperationStore)legacyStore]);
+
+        MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", "pkg-a").Should().Be(legacyId);
+        (await legacyService.GetByPackageIdAsync("pkg-a")).Should().BeNull();
+        (await legacyService.GetByPackageIdAsync("pkg_A")).Should().NotBeNull();
     }
 
     private static MetadataReleaseExecutionPlan CreatePlan(

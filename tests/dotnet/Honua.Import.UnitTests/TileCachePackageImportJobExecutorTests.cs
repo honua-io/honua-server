@@ -86,7 +86,9 @@ public sealed class TileCachePackageImportJobExecutorTests
         }
     }
 
+#pragma warning disable CA1852 // DispatchProxy subclasses this proxy type at runtime.
     private class DownloadProxy : DispatchProxy
+#pragma warning restore CA1852
     {
         private IOException? _downloadException;
 
