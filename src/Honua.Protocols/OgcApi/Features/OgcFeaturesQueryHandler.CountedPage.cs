@@ -10,7 +10,7 @@ internal sealed partial class OgcFeaturesQueryHandler
 {
     private readonly record struct StreamingCountRequest(IFeatureReader Reader, int LayerId, FeatureQuery Query)
     {
-        public async ValueTask<(long Total, ICountedFeaturePage? Page, long? ExhaustedTotal)> ReadAsync(
+        public async ValueTask<(long Total, ICountedFeaturePage? Page, QueryResult<Feature>? Buffered)> ReadAsync(
             HttpResponse response, ICountedFeatureStreamReader? countedReader, CancellationToken cancellationToken)
         {
             var page = countedReader is not null
@@ -18,6 +18,13 @@ internal sealed partial class OgcFeaturesQueryHandler
                 : null;
             var total = page?.TotalCount ??
                 await Reader.CountAsync(LayerId, Query, cancellationToken).ConfigureAwait(false);
+            if (total <= StreamingThreshold && Query.Offset is > 0 && page is IBufferedCountedFeaturePage buffered)
+            {
+                await using var owned = buffered;
+                var result = await owned.ReadBufferedAsync(cancellationToken).ConfigureAwait(false);
+                return (result.TotalCount, null, result);
+            }
+
             if (page is not null)
             {
                 await AttachCountedPageAsync(response, page).ConfigureAwait(false);
@@ -31,7 +38,7 @@ internal sealed partial class OgcFeaturesQueryHandler
 
             var exhausted = total >= 0 && total <= (Query.Offset ?? 0) &&
                 countedReader?.CanResolveEmptyPageFromCount(Query) == true;
-            return (total, null, exhausted ? total : null);
+            return (total, null, exhausted ? QueryResult<Feature>.Create(total, []) : null);
         }
     }
 

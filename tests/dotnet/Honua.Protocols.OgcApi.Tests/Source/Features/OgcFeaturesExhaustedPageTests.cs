@@ -71,6 +71,41 @@ public sealed class OgcFeaturesExhaustedPageTests(OgcFeaturesExhaustedPageTests.
         await fixture.Reader.Received(1).QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
+    [IntegrationTheory]
+    [InlineData(101)]
+    [InlineData(0)]
+    [InlineData(201)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_SparseCountedPage_UsesReconciledTotalAndReleasesPage(int remaining)
+    {
+        var reader = (ICountedFeatureStreamReader)fixture.Reader;
+        var page = Substitute.For<IBufferedCountedFeaturePage>();
+        page.TotalCount.Returns(101);
+        var items = Enumerable.Range(101, Math.Max(0, remaining - 100))
+            .Select(id => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty));
+        var buffered = QueryResult<Feature>.Create(remaining, [.. items]);
+        page.ReadBufferedAsync(Arg.Any<CancellationToken>()).Returns(buffered);
+        fixture.Reader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(buffered);
+        fixture.Reader.CountAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(remaining);
+        reader.TryOpenCountedPageAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<ICountedFeaturePage?>(page));
+        fixture.Reader.ClearReceivedCalls();
+        try
+        {
+            await AssertPayloadAsync((1000, 100), remaining, buffered);
+
+            await page.Received(1).ReadBufferedAsync(Arg.Any<CancellationToken>());
+            await page.Received(1).DisposeAsync();
+            await fixture.Reader.DidNotReceive().CountAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+            await fixture.Reader.DidNotReceive().QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            reader.TryOpenCountedPageAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+                .Returns(ValueTask.FromResult<ICountedFeaturePage?>(null));
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_EmptyPageWithoutPreflight_StillResolvesAmbiguousTotal()
@@ -98,6 +133,12 @@ public sealed class OgcFeaturesExhaustedPageTests(OgcFeaturesExhaustedPageTests.
         reader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(buffered);
         reader.ClearReceivedCalls();
 
+        await AssertPayloadAsync(page, matches, buffered);
+        await reader.Received(1).CountAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    private async Task AssertPayloadAsync((int Limit, int Offset) page, int matches, QueryResult<Feature> buffered)
+    {
         using var response = await fixture.App.Client.GetAsync(
             $"/ogc/features/collections/0/items?f=geojson&bbox=-5,-5,5,5&limit={page.Limit}&offset={page.Offset}");
         var content = await response.Content.ReadAsStringAsync();
@@ -109,6 +150,5 @@ public sealed class OgcFeaturesExhaustedPageTests(OgcFeaturesExhaustedPageTests.
         root.GetProperty("features").GetArrayLength().Should().Be(buffered.Items.Length);
         var relations = root.GetProperty("links").EnumerateArray().Select(link => link.GetProperty("rel").GetString());
         relations.Should().Contain("prev").And.NotContain("next");
-        await reader.Received(1).CountAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 }

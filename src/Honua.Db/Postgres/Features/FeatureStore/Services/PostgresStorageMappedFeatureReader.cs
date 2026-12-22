@@ -547,10 +547,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         }
 
-        var paging = countedConnection is null ? FeatureReadPagingMode.Exact : FeatureReadPagingMode.ProbeNextPage;
+        // Keep the ordinary offset stream's limit-plus-one plan when the probe fits.
+        // At the page bound add the probe in SQL so geometry still shares its bounds.
+        var inlineProbe = countedConnection is not null && query.Offset is > 0 && query.Limit < MaxBoundedSpatialPlanLimit;
+        var paging = countedConnection is null || inlineProbe ? FeatureReadPagingMode.Exact : FeatureReadPagingMode.ProbeNextPage;
         await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
-            query,
+            inlineProbe ? query with { Limit = query.Limit + 1 } : query,
             new FeatureReadOpenOptions(paging, FeatureReadPlanMode.Default, countedConnection ?? budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;

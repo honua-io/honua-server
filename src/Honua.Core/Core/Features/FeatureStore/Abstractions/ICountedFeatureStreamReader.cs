@@ -32,3 +32,11 @@ public interface ICountedFeaturePage : IAsyncDisposable
     // Single use. Yields at most the requested limit plus one row.
     IAsyncEnumerable<Feature> StreamWithProbeAsync(CancellationToken cancellationToken = default);
 }
+
+// A small result can be buffered on the same lease instead of running a second
+// count. Either read consumes the page. The buffered result reconciles writes
+// made since the count and carries the exact total for the returned rows.
+public interface IBufferedCountedFeaturePage : ICountedFeaturePage
+{
+    ValueTask<QueryResult<Feature>> ReadBufferedAsync(CancellationToken cancellationToken = default);
+}

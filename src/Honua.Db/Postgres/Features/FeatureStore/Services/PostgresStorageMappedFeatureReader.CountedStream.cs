@@ -21,16 +21,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         query.Offset is > 0 && query.Limit is > 0 && !query.IncludeReadStateToken &&
         !IsNearestNeighborQuery(query);
 
+    private bool CanOpenCountedPage(FeatureQuery query) =>
+        ShouldReplanOrderedViewport(query) ||
+        (query.Offset is > 0 and <= MaxBoundedSpatialPlanOffset &&
+         query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit &&
+         query.StatementBudget is null && !query.IncludeNullGeometry &&
+         query.SpatialFilter is { ReturnDistance: false } && CanResolveEmptyPageFromCount(query));
+
     public async ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
-        if (!ShouldReplanOrderedViewport(query))
+        if (!CanOpenCountedPage(query))
         {
             return null;
         }
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
-        if (!ShouldReplanOrderedViewport(query))
+        if (!CanOpenCountedPage(query))
         {
             return null;
         }
@@ -48,7 +55,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             var options = new CountExecutionOptions(CountScope.Standalone, cancellationToken);
             var total = await ExecuteCountOnConnectionAsync(connection, query, options).ConfigureAwait(false);
-            // StreamCoreAsync adds the probe in SQL so projections still see the requested page size.
             return new CountedPage(this, query, (connection, total));
         }
         catch
@@ -61,29 +67,41 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private sealed class CountedPage(
         PostgresStorageMappedFeatureReader owner,
         FeatureQuery query,
-        (NpgsqlConnectionLease Connection, long Total) page) : ICountedFeaturePage
+        (NpgsqlConnectionLease Connection, long Total) page) : IBufferedCountedFeaturePage
     {
         private int _claimed;
 
         public long TotalCount => page.Total;
 
-        public async IAsyncEnumerable<Feature> StreamWithProbeAsync(
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        private NpgsqlConnectionLease ClaimConnection()
         {
             if (Interlocked.Exchange(ref _claimed, 1) != 0)
             {
                 throw new InvalidOperationException("The counted page has already been consumed or disposed.");
             }
 
-            await using var connection = page.Connection;
+            return page.Connection;
+        }
+
+        public async ValueTask<QueryResult<Feature>> ReadBufferedAsync(CancellationToken cancellationToken = default)
+        {
+            await using var connection = ClaimConnection();
+            cancellationToken.ThrowIfCancellationRequested();
+            var options = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
+            return await owner.ReadPageAfterCountAsync((connection, page.Total), query, options).ConfigureAwait(false);
+        }
+
+        public async IAsyncEnumerable<Feature> StreamWithProbeAsync(
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await using var connection = ClaimConnection();
             await foreach (var row in owner.StreamCoreAsync(query, connection, cancellationToken).ConfigureAwait(false))
             {
                 yield return row;
             }
         }
 
-        // Before enumeration, cancellation or an unused result still owns the
-        // lease. After the handoff, the enumerator releases it even on early exit.
+        // An unused result owns the lease until either read claims it.
         public ValueTask DisposeAsync() =>
             Interlocked.Exchange(ref _claimed, 1) == 0 ? page.Connection.DisposeAsync() : ValueTask.CompletedTask;
     }

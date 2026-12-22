@@ -20,9 +20,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
-        var offset = query.Offset.GetValueOrDefault();
         var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
         var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
+        return await ReadPageAfterCountAsync((connection, totalCount), query, countOptions).ConfigureAwait(false);
+    }
+
+    private async Task<QueryResult<Feature>> ReadPageAfterCountAsync(
+        (NpgsqlConnectionLease Connection, long Total) counted,
+        FeatureQuery query,
+        CountExecutionOptions countOptions)
+    {
+        var (connection, totalCount) = counted;
+        var offset = query.Offset.GetValueOrDefault();
 
         // Leave invalid limits and offsets to PostgreSQL when a page would otherwise be read.
         var validPage = offset >= 0 && query.Limit is not < 0;
@@ -32,7 +41,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         var options = CountedPageOptions(query, connection);
-        var page = await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
+        var page = await ReadBufferedPageAsync(query, options, countOptions.CancellationToken).ConfigureAwait(false);
         if (page.Items.IsEmpty && offset > 0)
         {
             // An empty later page cannot tell how many earlier rows survived a concurrent delete.

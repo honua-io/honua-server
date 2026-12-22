@@ -3,9 +3,11 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -38,6 +40,29 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         (await ReadBackendSettingsAsync()).Should().Be(backend);
         (await PreparedGeometrySelectAsync()).Should().Contain("::box3d");
+    }
+
+    [IntegrationTheory]
+    [InlineData(201)]
+    [InlineData(999)]
+    [InlineData(1000)]
+    public async Task TryOpenCountedPageAsync_OffsetStream_PreservesBoundedProjection(int limit)
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 4) with { Limit = limit, Offset = 10 };
+
+        await using var page = await reader.TryOpenCountedPageAsync(1, query);
+        page!.TotalCount.Should().Be(250);
+        var rows = await page.StreamWithProbeAsync().ToArrayAsync();
+        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(11, Math.Min(240, limit + 1)).Select(i => (long)i));
+
+        var statement = await PreparedGeometrySelectAsync();
+        statement.Should().Contain("::box3d");
+        if (limit < 1000)
+        {
+            statement.Should().NotContain("WINDOW served");
+        }
     }
 
     [IntegrationTest]
@@ -95,15 +120,17 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
     }
 
-    [IntegrationTest]
-    public async Task TryOpenCountedPageAsync_CancelBeforeStream_ReleasesAdmission()
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public async Task TryOpenCountedPageAsync_CancelBeforeStream_ReleasesAdmission(int offset)
     {
         await CreateShapesAsync(MetadataV2GeometryType.LineString);
         using var gate = CreateCountGate();
         using var provider = CreateGatedProvider(gate);
         _provider = provider;
         var reader = CreateReader("shapes", Reads.OnePass);
-        var query = OrderedViewport(49, 4) with { Limit = 201 };
+        var query = OrderedViewport(49, 4) with { Limit = 201, Offset = offset };
         var backend = await ReadBackendSettingsAsync();
         await using var page = await reader.TryOpenCountedPageAsync(1, query);
         using var cancellation = new CancellationTokenSource();
@@ -116,19 +143,90 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task ReadBufferedAsync_CancelBeforeRead_ReleasesAdmission()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.LineString);
+        using var gate = CreateCountGate();
+        using var provider = CreateGatedProvider(gate);
+        _provider = provider;
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 4) with { Limit = 1000, Offset = 100 };
+        await using var page = await reader.TryOpenCountedPageAsync(1, query);
+        var buffered = page.Should().BeAssignableTo<IBufferedCountedFeaturePage>().Subject;
+        gate.GetPressure().InFlight.Should().Be(1);
+
+        Func<Task> read = async () => await buffered.ReadBufferedAsync(new CancellationToken(canceled: true));
+        await read.Should().ThrowAsync<OperationCanceledException>();
+        gate.GetPressure().InFlight.Should().Be(0);
+        Func<Task> reuse = async () => await buffered.ReadBufferedAsync();
+        await reuse.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [IntegrationTest]
     public async Task TryOpenCountedPageAsync_UnsupportedQuery_DeclinesBeforeAdmission()
     {
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
         var reader = CreateReader("shapes", Reads.OnePass);
         var query = OrderedViewport(49, 4) with { Limit = 201 };
         var filtered = query with { EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [140L]) };
+        var offset = query with { Offset = 100 };
 
         (await reader.TryOpenCountedPageAsync(1, filtered)).Should().BeNull();
         (await reader.TryOpenCountedPageAsync(1, query with { Limit = 1001 })).Should().BeNull();
-        (await reader.TryOpenCountedPageAsync(1, query with { Offset = 1 })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, query with { Offset = -1 })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, query with { Offset = 1001 })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, offset with { Limit = 1001 })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, offset with { IncludeReadStateToken = true })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, offset with { IncludeNullGeometry = true })).Should().BeNull();
+        (await reader.TryOpenCountedPageAsync(1, offset with { StatementBudget = TimeSpan.FromSeconds(30) }))
+            .Should().BeNull();
 
         await _provider.DidNotReceive().OpenConnectionAsync(Arg.Any<CancellationToken>());
         (await reader.CountAsync(1, filtered)).Should().Be(110);
+    }
+
+    [IntegrationTheory]
+    [InlineData(101L, 1L)]
+    [InlineData(99L, 2L)]
+    public async Task TryOpenCountedPageAsync_SparseSecuredOffset_RecountsOnlyWhenPageDisappears(
+        long expectedTotal, long expectedCounts)
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.LineString);
+        using var gate = CreateCountGate();
+        using var provider = CreateGatedProvider(gate);
+        _provider = provider;
+        _rowPolicy = Substitute.For<IRowLevelSecurityFilterSource>();
+        _rowPolicy.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("\"id\" > @p0", [149L]));
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 4) with { Limit = 1000, Offset = 100 };
+        await using var page = await reader.TryOpenCountedPageAsync(1, query);
+        var buffered = page.Should().BeAssignableTo<IBufferedCountedFeaturePage>().Subject;
+        buffered.TotalCount.Should().Be(101);
+        gate.GetPressure().InFlight.Should().Be(1);
+
+        if (expectedTotal < buffered.TotalCount)
+        {
+            await fixture.ExecuteAsync($"DELETE FROM {_schema}.points WHERE id > {149 + expectedTotal}");
+        }
+
+        var result = await buffered.ReadBufferedAsync();
+        gate.GetPressure().InFlight.Should().Be(0);
+        Func<Task> reuse = async () => await buffered.StreamWithProbeAsync().ToArrayAsync();
+        await reuse.Should().ThrowAsync<InvalidOperationException>();
+        result.TotalCount.Should().Be(expectedTotal);
+        result.HasMoreResults.Should().BeFalse();
+        long[] expectedIds = expectedTotal > query.Offset ? [250L] : [];
+        result.Items.Select(item => item.Id).Should().Equal(expectedIds);
+        await _rowPolicy.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+
+        // The single-session fixture auto-prepares on first use. Count executions, including reused statements.
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT SUM(generic_plans + custom_plans)::bigint FROM pg_prepared_statements
+            WHERE statement LIKE '%COUNT(*)%' AND statement NOT LIKE '%pg_prepared_statements%'
+            """, connection);
+        (await command.ExecuteScalarAsync()).Should().Be(expectedCounts);
     }
 
     [IntegrationTest]
@@ -173,21 +271,24 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await reader.CountAsync(1, query)).Should().Be(110);
     }
 
-    [IntegrationTest]
-    public async Task TryOpenCountedPageAsync_ResolvedMask_AppliesToAllRowsIncludingProbe()
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public async Task TryOpenCountedPageAsync_ResolvedMask_AppliesToAllRowsIncludingProbe(int offset)
     {
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
         _maskPolicy = Substitute.For<IFieldMaskSource>();
         _maskPolicy.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray.Create("name"));
         var reader = CreateReader("shapes", Reads.OnePass);
-        var query = OrderedViewport(49, 4) with { Limit = 201 };
+        var query = OrderedViewport(49, 4) with { Limit = 201, Offset = offset };
 
         await using var page = await reader.TryOpenCountedPageAsync(1, query);
         page!.TotalCount.Should().Be(250);
         var rows = await page.StreamWithProbeAsync().ToArrayAsync();
 
-        rows.Should().HaveCount(202);
+        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(offset + 1, 202).Select(id => (long)id));
+        rows.Take(201).Should().OnlyContain(row => row.Geometry != null);
         rows.Should().OnlyContain(row => !row.Attributes.ContainsKey("name"));
         await _maskPolicy.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());

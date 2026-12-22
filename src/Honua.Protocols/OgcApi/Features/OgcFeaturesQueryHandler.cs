@@ -250,7 +250,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 }, cancellationToken);
             }
 
-            long? exhaustedTotal = null;
+            QueryResult<Feature>? preflightResult = null;
             if (useStreaming)
             {
                 var countRequest = new StreamingCountRequest(featureReader, layerId, query);
@@ -260,7 +260,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 var snapshotCount = preflight.Total;
 
                 // Avoid streaming for small result sets even when the requested limit is large.
-                if (snapshotCount > StreamingThreshold)
+                if (preflight.Buffered is null && snapshotCount > StreamingThreshold)
                 {
                     // hasMoreResults is NOT derived from snapshotCount here because there is
                     // a TOCTOU race between the COUNT query and the subsequent stream: concurrent
@@ -323,7 +323,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     };
                 }
 
-                exhaustedTotal = preflight.ExhaustedTotal;
+                preflightResult = preflight.Buffered;
             }
 
             var useNativeGeoJson = string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) ||
@@ -352,9 +352,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var canUseRawPointGeoJsonFastPath = canUseRawGeoJsonFastPath &&
                                                 CanUseRawPointGeoJsonFastPath(resource, query);
 
-            if (exhaustedTotal is long exactTotal)
+            var hasExactTotal = preflightResult.HasValue;
+            if (preflightResult is { } exactPage)
             {
-                featureResult = QueryResult<Feature>.Create(exactTotal, []);
+                featureResult = exactPage;
             }
             else if (canUseRawPointGeoJsonFastPath &&
                 featureReader is IPagedRawGeoServicesFeatureStore rawPointFeatureStore)
@@ -391,7 +392,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 if (featureResult is { TotalCount: 0, HasMoreResults: false, Items.IsEmpty: true } &&
                     featureReader is ICountedFeatureStreamReader counted && counted.ReturnsExactEmptyPageTotal(query))
                 {
-                    exhaustedTotal = 0;
+                    hasExactTotal = true;
                 }
             }
 
@@ -458,7 +459,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             // Some readers report the page length as TotalCount.
             // numberMatched must be the match count or be omitted, never the page size.
-            if (exhaustedTotal is null && queryTotalCount is long reportedTotal
+            if (!hasExactTotal && queryTotalCount is long reportedTotal
                 && IsPageSizedTotal(reportedTotal, numberReturned, queryHasMoreResults, effectiveOffset))
             {
                 queryTotalCount = omitExactNumberMatched
