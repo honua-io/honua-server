@@ -1907,6 +1907,14 @@ internal sealed partial class FeatureServerEditsHandler(
         bool useGlobalIds = false,
         TimeProvider? timeProvider = null)
     {
+        // Whether the caller may edit the row is answered before anything about its values.
+        var storedOwner = existingFeature is { } existing ? SnapshotFor(ownerSnapshots, existing.Id) : null;
+        var ownerDecision = OwnerEditPolicyFieldAccess.Decide(resource.OwnerEditPolicy, editEvent, principal, storedOwner);
+        if (!ownerDecision.IsAllowed)
+        {
+            throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
+        }
+
         byte[]? geometry = existingFeature?.Geometry;
         if (feature.ClearGeometry)
         {
@@ -2071,25 +2079,10 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        // Owner-based edit policy: authorize update against the batch's
-        // unmasked owner read and stamp the owner on insert. That read is not copied into
-        // attributes. When the owner was masked, the writer keeps the stored value via
-        // PreserveOmittedMaskedAttributes, so the response still omits it.
+        // The unmasked owner read is not copied into attributes. When the owner was masked, the
+        // writer keeps the stored value via PreserveOmittedMaskedAttributes, so the response still omits it.
         if (resource.OwnerEditPolicy is { Enabled: true } ownerPolicy)
         {
-            var updateSnapshot = editEvent == AttributeRuleEditEvent.Insert || existingFeature is not { } existing
-                ? null
-                : SnapshotFor(ownerSnapshots, existing.Id);
-            var ownerDecision = OwnerEditPolicyFieldAccess.Decide(
-                ownerPolicy,
-                editEvent,
-                principal,
-                updateSnapshot);
-            if (!ownerDecision.IsAllowed)
-            {
-                throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
-            }
-
             if (editEvent == AttributeRuleEditEvent.Insert &&
                 OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(ownerPolicy))
             {
@@ -2103,7 +2096,7 @@ internal sealed partial class FeatureServerEditsHandler(
                         ownerFieldPresent: ownerAttribute.Key is not null,
                         replacesAllAttributes: feature.ReplaceAttributes,
                         submittedOwner: ownerAttribute.Value,
-                        storedOwner: updateSnapshot?.Owner))
+                        storedOwner: storedOwner?.Owner))
                 {
                     // Reject reassignment without turning a full replacement into a partial update
                     // or copying the unmasked owner snapshot into the response attribute bag.

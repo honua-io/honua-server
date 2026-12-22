@@ -440,7 +440,7 @@ public sealed class HonuaLayerSinkExecutorTests
     [Theory]
     [InlineData("append", new[] { AuthorizationOperation.Insert })]
     [InlineData("replace", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Delete })]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update })]
     [Trait("Tier", "Fast")]
     public async Task HonuaLayerSink_ExistingLayerGrantCoversTheLoadMode_Loads(string loadMode, AuthorizationOperation[] granted)
     {
@@ -453,7 +453,7 @@ public sealed class HonuaLayerSinkExecutorTests
     [Theory]
     [InlineData("replace", new[] { AuthorizationOperation.Insert })]
     [InlineData("upsert", new[] { AuthorizationOperation.Insert })]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Update })]
     [InlineData("append", new[] { AuthorizationOperation.Update, AuthorizationOperation.Delete })]
     [Trait("Tier", "Fast")]
     public async Task HonuaLayerSink_ExistingLayerGrantMissesAnOperationOfTheLoadMode_Refuses(

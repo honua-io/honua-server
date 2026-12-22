@@ -44,6 +44,22 @@ internal sealed partial class DeployWorkflowReconciler
         return updated;
     }
 
+    // Traffic is on a candidate that failed, so a throttled rollback call is retried on the next pass like any other
+    // automatic rollback.
+    private async Task RollBackFailedStepAsync(
+        WorkflowOperationRecord failed, IDeployBackend backend, CancellationToken cancellationToken)
+    {
+        var recovering = await ApplyRollbackSignalsAsync(
+            failed, failed, backend, false, false, true, failed.ErrorMessage, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
+        await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    // The observation limit measures how long a reachable provider takes to show the prior revision.
+    private static DeployOperationSpec WithoutOutageInRollbackObservation(DeployOperationSpec spec)
+        => ReadTransientFailureSince(spec) is { } outageStartedAt && ReadRollbackObservationStartedAt(spec) is { } observationStartedAt
+            ? WithRollbackObservationStartedAt(spec, observationStartedAt + (DateTimeOffset.UtcNow - outageStartedAt))
+            : spec;
+
     // An accepted rollback whose provider call failed transiently still has to reach the provider.
     private static bool AwaitsProviderEvidence(WorkflowOperationRecord current, WorkflowOperationRecord previous)
         => current.Status == WorkflowOperationStatus.RollbackRequested && !HasPendingRollbackRetry(previous);

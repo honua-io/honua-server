@@ -205,10 +205,10 @@ public sealed class DagSourceReaderTests
     }
 
     [UnitTest]
-    public async Task Wfs_StopsWhenServerIgnoresStartIndex()
+    public async Task Wfs_ThrowsWhenServerIgnoresStartIndex()
     {
-        // Same page returned regardless of startIndex => the reader must stop after the
-        // repeated-first-feature is detected, not stream unbounded duplicates.
+        // Same page returned regardless of startIndex => fail loudly instead of silently
+        // publishing a truncated first page as a complete layer.
         var samePage = """
         {"type":"FeatureCollection","features":[
           {"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"gid":1}}
@@ -225,10 +225,10 @@ public sealed class DagSourceReaderTests
             PageSize = 1
         };
 
-        var features = await CollectAsync(reader.ReadAsync(request));
+        var act = async () => await CollectAsync(reader.ReadAsync(request));
 
-        // First page yields 1; second page is detected as a repeat and stops the stream.
-        features.Should().HaveCount(1);
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*repeated the first feature*");
     }
 
     // -------------------------------------------------------------------------
@@ -662,6 +662,7 @@ public sealed class DagSourceReaderTests
         page.NumberMatched.Should().Be(99);
         page.NextLink.Should().Be("https://example.com/n");
         page.Features[0].Attributes["a"].Should().Be(1L);
+        page.Features[0].Srid.Should().BeNull();
     }
 
     // -------------------------------------------------------------------------

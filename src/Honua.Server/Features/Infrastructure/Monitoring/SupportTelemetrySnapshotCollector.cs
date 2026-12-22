@@ -204,9 +204,8 @@ internal sealed class SupportTelemetrySnapshotCollector(
     private static string ConfiguredSourcesStatus(OpsFindingsEvaluation evaluation)
         => EvidencePostureFactory.Build(
             evaluation.EvaluatedAt,
-            evaluation.Posture.Sources.Where(source =>
-                source.SourceId != EvidencePostureVocabulary.SourceIds.Findings
-                && source.Completeness != EvidencePostureVocabulary.Completeness.NotConfigured).ToArray()).Status;
+            evaluation.IndividualSources.Where(source =>
+                source.Completeness != EvidencePostureVocabulary.Completeness.NotConfigured).ToArray()).Status;
 
     private static SupportTelemetryOpsFindingPayload MapFinding(OpsFinding finding) => new()
     {
