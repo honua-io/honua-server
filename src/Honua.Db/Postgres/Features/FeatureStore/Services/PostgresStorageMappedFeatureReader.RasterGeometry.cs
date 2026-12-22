@@ -255,9 +255,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
     {
         var shareBounds = projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal &&
             query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit && IsLineOrPolygonSource();
-        var fallback = shareBounds
-            ? BuildGeometryExpression(query, FiniteGeometrySql.IsFiniteWithSharedBounds)
-            : BuildGeometryExpression(query);
+        Func<string, string> isFinite = shareBounds
+            ? FiniteGeometrySql.IsFiniteWithSharedBounds
+            : FiniteGeometrySql.IsFinite;
+        var fallback = BuildGeometryExpression(query, query.IncludeM ? FiniteGeometrySql.WithMeasureCheck(isFinite) : isFinite);
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
         if (projection != FeatureSelectProjection.RasterGeometry ||
             !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid) ||

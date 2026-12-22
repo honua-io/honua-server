@@ -43,6 +43,14 @@ internal static class FiniteGeometrySql
         => $"COALESCE(ST_X({column}) * 0 + ST_Y({column}) * 0 "
             + $"+ COALESCE(ST_Z({column}), 0) * 0 + COALESCE(ST_M({column}), 0) * 0, 0) = 0";
 
+    // Length, perimeter and box3d do not examine M. NaN represents a missing measure.
+    // Only expand measured non-points. The point guard already checks its single M.
+    public static Func<string, string> WithMeasureCheck(Func<string, string> spatialCheck)
+        => column => spatialCheck(column)
+            + $" AND CASE WHEN ST_Zmflag({column}) IN (1, 3) AND ST_GeometryType({column}) <> 'ST_Point' "
+            + $"THEN NOT EXISTS (SELECT 1 FROM ST_DumpPoints({column}) AS vertex "
+            + "WHERE ST_M(vertex.geom) IN ('Infinity'::float8, '-Infinity'::float8)) ELSE TRUE END";
+
     // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
     public static string IsInsideGeographicRange(string column)
         => $"ST_XMin({column}) >= -180 AND ST_XMax({column}) <= 180 AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90";
