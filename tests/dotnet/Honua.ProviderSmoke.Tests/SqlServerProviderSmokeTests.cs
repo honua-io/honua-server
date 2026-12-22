@@ -10,14 +10,11 @@ namespace Honua.ProviderSmoke.Tests;
 public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProviderWebAppFixture>
 {
     private const string Cql2FilterUnsupportedReason =
-        "Still-real, documented limitation re-confirmed after the #2965/#2962 fixes landed " +
-        "(sql-server.md's WHERE Clause section): no SQL Server ISqlFilterTranslator is " +
-        "registered, so the shared CQL2 pipeline either produces a Postgres-flavored " +
-        "SqlFilter that SqlServerFeatureQueryBuilder explicitly rejects with " +
-        "NotSupportedException, or fails translation outright. Neither #2965 (EWKB " +
-        "converter) nor #2962 (query routing) touched filter translation. FeatureServer's " +
-        "where= (canonical Where text) path works and is covered by " +
-        "FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures.";
+        "Blocked on #11583: no SQL Server ISqlFilterTranslator is registered, so the " +
+        "shared CQL2 pipeline emits a Postgres-flavored SqlFilter that " +
+        "SqlServerFeatureQueryBuilder rejects with NotSupportedException, and " +
+        "OgcFeaturesQueryHandler maps that to 500 via StandardErrorHelpers.CreateQueryFailure " +
+        "instead of 400 or 501. Remove this skip once #11583 lands.";
 
     private readonly SqlServerProviderWebAppFixture _fixture;
 
@@ -92,7 +89,16 @@ public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProvide
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public Task OgcFeatures_ItemsWithCql2Filter_NotSupportedForSqlServer() => Task.CompletedTask;
+    public async Task OgcFeatures_ItemsWithCql2Filter_NotSupportedForSqlServer()
+    {
+        var filter = Uri.EscapeDataString("type = 'commercial'");
+        var response = await Client.GetAsync(
+            $"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items?filter={filter}");
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().BeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.NotImplemented);
+        body.Should().NotContainAny("Exception", "SqlClient", "stack");
+    }
 
     [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]
@@ -128,7 +134,8 @@ public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProvide
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 
         var bytes = await response.Content.ReadAsByteArrayAsync();
-        bytes.Length.Should().BeGreaterThan(0);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 
     [IntegrationTest]
