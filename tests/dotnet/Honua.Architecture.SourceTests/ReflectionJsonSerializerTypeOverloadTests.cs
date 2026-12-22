@@ -61,7 +61,22 @@ public sealed class ReflectionJsonSerializerTypeOverloadTests
         var diagnostics = await RunAnalyzerAsync(SampleSource);
         var hn0005 = diagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(5, hn0005.Length);
+        var expectedMethods = new[]
+        {
+            "SerializeByType",
+            "SerializeUtf8ByType",
+            "SerializeStreamByTypeAsync",
+            "DeserializeByType",
+            "DeserializeStreamByTypeAsync",
+        };
+        var actualMethods = hn0005
+            .Select(d => d.Location.SourceTree!.GetRoot().FindNode(d.Location.SourceSpan)
+                .AncestorsAndSelf()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
+                .First().Identifier.ValueText)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedMethods.OrderBy(n => n, StringComparer.Ordinal).ToArray(), actualMethods);
         Assert.All(hn0005, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
     }
 

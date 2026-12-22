@@ -130,10 +130,7 @@ internal static class FromUnixTimeThresholdResolver
     {
         for (var current = declarator.Parent; current is not null; current = current.Parent)
         {
-            if (current is BlockSyntax
-                or SwitchSectionSyntax
-                or ForStatementSyntax
-                or BaseMethodDeclarationSyntax
+            if (current is BaseMethodDeclarationSyntax
                 or LocalFunctionStatementSyntax
                 or LambdaExpressionSyntax
                 or AnonymousMethodExpressionSyntax
@@ -173,6 +170,11 @@ internal static class FromUnixTimeThresholdResolver
             if (node is ArgumentSyntax argument
                 && (argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
                 && IsSameLocal(argument.Expression, local, context))
+            {
+                return true;
+            }
+
+            if (node is RefExpressionSyntax refExpression && IsSameLocal(refExpression.Expression, local, context))
             {
                 return true;
             }
