@@ -124,10 +124,7 @@ internal sealed partial class MigrationNarrowingAnalyzer
     // The previous release leaves an added column at its default, or at NULL, which satisfies a CHECK unless it is tested for.
     private bool AcceptsPreviousWrites(TableName table, string condition)
     {
-        while (condition.StartsWith('(') && FirstGroup(condition).Length == condition.Length)
-        {
-            condition = condition[1..^1].Trim();
-        }
+        condition = StripOuterParentheses(condition);
 
         var terms = SplitTopLevel(condition, TopLevelAnd()).ToArray();
         if (terms.Length > 1)
@@ -135,14 +132,30 @@ internal sealed partial class MigrationNarrowingAnalyzer
             return terms.All(term => AcceptsPreviousWrites(table, term));
         }
 
-        if (NullTest().Match(condition) is { Success: true } test
+        var firstOr = StripOuterParentheses(SplitTopLevel(condition, TopLevelOr()).First());
+        if (NullTest().Match(firstOr) is { Success: true } test
             && Added(table, test.Groups["column"].Value) is { HasValueInExistingRows: false })
         {
             return test.Groups["negated"].Length == 0;
         }
 
+        if (NullRejectingCheck().IsMatch(condition))
+        {
+            return false;
+        }
+
         return ColumnReference().Matches(TypeName().Replace(condition, " "))
             .All(reference => Added(table, reference.Value) is not null);
+    }
+
+    private static string StripOuterParentheses(string condition)
+    {
+        while (condition.StartsWith('(') && FirstGroup(condition).Length == condition.Length)
+        {
+            condition = condition[1..^1].Trim();
+        }
+
+        return condition;
     }
 
     // A key column that is NULL in existing rows, or different in each, cannot collide.
@@ -276,8 +289,11 @@ internal sealed partial class MigrationNarrowingAnalyzer
     [GeneratedRegex(@"\bUNIQUE\b|\bPRIMARY\s+KEY\b", Sql)]
     private static partial Regex InlineKey();
 
-    [GeneratedRegex(@"^\(*\s*(?<column>" + Name + @")\s+IS\s+(?<negated>NOT\s+)?NULL\b\s*(?:$|OR\b)", Sql)]
+    [GeneratedRegex(@"^(?<column>" + Name + @")\s+IS\s+(?<negated>NOT\s+)?NULL$", Sql)]
     private static partial Regex NullTest();
+
+    [GeneratedRegex(@"\b(?:IS\s+(?:NOT\s+)?(?:TRUE|FALSE|UNKNOWN|DISTINCT\s+FROM)|IS\s+NOT\s+NULL|COALESCE|NULLIF|CASE|NUM_NONNULLS|NUM_NULLS)\b|\bNOT\b(?:\s*\(|\s+" + Name + @"\s+IS\s+NULL\b)", Sql)]
+    private static partial Regex NullRejectingCheck();
 
     [GeneratedRegex(@"^\(*\s*(?:(?:LOWER|UPPER|BTRIM|MD5)\s*\(\s*)?(?<column>" + Name + @")[\s)]*(?:\s(?!\s*IS\b)[\w.""\s]*)?$", Sql)]
     private static partial Regex KeyElement();
@@ -290,6 +306,9 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
     [GeneratedRegex(@"\bAND\b", Sql)]
     private static partial Regex TopLevelAnd();
+
+    [GeneratedRegex(@"\bOR\b", Sql)]
+    private static partial Regex TopLevelOr();
 
     [GeneratedRegex(@"(?:""[^""]+""|(?<![\w$:])(?!(?:" + Keyword + @")\b)[A-Z_][\w$]*\b)(?!\s*[.(])", Sql)]
     private static partial Regex ColumnReference();
