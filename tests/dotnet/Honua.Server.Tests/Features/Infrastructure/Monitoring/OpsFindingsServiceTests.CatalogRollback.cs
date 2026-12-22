@@ -101,7 +101,11 @@ public sealed partial class OpsFindingsServiceTests
         store.ReadRecentRollbacksAsync(default).ReturnsForAnyArgs(Enumerable.Range(1, rollbacks)
             .Select(id => new CatalogActivationWatch
             {
-                Id = id, Revision = id, ExpectedEtag = "etag", ActivatedAt = DateTimeOffset.UtcNow, ChangeId = $"catalog-watch-{id}",
+                Id = id,
+                Revision = id,
+                ExpectedEtag = "etag",
+                ActivatedAt = DateTimeOffset.UtcNow,
+                ChangeId = $"catalog-watch-{id}",
             }).ToArray());
         var service = new OpsFindingsService(
             new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
