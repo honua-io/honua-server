@@ -111,6 +111,60 @@ public sealed class GeometryServiceLocalMetricTests(GeometryServiceComponentFixt
         Math.Abs(x).Should().BeApproximately(200.0, 2.0);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Generalize)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/generalize")]
+    public async Task Generalize_WebMercatorMultipartSpanningLatitudes_UsesPerPartScale()
+    {
+        // Equatorial part has a 110 m deviation (> 100 m); a distant part at 60N must not pull
+        // the shared envelope scale down and drop the equatorial vertex.
+        const string body = """
+        {
+            "geometries": {"geometryType":"esriGeometryPolyline","geometries":[
+                {"paths":[
+                    [[0,0],[110,100],[0,200]],
+                    [[0,8399737.89],[0,8399937.89]]
+                ]}
+            ]},
+            "sr": 3857,
+            "maxDeviation": 100,
+            "deviationUnit": "esriMeters"
+        }
+        """;
+
+        var result = await PostGeometryAsync("generalize", body);
+        result.Geometries![0].GetProperty("paths")[0].GetArrayLength().Should().Be(3,
+            "equatorial 110 m deviation exceeds 100 m when each part uses its own local metric space");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_WebMercatorMultipartSpanningLatitudes_UsesPerPartScale()
+    {
+        const string body = """
+        {
+            "geometries": {
+                "geometryType": "esriGeometryPolyline",
+                "geometries": [{"paths": [
+                    [[0,0],[0,1000]],
+                    [[0,8399737.89],[0,8400737.89]]
+                ]}]
+            },
+            "sr": "3857",
+            "offsetDistance": 100,
+            "offsetUnit": "esriMeters",
+            "offsetHow": "esriGeometryOffsetRounded"
+        }
+        """;
+
+        var result = await PostGeometryAsync("offset", body);
+        var paths = result.Geometries![0].GetProperty("paths");
+        paths.GetArrayLength().Should().Be(2);
+        Math.Abs(paths[0][0][0].GetDouble()).Should().BeApproximately(100.0, 2.0);
+        Math.Abs(paths[1][0][0].GetDouble()).Should().BeApproximately(200.0, 2.0);
+    }
+
     private async Task<GeometryServiceResponse> PostGeometryAsync(string operation, string body)
     {
         using var content = new StringContent(body, Encoding.UTF8, "application/json");

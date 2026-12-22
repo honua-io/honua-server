@@ -2843,7 +2843,7 @@ internal sealed partial class GeometryServiceHandler(
     private IResult ExecuteOffset(OffsetParameters parameters, HonuaTelemetryScope scope)
     {
         // OffsetDistance is already in SR native units for uniform-scale CRSs, or in
-        // ground meters when UseLocalMetricSpace is true.
+        // ground meters when MetricConversion.Mode != LocalMetricMode.Native.
         var writer = new WKBWriter();
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
@@ -2851,10 +2851,10 @@ internal sealed partial class GeometryServiceHandler(
             .Select(geomJson =>
             {
                 var geometry = ReadGeometry(geomJson);
-                var space = ResolveLocalMetricSpace(geometry, parameters.MetricConversion);
-                var offsetGeometry = space is null
-                    ? GeometryServiceOffset.Draw(geometry, joinStyle, parameters)
-                    : space.FromMetricCopy(GeometryServiceOffset.Draw(space.ToMetricCopy(geometry), joinStyle, parameters));
+                var offsetGeometry = TransformLinePartsInLocalMetricSpace(
+                    geometry,
+                    parameters.MetricConversion,
+                    part => GeometryServiceOffset.Draw(part, joinStyle, parameters));
                 return parameters.ResultBudget.Add(writer.Write(offsetGeometry));
             })
             .ToList();
@@ -3603,8 +3603,6 @@ internal sealed partial class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
     }
 
-    // The simplifier repairs a polygon it made invalid with a zero-width buffer, which nodes it;
-    // lines are simplified without a repair.
     private static GeometryServiceLocalMetricSpace? ResolveLocalMetricSpace(
         Geometry geometry,
         LocalMetricConversion conversion)
@@ -3615,18 +3613,50 @@ internal sealed partial class GeometryServiceHandler(
             _ => null
         };
 
-    private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
+    private static Geometry TransformLinePartsInLocalMetricSpace(
+        Geometry geometry,
+        LocalMetricConversion conversion,
+        Func<Geometry, Geometry> transform)
     {
-        var space = ResolveLocalMetricSpace(geometry, parameters.MetricConversion);
-        if (space is not null)
+        if (conversion.Mode == LocalMetricMode.Native || geometry is not MultiLineString || geometry.NumGeometries <= 1)
         {
-            var metric = space.ToMetricCopy(geometry);
-            parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(metric)]);
-            return space.FromMetricCopy(NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(metric, parameters.MaxDeviation));
+            return TransformSinglePartInLocalMetricSpace(geometry, conversion, transform);
         }
 
+        var lines = Enumerable.Range(0, geometry.NumGeometries)
+            .Select(i => TransformSinglePartInLocalMetricSpace(geometry.GetGeometryN(i), conversion, transform))
+            .SelectMany(static part => NetTopologySuite.Geometries.Utilities.LineStringExtracter.GetLines(part).OfType<LineString>())
+            .Where(static line => !line.IsEmpty)
+            .ToArray();
+
+        return lines.Length switch
+        {
+            0 => geometry.Factory.CreateEmpty(Dimension.Curve),
+            1 => lines[0],
+            _ => geometry.Factory.CreateMultiLineString(lines)
+        };
+    }
+
+    private static Geometry TransformSinglePartInLocalMetricSpace(
+        Geometry geometry,
+        LocalMetricConversion conversion,
+        Func<Geometry, Geometry> transform)
+    {
+        var space = ResolveLocalMetricSpace(geometry, conversion);
+        return space is null
+            ? transform(geometry)
+            : space.FromMetricCopy(transform(space.ToMetricCopy(geometry)));
+    }
+
+    // The simplifier repairs a polygon it made invalid with a zero-width buffer, which nodes it;
+    // lines are simplified without a repair.
+    private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
+    {
         parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(geometry)]);
-        return NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(geometry, parameters.MaxDeviation);
+        return TransformLinePartsInLocalMetricSpace(
+            geometry,
+            parameters.MetricConversion,
+            part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
     }
 
     private IResult ExecuteLabelPoints(LabelPointsParameters parameters, HonuaTelemetryScope scope)
