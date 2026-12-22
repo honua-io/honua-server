@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -163,6 +164,12 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             // evaluate in this deployment): caller-facing, so surface it verbatim.
             return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.Message}");
         }
+        catch (SourceSchemaDriftException ex)
+        {
+            // Written for clients: it names the layer, the lost columns and the remedy. Retrying cannot help.
+            Log.SourceReadFailed(_logger, job.OperationId, ProcessId, ex);
+            return LayerComputationBudget.Refusal(ex.Message);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
@@ -188,6 +195,11 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         catch (TransformInputException ex)
         {
             return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.PublicMessage}");
+        }
+        catch (SourceSchemaDriftException ex)
+        {
+            Log.SourceReadFailed(_logger, job.OperationId, ProcessId, ex);
+            return LayerComputationBudget.Refusal(ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

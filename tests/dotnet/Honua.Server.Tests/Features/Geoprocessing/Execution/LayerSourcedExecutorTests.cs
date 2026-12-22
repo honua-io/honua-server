@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.GeometryService.Abstractions;
@@ -223,7 +224,7 @@ public sealed partial class LayerSourcedExecutorTests
     {
         // Only deterministic refusals are terminal; a storage fault may succeed on the next attempt.
         var (status, uri, _) = await RunAsync(
-            new LayerDissolveExecutor(ScopeFactory(new FailingLayerSource()), Options(),
+            new LayerDissolveExecutor(ScopeFactory(new FailingLayerSource(new IOException("connection reset"))), Options(),
                 NullLogger<LayerDissolveExecutor>.Instance),
             LayerDissolveExecutor.HandledProcessId, ("layerId", "9"));
 
@@ -233,7 +234,37 @@ public sealed partial class LayerSourcedExecutorTests
         _lastRetryableForAssertions.Should().BeTrue();
     }
 
-    private sealed class FailingLayerSource : IDagFeatureSource
+    [UnitTest]
+    public async Task Dissolve_SourceColumnRenamed_NamesTheColumnAndIsNotRetried()
+    {
+        var drift = SourceSchemaDriftException.ForColumns(new SourceSchemaDrift("wells", ["inspected_on"]), new InvalidOperationException());
+
+        var (status, _, _) = await RunAsync(
+            new LayerDissolveExecutor(ScopeFactory(new FailingLayerSource(drift)), Options(),
+                NullLogger<LayerDissolveExecutor>.Instance),
+            LayerDissolveExecutor.HandledProcessId, ("layerId", "9"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        _lastErrorForAssertions.Should().Contain("'wells'").And.Contain("'inspected_on'");
+        _lastRetryableForAssertions.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task SpatialJoin_JoinLayerColumnRenamed_NamesTheColumnAndIsNotRetried()
+    {
+        var drift = SourceSchemaDriftException.ForColumns(new SourceSchemaDrift("zones", ["zone_code"]), new InvalidOperationException());
+
+        var (status, _, _) = await RunAsync(
+            new LayerSpatialJoinExecutor(ScopeFactory(new FailingLayerSource(drift, onlyLayer: 2)), Options(),
+                NullLogger<LayerSpatialJoinExecutor>.Instance),
+            LayerSpatialJoinExecutor.HandledProcessId, ("layerId", "1"), ("joinLayerId", "2"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        _lastErrorForAssertions.Should().Contain("'zones'").And.Contain("'zone_code'");
+        _lastRetryableForAssertions.Should().BeFalse();
+    }
+
+    private sealed class FailingLayerSource(Exception failure, int? onlyLayer = null) : IDagFeatureSource
     {
         public string SourceId => HonuaLayerSourceId;
 
@@ -242,7 +273,8 @@ public sealed partial class LayerSourcedExecutorTests
         {
             yield return PointFeature(1, 2);
             await Task.Yield();
-            throw new IOException("connection reset");
+            if (onlyLayer is null || onlyLayer == request.LayerId)
+                throw failure;
         }
     }
 
