@@ -54,7 +54,7 @@ public static class SubtypeDomainValidator
         if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
             ReadAttribute(attributes, subtypes.SubtypeField) is not { } code ||
             FindSubtype(subtypes, code) is not { } subtype ||
-            IsEditorTracked(resource, subtypes))
+            IsStampedByServer(resource, subtypes))
         {
             return FrozenSet<string>.Empty;
         }
@@ -76,7 +76,7 @@ public static class SubtypeDomainValidator
     public static IReadOnlySet<string> FieldsAwaitingStoredSubtype(MetadataV2Object resource, IReadOnlyDictionary<string, object?> submitted)
         => resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
            submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase) ||
-           IsEditorTracked(resource, subtypes)
+           IsStampedByServer(resource, subtypes)
             ? FrozenSet<string>.Empty
             : subtypes.Subtypes
                 .SelectMany(static subtype => subtype.FieldOverrides)
@@ -85,8 +85,10 @@ public static class SubtypeDomainValidator
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     // The server can stamp such a subtype after this check, so no field is excused from its own domain because of it.
-    private static bool IsEditorTracked(MetadataV2Object resource, MetadataV2Subtypes subtypes)
-        => EditorTrackingFields.Names(resource.Editing).Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase);
+    private static bool IsStampedByServer(MetadataV2Object resource, MetadataV2Subtypes subtypes)
+        => EditorTrackingFields.Names(resource.Editing)
+            .Append(resource.OwnerEditPolicy is { Enabled: true } policy ? policy.OwnerField : null)
+            .Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase);
 
     private static MetadataV2Subtype? FindSubtype(MetadataV2Subtypes subtypes, object code)
         => subtypes.Subtypes.FirstOrDefault(candidate => CodeMatches(code, candidate.Code));

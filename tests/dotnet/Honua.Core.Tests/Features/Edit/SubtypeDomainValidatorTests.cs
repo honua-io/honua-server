@@ -196,10 +196,16 @@ public sealed class SubtypeDomainValidatorTests
         return row;
     }
 
-    [UnitTest]
-    public void FieldsWithSubtypeDomain_EditorTrackedSubtype_ExcusesNoField()
+    public static TheoryData<MetadataV2Object> ServerStampedSubtypes() =>
+    [
+        PipeResource() with { Editing = new MetadataV2ObjectEditing { EditorField = "pipe_type" } },
+        PipeResource() with { OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "pipe_type" } },
+    ];
+
+    [UnitTheory]
+    [MemberData(nameof(ServerStampedSubtypes))]
+    public void FieldsWithSubtypeDomain_SubtypeStampedByTheServer_ExcusesNoField(MetadataV2Object resource)
     {
-        var resource = PipeResource() with { Editing = new MetadataV2ObjectEditing { EditorField = "pipe_type" } };
         var stored = new Dictionary<string, object?> { ["pipe_type"] = 2L };
         var update = new AttributeUpdate(new Dictionary<string, object?> { ["material"] = "Y" }, stored);
 
