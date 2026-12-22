@@ -300,6 +300,12 @@ public static partial class OgcStylesEndpoints
             ? StyleEndpointUrlResolver.Resolve(visibleContent, StyleUrlContext.From(context))
             : visibleContent;
 
+        if (stylesheet.Diagnostics is { Count: > 0 })
+        {
+            context.Response.Headers["X-Style-Diagnostics"] =
+                string.Join(" | ", stylesheet.Diagnostics.Select(d => d.ReplaceLineEndings(" ")));
+        }
+
         return new VersionedTextResult(content, stylesheet.MediaType, StoredStyleEntityTag(stylesheet));
     }
 

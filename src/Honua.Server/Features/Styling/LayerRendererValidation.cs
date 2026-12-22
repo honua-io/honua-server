@@ -41,10 +41,29 @@ internal static class LayerRendererValidation
     private static string? FindUnknownField(RendererOnLayer candidate)
     {
         var (renderer, rendererType, resource) = candidate;
-        var fieldProperty = rendererType == "uniqueValue" ? "field1" : "field";
-        if (rendererType == "simple"
-            || resource.SchemaFields.Count == 0
-            || !renderer.TryGetProperty(fieldProperty, out var fieldElement)
+        if (rendererType == "simple" || resource.SchemaFields.Count == 0)
+        {
+            return null;
+        }
+
+        var propertiesToCheck = rendererType == "uniqueValue"
+            ? new[] { "field1", "field2", "field3" }
+            : new[] { "field", "normalizationField" };
+
+        foreach (var fieldProperty in propertiesToCheck)
+        {
+            if (FindUnknownFieldProperty(renderer, fieldProperty, resource) is { } problem)
+            {
+                return problem;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindUnknownFieldProperty(JsonElement renderer, string fieldProperty, MetadataV2Object resource)
+    {
+        if (!renderer.TryGetProperty(fieldProperty, out var fieldElement)
             || fieldElement.ValueKind != JsonValueKind.String
             || fieldElement.GetString() is not { Length: > 0 } fieldName
             || resource.SchemaFields.Any(field => string.Equals(field.Name, fieldName, StringComparison.Ordinal)))
