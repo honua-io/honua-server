@@ -517,8 +517,16 @@ internal sealed partial class DeployWorkflowService
 
             if (backend != null)
             {
+                var submitted = operation;
                 try
                 {
+                    if (await PrepareSubmissionAsync(operation, backend, cancellationToken).ConfigureAwait(false) is not { } prepared)
+                    {
+                        return await _workflowStore.GetAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    operation = prepared;
+                    submitted = prepared;
                     var submission = await backend.StartAsync(operation, cancellationToken).ConfigureAwait(false);
                     operation = operation with
                     {
@@ -527,9 +535,9 @@ internal sealed partial class DeployWorkflowService
                         ProviderOperationId = submission.ProviderOperationId,
                         CurrentPhase = submission.Message ?? "Submitted to deploy backend",
                         ErrorMessage = submission.Detail,
-                        Deploy = operation.Deploy with
+                        Deploy = operation.Deploy! with
                         {
-                            CurrentRevision = submission.ObservedRevision ?? operation.Deploy.CurrentRevision,
+                            CurrentRevision = PriorRevision(operation, submission),
                             TrafficExposedAt = StampTrafficExposure(operation.Deploy.TrafficExposedAt, submission.Status)
                         }
                     };
@@ -559,7 +567,7 @@ internal sealed partial class DeployWorkflowService
                     };
                 }
 
-                await _workflowStore.SetAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
+                return await SaveSubmissionAsync(submitted, operation, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -596,7 +604,7 @@ internal sealed partial class DeployWorkflowService
             throw new ResourceConflictException("Only deploy workflow operations can be submitted.");
         }
 
-        await using var submissionLease = operation.Deploy.TargetKind == DeployTargetKind.LocalCompose
+        await using var submissionLease = RequiresSubmissionLease(operation)
             ? await RestoreDeployAdmission.AcquireWorkflowAsync(_workflowStore!, operationId, cancellationToken).ConfigureAwait(false)
             : null;
         if (submissionLease is not null)
@@ -692,7 +700,7 @@ internal sealed partial class DeployWorkflowService
             UpdatedAt = DateTimeOffset.UtcNow,
             CurrentPhase = backend is ICheckpointedDeployBackend checkpointed && checkpointed.RequiresCheckpoint(operation)
                 ? ICheckpointedDeployBackend.PendingPhase
-                : "Submitting to deploy backend.",
+                : SubmittingPhase,
             Audit = audit
         };
 
@@ -711,6 +719,12 @@ internal sealed partial class DeployWorkflowService
 
         try
         {
+            if (await PrepareSubmissionAsync(preliminary, backend, cancellationToken).ConfigureAwait(false) is not { } prepared)
+            {
+                return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            }
+
+            preliminary = prepared;
             var backendSubmission = await backend.StartAsync(preliminary, cancellationToken).ConfigureAwait(false);
             var updated = preliminary with
             {
@@ -721,19 +735,17 @@ internal sealed partial class DeployWorkflowService
                 ErrorMessage = backendSubmission.Detail,
                 Deploy = operation.Deploy with
                 {
-                    CurrentRevision = backendSubmission.ObservedRevision ?? operation.Deploy.CurrentRevision,
+                    CurrentRevision = PriorRevision(preliminary, backendSubmission),
                     TrafficExposedAt = StampTrafficExposure(operation.Deploy.TrafficExposedAt, backendSubmission.Status)
                 }
             };
 
-            await _workflowStore.SetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return updated;
+            return await SaveSubmissionAsync(preliminary, updated, cancellationToken).ConfigureAwait(false);
         }
         catch (DeployAdmissionBlockedException ex)
         {
             var refused = AdmissionRefused(preliminary with { Status = operation.Status }, ex);
-            await _workflowStore.SetAsync(refused, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return refused;
+            return await SaveSubmissionAsync(preliminary, refused, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -754,8 +766,7 @@ internal sealed partial class DeployWorkflowService
                 ErrorMessage = $"Backend submission failed ({ex.GetType().Name})."
             };
 
-            await _workflowStore.SetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return failed;
+            return await SaveSubmissionAsync(preliminary, failed, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -850,11 +861,9 @@ internal sealed partial class DeployWorkflowService
                     "Checkpoint preparation and activation must finish before manual cutover.");
             }
 
-            var readiness = await backend.ObserveAsync(operation, cancellationToken).ConfigureAwait(false);
-            if (readiness.Status != WorkflowOperationStatus.Submitted || !readiness.PromotionRecommended)
+            if (await DescribeCutoverBlockerAsync(operation, backend, cancellationToken).ConfigureAwait(false) is { } blocker)
             {
-                return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, operation,
-                    "The checkpointed candidate must be healthy before manual cutover.");
+                return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, operation, blocker);
             }
 
             var authorized = operation with
@@ -889,12 +898,14 @@ internal sealed partial class DeployWorkflowService
         {
             observation = await backend.PromoteAsync(operation, cancellationToken).ConfigureAwait(false);
         }
-        catch (DeployAdmissionBlockedException ex)
+        catch (Exception ex) when (ex is DeployAdmissionBlockedException or DeployProviderTransientException)
         {
             var cleared = operation with
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = "Manual promotion blocked by deployment admission policy.",
+                CurrentPhase = ex is DeployAdmissionBlockedException
+                    ? "Manual promotion blocked by deployment admission policy."
+                    : "Manual promotion hit a transient provider error; promote again.",
                 Deploy = operation.Deploy with { ManualPromotionPending = false }
             };
             await _workflowStore.TrySetAsync(cleared, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -1068,7 +1079,7 @@ internal sealed partial class DeployWorkflowService
                 Status = WorkflowOperationStatus.RolledBack,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CompletedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = "Rolled back before provider submission.",
+                CurrentPhase = WithdrawnBeforeSubmissionPhase,
                 Audit = operation.Audit with
                 {
                     RequestedBy = requestedBy ?? operation.Audit.RequestedBy,
@@ -1344,7 +1355,7 @@ internal sealed partial class DeployWorkflowService
 
         if (submitImmediately && plan.IsReadyToSubmit)
         {
-            return "Submitting to deploy backend.";
+            return SubmittingPhase;
         }
 
         if (plan.BlockingReasons.Count > 0)

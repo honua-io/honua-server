@@ -1,0 +1,26 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+
+namespace Honua.ControlPlane;
+
+internal sealed partial class DeployWorkflowService
+{
+    private static async Task<string?> DescribeCutoverBlockerAsync(
+        WorkflowOperationRecord operation, IDeployBackend backend, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var readiness = await backend.ObserveAsync(operation, cancellationToken).ConfigureAwait(false);
+            return readiness is { Status: WorkflowOperationStatus.Submitted, PromotionRecommended: true }
+                ? null
+                : "The checkpointed candidate must be healthy before manual cutover.";
+        }
+        catch (DeployProviderTransientException)
+        {
+            return "The checkpointed candidate's health could not be read; retry the promotion.";
+        }
+    }
+}

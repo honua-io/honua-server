@@ -365,9 +365,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
 
             var observed = await containerStep.ObserveAsync(context.ContainerOperationId!, cancellationToken).ConfigureAwait(false);
             var expectedPriorRevision = context.Container.CurrentImage ?? observed.ExpectedRevision;
-            if (observed.Outcome == CoordinatedStepOutcome.RolledBack &&
-                !string.IsNullOrWhiteSpace(expectedPriorRevision) &&
-                string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal))
+            if (observed.Outcome == CoordinatedStepOutcome.RolledBack && RunsPriorRevision(observed, expectedPriorRevision))
             {
                 return WithStepRolledBack(operation, CoordinatedReleaseStep.ContainerRollout,
                     observed.Detail ?? "Reversed container rollout: exact prior image observed.",
@@ -404,8 +402,7 @@ internal sealed partial class CoordinatedReleaseReconciler(
     {
         var context = operation.CoordinatedRelease!;
         var expectedPriorRevision = context.Container.CurrentImage ?? observed.ExpectedRevision;
-        if (!string.IsNullOrWhiteSpace(expectedPriorRevision) &&
-            string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal))
+        if (RunsPriorRevision(observed, expectedPriorRevision))
         {
             return WithStepRolledBack(operation, CoordinatedReleaseStep.ContainerRollout,
                 observed.Detail ?? "Container rollout already rolled back to the exact prior image.",
@@ -417,6 +414,11 @@ internal sealed partial class CoordinatedReleaseReconciler(
                 ? "Container child reported RolledBack without a captured prior image."
                 : $"Container child reported RolledBack without the expected prior image '{expectedPriorRevision}'.");
     }
+
+    private static bool RunsPriorRevision(CoordinatedStepResult observed, string? expectedPriorRevision)
+        => observed.WithdrawnBeforeSubmission ||
+            (!string.IsNullOrWhiteSpace(expectedPriorRevision) &&
+             string.Equals(observed.ObservedRevision, expectedPriorRevision, StringComparison.Ordinal));
 
     private static bool NeedsUnwind(CoordinatedReleaseStepState? state)
         => state is { IsReversible: true } &&

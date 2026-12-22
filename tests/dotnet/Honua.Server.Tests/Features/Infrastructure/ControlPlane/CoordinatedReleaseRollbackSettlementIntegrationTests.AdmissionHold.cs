@@ -103,6 +103,29 @@ public sealed partial class CoordinatedReleaseRollbackSettlementIntegrationTests
     }
 
     [UnitTest]
+    public async Task Reconcile_ContainerHeldPastTheAdmissionLimit_SettlesTheReleaseAsRolledBack()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
+        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = "Deployment alarm is firing." };
+        var reconciler = CreateProductionReconciler(
+            new ProductionReconcilerSetup(store, backend, new FaultingMetadataStep()) { AdmissionHoldLimit = TimeSpan.Zero });
+        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
+        await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
+
+        for (var cycle = 0; cycle < 5; cycle++)
+        {
+            await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+        }
+
+        var settled = (await store.GetAsync(operation.OperationId))!;
+        settled.Status.Should().Be(WorkflowOperationStatus.RolledBack, "the container rollout never reached the provider");
+        settled.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
+            .Should().Be(CoordinatedReleaseStepStatus.RolledBack);
+        provider.CandidateStarts.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task Reconcile_HeldContainerRetryFindsAdmissionBusy_KeepsTheReleaseWaiting()
     {
         const string alarmReason = "Deployment alarm is firing.";

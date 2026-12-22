@@ -233,6 +233,11 @@ internal sealed partial class DeployWorkflowReconciler(
             return null;
         }
 
+        if (FindInterruptedSubmission(operation, backend) is { } resumable)
+        {
+            return await ResumeSubmissionAsync(operation, resumable, cancellationToken).ConfigureAwait(false);
+        }
+
         return await ObserveAndApplyDeploySignalsAsync(operation, backend, cancellationToken).ConfigureAwait(false);
     }
 

@@ -30,6 +30,9 @@ public sealed record CoordinatedStepResult
     public string? ObservedRevision { get; init; }
 
     public string? ExpectedRevision { get; init; }
+
+    // The rollout was withdrawn before it reached the provider, so the prior revision was never replaced.
+    public bool WithdrawnBeforeSubmission { get; init; }
 }
 
 public interface ICoordinatedContainerStepExecutor

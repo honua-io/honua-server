@@ -126,7 +126,13 @@ internal sealed class CoordinatedContainerStepExecutor(
             ChildOperationId = childOperationId,
             Detail = DescribeUnsubmitted(deploy) ?? deploy.CurrentPhase,
             ObservedRevision = deploy.ObservedState,
-            ExpectedRevision = deploy.Deploy?.CurrentRevision
+            ExpectedRevision = deploy.Deploy?.CurrentRevision,
+            WithdrawnBeforeSubmission = deploy is
+            {
+                Status: WorkflowOperationStatus.RolledBack,
+                CurrentPhase: DeployWorkflowService.WithdrawnBeforeSubmissionPhase,
+                ProviderOperationId: null
+            }
         };
 
     public async Task<CoordinatedStepResult> RollbackAsync(
