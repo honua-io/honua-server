@@ -180,7 +180,7 @@ public sealed class FeatureServerTemporalExtentEndpointTests : IAsyncLifetime
             + "?time=2024-06-15T12:00:00Z&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using Honua.Server.Tests.Infrastructure;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -422,11 +423,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
             }
 
             using var proc = Process.Start(psi)!;
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-            var stderrTask = proc.StandardError.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
+            var (stdout, stderr) = await WaitForHarnessAsync(proc, TimeSpan.FromMinutes(5));
             output.WriteLine($"[Harness] ExitCode={proc.ExitCode}");
             if (!string.IsNullOrWhiteSpace(stdout)) output.WriteLine($"[Harness stdout]\n{stdout}");
             if (!string.IsNullOrWhiteSpace(stderr)) output.WriteLine($"[Harness stderr]\n{stderr}");
@@ -802,5 +799,13 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
             await _loop.ConfigureAwait(false);
             _cts.Dispose();
         }
+    }
+
+    private static async Task<(string Stdout, string Stderr)> WaitForHarnessAsync(Process proc, TimeSpan limit)
+    {
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        await TestProcessWait.WaitForExitOrKillAsync(proc, limit, "honua_customcode_harness");
+        return (await stdoutTask, await stderrTask);
     }
 }

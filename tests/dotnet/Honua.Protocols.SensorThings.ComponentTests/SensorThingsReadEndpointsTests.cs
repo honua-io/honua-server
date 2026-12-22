@@ -90,7 +90,7 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
     public async Task Sensors_ReturnsCollection()
     {
         var response = await _fixture.Client.GetAsync("/sta/v1.1/Sensors");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCollectionResponseAsync(response);
     }
 
     [IntegrationTest]
@@ -99,7 +99,7 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
     public async Task Sensors_ById_ReturnsEntity()
     {
         var response = await _fixture.Client.GetAsync("/sta/v1.1/Sensors(1)");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertEntityResponseAsync(response, 1);
     }
 
     [IntegrationTest]
@@ -108,7 +108,7 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
     public async Task ObservedProperties_ReturnsCollection()
     {
         var response = await _fixture.Client.GetAsync("/sta/v1.1/ObservedProperties");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCollectionResponseAsync(response);
     }
 
     [IntegrationTest]
@@ -117,7 +117,7 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
     public async Task ObservedProperties_ById_ReturnsEntity()
     {
         var response = await _fixture.Client.GetAsync("/sta/v1.1/ObservedProperties(1)");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertEntityResponseAsync(response, 1);
     }
 
     [IntegrationTest]
@@ -185,7 +185,7 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
     public async Task Observations_ReturnsCollection()
     {
         var response = await _fixture.Client.GetAsync("/sta/v1.1/Observations?$top=10");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertCollectionResponseAsync(response);
     }
 
     [IntegrationTest]
@@ -213,6 +213,28 @@ public sealed class SensorThingsReadEndpointsTests : IClassFixture<SensorThingsC
         var response = await _fixture.Client.GetAsync($"/sta/v1.1/Observations?$filter={filter}");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("status").GetInt32().Should().Be(400);
+        doc.RootElement.GetProperty("detail").GetString().Should().NotBeNullOrWhiteSpace();
+    }
+
+    private static async Task AssertCollectionResponseAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("value", out var value).Should().BeTrue();
+        value.ValueKind.Should().Be(JsonValueKind.Array);
+        value.GetArrayLength().Should().BeGreaterThan(0);
+    }
+
+    private static async Task AssertEntityResponseAsync(HttpResponseMessage response, long expectedId)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("@iot.id").GetInt64().Should().Be(expectedId);
     }
 
     [IntegrationTest]

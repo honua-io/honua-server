@@ -103,15 +103,10 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             command.Parameters.AddWithValue("country_codes", GeocodeCountryCodes.StoredRepresentations(countryCodes));
         }
 
+        var rankingWindow = Math.Max(limit, MinimumRankingWindow);
         var whereClause = string.Join(" AND ", conditions);
-        command.CommandText = $"""
-            SELECT id, display_name, address_number, street_name, city, region, postal_code,
-                   country, neighborhood, address_type, ST_X(geom) AS x, ST_Y(geom) AS y, search_text
-            FROM {_qualifiedTable}
-            WHERE {whereClause}
-            ORDER BY length(search_text) ASC, display_name ASC
-            LIMIT {Math.Max(limit, MinimumRankingWindow)}
-            """;
+        command.CommandText = BuildForwardGeocodeSql(_qualifiedTable, whereClause);
+        command.Parameters.AddWithValue("ranking_window", rankingWindow);
 
         var normalized = string.Join(' ', tokens);
         var ranked = new List<RankedCandidate>();
@@ -210,16 +205,11 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 
         var limit = ValidateMaxResults(request.MaxResults);
 
-        var sql = $"""
-            SELECT id, display_name, address_type
-            FROM {_qualifiedTable}
-            WHERE search_text LIKE @prefix
-            ORDER BY length(search_text) ASC, display_name ASC
-            LIMIT {limit}
-            """;
+        var sql = BuildSuggestSql(_qualifiedTable);
 
         await using var command = _dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("prefix", EscapeLike(prefix) + "%");
+        command.Parameters.AddWithValue("limit", limit);
 
         var suggestions = new List<GeocodeSuggestion>(limit);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -237,6 +227,25 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
 
         return suggestions;
     }
+
+    internal static string BuildForwardGeocodeSql(string qualifiedTable, string whereClause)
+        => $"""
+            SELECT id, display_name, address_number, street_name, city, region, postal_code,
+                   country, neighborhood, address_type, ST_X(geom) AS x, ST_Y(geom) AS y, search_text
+            FROM {qualifiedTable}
+            WHERE {whereClause}
+            ORDER BY length(search_text) ASC, display_name ASC
+            LIMIT @ranking_window
+            """;
+
+    internal static string BuildSuggestSql(string qualifiedTable)
+        => $"""
+            SELECT id, display_name, address_type
+            FROM {qualifiedTable}
+            WHERE search_text LIKE @prefix
+            ORDER BY length(search_text) ASC, display_name ASC
+            LIMIT @limit
+            """;
 
     protected override async Task CheckHealthCoreAsync(CancellationToken cancellationToken = default)
     {

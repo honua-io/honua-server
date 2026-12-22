@@ -19,6 +19,7 @@ internal static class AdversarialProbeRunner
         public required string Input { get; init; }
         public required Action Act { get; init; }
         public required Func<Exception, bool> IsExpected { get; init; }
+        public bool RequireThrow { get; init; }
     }
 
     internal readonly record struct AsyncProbeCase
@@ -27,6 +28,7 @@ internal static class AdversarialProbeRunner
         public required string Input { get; init; }
         public required Func<Task> Act { get; init; }
         public required Func<Exception, bool> IsExpected { get; init; }
+        public bool RequireThrow { get; init; }
     }
 
     internal readonly record struct NonFiniteCase
@@ -39,12 +41,14 @@ internal static class AdversarialProbeRunner
     internal static void RunProbe(ProbeCase probe, List<string> findings)
     {
         var sw = Stopwatch.StartNew();
+        var threw = false;
         try
         {
             probe.Act();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            threw = true;
             if (!probe.IsExpected(ex))
             {
                 findings.Add($"[{probe.Label}] Unexpected {ex.GetType().Name}: {ex.Message} | input={Clip(probe.Input)}");
@@ -53,6 +57,11 @@ internal static class AdversarialProbeRunner
         finally
         {
             sw.Stop();
+            if (probe.RequireThrow && !threw)
+            {
+                findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
+            }
+
             if (sw.Elapsed > MaxSingleCallDuration)
             {
                 findings.Add($"[{probe.Label}] Slow ({sw.ElapsedMilliseconds}ms) | input={Clip(probe.Input)}");
@@ -63,12 +72,14 @@ internal static class AdversarialProbeRunner
     internal static async Task RunAsyncProbe(AsyncProbeCase probe, List<string> findings)
     {
         var sw = Stopwatch.StartNew();
+        var threw = false;
         try
         {
             await probe.Act();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            threw = true;
             if (!probe.IsExpected(ex))
             {
                 findings.Add($"[{probe.Label}] Unexpected {ex.GetType().Name}: {ex.Message} | input={Clip(probe.Input)}");
@@ -77,6 +88,11 @@ internal static class AdversarialProbeRunner
         finally
         {
             sw.Stop();
+            if (probe.RequireThrow && !threw)
+            {
+                findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
+            }
+
             if (sw.Elapsed > MaxSingleCallDuration)
             {
                 findings.Add($"[{probe.Label}] Slow ({sw.ElapsedMilliseconds}ms) | input={Clip(probe.Input)}");

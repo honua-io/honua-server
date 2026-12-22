@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit.Extensions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -154,7 +155,11 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
 
         var bytes = await response.Content.ReadAsByteArrayAsync();
-        bytes.Should().NotBeEmpty();
+        var decoded = FeatureCollectionPBufferAssertions.Decode(bytes);
+        var features = decoded.QueryResult.FeatureResult;
+        features.Should().NotBeNull("queryTopFeatures with f=pbf must emit featureResult");
+        features!.ObjectIdFieldName.Should().NotBeNullOrWhiteSpace();
+        features.FeatureCount.Should().BeGreaterThan(0);
     }
 
     [IntegrationTest]
@@ -242,7 +247,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
             $"/rest/services/nonexistent/FeatureServer/0/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -425,7 +430,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&bogusParam=1&f=json");
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]

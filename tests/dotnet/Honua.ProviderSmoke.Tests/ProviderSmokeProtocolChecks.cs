@@ -108,8 +108,16 @@ internal static class ProviderSmokeProtocolChecks
     internal static async Task AssertTileJsonAsync(HttpClient client)
     {
         var response = await client.GetAsync($"/tiles/{ProviderSmokeGraph.LayerId}/tile.json");
+        var body = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("tilejson").GetString().Should().NotBeNullOrWhiteSpace();
+        document.RootElement.GetProperty("tiles").ValueKind.Should().Be(JsonValueKind.Array);
+        document.RootElement.GetProperty("tiles").GetArrayLength().Should().BeGreaterThan(0);
+        document.RootElement.GetProperty("bounds").ValueKind.Should().Be(JsonValueKind.Array);
+        document.RootElement.GetProperty("bounds").GetArrayLength().Should().Be(4);
     }
 
     internal static async Task AssertRasterTileAsync(HttpClient client)
@@ -118,8 +126,9 @@ internal static class ProviderSmokeProtocolChecks
             $"/ogc/tiles/collections/{ProviderSmokeGraph.LayerId}/tiles/WorldCRS84Quad/0/0/0?f=png");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
         var bytes = await response.Content.ReadAsByteArrayAsync();
-        bytes.Length.Should().BeGreaterThan(0);
+        bytes.Should().StartWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 }

@@ -150,8 +150,8 @@ public sealed class OracleRealDatabaseIntegrationTests : IAsyncLifetime
 
         Assert.IsType<Point>(geometry);
         var point = (Point)geometry;
-        Assert.Equal(-121.99, point.X, precision: 2);
-        Assert.Equal(37.01, point.Y, precision: 2);
+        Assert.Equal(-121.99, point.X, precision: 6);
+        Assert.Equal(37.01, point.Y, precision: 6);
     }
 
     [RequiredOracleEnvironmentFact]
