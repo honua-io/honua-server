@@ -115,13 +115,18 @@ internal sealed partial class PostgresVersionManager
                 .ConfigureAwait(false);
 
             // Disjoint field-level edits auto-merge into the overlay so post carries both sides.
+            // If a concurrent DEFAULT edit caused the guarded UPDATE to match 0 rows, treat the
+            // row as unresolved so reconcile does not advance common_ancestor_gen or report clean.
+            var unresolved = ImmutableArray.CreateBuilder<VersionReconcileConflict>();
             foreach (var merge in analysis.AutoMerges)
             {
-                await ApplyFieldMergeAsync(versionId, merge, cancellationToken).ConfigureAwait(false);
+                if (!await ApplyFieldMergeAsync(versionId, merge, cancellationToken).ConfigureAwait(false))
+                {
+                    unresolved.Add(merge.ToDriftConflict().ToReport());
+                }
             }
 
             var autoResolved = 0;
-            var unresolved = ImmutableArray.CreateBuilder<VersionReconcileConflict>();
             foreach (var conflict in analysis.Conflicts)
             {
                 if (policy != VersionReconcilePolicy.None &&
@@ -582,7 +587,8 @@ internal sealed partial class PostgresVersionManager
                    ST_AsText(ve.base_geometry) AS base_geom,
                    ST_AsText(f.geometry)       AS default_geom,
                    ST_AsText(ve.geometry)      AS version_geom,
-                   ({DefaultMatchesBaseSql}) AS default_matches_base
+                   ({DefaultMatchesBaseSql}) AS default_matches_base,
+                   ST_AsEWKB(f.geometry)       AS default_geom_ewkb
             FROM honua.version_edits ve
             JOIN default_changes dc ON dc.layer_id = ve.layer_id AND dc.objectid = ve.objectid
             LEFT JOIN {featuresTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
@@ -634,14 +640,12 @@ internal sealed partial class PostgresVersionManager
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"""
-            INSERT INTO honua.version_conflicts
-                (version_id, layer_id, objectid, conflict_type, status,
-                 base_attributes, default_attributes, version_attributes,
-                 base_geometry_wkt, default_geometry_wkt, version_geometry_wkt)
-            SELECT ve.version_id, ve.layer_id, ve.objectid, @type, 0,
-                   ve.base_attributes, f.attributes, ve.attributes,
-                   ST_AsText(ve.base_geometry), ST_AsText(f.geometry), ST_AsText(ve.geometry)
+        var driftedConflicts = new List<OverlapConflict>();
+        await using (var select = new NpgsqlCommand($"""
+            SELECT ve.layer_id, ve.objectid, ve.operation, (f.objectid IS NOT NULL) AS default_exists,
+                   ve.base_attributes::text, f.attributes::text, ve.attributes::text,
+                   ST_AsText(ve.base_geometry), ST_AsText(f.geometry), ST_AsText(ve.geometry),
+                   ST_AsEWKB(ve.base_geometry), ST_AsEWKB(f.geometry)
             FROM honua.version_edits ve
             LEFT JOIN {featuresTable} f
               ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
@@ -654,21 +658,75 @@ internal sealed partial class PostgresVersionManager
                     AND pending.layer_id = ve.layer_id
                     AND pending.objectid = ve.objectid
                     AND pending.status = 0)
-            """, connection);
-        command.Parameters.AddWithValue("type", (short)ReplicaConflictType.Attribute);
-        command.Parameters.AddWithValue("version", versionId);
-        command.Parameters.Add(new NpgsqlParameter("layers", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Integer)
+            """, connection))
         {
-            Value = layers,
-        });
-        command.Parameters.Add(new NpgsqlParameter("oids", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint)
+            select.Parameters.AddWithValue("version", versionId);
+            select.Parameters.Add(new NpgsqlParameter("layers", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Integer)
+            {
+                Value = layers,
+            });
+            select.Parameters.Add(new NpgsqlParameter("oids", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint)
+            {
+                Value = objectIds,
+            });
+
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                driftedConflicts.Add(ClassifyDriftConflict(new DriftRow
+                {
+                    LayerId = reader.GetInt32(0),
+                    ObjectId = reader.GetInt64(1),
+                    BranchOp = reader.GetInt16(2),
+                    DefaultExists = reader.GetBoolean(3),
+                    BaseAttrs = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    DefaultAttrs = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    VersionAttrs = reader.IsDBNull(6) ? null : reader.GetString(6),
+                    BaseGeom = reader.IsDBNull(7) ? null : reader.GetString(7),
+                    DefaultGeom = reader.IsDBNull(8) ? null : reader.GetString(8),
+                    VersionGeom = reader.IsDBNull(9) ? null : reader.GetString(9),
+                    BaseGeomEwkb = reader.IsDBNull(10) ? null : reader.GetFieldValue<byte[]>(10),
+                    DefaultGeomEwkb = reader.IsDBNull(11) ? null : reader.GetFieldValue<byte[]>(11),
+                }));
+            }
+        }
+
+        foreach (var conflict in driftedConflicts)
         {
-            Value = objectIds,
-        });
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var insert = new NpgsqlCommand("""
+                INSERT INTO honua.version_conflicts
+                    (version_id, layer_id, objectid, conflict_type, status,
+                     base_attributes, default_attributes, version_attributes,
+                     base_geometry_wkt, default_geometry_wkt, version_geometry_wkt, field_diffs)
+                SELECT @version, @layer, @objectid, @type, 0,
+                       @base_attrs::jsonb, @default_attrs::jsonb, @version_attrs::jsonb,
+                       @base_geom, @default_geom, @version_geom, @field_diffs::jsonb
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM honua.version_conflicts pending
+                    WHERE pending.version_id = @version
+                      AND pending.layer_id = @layer
+                      AND pending.objectid = @objectid
+                      AND pending.status = 0)
+                """, connection);
+            insert.Parameters.AddWithValue("version", versionId);
+            insert.Parameters.AddWithValue("layer", conflict.LayerId);
+            insert.Parameters.AddWithValue("objectid", conflict.ObjectId);
+            insert.Parameters.AddWithValue("type", (short)conflict.ConflictType);
+            insert.Parameters.AddWithValue("base_attrs", (object?)conflict.BaseAttributesJson ?? DBNull.Value);
+            insert.Parameters.AddWithValue("default_attrs", (object?)conflict.DefaultAttributesJson ?? DBNull.Value);
+            insert.Parameters.AddWithValue("version_attrs", (object?)conflict.VersionAttributesJson ?? DBNull.Value);
+            insert.Parameters.AddWithValue("base_geom", (object?)conflict.BaseGeometryWkt ?? DBNull.Value);
+            insert.Parameters.AddWithValue("default_geom", (object?)conflict.DefaultGeometryWkt ?? DBNull.Value);
+            insert.Parameters.AddWithValue("version_geom", (object?)conflict.VersionGeometryWkt ?? DBNull.Value);
+            var fieldDiffsJson = conflict.FieldDiffs.IsDefaultOrEmpty
+                ? null
+                : JsonSerializer.Serialize(conflict.FieldDiffs.ToArray(), VersionConflictJson.FieldDiffArray);
+            insert.Parameters.AddWithValue("field_diffs", (object?)fieldDiffsJson ?? DBNull.Value);
+            await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
-    private async Task ApplyFieldMergeAsync(Guid versionId, FieldMerge merge, CancellationToken cancellationToken)
+    private async Task<bool> ApplyFieldMergeAsync(Guid versionId, FieldMerge merge, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
@@ -698,11 +756,11 @@ internal sealed partial class PostgresVersionManager
         {
             Value = (object?)merge.DefaultAttributesJson ?? DBNull.Value
         });
-        command.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Text)
+        command.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Bytea)
         {
-            Value = (object?)merge.DefaultGeometryWkt ?? DBNull.Value
+            Value = (object?)merge.DefaultGeometryEwkb ?? DBNull.Value
         });
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
     }
 
     internal static string BuildFieldMergeUpdateSql(string featuresTable, bool hasAttrPatch, bool mergeDefaultGeometry)
@@ -720,7 +778,7 @@ internal sealed partial class PostgresVersionManager
             "WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid " +
             "AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
             "AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb " +
-            "AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom";
+            "AND f.geometry IS NOT DISTINCT FROM ST_GeomFromEWKB(@expected_default_geom)";
     }
 
     private async Task<bool> TryAutoResolveAsync(
@@ -1049,5 +1107,33 @@ internal sealed partial class PostgresVersionManager
         ImmutableDictionary<string, JsonElement> DefaultFields,
         bool MergeDefaultGeometry,
         string? DefaultAttributesJson,
-        string? DefaultGeometryWkt);
+        string? DefaultGeometryWkt,
+        byte[]? DefaultGeometryEwkb = null)
+    {
+        public string? BaseAttributesJson { get; init; }
+        public string? VersionAttributesJson { get; init; }
+        public string? BaseGeometryWkt { get; init; }
+        public string? VersionGeometryWkt { get; init; }
+
+        public OverlapConflict ToDriftConflict()
+        {
+            var baseFields = ParseAttributes(BaseAttributesJson);
+            var versionFields = ParseAttributes(VersionAttributesJson);
+            var diffs = BuildFieldDiffs([.. DefaultChangedFields], baseFields, DefaultFields, versionFields);
+            var type = DefaultChangedFields.Count > 0 || !MergeDefaultGeometry
+                ? ReplicaConflictType.Attribute
+                : ReplicaConflictType.Geometry;
+            return new OverlapConflict(
+                LayerId,
+                ObjectId,
+                type,
+                BaseAttributesJson,
+                DefaultAttributesJson,
+                VersionAttributesJson,
+                BaseGeometryWkt,
+                DefaultGeometryWkt,
+                VersionGeometryWkt,
+                diffs);
+        }
+    }
 }

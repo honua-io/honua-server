@@ -202,7 +202,100 @@ public sealed class AuditFix_Postgres_Tests
         mergeSql.Should().NotContain("@patch");
         mergeSql.Should().NotContain(", geometry = f.geometry");
         mergeSql.Should().Contain("f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb");
-        mergeSql.Should().Contain("ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom");
+        mergeSql.Should().Contain("f.geometry IS NOT DISTINCT FROM ST_GeomFromEWKB(@expected_default_geom)");
+    }
+
+    [Fact]
+    public void PostgresVersionManager_ClassifyDriftConflict_ClassifiesNonAttributeDriftAndFieldDiffs()
+    {
+        var duplicateInsert = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 10,
+            BranchOp = 1,
+            DefaultExists = true,
+        });
+        duplicateInsert.ConflictType.Should().Be(ReplicaConflictType.DuplicateInsert);
+
+        var updateDelete = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 11,
+            BranchOp = 2,
+            DefaultExists = false,
+        });
+        updateDelete.ConflictType.Should().Be(ReplicaConflictType.UpdateDelete);
+
+        var deleteUpdate = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 12,
+            BranchOp = 3,
+            DefaultExists = true,
+        });
+        deleteUpdate.ConflictType.Should().Be(ReplicaConflictType.DeleteUpdate);
+
+        var geometryDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 13,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":1}""",
+            VersionAttrs = """{"a":1}""",
+            BaseGeom = "POINT(1 1)",
+            DefaultGeom = "POINT(1 1)",
+            VersionGeom = "POINT(1 1)",
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+        });
+        geometryDrift.ConflictType.Should().Be(ReplicaConflictType.Geometry);
+        geometryDrift.FieldDiffs.Should().BeEmpty();
+
+        var attrDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 14,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"a":1}""",
+            DefaultAttrs = """{"a":2}""",
+            VersionAttrs = """{"a":3}""",
+        });
+        attrDrift.ConflictType.Should().Be(ReplicaConflictType.Attribute);
+        attrDrift.FieldDiffs.Should().ContainSingle(d => d.Name == "a" && d.Default == "2" && d.Version == "3");
+    }
+
+    [Fact]
+    public void PostgresVersionManager_FieldMergeToDriftConflict_PreservesDefaultDiffs()
+    {
+        var row = new PostgresVersionManager.OverlapRow
+        {
+            LayerId = 1,
+            ObjectId = 42,
+            BranchOp = 2,
+            DefaultOp = 2,
+            BaseAttrs = """{"a":1,"b":1}""",
+            DefaultAttrs = """{"a":2,"b":1}""",
+            VersionAttrs = """{"a":1,"b":3}""",
+            BaseGeom = "POINT(1 1)",
+            DefaultGeom = "POINT(1 1)",
+            VersionGeom = "POINT(1 1)",
+            DefaultMatchesBase = false,
+            DefaultGeomEwkb = [1, 2, 3],
+        };
+
+        var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
+
+        conflict.Should().BeNull();
+        merge.Should().NotBeNull();
+        merge!.DefaultGeometryEwkb.Should().Equal([1, 2, 3]);
+        var fallback = merge.ToDriftConflict();
+        fallback.LayerId.Should().Be(1);
+        fallback.ObjectId.Should().Be(42);
+        fallback.ConflictType.Should().Be(ReplicaConflictType.Attribute);
+        fallback.FieldDiffs.Should().ContainSingle(d => d.Name == "a" && d.Base == "1" && d.Default == "2");
     }
 
     [Fact]

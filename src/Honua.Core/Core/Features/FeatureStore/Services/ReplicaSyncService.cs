@@ -96,6 +96,7 @@ public sealed partial class ReplicaSyncService
             // captures the manual-review precondition token before detection.
             var preconditionTokens = new Dictionary<long, string>();
             var storageObjectIdsByPublicId = uploadedObjectIds.ToDictionary(id => id, id => id);
+            var resolvedPublicIds = new HashSet<long>();
             var canCaptureUploadedIdentities = serverStateCapturer is not null && uploadedObjectIds.Count > 0;
             var bindManualReviewEdits = !applyConflicting && canCaptureUploadedIdentities;
             if (canCaptureUploadedIdentities)
@@ -107,6 +108,7 @@ public sealed partial class ReplicaSyncService
                 foreach (var entry in await serverStateCapturer!
                              .CaptureTokensAsync(tokenTargets, cancellationToken).ConfigureAwait(false))
                 {
+                    resolvedPublicIds.Add(entry.Key);
                     storageObjectIdsByPublicId[entry.Key] = entry.Value.StorageObjectId;
                     if (bindManualReviewEdits)
                     {
@@ -143,7 +145,19 @@ public sealed partial class ReplicaSyncService
                     var matchedPublicObjectIds = new HashSet<long>();
                     if (publicObjectIdsByStorageObjectId.TryGetValue(change.ObjectId, out var mappedPublicObjectIds))
                     {
-                        matchedPublicObjectIds.UnionWith(mappedPublicObjectIds);
+                        foreach (var mappedPublicId in mappedPublicObjectIds)
+                        {
+                            // Do not alias an unrelated row's change onto an unresolved fallback public id
+                            // when the change log records a different durable public id for that storage row.
+                            if (change.PublicObjectId is { } changePublicId &&
+                                changePublicId != mappedPublicId &&
+                                !resolvedPublicIds.Contains(mappedPublicId))
+                            {
+                                continue;
+                            }
+
+                            matchedPublicObjectIds.Add(mappedPublicId);
+                        }
                     }
                     if (change.PublicObjectId is { } durablePublicObjectId &&
                         uploadedObjectIds.Contains(durablePublicObjectId))
@@ -656,6 +670,15 @@ public sealed partial class ReplicaSyncService
                     conflict.ConflictId is { Length: > 0 } supersededId)
                 {
                     superseded.Add(supersededId);
+                }
+                else if (winner.Slot < 0 &&
+                         lastIndeterminateByObject.ContainsKey(conflict.ObjectId) &&
+                         conflict.ConflictId is { Length: > 0 } unknownSiblingId)
+                {
+                    // When no sibling committed but another sibling for the same object has an unknown
+                    // outcome, mark this failed sibling indeterminate so keepServer does not assume the
+                    // object was left untouched.
+                    indeterminate.Add(unknownSiblingId);
                 }
 
                 continue;
