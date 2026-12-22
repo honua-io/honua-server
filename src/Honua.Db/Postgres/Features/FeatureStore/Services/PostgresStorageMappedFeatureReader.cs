@@ -547,13 +547,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         }
 
-        // Keep the ordinary offset stream's limit-plus-one plan when the probe fits.
-        // At the page bound add the probe in SQL so geometry still shares its bounds.
-        var inlineProbe = countedConnection is not null && query.Offset is > 0 && query.Limit < MaxBoundedSpatialPlanLimit;
-        var paging = countedConnection is null || inlineProbe ? FeatureReadPagingMode.Exact : FeatureReadPagingMode.ProbeNextPage;
         await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
-        await using var session = await OpenFeatureReadSessionAsync(
-            inlineProbe ? query with { Limit = query.Limit + 1 } : query,
+        var (readQuery, paging) = ResolveStreamPaging(query, countedConnection);
+        await using var session = await OpenFeatureReadSessionAsync(readQuery,
             new FeatureReadOpenOptions(paging, FeatureReadPlanMode.Default, countedConnection ?? budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
@@ -579,6 +575,21 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
         }
+    }
+
+    private static (FeatureQuery Query, FeatureReadPagingMode Paging) ResolveStreamPaging(
+        FeatureQuery query, NpgsqlConnectionLease? countedConnection)
+    {
+        if (countedConnection is null)
+        {
+            return (query, FeatureReadPagingMode.Exact);
+        }
+
+        // Keep the ordinary offset stream's limit-plus-one plan when the probe fits.
+        // At the page bound add the probe in SQL so geometry still shares its bounds.
+        return query.Offset is > 0 && query.Limit < MaxBoundedSpatialPlanLimit
+            ? (query with { Limit = query.Limit + 1 }, FeatureReadPagingMode.Exact)
+            : (query, FeatureReadPagingMode.ProbeNextPage);
     }
 
     private Feature ReadStreamedFeature(FeatureReadSession session, MappedFeatureRowContext context)
