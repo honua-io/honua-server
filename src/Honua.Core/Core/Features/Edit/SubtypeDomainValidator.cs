@@ -9,7 +9,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 namespace Honua.Core.Features.Edit;
 
 // CarriedOver holds the stored values the written row keeps; a replaced row keeps few or none.
-// Only values the caller can read belong here, so the answer never depends on a subtype the caller may not know.
+// Masked values stay out, and a schema-hidden subtype is ignored, so the answer never depends on a subtype the caller may not know.
 public readonly record struct AttributeUpdate(
     IReadOnlyDictionary<string, object?> Submitted,
     IReadOnlyDictionary<string, object?> CarriedOver);
@@ -68,10 +68,17 @@ public static class SubtypeDomainValidator
 
     // A partial update that omits the subtype field keeps the subtype of the row it updates.
     public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, AttributeUpdate update)
-        => resource.Subtypes is { SubtypeField.Length: > 0 } subtypes &&
-           !update.Submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase)
-            ? FieldsWithSubtypeDomain(resource, update.CarriedOver)
-            : FieldsWithSubtypeDomain(resource, update.Submitted);
+    {
+        if (resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
+            update.Submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase))
+        {
+            return FieldsWithSubtypeDomain(resource, update.Submitted);
+        }
+
+        return resource.IsHiddenSchemaField(subtypes.SubtypeField)
+            ? FrozenSet<string>.Empty
+            : FieldsWithSubtypeDomain(resource, update.CarriedOver);
+    }
 
     // The fields whose domain cannot be judged yet, because an update omits the subtype field and its row is not loaded.
     public static IReadOnlySet<string> FieldsAwaitingStoredSubtype(MetadataV2Object resource, IReadOnlyDictionary<string, object?> submitted)

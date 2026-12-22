@@ -77,6 +77,11 @@ public static partial class FeatureEditGate
            OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy) &&
            string.Equals(resource.OwnerEditPolicy!.OwnerField, resource.Subtypes?.SubtypeField, StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsStoredSubtypeHidden(MetadataV2Object resource, FeatureEditRow row, AttributeRuleApplicationResult result)
+        => row.Kind == FeatureEditOperationKind.Update &&
+           resource.IsHiddenSchemaField(resource.Subtypes?.SubtypeField) &&
+           !result.CalculatedFields.Contains(resource.Subtypes!.SubtypeField, StringComparer.OrdinalIgnoreCase);
+
     private static ValidationResult<ImmutableDictionary<string, object?>> ValidateCalculatedFields(
         FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
@@ -94,7 +99,7 @@ public static partial class FeatureEditGate
         // Server-derived writes may target non-editable fields, but still obey their schema.
         return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
         {
-            SubtypeDomainFields = subtypeIsReplaced ? FrozenSet<string>.Empty : subtypeDomainFields,
+            SubtypeDomainFields = subtypeIsReplaced || IsStoredSubtypeHidden(resource, row, result) ? FrozenSet<string>.Empty : subtypeDomainFields,
         });
     }
 
