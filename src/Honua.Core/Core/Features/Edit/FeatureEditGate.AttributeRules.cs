@@ -72,7 +72,10 @@ public static partial class FeatureEditGate
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
-        return FeatureAttributeValidator.Validate(resource, calculated);
+        return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
+        {
+            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes),
+        });
     }
 
     // Rules read one guarded snapshot per target, so an earlier operation must not change the
