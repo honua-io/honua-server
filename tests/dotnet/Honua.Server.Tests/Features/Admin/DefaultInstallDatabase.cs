@@ -73,7 +73,6 @@ internal sealed class DefaultInstallDatabase : IAsyncDisposable
             await ServerDataSource.DisposeAsync();
         }
 
-        NpgsqlConnection.ClearAllPools();
         await _postgres.DropDatabaseAsync(_databaseName);
         await _postgres.DisposeAsync();
     }

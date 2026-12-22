@@ -254,9 +254,6 @@ internal sealed class OgcMapsTileSetHandler
             : $"{basePathPrefix}{relativePath}";
 
     private static bool IsOgcApiTilesEnabled(MetadataV2Service? service)
-        => IsProtocolEnabled(service, OgcApiTilesProtocol);
-
-    private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
+        => ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol);
 
 }

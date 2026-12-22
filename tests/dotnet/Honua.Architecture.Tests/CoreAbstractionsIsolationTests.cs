@@ -36,8 +36,10 @@ public sealed class CoreAbstractionsIsolationTests
     public void Abstractions_ShouldNotDependOn_HeavyPackages()
     {
         var abstractionsAssembly = typeof(Honua.Core.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxRepository).Assembly;
+        var abstractionsTypes = Types.InAssembly(abstractionsAssembly);
+        abstractionsTypes.GetTypes().Should().NotBeEmpty("Honua.Core.Abstractions must yield types to validate");
 
-        var result = Types.InAssembly(abstractionsAssembly)
+        var result = abstractionsTypes
             .ShouldNot()
             .HaveDependencyOnAny(BannedPackages)
             .GetResult();

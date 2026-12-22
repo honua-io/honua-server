@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using FluentAssertions;
 using Honua.Db.Postgres;
 using Honua.Server;
@@ -17,8 +18,10 @@ public sealed class DependencyRulesTests
     public void Core_ShouldNotDependOn_ServerOrPostgres()
     {
         var coreAssembly = typeof(Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object).Assembly;
+        var coreTypes = Types.InAssembly(coreAssembly);
+        coreTypes.GetTypes().Should().NotBeEmpty("Honua.Core must yield types to validate");
 
-        var result = Types.InAssembly(coreAssembly)
+        var result = coreTypes
             .ShouldNot()
             .HaveDependencyOnAny("Honua.Server", "Honua.Postgres", "Honua.Db.Postgres")
             .GetResult();
@@ -30,8 +33,10 @@ public sealed class DependencyRulesTests
     public void Postgres_ShouldNotDependOn_Server()
     {
         var postgresAssembly = typeof(ServiceCollectionExtensions).Assembly;
+        var postgresTypes = Types.InAssembly(postgresAssembly);
+        postgresTypes.GetTypes().Should().NotBeEmpty("Honua.Postgres must yield types to validate");
 
-        var result = Types.InAssembly(postgresAssembly)
+        var result = postgresTypes
             .ShouldNot()
             .HaveDependencyOnAny("Honua.Server")
             .GetResult();
@@ -110,11 +115,16 @@ public sealed class DependencyRulesTests
     [ArchitectureTest]
     public void ClassicOgcProtocols_ShouldNotDependOn_GeoServicesProtocols()
     {
-        var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
-
-        var result = Types.InAssembly(serverAssembly)
+        var ogcClassicAssembly = Assembly.Load("Honua.Protocols.OgcClassic");
+        var ogcClassicTypes = Types.InAssembly(ogcClassicAssembly)
             .That()
-            .ResideInNamespace("Honua.Protocols.Ogc.Classic")
+            .ResideInNamespace("Honua.Protocols.Ogc.Classic");
+
+        ogcClassicTypes.GetTypes().Should().NotBeEmpty(
+            "the classic OGC isolation rule must discover Honua.Protocols.Ogc.Classic types in Honua.Protocols.OgcClassic; "
+            + "an empty set would make the check vacuous");
+
+        var result = ogcClassicTypes
             .ShouldNot()
             .HaveDependencyOn("Honua.Protocols.GeoServices")
             .GetResult();

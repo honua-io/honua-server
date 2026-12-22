@@ -155,7 +155,7 @@ internal static partial class WmtsRequestHandlers
         CancellationToken cancellationToken)
     {
         var services = snapshot.Index.ServicesById.Values
-            .Where(static service => IsProtocolEnabled(service, WmtsProtocolName) && MetadataV2MapServerDrawing.UsesCachedDrawing(service))
+            .Where(static service => ServiceProtocols.IsProtocolEnabled(service, WmtsProtocolName) && MetadataV2MapServerDrawing.UsesCachedDrawing(service))
             .OrderBy(static service => service.EffectivePublicName, StringComparer.Ordinal)
             .ThenBy(static service => service.Metadata.Id, StringComparer.Ordinal)
             .ToArray();

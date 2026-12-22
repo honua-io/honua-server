@@ -143,6 +143,7 @@ internal sealed partial class Wfs20Handler
                 typeCancellation).ConfigureAwait(false);
 
             var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(featureType.Publication);
             var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, typeCancellation).ConfigureAwait(false);
             return (featureType, builtQuery, layerMatched, reader);
         }, cancellationToken).ConfigureAwait(false);
@@ -2015,6 +2016,7 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         // Planning already counted the matches for paging and numberMatched.
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
         var reader = ReaderFor(plan);
         var layerId = plan.Descriptor.StorageLayerId;
         if (reader is IPagedFeatureReader pages && query.Limit is > 0 and < int.MaxValue)
@@ -2031,6 +2033,7 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlan plan,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
         var reader = ReaderFor(plan);
         var query = plan.GmlQuery;
         if (reader is IGmlFeatureStore gmlFeatureStore)

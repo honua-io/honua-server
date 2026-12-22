@@ -123,6 +123,47 @@ public sealed class PublicationFilterAdminEndpointTests
         (await QueryFeatureCountAsync(anonymousClient, queryPath)).Should().Be(baselineCount);
     }
 
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task PutPublicationFilter_OgcFeaturesItems_EnforcesPublicationFilterOnReturnedRows()
+    {
+        await using var fixture = new WebAppFixture();
+        await fixture.InitializeAsync();
+        var adminClient = fixture.CreateAdminClient();
+        var anonymousClient = fixture.CreateClient();
+        var (publicationId, collectionId) = await FindOgcCollectionTargetAsync(fixture);
+        var layerPath = $"{BasePath}/{Uri.EscapeDataString(publicationId)}/filter";
+        var itemsPath = $"/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/items?limit=100";
+
+        var baselineCount = await QueryFeatureCountAsync(anonymousClient, itemsPath);
+        baselineCount.Should().BeGreaterThan(3);
+
+        try
+        {
+            using var setResponse = await adminClient.PutAsJsonAsync(
+                layerPath,
+                new { permanentFilter = new { expression = "category = 'test'", language = "geoservices-sql" } });
+            setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
+
+            using var filteredResponse = await anonymousClient.GetAsync(itemsPath);
+            var body = await filteredResponse.Content.ReadAsStringAsync();
+            filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            using var doc = JsonDocument.Parse(body);
+            var features = doc.RootElement.GetProperty("features").EnumerateArray().ToArray();
+            features.Should().HaveCount(3);
+            features.Select(f => f.GetProperty("properties").GetProperty("category").GetString())
+                .Should().OnlyContain(c => c == "test");
+        }
+        finally
+        {
+            using var clear = await adminClient.PutAsJsonAsync(layerPath, new { permanentFilter = (object?)null });
+            clear.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        (await QueryFeatureCountAsync(anonymousClient, itemsPath)).Should().Be(baselineCount);
+    }
+
     private static async Task PutAndAssertFilterAsync(
         HttpClient client, string layerId, (string Expression, string Language, string ExpectedLanguage) filter)
     {
@@ -164,6 +205,19 @@ public sealed class PublicationFilterAdminEndpointTests
         return snapshot.Graph.Publications.First(p =>
             string.Equals(p.ServiceId, $"svc-{WebAppFixture.TestServiceId}-feature", StringComparison.Ordinal)
             && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId).Metadata.Id;
+    }
+
+    private static async Task<(string PublicationId, string CollectionId)> FindOgcCollectionTargetAsync(WebAppFixture fixture)
+    {
+        var snapshot = await fixture.Services.GetRequiredService<IMetadataV2GraphProvider>()
+            .GetCurrentAsync(CancellationToken.None);
+        var publication = snapshot.Graph.Publications.First(p =>
+            snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId
+            && snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc)
+            && MetadataV2ServiceProtocols.IsProtocolEnabled(svc, p, MetadataV2ServiceProtocols.OgcFeatures));
+        var resource = snapshot.ResolveResource(publication)!;
+        var collectionId = publication.ServiceLocalId ?? publication.Path ?? resource.Metadata.Id;
+        return (publication.Metadata.Id, collectionId);
     }
 
     private static async Task<int> QueryFeatureCountAsync(HttpClient client, string queryPath)

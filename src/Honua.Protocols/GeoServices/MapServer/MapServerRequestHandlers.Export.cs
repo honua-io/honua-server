@@ -462,6 +462,7 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 totalFeatureCount += await DrawAllLayerFeaturesAsync(
                     new RasterLayerDraw
                     {

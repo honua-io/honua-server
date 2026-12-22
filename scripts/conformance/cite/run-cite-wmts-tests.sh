@@ -12,6 +12,7 @@ NC='\033[0m'
 
 CITE_COMPOSE_FILE="docker/cite/wmts10/compose.yml"
 source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-wmts-results"
 CITE_RESULTS_CONTAINER_DIR="/root/te_base/users/cite/logs"
@@ -92,15 +93,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --help|-h)
-            echo "Usage: $0 [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --no-cleanup      Don't cleanup containers after tests"
-            echo "  --interactive     Run in interactive mode (keep containers running)"
-            echo "  --verbose         Enable verbose logging"
-            echo "  --profile PROF    Use specific CITE profile (minimal|default|full)"
-            echo "  --skip-build      Reuse existing honua-server:latest image"
-            echo "  --help, -h        Show this help"
+            cite_print_profile_usage "$0"
             exit 0
             ;;
         *)
@@ -112,39 +105,12 @@ done
 
 echo -e "${YELLOW}Checking prerequisites...${NC}"
 
-if ! command -v docker &> /dev/null; then
-    echo -e "${RED}Docker not found. Please install Docker${NC}"
-    exit 1
-fi
+cite_check_prereqs
 
-if ! command -v docker-compose &> /dev/null && ! command -v docker compose &> /dev/null; then
-    echo -e "${RED}Docker Compose not found. Please install Docker Compose${NC}"
-    exit 1
-fi
-
-if command -v docker-compose &> /dev/null; then
-    COMPOSE_CMD="docker-compose"
-else
-    COMPOSE_CMD="docker compose"
-fi
-
-if [[ "$SKIP_BUILD" == "true" ]]; then
-    echo -e "${YELLOW}Skipping Docker image build; using existing honua-server:latest${NC}"
-else
-    echo -e "${YELLOW}Building Honua Server Docker image...${NC}"
-    if ! scripts/docker/build-with-github-packages.sh -t honua-server:latest .; then
-        echo -e "${RED}Failed to build Honua Server Docker image${NC}"
-        exit 1
-    fi
-
-    echo -e "${GREEN}Honua Server image built successfully${NC}"
-fi
+cite_ensure_server_image
 
 cleanup() {
-    if [[ "$CLEANUP" == "true" && "$INTERACTIVE" == "false" ]]; then
-        echo -e "\n${YELLOW}Cleaning up containers and networks...${NC}"
-        $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" down --remove-orphans --volumes 2>/dev/null || true
-    fi
+    cite_cleanup_compose
 }
 
 trap cleanup EXIT
@@ -283,6 +249,7 @@ fi
 set_profile_options "$PROFILE"
 
 echo -e "${YELLOW}Running WMTS 1.0 CITE conformance tests (profile: $PROFILE)...${NC}"
+CITE_RUNNER_EXIT_CODE=0
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" rm -f -s cite-runner >/dev/null 2>&1 || true
 WMTS_CAPABILITIES_URL="$CAPS_URL_CONTAINER" \
 WMTS_FAIL_EARLY="$WMTS_FAIL_EARLY" \
@@ -292,84 +259,26 @@ WMTS_INCLUDE_GETTILE_TESTS="$WMTS_INCLUDE_GETTILE_TESTS" \
 WMTS_INCLUDE_GETFEATUREINFO_TESTS="$WMTS_INCLUDE_GETFEATUREINFO_TESTS" \
 WMTS_INCLUDE_KVP_GET_ENCODING="$WMTS_INCLUDE_KVP_GET_ENCODING" \
 WMTS_INCLUDE_RESTFUL_ENCODING="$WMTS_INCLUDE_RESTFUL_ENCODING" \
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate cite-runner
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
 
 echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-start_time=$(date +%s)
-while true; do
-    current_time=$(date +%s)
-    elapsed=$((current_time - start_time))
-
-    if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
-        echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
-        break
-    fi
-
-    if ! $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps cite-runner | grep -q "Up"; then
-        break
-    fi
-
-    if [[ $((elapsed % 30)) -eq 0 ]]; then
-        echo "CITE tests running... (${elapsed}s elapsed)"
-    fi
-
-    sleep 5
-done
+cite_wait_for_runner
 
 echo -e "${YELLOW}Extracting CITE test results...${NC}"
 CITE_RUNNER_CONTAINER=$($COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps -aq cite-runner 2>/dev/null | tail -n 1 || echo "")
 if [[ -n "$CITE_RUNNER_CONTAINER" ]]; then
+    cite_adopt_container_exit_code "$CITE_RUNNER_CONTAINER"
     docker cp "$CITE_RUNNER_CONTAINER":"$CITE_RESULTS_CONTAINER_DIR"/. "$CITE_RESULTS_DIR/" 2>/dev/null || true
 fi
 
 echo -e "\n${BLUE}CITE Test Results Analysis${NC}"
 echo "==============================="
 
-RESULTS_FOUND=false
-if [[ -d "$CITE_RESULTS_DIR" && $(ls -A "$CITE_RESULTS_DIR" 2>/dev/null) ]]; then
-    RESULTS_FOUND=true
-    echo "Results saved to: $CITE_RESULTS_DIR/"
+cite_parse_legacy_results "$CITE_RESULTS_DIR" testng-or-session --session-prefix cite-wmts-session-
 
-    RESULTS_XML=$(find "$CITE_RESULTS_DIR" -type f -name "testng-results.xml" | sort | tail -n 1)
-    if [[ -n "$RESULTS_XML" && -f "$RESULTS_XML" ]]; then
-        echo -e "${GREEN}Test result files found${NC}"
-        TOTAL_TESTS=$(sed -n 's/.*total="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        PASSED_TESTS=$(sed -n 's/.*passed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        FAILED_TESTS=$(sed -n 's/.*failed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        SKIPPED_TESTS=$(sed -n 's/.*skipped="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        CANTTELL_TESTS=0
-    else
-        SESSION_DIR=$(find "$CITE_RESULTS_DIR" -maxdepth 1 -type d -name "cite-wmts-session-*" | sort | tail -n 1)
-        RESULT_CODE_LINES=""
-        if [[ -n "$SESSION_DIR" && -d "$SESSION_DIR" ]]; then
-            RESULT_CODE_LINES=$(grep -Rho 'endtest result="[0-9]\+"' "$SESSION_DIR" 2>/dev/null || true)
-        fi
+cite_print_parsed_summary "$CITE_RESULTS_DIR"
 
-        if [[ -n "$RESULT_CODE_LINES" ]]; then
-            TOTAL_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | wc -l | tr -d ' ')
-            PASSED_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | grep -c 'result="1"' || true)
-            SKIPPED_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | grep -c 'result="3"' || true)
-            CANTTELL_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | grep -c 'result="4"' || true)
-            FAILED_TESTS=$((TOTAL_TESTS - PASSED_TESTS - SKIPPED_TESTS - CANTTELL_TESTS))
-        fi
-    fi
-
-    TOTAL_TESTS=${TOTAL_TESTS:-0}
-    PASSED_TESTS=${PASSED_TESTS:-0}
-    FAILED_TESTS=${FAILED_TESTS:-0}
-    SKIPPED_TESTS=${SKIPPED_TESTS:-0}
-    CANTTELL_TESTS=${CANTTELL_TESTS:-0}
-
-    echo "Total tests executed: $TOTAL_TESTS"
-    echo "Tests passed: $PASSED_TESTS"
-    echo "Tests failed: $FAILED_TESTS"
-    echo "Tests skipped: $SKIPPED_TESTS"
-    echo "Tests canttell: $CANTTELL_TESTS"
-else
-    echo -e "${RED}No test results found${NC}"
-fi
-
-if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 ]]; then
+if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 || $PARSE_EXIT_CODE -ne 0 ]]; then
     echo -e "\n${BLUE}Service Logs${NC}"
     echo "==============="
     echo -e "${YELLOW}Honua Server logs:${NC}"
@@ -411,16 +320,4 @@ EOF_SUMMARY
 
 echo -e "${GREEN}Summary report saved to: $CITE_RESULTS_DIR/cite-wmts-summary.md${NC}"
 
-if [[ "$RESULTS_FOUND" != "true" ]]; then
-    echo -e "${RED}CITE testing failed to execute properly.${NC}"
-    exit 2
-elif [[ $FAILED_TESTS -gt 0 || $SKIPPED_TESTS -gt 0 || $CANTTELL_TESTS -gt 0 ]]; then
-    echo -e "${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
-    exit 1
-elif [[ $TOTAL_TESTS -eq 0 ]]; then
-    echo -e "${RED}CITE testing produced no executable tests.${NC}"
-    exit 2
-else
-    echo -e "${GREEN}CITE conformance testing completed successfully!${NC}"
-    exit 0
-fi
+cite_exit_with_verdict

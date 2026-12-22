@@ -453,10 +453,10 @@ jobs:
           DEFERRED_SHARDS: ${{ github.event_name == 'workflow_dispatch' && !inputs.full_ci && inputs.deferred_shards || '' }}
         run: |
           set -euo pipefail
-          # PRs and selective batches run the complete compatibility suite without
-          # coverage instrumentation; scheduled/manual full CI remains authoritative.
-          POSTGRES_BASELINE='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":false}]'
-          POSTGRES_FULL='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":true},{"pg_image":"postgis/postgis:17-3.5","pg_service_image":"mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba","pg_suffix":"17","collect_coverage":false},{"pg_image":"postgis/postgis:18-3.6","pg_service_image":"mirror.gcr.io/postgis/postgis:18-3.6@sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119","pg_suffix":"18","collect_coverage":false}]'
+          # PRs and selective batches run the complete compatibility suite;
+          # scheduled/manual full CI remains authoritative.
+          POSTGRES_BASELINE='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16"}]'
+          POSTGRES_FULL='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16"},{"pg_image":"postgis/postgis:17-3.5","pg_service_image":"mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba","pg_suffix":"17"},{"pg_image":"postgis/postgis:18-3.6","pg_service_image":"mirror.gcr.io/postgis/postgis:18-3.6@sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119","pg_suffix":"18"}]'
 
           # A deferral run builds and runs the server-test shards PR Gate left to trunk, and no
           # other lane: the merge's affected run and the scheduled full run own the rest.
@@ -1028,16 +1028,12 @@ jobs:
         run: dotnet format Honua.sln --verify-no-changes --no-restore --verbosity diagnostic --exclude-diagnostics CA2000 IDE0063 RS0030 S1244 S2486 S108 CA1508 CA1851
 
   # Foundation test FAMILIES (#3567). This lane used to be a single serial job
-  # whose per-family steps ran back to back: on the 2026-08-27 batch run
-  # 33097133234 it spanned 39m19s (Core 18m23s of which ~18m was Coverlet
-  # instrumentation of the 39-assembly closure for an 8-second test run, Core
-  # Security 2m52s, Server Fast 2m08s, Protocol Fast 2m29s, everything else
-  # under 1m30s each) and the critical path waited on all of it. The families are
+  # whose per-family steps ran back to back. The families are
   # now four concurrent runners; scripts/ci/run-foundation-family.sh owns the
   # family -> project/filter mapping so the "same tests run after the split"
   # invariant lives in one file. `dotnet-foundation-tests` below fans them back
-  # in, keeping the `.NET Foundation Tests` check name that `test-all` and the
-  # coverage artifacts already depend on. A matrix (rather than four hand-rolled
+  # in, keeping the `.NET Foundation Tests` check name that `test-all` depends
+  # on. A matrix (rather than four hand-rolled
   # jobs) is deliberate: adding a family cannot leave a job un-required, because
   # `test-all` needs the single matrix job id.
   dotnet-foundation-family-tests:
@@ -1096,7 +1092,7 @@ jobs:
         with:
           port: ${{ job.services.postgres.ports['5432'] }}
 
-      # Reclaim runner disk before the build + coverage run; the modular
+      # Reclaim runner disk before the build + test run; the modular
       # topology pushed some runners over the free-disk limit. Best-effort.
       - name: Free disk space
         if: runner.environment == 'github-hosted'
@@ -1215,25 +1211,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # Coverlet's XPlat collector drops `coverage.cobertura.xml` into a per-run
-      # GUID subdirectory under the configured results directory. Only the Core family collects
-      # coverage (as before the split), but the artifact is uploaded per family
-      # so the fan-in job below can merge whatever exists without special-casing.
-      - name: Upload foundation family coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        timeout-minutes: 3
-        with:
-          name: foundation-coverage-${{ matrix.family }}
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: ignore
-          retention-days: 7
-
   # Fan-in for the family matrix above. Deliberately keeps the job id
   # `dotnet-foundation-tests` and the check name `.NET Foundation Tests`:
   #   - `test-all` (and therefore `CI Gate`) already requires this id;
-  #   - the merged `foundation-test-results` / `foundation-coverage` artifact
-  #     names and the `foundation` Codecov flag are unchanged for consumers.
+  #   - the merged `foundation-test-results` artifact name is unchanged for
+  #     consumers.
   # `test-all` needs BOTH this job and the matrix job, so a bug in this
   # aggregation cannot silently un-gate a family.
   dotnet-foundation-tests:
@@ -1265,7 +1247,6 @@ jobs:
       - name: Verify merged foundation results
         run: |
           trx_count=$(find artifacts/test-results -name '*.trx' 2>/dev/null | wc -l)
-          cobertura_count=$(find artifacts/test-results -name 'coverage.cobertura.xml' 2>/dev/null | wc -l)
           expected_trx=$(( $(scripts/ci/run-foundation-family.sh expected-trx-count) + 1 ))
           family_result='${{ needs.dotnet-foundation-family-tests.result }}'
           if [[ "${family_result}" == success && ! -f artifacts/test-results/source-architecture-tests.trx ]]; then
@@ -1276,12 +1257,12 @@ jobs:
           {
             echo "### .NET Foundation Tests"
             echo
-            echo "| families | trx merged | trx expected | cobertura reports |"
-            echo "| --- | ---: | ---: | ---: |"
-            echo "| ${family_result} | ${trx_count} | ${expected_trx} | ${cobertura_count} |"
+            echo "| families | trx merged | trx expected |"
+            echo "| --- | ---: | ---: |"
+            echo "| ${family_result} | ${trx_count} | ${expected_trx} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Merged ${trx_count}/${expected_trx} trx file(s) and ${cobertura_count} cobertura report(s)."
+          echo "Merged ${trx_count}/${expected_trx} trx file(s)."
 
           # One trx per claimed test project. If every family passed, the merged
           # set must be complete: anything less means a family's results never
@@ -1303,10 +1284,8 @@ jobs:
           done < <(find artifacts/test-results -name '*.trx' -print0)
           python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' "${trx_args[@]}"
 
-      # Republish under the pre-split artifact names so anything pointing at
-      # `foundation-test-results` / `foundation-coverage` keeps working, and so
-      # coverage is aggregated across families in one place rather than being
-      # scattered by the split.
+      # Republish under the pre-split artifact name so anything pointing at
+      # `foundation-test-results` keeps working.
       - name: Upload foundation test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -1316,31 +1295,6 @@ jobs:
           path: artifacts/test-results/
           if-no-files-found: warn
           retention-days: 7
-
-      - name: Upload foundation coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        timeout-minutes: 5
-        with:
-          name: foundation-coverage
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-      # CodeCov upload — only runs when a token is configured in repo secrets.
-      # Unchanged from the pre-split job except that the files it uploads are
-      # now the merged set from every family.
-      - name: Upload coverage to Codecov
-        if: ${{ always() && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: artifacts/test-results/**/coverage.cobertura.xml
-          flags: foundation
-          name: foundation-tests
-          fail_ci_if_error: false
 
       - name: Check foundation family results
         run: |
@@ -1433,7 +1387,7 @@ jobs:
       # Reclaim runner disk while .NET setup and cache planning run. The
       # modular topology (8 protocol
       # assemblies + native packages such as SkiaSharp and DuckDB
-      # duplicated across their bin/obj, plus Coverlet coverage output) pushed
+      # duplicated across their bin/obj) pushed
       # some shards over the ~14GB free-disk limit ("No space left on device").
       # Remove preinstalled toolchains the .NET test shards never use. Best-effort.
       - name: Start freeing disk space
@@ -2999,7 +2953,6 @@ jobs:
       - name: Run Postgres compatibility tests
         env:
           HONUA_TEST_CONFIGURATION: Release
-          COLLECT_COVERAGE: ${{ matrix.collect_coverage }}
           PG_IMAGE: ${{ matrix.pg_image }}
           # Inner test budget, split from the 40-minute job-level timeout-minutes
           # the same way .github/ci-shards.json splits test_timeout_minutes from
@@ -3007,34 +2960,12 @@ jobs:
           # it; the inner bound turns hangs into a fast failure that names the
           # image and leaves a complete log while reserving the remaining job cap
           # for checkout, restore, build, image preparation and artifact upload.
-          # Both the coverage-instrumented 16-3.4 leg (#5884) and the uninstrumented
-          # 17-3.5 / 18-3.6 legs (following raster-mosaic test expansion, e.g. run
-          # 48000548345 at ~10m15s with 0 failures) now exceed 10 minutes, so every
-          # compatibility leg gets a 20-minute inner budget.
+          # All compatibility legs (16-3.4, 17-3.5, and 18-3.6, following
+          # raster-mosaic test expansion, e.g. run 48000548345 at ~10m15s with
+          # 0 failures) now exceed 10 minutes, so every compatibility leg gets
+          # a 20-minute inner budget.
           TEST_TIMEOUT_MINUTES: '20'
         run: scripts/ci/run-postgres-compat-tests.sh
-
-      - name: Upload Postgres coverage (cobertura)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && matrix.collect_coverage }}
-        timeout-minutes: 3
-        with:
-          name: postgres-coverage-${{ matrix.pg_suffix }}
-          path: artifacts/test-results/**/coverage.cobertura.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload Postgres coverage to Codecov
-        if: ${{ always() && matrix.collect_coverage && env.CODECOV_TOKEN != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: artifacts/test-results/**/coverage.cobertura.xml
-          flags: postgres-${{ matrix.pg_suffix }}
-          name: postgres-compat
-          fail_ci_if_error: false
 
   core-package-compatibility:
     name: Honua.Core Package Compatibility

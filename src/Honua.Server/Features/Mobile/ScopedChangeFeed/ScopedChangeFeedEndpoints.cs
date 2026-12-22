@@ -76,7 +76,8 @@ internal static class ScopedChangeFeedEndpoints
     {
         var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var access = new CanonicalScopedChangeAccessEvaluator(LayerReadSecurityResolver.FromServices(context.RequestServices));
-        var service = new ScopedChangeFeedService(args.ChangeTracker, new CanonicalScopedChangeFeatureSource(reader, access));
+        var options = ResolveOptions(context.RequestServices.GetService<IConfiguration>());
+        var service = new ScopedChangeFeedService(args.ChangeTracker, new CanonicalScopedChangeFeatureSource(reader, access), options);
 
         ScopedChangeFeedResponse response;
         try
@@ -167,23 +168,50 @@ internal static class ScopedChangeFeedEndpoints
             ResyncFloorGeneration = response.ResyncFloorGeneration
         };
 
+    internal static ScopedChangeFeedOptions ResolveOptions(IConfiguration? configuration)
+    {
+        var defaults = new ScopedChangeFeedOptions();
+        var section = configuration?.GetSection("FieldCollection:ChangeFeed");
+        if (section is null)
+        {
+            return defaults;
+        }
+
+        return new ScopedChangeFeedOptions(
+            RetentionGenerations: ParseLongOrDefault(section["RetentionGenerations"], defaults.RetentionGenerations),
+            DefaultPageSize: ParseIntOrDefault(section["DefaultPageSize"], defaults.DefaultPageSize),
+            MaxPageSize: ParseIntOrDefault(section["MaxPageSize"], defaults.MaxPageSize));
+    }
+
+    private static long ParseLongOrDefault(string? raw, long fallback)
+        => long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
+    private static int ParseIntOrDefault(string? raw, int fallback)
+        => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
     internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid)
     {
         JsonElement? geometry = null;
         JsonElement? attributes = null;
-        if (entry.Feature is { } feature)
+        if (entry.Kind != ScopedChangeKind.Tombstone && entry.Feature is { } feature)
         {
             var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
             geometry = ParseOptionalJson(enrichment.GeometryJson);
             attributes = ParseOptionalJson(enrichment.PropertiesJson);
         }
 
+        // Coalesce permission revocations with deletions on the HTTP wire so callers
+        // cannot infer existence of rows outside their read scope.
+        var wireReason = entry.TombstoneReason == ScopedTombstoneReason.PermissionRevoked
+            ? ScopedTombstoneReason.Deleted
+            : entry.TombstoneReason;
+
         return new ScopedChangeFeedApiEntry
         {
             ObjectId = entry.ObjectId,
             Generation = entry.Generation,
             Kind = entry.Kind.ToString(),
-            TombstoneReason = entry.TombstoneReason?.ToString(),
+            TombstoneReason = wireReason?.ToString(),
             Geometry = geometry,
             Attributes = attributes
         };

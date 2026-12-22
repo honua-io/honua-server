@@ -17,6 +17,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -121,6 +122,40 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
 
         mapped.Geometry.Should().NotBeNull();
         mapped.Geometry!.Value.GetProperty("type").GetString().Should().Be("Point");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public void MapEntry_PermissionRevokedTombstone_CoalescesReasonToDeleted()
+    {
+        var entry = ScopedChangeEntry.Tombstone(42, generation: 5, ScopedTombstoneReason.PermissionRevoked);
+
+        var mapped = ScopedChangeFeedEndpoints.MapEntry(entry, layerSrid: 4326);
+
+        mapped.Kind.Should().Be("Tombstone");
+        mapped.TombstoneReason.Should().Be("Deleted");
+        mapped.Geometry.Should().BeNull();
+        mapped.Attributes.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public void ResolveOptions_ConfiguredSection_OverridesDefaults()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["FieldCollection:ChangeFeed:RetentionGenerations"] = "2500",
+                ["FieldCollection:ChangeFeed:DefaultPageSize"] = "25",
+                ["FieldCollection:ChangeFeed:MaxPageSize"] = "200"
+            })
+            .Build();
+
+        var options = ScopedChangeFeedEndpoints.ResolveOptions(config);
+
+        options.RetentionGenerations.Should().Be(2500);
+        options.DefaultPageSize.Should().Be(25);
+        options.MaxPageSize.Should().Be(200);
     }
 
     [IntegrationTest]
