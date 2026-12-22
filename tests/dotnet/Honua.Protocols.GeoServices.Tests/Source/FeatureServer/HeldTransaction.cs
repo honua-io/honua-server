@@ -65,7 +65,7 @@ internal sealed class HeldTransaction : IAsyncDisposable
             """,
             _connection,
             _transaction);
-        return (long)(await command.ExecuteScalarAsync())!;
+        return (await command.ExecuteScalarAsync()).Should().BeOfType<long>("an upsert that adds a key should hold a lock").Subject;
     }
 
     private async Task<bool> WaitForAsync(long waiters, TimeSpan limit)

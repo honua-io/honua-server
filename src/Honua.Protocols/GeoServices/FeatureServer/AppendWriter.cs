@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -70,6 +71,7 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
     private async Task<AppendWriteResult> WriteOnceAsync(CancellationToken cancellationToken)
     {
         var partition = AppendPartition.AddsOnly(request.Features);
+        var expectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
         if (request.Upsert is { } upsert)
         {
             var (found, error) = await FindMatchesInTurnAsync(upsert, cancellationToken).ConfigureAwait(false);
@@ -79,13 +81,13 @@ internal sealed class AppendWriter(HttpContext context, AppendWriteRequest reque
                     StandardErrorHelpers.CreateBadRequest(context, "Invalid upsertMatchingField", [error!]), partition);
             }
 
-            partition = FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField)
-                with { ExpectedAbsences = found.ExpectedAbsences };
+            partition = FeatureServerEndpoints.PartitionAppendFeatures(request.Features, found.ObjectIdByKey, upsert.MatchField);
+            expectedAbsences = found.ExpectedAbsences;
         }
 
         var edits = FeatureServerEndpoints.CreateAppendApplyEditsRequest(
             partition.Adds, partition.Updates, request.RollbackOnFailure, request.GdbVersion);
-        edits.ExpectedAbsences = partition.ExpectedAbsences;
+        edits.ExpectedAbsences = expectedAbsences;
         var result = await context.RequestServices.GetRequiredService<FeatureServerEditsHandler>().HandleApplyEditsAsync(
             request.ServiceId,
             request.LayerId,

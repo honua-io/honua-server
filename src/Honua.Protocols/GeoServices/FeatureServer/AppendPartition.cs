@@ -15,8 +15,6 @@ internal sealed record AppendPartition(GeoServicesFeature[] Adds, GeoServicesFea
 
     public int[] UpdatePositions { get; init; } = [];
 
-    public ImmutableArray<ExpectedAbsence> ExpectedAbsences { get; init; } = [];
-
     public static AppendPartition AddsOnly(GeoServicesFeature[] features)
         => new(features, []) { AddPositions = [.. Enumerable.Range(0, features.Length)] };
 }
