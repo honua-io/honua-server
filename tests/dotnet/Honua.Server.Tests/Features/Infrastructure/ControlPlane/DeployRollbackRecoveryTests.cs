@@ -77,8 +77,10 @@ public sealed class DeployRollbackRecoveryTests
         updated.ErrorMessage.Should().NotBeNullOrWhiteSpace();
     }
 
-    [UnitTest]
-    public async Task RequestRollbackAsync_TransientProviderFailure_IsReDrivenByTheReconciler()
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequestRollbackAsync_TransientProviderFailure_IsReDrivenByTheReconciler(bool retryThrows)
     {
         var harness = new RecordingWorkflowHarness();
         var backend = Substitute.For<IDeployBackend>();
@@ -87,10 +89,11 @@ public sealed class DeployRollbackRecoveryTests
         backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>()).Returns(new DeployBackendCapabilities { SupportsRollback = true });
         backend.ObserveAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
             .Returns(new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, Message = "Alias still serves the candidate." });
+        var throttled = new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." };
         backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(
-            new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." },
-            new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested, IsTransientFailure = true, Message = "Throttled." },
-            new DeployObservation { Status = WorkflowOperationStatus.RolledBack, ObservedRevision = "sha256:old" });
+            _ => throttled,
+            _ => retryThrows ? throw new IOException("the executor connection dropped") : throttled,
+            _ => new DeployObservation { Status = WorkflowOperationStatus.RolledBack, ObservedRevision = "sha256:old" });
         var registry = CreateTargetRegistry("lambda-prod", DeployTargetKind.AwsLambda, "aws-lambda-gitops");
         var operation = CreateDeployOperation(new DeploySeed { OperationId = "dep-redrive", TargetId = "lambda-prod", Kind = DeployTargetKind.AwsLambda, Backend = "aws-lambda-gitops", Status = WorkflowOperationStatus.Reconciling });
         await harness.Store.TryCreateAsync(operation);
