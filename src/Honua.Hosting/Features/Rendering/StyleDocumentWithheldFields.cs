@@ -191,13 +191,20 @@ internal static partial class StyleDocumentWithheldFields
             style.Remove("metadata");
         }
 
+        return StripMapLibreLayers(style, withheld);
+    }
+
+    private static string StripMapLibreLayers(JsonObject style, IReadOnlySet<string> withheld)
+    {
         if (style["layers"] is JsonArray layers)
         {
             style["layers"] = new JsonArray([.. layers.OfType<JsonObject>()
                 .Where(layer => !StyleReferences(layer["filter"], withheld))
                 .Select(layer => WithoutReferencingProperties((JsonObject)layer.DeepClone(), withheld))]);
+            return style.ToJsonString();
         }
-        else if (style["type"] is not null)
+
+        if (style["type"] is not null)
         {
             if (StyleReferences(style["filter"], withheld))
             {
