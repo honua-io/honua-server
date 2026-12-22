@@ -34,9 +34,8 @@ internal sealed class OpsNotificationReminderRunner(
                 .ConfigureAwait(false);
         }
         // Absence resolves an episode only after every configured source was successfully read.
-        // Composite posture includes unconfigured sources, so inspect the individual sources instead.
-        var sources = evaluation.Posture.Sources.Where(source =>
-            source.BackendKind != EvidencePostureVocabulary.BackendKinds.Composite).ToArray();
+        // The aggregate posture includes unconfigured sources, so inspect the individual sources instead.
+        var sources = evaluation.IndividualSources.ToArray();
         var actionableSubjects = actionable.Keys.ToArray();
         if (sources.Length > 0 && sources.All(source =>
             source.Completeness == EvidencePostureVocabulary.Completeness.NotConfigured ||

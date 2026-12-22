@@ -95,16 +95,17 @@ public sealed class OperationGatewayApprovalConcurrencyTests
     }
 
     [UnitTheory]
-    [InlineData(true, "p-keyed")]
-    [InlineData(false, "caller-key")]
-    public async Task ApplyApprovedProposal_ForAFinding_ExecutesUnderItsOwnKey(bool forFinding, string expectedKey)
+    [InlineData("finding-1", "caller-key", "p-keyed")]
+    [InlineData(null, "caller-key", "caller-key")]
+    [InlineData(null, null, "p-keyed")]
+    public async Task ApplyApprovedProposal_Deploy_ExecutesUnderAKeyOfItsOwn(string? findingId, string? callerKey, string expectedKey)
     {
         var proposal = CreateProposal("p-keyed", OperationProposalStatus.AwaitingApproval);
         proposal = proposal with
         {
-            Audit = proposal.Audit with { IdempotencyKey = "caller-key" },
-            AutonomyMetadata = forFinding
-                ? new OperationProposalAutonomyMetadata { FindingId = "caller-key", Rule = "deploy-manual-intervention" }
+            Audit = proposal.Audit with { IdempotencyKey = callerKey },
+            AutonomyMetadata = findingId is not null
+                ? new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" }
                 : null,
         };
         string? executedKey = null;
