@@ -34,7 +34,7 @@ internal static class SocketLeakAssertions
         var settledDescriptors = await WaitForDescriptorSettleAsync(
             baselineDescriptors,
             TimeSpan.FromSeconds(10));
-        (settledDescriptors - baselineDescriptors).Should().BeLessThan(96);
+        (settledDescriptors - baselineDescriptors).Should().BeLessThanOrEqualTo(4);
     }
 
     private static async Task<int> WaitForDescriptorSettleAsync(int baselineDescriptors, TimeSpan timeout)
@@ -50,7 +50,7 @@ internal static class SocketLeakAssertions
                 lowestObserved = current;
             }
 
-            if (current <= baselineDescriptors + 16)
+            if (current <= baselineDescriptors + 4)
             {
                 return current;
             }
