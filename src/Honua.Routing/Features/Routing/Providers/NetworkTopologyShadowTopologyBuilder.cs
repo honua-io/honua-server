@@ -195,6 +195,9 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await transaction.ExecuteAsync(
                 $"CREATE INDEX ON {vertexTable} USING GIST (the_geom);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
+        await transaction.ExecuteAsync(
+                $"CREATE INDEX ON {vertexTable} USING GIST ((the_geom::geography));", parameters: null, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static async Task CreateEdgeTableAsync(ShadowBuild build, string draftEdgesSql, CancellationToken cancellationToken)
@@ -228,6 +231,8 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} (target);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
         await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} USING GIST (the_geom);", parameters: null, cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} USING GIST ((the_geom::geography));", parameters: null, cancellationToken)
             .ConfigureAwait(false);
     }
 

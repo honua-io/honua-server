@@ -21,8 +21,14 @@ internal sealed partial class PgRoutingProvider
                 return false;
             }
 
+            if (!NetworkDatasetValidation.IsValidTableIdentifier(dataset.EdgeTable)
+                || !NetworkDatasetValidation.IsValidTableIdentifier(dataset.VertexTable))
+            {
+                return false;
+            }
+
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await session.QuerySingleOrDefaultAsync(
+            var schemaReady = await session.QuerySingleOrDefaultAsync(
                     """
                     SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pgr_drivingdistance')
                         AND to_regclass(@edge_table) IS NOT NULL
@@ -34,6 +40,20 @@ internal sealed partial class PgRoutingProvider
                         ["edge_table"] = dataset.EdgeTable,
                         ["vertex_table"] = dataset.VertexTable,
                     },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (!schemaReady)
+            {
+                return false;
+            }
+
+            return await session.QuerySingleOrDefaultAsync(
+                    $"""
+                    SELECT EXISTS (SELECT 1 FROM {dataset.EdgeTable})
+                        AND EXISTS (SELECT 1 FROM {dataset.VertexTable})
+                    """,
+                    static row => row.GetFieldValue<bool>(0),
+                    parameters: null,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
