@@ -238,7 +238,7 @@ internal sealed partial class Wfs20Handler
         System.Xml.Linq.XElement filterElement, int defaultSrid, OgcClassicFilterFields fields)
     {
         var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
-        expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, fields);
+        expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, fields, OgcClassicFilterSyntax.Fes);
 
         return FilterExpressionHelpers.IsBooleanFilterExpression(expression)
             ? expression

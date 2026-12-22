@@ -9,6 +9,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Protocols.Ogc.Classic;
 
+internal enum OgcClassicFilterSyntax
+{
+    Cql,
+    Fes
+}
+
 internal readonly struct OgcClassicFilterFields(MetadataV2Object resource, IReadOnlyDictionary<string, string>? aliases = null)
 {
     public MetadataV2Object Resource { get; } = resource.WithoutHiddenSchemaFields();
@@ -107,7 +113,7 @@ internal static partial class OgcClassicCqlFilter
         FilterExpression expression;
         try
         {
-            expression = WfsPropertyNameResolver.ResolveFilterProperties(parseResult.Expression, fields);
+            expression = WfsPropertyNameResolver.ResolveFilterProperties(parseResult.Expression, fields, OgcClassicFilterSyntax.Cql);
             expression = services.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException ex)

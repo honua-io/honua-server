@@ -18,12 +18,24 @@ internal sealed record WfsPropertyNameRequest(MetadataV2Object Resource, string 
 
 internal static class WfsPropertyNameResolver
 {
-    internal static FilterExpression ResolveFilterProperties(FilterExpression expression, OgcClassicFilterFields fields)
+    internal static FilterExpression ResolveFilterProperties(
+        FilterExpression expression, OgcClassicFilterFields fields, OgcClassicFilterSyntax syntax)
     {
         var resource = fields.Resource;
         var exposed = fields.Aliases is { Count: > 0 } aliases ? OgcExposedFieldMapping.For(resource, aliases) : null;
-        return FilterExpressionHelpers.NormalizeFilterPropertyReferences(expression, resource,
-            name => ResolveField(new WfsPropertyNameRequest(resource, name) { AllowGeometryAlias = true }, resource, exposed));
+        return FilterExpressionHelpers.NormalizeFilterPropertyReferences(expression, resource, ResolveProperty);
+
+        string? ResolveProperty(string name)
+        {
+            // CQL identifiers are literal. Only XML gives prefixes and encoded names priority.
+            if (syntax == OgcClassicFilterSyntax.Cql &&
+                (exposed?.ResolvePhysicalName(name) ?? FindExactField(resource, name)) is { } exact)
+            {
+                return exact;
+            }
+
+            return ResolveField(new WfsPropertyNameRequest(resource, name) { AllowGeometryAlias = true }, resource, exposed);
+        }
     }
 
     internal static string? Resolve(WfsPropertyNameRequest request)
@@ -46,7 +58,7 @@ internal static class WfsPropertyNameResolver
         }
 
         var localName = ExtractLocalName(requested);
-        if (exposed is { HasAliases: true } && ResolveExposedField(exposed, requested, localName) is { } aliasedField &&
+        if (exposed is { HasAliases: true } && ResolveExposedField(exposed, localName) is { } aliasedField &&
             (request.AllowGeometryAlias ||
                 aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)))
         {
@@ -81,14 +93,8 @@ internal static class WfsPropertyNameResolver
         return FindExactField(resource, decodedName);
     }
 
-    private static MetadataV2Field? ResolveExposedField(OgcExposedFieldMapping exposed, string requested, string localName)
+    private static MetadataV2Field? ResolveExposedField(OgcExposedFieldMapping exposed, string localName)
     {
-        // An exact CQL name such as "eo:cloud_cover" takes precedence over its QName suffix.
-        if (requested != localName && exposed.FindField(requested) is { } exact)
-        {
-            return exact;
-        }
-
         var encodedMatch = exposed.ExposedEntries
             .FirstOrDefault(entry => XmlConvert.EncodeLocalName(entry.ExposedName).Equals(localName, StringComparison.OrdinalIgnoreCase))
             .Field;

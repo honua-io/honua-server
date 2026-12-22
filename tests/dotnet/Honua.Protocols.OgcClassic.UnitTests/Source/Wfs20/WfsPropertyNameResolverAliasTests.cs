@@ -3,8 +3,11 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
+using Honua.Protocols.Ogc.Classic;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
+using NSubstitute;
 
 namespace Honua.Protocols.OgcClassic.UnitTests.Source.Wfs20;
 
@@ -45,8 +48,7 @@ public sealed class WfsPropertyNameResolverAliasTests
         }).Should().BeNull();
     }
 
-    [UnitTest]
-    public void Resolve_XmlEncodedAlias_MapsToPhysicalColumnName()
+    private static (MetadataV2Object Resource, Dictionary<string, string> Aliases) AliasCollision()
     {
         var resource = new MetadataV2Object
         {
@@ -67,6 +69,30 @@ public sealed class WfsPropertyNameResolverAliasTests
             ["trap_col"] = "eo_x003A_cloud_cover",
         };
 
+        return (resource, publicationAliases);
+    }
+
+    [UnitTheory]
+    [InlineData("eo:cloud_cover", "eo_col")]
+    [InlineData("eo_x003A_cloud_cover", "trap_col")]
+    public void Translate_QuotedCqlName_PrefersExactPublishedSpelling(string name, string expected)
+    {
+        var (resource, aliases) = AliasCollision();
+        var sql = Substitute.For<ISqlFilterTranslator>();
+        sql.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>()).Returns(new SqlFragment("1 = 1", []));
+        var service = new FilterExpressionService(new FilterExpressionTranslator(sql));
+
+        var (_, error) = OgcClassicCqlFilter.Translate((service, null), new(resource, aliases), $"\"{name}\" > 1");
+
+        error.Should().BeNull();
+        sql.Received(1).Translate(Arg.Is<FilterExpression>(expression =>
+            ((PropertyReference)((BinaryExpression)expression).Left).PropertyName == expected), Arg.Any<MetadataV2Object>());
+    }
+
+    [UnitTest]
+    public void Resolve_XmlEncodedAlias_MapsToPhysicalColumnName()
+    {
+        var (resource, publicationAliases) = AliasCollision();
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "honua:display_x0020_name")
         {
             AllowGeometryAlias = true,
@@ -75,7 +101,7 @@ public sealed class WfsPropertyNameResolverAliasTests
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo:cloud_cover")
         {
             FieldAliases = publicationAliases
-        }).Should().Be("eo_col");
+        }).Should().Be("cloud_cover");
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo_x003A_cloud_cover")
         {
             AllowGeometryAlias = true,

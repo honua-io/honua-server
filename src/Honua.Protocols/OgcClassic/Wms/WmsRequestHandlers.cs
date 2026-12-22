@@ -821,7 +821,7 @@ internal static partial class WmsRequestHandlers
 
         try
         {
-            expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, target.Fields);
+            expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, target.Fields, OgcClassicFilterSyntax.Fes);
             expression = target.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException)
