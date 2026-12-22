@@ -92,6 +92,7 @@ public sealed class Wfs20SingleFeatureETagTests
         await result.ExecuteAsync(context);
         var publication = graph.Publications.Single();
         reads.Should().NotBeEmpty().And.OnlyContain(layer => layer == publication);
+        await AssertReadPathAsync(reader, path);
         LayerDefinitionFilterScope.Current.Should().BeNull();
         context.Response.Body.Position = 0;
         var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
@@ -108,6 +109,27 @@ public sealed class Wfs20SingleFeatureETagTests
         properties.GetProperty("blocked").ValueKind.Should().Be(JsonValueKind.Null);
         properties.GetProperty("copy").ValueKind.Should().Be(JsonValueKind.Null);
         context.Response.Headers.ETag.ToString().Should().BeEmpty();
+    }
+
+    private static async Task AssertReadPathAsync(IFeatureReader reader, string path)
+    {
+        var expectedCounts = path is "exact" or "encoded" ? 1 : 0;
+        await reader.ReceivedWithAnyArgs(expectedCounts).CountAsync(default, default, default);
+        switch (path)
+        {
+            case "first-page":
+                await reader.ReceivedWithAnyArgs(1).QueryAsync(default, default, default);
+                break;
+            case "exact" or "paged":
+                await ((IPagedFeatureReader)reader).ReceivedWithAnyArgs(1).QueryPageAsync(default, default, default);
+                break;
+            case "encoded":
+                await ((IGeoJsonFeatureStore)reader).ReceivedWithAnyArgs(1).QueryGeoJsonAsync(default, default, default);
+                break;
+            case "encoded-page":
+                await ((IPagedGeoJsonFeatureStore)reader).ReceivedWithAnyArgs(1).QueryGeoJsonPageAsync(default, default, default);
+                break;
+        }
     }
 
     private static IFeatureReader CreateAliasedReader(string path, List<MetadataV2Layer?> reads)
