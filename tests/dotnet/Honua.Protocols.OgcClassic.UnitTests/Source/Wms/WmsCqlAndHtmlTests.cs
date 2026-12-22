@@ -298,7 +298,7 @@ public sealed class WmsCqlAndHtmlTests
     internal static IServiceCollection CreateWmsServices(MetadataV2Object resource, IFeatureReader reader, ISqlFilterTranslator sql)
         => CreateWmsServices(CreateMetadataSnapshot(resource), reader, sql);
 
-    private static IServiceCollection CreateWmsServices(
+    private static ServiceCollection CreateWmsServices(
         (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) metadata, IFeatureReader reader, ISqlFilterTranslator sql)
     {
         var (service, snapshot) = metadata;
