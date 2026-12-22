@@ -161,8 +161,8 @@ This is a **mechanical rename plus documentation**. It does not:
 ### Related decisions
 
 - ADR-0024 — Open-Core Edition Model (the licensing line this rename honors).
-- ADR-0026 — AI-First Operator Contract (the authenticated MCP contract; superseded).
-- [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) — supersedes ADR-0026 and tightens the MCP surface boundary.
+- ADR-0026 — AI-First Operator Contract (the authenticated MCP contract; not restored).
+- [ADR-0081](0081-supersede-studio-skills-primary-agent-sdk.md) — tightens the MCP surface boundary and retires the app-building tools.
 - ADR-0059 — First-Release Scope and Fix-Forward Operate Model.
 - ADR-0060 — Two-Plane Operability Architecture.
 - ADR-0062 — Graduated Autonomy Policy for Ops Findings (why proposals are
