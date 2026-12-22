@@ -65,7 +65,13 @@ internal static class FeatureServerRound5P2TestHost
         int maxH3CellsPerQuery = 1000)
     {
         var snapshot = BuildSnapshot();
-        var services = BuildServiceProvider(snapshot, reader, edition, maxH3CellsPerQuery);
+        var services = BuildServiceProvider(new TestHostOptions
+        {
+            Snapshot = snapshot,
+            Reader = reader,
+            Edition = edition,
+            MaxH3CellsPerQuery = maxH3CellsPerQuery
+        });
         var context = new DefaultHttpContext
         {
             RequestServices = services,
@@ -73,6 +79,14 @@ internal static class FeatureServerRound5P2TestHost
         };
         context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/query";
         return context;
+    }
+
+    private readonly record struct TestHostOptions
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public required HonuaEdition Edition { get; init; }
+        public required int MaxH3CellsPerQuery { get; init; }
     }
 
     private static MetadataV2GraphSnapshot BuildSnapshot()
@@ -87,19 +101,15 @@ internal static class FeatureServerRound5P2TestHost
         return new MetadataV2GraphSnapshot(graph, "\"etag\"", DateTimeOffset.UtcNow);
     }
 
-    private static ServiceProvider BuildServiceProvider(
-        MetadataV2GraphSnapshot snapshot,
-        IFeatureReader reader,
-        HonuaEdition edition,
-        int maxH3CellsPerQuery)
+    private static ServiceProvider BuildServiceProvider(TestHostOptions options)
     {
         var snapshotProvider = Substitute.For<IMetadataV2GraphProvider>();
-        snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
+        snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(options.Snapshot);
 
-        var resourceValidator = CreateResourceValidator(snapshot);
+        var resourceValidator = CreateResourceValidator(options.Snapshot);
         var licenseProvider = Substitute.For<ILicenseStatusProvider>();
         licenseProvider.GetCurrentStatus().Returns(
-            new LicenseStatus(edition, IsValid: true, ExpiresAt: null, LicensedTo: "test"));
+            new LicenseStatus(options.Edition, IsValid: true, ExpiresAt: null, LicensedTo: "test"));
 
         var h3Checker = Substitute.For<IH3CapabilityChecker>();
         h3Checker.IsH3AvailableAsync(Arg.Any<CancellationToken>()).Returns(true);
@@ -112,10 +122,10 @@ internal static class FeatureServerRound5P2TestHost
         services.AddSingleton(Options.Create(new RbacOptions()));
         services.AddSingleton(licenseProvider);
         services.AddSingleton(h3Checker);
-        services.AddSingleton(reader);
+        services.AddSingleton(options.Reader);
         services.AddSingleton(Options.Create(new LimitsOptions
         {
-            Query = new QueryLimits { MaxH3CellsPerQuery = maxH3CellsPerQuery }
+            Query = new QueryLimits { MaxH3CellsPerQuery = options.MaxH3CellsPerQuery }
         }));
         return services.BuildServiceProvider();
     }

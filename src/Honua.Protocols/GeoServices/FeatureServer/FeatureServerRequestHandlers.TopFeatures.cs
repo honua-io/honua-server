@@ -321,31 +321,24 @@ internal static partial class FeatureServerEndpoints
                 "queryTopFeatures is not supported by the configured feature provider for this layer.");
         }
 
+        var topFeaturesResponseFormat = topFeaturesIsPbf
+            ? TopFeaturesResponseFormat.Pbf
+            : topFeaturesIsPretty
+                ? TopFeaturesResponseFormat.PrettyJson
+                : TopFeaturesResponseFormat.Json;
+
         if (returnCountOnly && !returnIdsOnly)
         {
-            var (topCount, countErrorResult) = await ExecuteTopFeaturesCountOnlyAsync(
+            return await HandleTopFeaturesCountOnlyAsync(
                 context,
                 new TopFeaturesCountQuery
                 {
                     Reader = featureReader,
                     StorageLayerId = storageLayerId.Value,
-                    Query = query
+                    Query = query,
+                    ResponseFormat = topFeaturesResponseFormat
                 },
                 cancellationToken).ConfigureAwait(false);
-            if (countErrorResult is not null)
-            {
-                return countErrorResult;
-            }
-
-            if (topFeaturesIsPbf)
-            {
-                var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(topCount!.Value);
-                return Results.Bytes(countPayload, countContentType);
-            }
-
-            return CreateTopFeaturesJsonResult(
-                new QueryResponse { Count = topCount!.Value, Features = null },
-                topFeaturesIsPretty);
         }
 
         QueryResult<Feature> result;
@@ -367,25 +360,7 @@ internal static partial class FeatureServerEndpoints
         // { objectIdFieldName, objectIds }.
         if (returnIdsOnly)
         {
-            var ids = result.Items
-                .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, idsObjectIdField))
-                .ToArray();
-
-            if (topFeaturesIsPbf)
-            {
-                var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(idsObjectIdField, ids);
-                return Results.Bytes(idsPayload, idsContentType);
-            }
-
-            return CreateTopFeaturesJsonResult(
-                new QueryResponse
-                {
-                    ObjectIdFieldName = idsObjectIdField,
-                    ObjectIds = ids,
-                    Features = null,
-                    ExceededTransferLimit = result.HasMoreResults
-                },
-                topFeaturesIsPretty);
+            return BuildTopFeaturesIdsResult(result, idsObjectIdField, topFeaturesResponseFormat);
         }
 
         var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefaultOrEmpty
@@ -449,11 +424,19 @@ internal static partial class FeatureServerEndpoints
         public required string? OutFieldsRaw { get; init; }
     }
 
+    private enum TopFeaturesResponseFormat
+    {
+        Json,
+        PrettyJson,
+        Pbf
+    }
+
     private readonly record struct TopFeaturesCountQuery
     {
         public required IFeatureReader Reader { get; init; }
         public required int StorageLayerId { get; init; }
         public required FeatureQuery Query { get; init; }
+        public required TopFeaturesResponseFormat ResponseFormat { get; init; }
     }
 
     private static (int? PageLimit, FeatureQuery Query) PrepareTopFeaturesPageQuery(
@@ -515,24 +498,60 @@ internal static partial class FeatureServerEndpoints
         return requestedFields.Length > 0 ? requestedFields : null;
     }
 
-    private static async Task<(long? Count, IResult? Error)> ExecuteTopFeaturesCountOnlyAsync(
+    private static async Task<IResult> HandleTopFeaturesCountOnlyAsync(
         HttpContext context,
         TopFeaturesCountQuery request,
         CancellationToken cancellationToken)
     {
+        long topCount;
         try
         {
-            var topCount = request.Reader is ITopFeaturesCountReader countReader
+            topCount = request.Reader is ITopFeaturesCountReader countReader
                 ? await countReader.CountTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)
                 : (await request.Reader.QueryTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)).Items.Length;
-            return (topCount, null);
         }
         catch (NotSupportedException)
         {
-            return (null, StandardErrorHelpers.CreateNotImplemented(
+            return StandardErrorHelpers.CreateNotImplemented(
                 context,
-                "queryTopFeatures is not supported by the configured feature provider for this layer."));
+                "queryTopFeatures is not supported by the configured feature provider for this layer.");
         }
+
+        if (request.ResponseFormat == TopFeaturesResponseFormat.Pbf)
+        {
+            var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(topCount);
+            return Results.Bytes(countPayload, countContentType);
+        }
+
+        return CreateTopFeaturesJsonResult(
+            new QueryResponse { Count = topCount, Features = null },
+            request.ResponseFormat == TopFeaturesResponseFormat.PrettyJson);
+    }
+
+    private static IResult BuildTopFeaturesIdsResult(
+        QueryResult<Feature> result,
+        string idsObjectIdField,
+        TopFeaturesResponseFormat responseFormat)
+    {
+        var ids = result.Items
+            .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, idsObjectIdField))
+            .ToArray();
+
+        if (responseFormat == TopFeaturesResponseFormat.Pbf)
+        {
+            var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(idsObjectIdField, ids);
+            return Results.Bytes(idsPayload, idsContentType);
+        }
+
+        return CreateTopFeaturesJsonResult(
+            new QueryResponse
+            {
+                ObjectIdFieldName = idsObjectIdField,
+                ObjectIds = ids,
+                Features = null,
+                ExceededTransferLimit = result.HasMoreResults
+            },
+            responseFormat == TopFeaturesResponseFormat.PrettyJson);
     }
 
     internal static int ResolveTopFeaturesPageLimit(int? resultRecordCount, int maxRecordCount)

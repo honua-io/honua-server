@@ -39,7 +39,13 @@ internal sealed partial class FeatureQueryBuilder
     private static string BuildNullableBinNumericExpression(string fieldExpr)
         => $"NULLIF(({fieldExpr})::text, '')::numeric";
 
-    private readonly record struct FixedIntervalSpec(double Start, double? End, double IntervalSize, long? LastBucketIndex);
+    private readonly record struct FixedIntervalSpec
+    {
+        public required double Start { get; init; }
+        public double? End { get; init; }
+        public required double IntervalSize { get; init; }
+        public long? LastBucketIndex { get; init; }
+    }
 
     private static FixedIntervalSpec ValidateFixedIntervalBin(BinDefinition bin)
     {
@@ -57,7 +63,7 @@ internal sealed partial class FeatureQueryBuilder
 
         if (bin.IntervalEnd is not { } end)
         {
-            return new FixedIntervalSpec(start, null, intervalSize, null);
+            return new FixedIntervalSpec { Start = start, IntervalSize = intervalSize };
         }
 
         if (!double.IsFinite(end))
@@ -76,7 +82,7 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentOutOfRangeException(nameof(bin), intervalSize, "Interval range produces too many buckets.");
         }
 
-        return new FixedIntervalSpec(start, end, intervalSize, Math.Max(0, (long)rawBuckets - 1));
+        return new FixedIntervalSpec { Start = start, End = end, IntervalSize = intervalSize, LastBucketIndex = Math.Max(0, (long)rawBuckets - 1) };
     }
 
     private static (string StartLiteral, string SizeLiteral, string BucketExpr) BuildFixedIntervalBucketExpression(
