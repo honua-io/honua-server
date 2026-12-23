@@ -148,6 +148,45 @@ public sealed class StyleConversionFidelityRegressionTests
     }
 
     [UnitTest]
+    public void MapLibreToGeoServices_GroupedMatchLabelsOnSizeAndWidth_ApplyToEveryGroupedValue()
+    {
+        const string style = """
+        {"version":8,"sources":{"s":{"type":"vector"}},"layers":[
+          {"id":"wells","type":"circle","source":"s","source-layer":"wells","paint":{
+            "circle-color":["match",["get","kind"],["a","b"],"#ff0000","c","#00ff00","#0000ff"],
+            "circle-radius":["match",["get","kind"],["a","b"],9,"c",3,1],
+            "circle-stroke-width":["match",["get","kind"],["a","b"],4,"c",2,1]}}]}
+        """;
+        var points = new StyleLayerDescriptor(1, "wells", MetadataV2GeometryType.Point);
+
+        using var doc = JsonDocument.Parse(MapLibreToGeoServicesConverter.ConvertWithDowngrades(style, points).DrawingInfoJson);
+        var symbols = doc.RootElement.GetProperty("renderer").GetProperty("uniqueValueInfos").EnumerateArray()
+            .ToDictionary(info => info.GetProperty("value").GetString()!, info => info.GetProperty("symbol"));
+
+        symbols["a"].GetProperty("size").GetDouble().Should().Be(13.5);
+        symbols["b"].GetProperty("size").GetDouble().Should().Be(13.5);
+        symbols["c"].GetProperty("size").GetDouble().Should().Be(4.5);
+        symbols["b"].GetProperty("outline").GetProperty("width").GetDouble().Should().Be(3);
+    }
+
+    [UnitTest]
+    public void MapLibreToGeoServices_GroupedMatchLabelsOnIconImage_ExpandsIntoIndividualUniqueValues()
+    {
+        const string style = """
+        {"version":8,"sources":{"s":{"type":"vector"}},"layers":[
+          {"id":"wells","type":"symbol","source":"s","source-layer":"wells",
+           "layout":{"icon-image":["match",["get","kind"],["a","b"],"https://icons.example.test/red.png","c","https://icons.example.test/green.png","https://icons.example.test/blue.png"]}}]}
+        """;
+        var points = new StyleLayerDescriptor(1, "wells", MetadataV2GeometryType.Point);
+
+        using var doc = JsonDocument.Parse(MapLibreToGeoServicesConverter.ConvertWithDowngrades(style, points).DrawingInfoJson);
+        var values = doc.RootElement.GetProperty("renderer").GetProperty("uniqueValueInfos")
+            .EnumerateArray().Select(info => info.GetProperty("value").GetString()).ToArray();
+
+        values.Should().Equal("a", "b", "c");
+    }
+
+    [UnitTest]
     public void MapLibreStyleNormalizer_GroupedMatchLabelArray_IsAcceptedAndEmptyArrayIsRejected()
     {
         using var validDoc = JsonDocument.Parse(BuildMatchStyle("[\"a\",\"b\"]"));

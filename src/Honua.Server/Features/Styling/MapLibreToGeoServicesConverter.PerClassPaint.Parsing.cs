@@ -70,9 +70,19 @@ internal static partial class MapLibreToGeoServicesConverter
         var map = new Dictionary<string, double>(StringComparer.Ordinal);
         for (var i = 2; i < items.Length - 1; i += 2)
         {
-            if (StyleParsingHelpers.TryGetDouble(items[i + 1], out var value))
+            if (!StyleParsingHelpers.TryGetDouble(items[i + 1], out var value))
             {
-                map[FormatMatchKey(items[i])] = value;
+                continue;
+            }
+
+            if (ReadMatchLabels(items[i]) is not { } labels)
+            {
+                return null;
+            }
+
+            foreach (var label in labels)
+            {
+                map[FormatMatchKey(label)] = value;
             }
         }
 
