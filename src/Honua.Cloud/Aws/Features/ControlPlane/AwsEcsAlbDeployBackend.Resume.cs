@@ -51,7 +51,6 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
         var spec = operation.Deploy!;
         var target = ResolveTarget(spec);
         _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var configuredWeight, out _);
-        var share = configuredWeight ?? 100;
         var canary = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken)
             .ConfigureAwait(false);
         if (HasFailedRollout(canary, spec.DesiredRevision))
@@ -61,6 +60,10 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
 
         var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var weights = SummarizeAlbWeights(rule, target);
+        // Observation makes the first shift, once the candidate has healthy targets.
+        var holdsTrafficOnStable = IsStartingWithoutServingTasks(spec, canary) ||
+            (CanStartWithTrafficOnStable(spec) && weights.MatchesExpectedShare(0));
+        var share = holdsTrafficOnStable ? 0 : configuredWeight ?? 100;
         var progress = new SubmissionProgress
         {
             CandidateRevision = spec.DesiredRevision,
@@ -75,8 +78,9 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
         }
 
         Log.OperationSubmitted(logger, operation.OperationId, spec.TargetId, target.Cluster!, target.CanaryService!, spec.DesiredRevision);
-        return ResumedSubmission(operation,
-            $"ECS canary service '{target.CanaryService}' is routing {share}% of traffic to task definition '{spec.DesiredRevision}'.");
+        return ResumedSubmission(operation, holdsTrafficOnStable
+            ? FormatHeldSubmissionMessage(target, spec)
+            : FormatRoutedSubmissionMessage(target, spec, share));
     }
 
     private sealed record SubmissionProgress
