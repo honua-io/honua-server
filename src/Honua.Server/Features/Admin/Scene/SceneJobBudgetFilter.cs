@@ -91,12 +91,15 @@ internal static class SceneJobBudgetEndpointExtensions
     public static RouteHandlerBuilder EnforceSceneJobBudget(this RouteHandlerBuilder route)
         => route
             .AddEndpointFilter<SceneJobBudgetFilter>()
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status410Gone)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status507InsufficientStorage);
+
+    public static RouteHandlerBuilder AcceptStagedUpload(this RouteHandlerBuilder route)
+        => route
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status410Gone);
 }

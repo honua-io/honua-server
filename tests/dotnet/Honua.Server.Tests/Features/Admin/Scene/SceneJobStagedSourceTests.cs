@@ -138,6 +138,17 @@ public sealed class SceneJobStagedSourceTests : IDisposable
     }
 
     [UnitTest]
+    public async Task Submit_LeaseTakenAway_FailsTheJobWithTheUploadCode()
+    {
+        var job = await SubmitHoldingAsync((_, _) => throw new StagedUploadException(StagedUploadFailure.LeaseNotHeld, "gone"));
+
+        await _leases.Released;
+
+        var ended = _coordinator.GetJob(job.JobId)!;
+        (ended.Status, ended.ErrorCode).Should().Be(("failed", "upload.lease_not_held"));
+    }
+
+    [UnitTest]
     public async Task PrepareAsync_LeaseTakenAwayWhileTheSourceIsRead_StopsReading()
     {
         _leases.RenewalFailure = new StagedUploadException(StagedUploadFailure.LeaseNotHeld, "gone");

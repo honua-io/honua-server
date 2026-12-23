@@ -19071,7 +19071,7 @@
           "Scenes"
         ],
         "summary": "Ingest CityGML Scene",
-        "description": "Uploads a CityGML document (multipart/form-data, `file` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
+        "description": "Uploads a CityGML document (multipart/form-data, `file` or `stagedReference` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestCityGmlScene",
         "parameters": [
           {
@@ -19116,7 +19116,7 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "CityGML document to ingest. Required and non-empty; maximum 64 MiB."
+                    "description": "CityGML document to ingest. Non-empty; maximum 64 MiB."
                   },
                   "stagedReference": {
                     "type": "string",
@@ -19262,7 +19262,7 @@
           "Scenes"
         ],
         "summary": "Ingest Point Cloud Scene",
-        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
+        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` or `stagedReference` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestPointCloudScene",
         "parameters": [
           {
@@ -19307,7 +19307,7 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "LAS/LAZ/COPC point cloud to ingest. Required and non-empty; maximum 256 MiB."
+                    "description": "LAS/LAZ/COPC point cloud to ingest. Non-empty; maximum 256 MiB."
                   },
                   "stagedReference": {
                     "type": "string",

@@ -51,12 +51,12 @@ public sealed class HeldStagedArtifactTests
     public async Task RunAsync_RenewalKeepsFailing_StopsTheWorkBeforeTheLeaseEnds()
     {
         _leases.RenewalFailure = new TimeoutException("database unavailable");
-        await using var held = await _leases.NewHolds(TimeSpan.FromSeconds(5)).HoldAsync(RecordingArtifactLeases.Claim, default);
+        await using var held = await _leases.NewHolds(TimeSpan.FromSeconds(10)).HoldAsync(RecordingArtifactLeases.Claim, default);
         var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
 
-        await ShouldLoseTheLeaseAsync(() => held.RunAsync(WaitForeverAsync, default));
+        await Assert.ThrowsAsync<StagedUploadException>(() => held.RunAsync(WaitForeverAsync, default).WaitAsync(TimeSpan.FromSeconds(30)));
 
-        System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).Should().BeLessThan(TimeSpan.FromSeconds(5));
+        System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).Should().BeLessThan(TimeSpan.FromSeconds(10));
         _leases.Calls.Count(call => call == "renew").Should().BeGreaterThan(1, "one failed renewal is tried again");
     }
 

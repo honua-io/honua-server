@@ -48,6 +48,7 @@ internal static partial class SceneBimIngestEndpoints
             .Produces<CityGmlIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .EnforceSceneJobBudget()
+            .AcceptStagedUpload()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status409Conflict)

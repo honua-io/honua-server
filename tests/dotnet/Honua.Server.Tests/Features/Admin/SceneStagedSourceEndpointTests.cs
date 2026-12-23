@@ -139,6 +139,19 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes/ingest/archive")]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/citygml")]
+    [Endpoint("GET /api/v1/admin/scenes/jobs/{jobId}")]
+    public async Task Ingest_QueuedJobWithAStagedUpload_ReadsItAndPublishes()
+    {
+        await ShouldPublishFromTheQueueAsync("archive", await StageAsync(SceneWorkflowEndpointsTests.BuildValidTilesetZip(), "tileset.zip"));
+        await ShouldPublishFromTheQueueAsync("model", await StageAsync(_model, "tower.obj"));
+        await ShouldPublishFromTheQueueAsync("citygml", await StageAsync(CityGmlSceneFixtures.SingleBuildingGeographic(), "building.gml"));
+        await WaitUntilAsync(async () => (await LeaseHoldersAsync()).Count == 0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/archive")]
     [Endpoint("GET /api/v1/admin/scenes/jobs/{jobId}")]
     public async Task IngestArchive_QueuedJobFails_ReleasesTheUpload()
     {
@@ -272,6 +285,17 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         }
 
         return form;
+    }
+
+    private async Task ShouldPublishFromTheQueueAsync(string kind, string reference)
+    {
+        using var accepted = await IngestAsync(kind, reference, [("async", "true"), .. kind == "model" ? _placement : []]);
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        var jobId = (await accepted.Content.ReadFromJsonAsync<SceneJobAcceptedResponse>())!.JobId;
+
+        var job = await WaitForJobAsync(jobId);
+
+        job.Status.Should().Be("succeeded", $"{kind} failed with {job.ErrorCode} {job.ErrorMessage}");
     }
 
     private async Task<string> SubmitProjectedAsync(string reference)

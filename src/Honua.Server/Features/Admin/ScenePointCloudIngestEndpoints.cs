@@ -51,6 +51,7 @@ internal static partial class ScenePointCloudIngestEndpoints
             .Produces<PointCloudIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .EnforceSceneJobBudget()
+            .AcceptStagedUpload()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -454,8 +455,6 @@ internal static partial class ScenePointCloudIngestEndpoints
         return true;
     }
 
-    // Decompression can grow the source far past its upload size, so the size the header declares is
-    // checked before any worker is asked to produce it.
     private static string? NullIfBlank(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value;
 

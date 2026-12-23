@@ -64,6 +64,8 @@ internal sealed class PointCloudTilingSource(SceneIngestSource upload, ClaimsPri
         return request;
     }
 
+    // Decompression can grow the source far past its upload size, so the size the header declares is
+    // checked before any worker is asked to produce it.
     private static void EnsureDecompressedSizeFits(SceneJobBudget budget, byte[] document)
     {
         if (LasPublicHeader.TryProjectUncompressedBytes(document, out var projected)
