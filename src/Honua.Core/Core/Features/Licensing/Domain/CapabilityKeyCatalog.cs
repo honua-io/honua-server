@@ -119,6 +119,8 @@ public static class CapabilityKeyCatalog
             HonuaEdition.Community, "Search and browse spatiotemporal asset catalogs through the STAC API."),
         new("serve.3d-tiles-scene", "3D Tiles Scene Serving", Categories.Serve,
             HonuaEdition.Community, "Serve published 3D Tiles scene layers through the SceneServer surface. Scene ingest (CityGML/point cloud) is Enterprise-gated separately.", Status: ExperimentalStatus),
+        new("serve.3d-geovolumes", "OGC API - 3D GeoVolumes", Categories.Serve,
+            HonuaEdition.Community, "Discover published 3D scenes as OGC API - 3D GeoVolumes containers with three-dimensional extents and links to their 3D Tiles and, where entitled, I3S content. Follows a candidate draft, not an OGC Standard. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.3d-geovolumes:Enabled is true.", Status: ExperimentalStatus),
         new("serve.elevation", "Elevation Query", Categories.Serve,
             HonuaEdition.Community, "Query elevation profile and point-value surfaces. Sun/shadow, slice, line-of-sight, and viewshed analytics are Pro-gated separately."),
         new("serve.terrain-quantized-mesh", "Quantized-Mesh Terrain", Categories.Serve,

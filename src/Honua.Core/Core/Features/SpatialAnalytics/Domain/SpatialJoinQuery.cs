@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.SpatialAnalytics.Domain;
 
@@ -21,6 +22,9 @@ public enum SpatialJoinPredicate
 public readonly record struct SpatialJoinQuery
 {
     public required int JoinLayerId { get; init; }
+
+    // The target's published layer is ambient; a join reads a second one, so the query names it.
+    public MetadataV2Layer? JoinPublication { get; init; }
 
     public int? JoinLayerSrid { get; init; }
 

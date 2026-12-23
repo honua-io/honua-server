@@ -15,6 +15,7 @@ public sealed class AdoptedLifecycleDefaultsTests
     {
         { "serve.3d-tiles-scene", CapabilityMaturity.Experimental },
         { "serve.i3s-scene", CapabilityMaturity.Experimental },
+        { "serve.3d-geovolumes", CapabilityMaturity.Experimental },
         { "scene.catalog", CapabilityMaturity.Experimental },
         { "scene.bim-ingest", CapabilityMaturity.Experimental },
         { "scene.pointcloud-ingest", CapabilityMaturity.Experimental },

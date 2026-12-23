@@ -238,7 +238,11 @@ internal sealed class ImageServerCatalogQueryHandler
             return (null, "where clause exceeds the maximum length of 2000 characters.");
         }
 
-        var objectIds = ParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"));
+        var (objectIds, objectIdsError) = ParseObjectIds(ImageServerRequestValues.GetString(values, "objectIds"));
+        if (objectIdsError is not null)
+        {
+            return (null, objectIdsError);
+        }
 
         var outSr = ImageServerRequestValues.GetString(values, "outSR");
         int? outputSrid = null;
@@ -363,14 +367,14 @@ internal sealed class ImageServerCatalogQueryHandler
         // Precedence: explicit inSR, then the geometry's embedded spatialReference.
         var filterSrid = inSrid ?? envelope.Srid;
 
-        // Decide envelope-only vs exact. An envelope-shaped geometry (or an explicit
-        // envelope-intersects relationship) is a windowing request that reduces to the bbox test, so
-        // it stays envelope-only. Any other geometry with an explicit relationship carries the exact
-        // WKB so the provider applies ST_Intersects/ST_Contains/ST_Within/ST_Overlaps.
+        // Decide envelope-only vs exact. An explicit envelope-intersects request or an intersects
+        // check against an envelope-shaped geometry stays bbox-only; any other relationship
+        // converts the geometry to WKB so the provider applies the exact predicate.
         var relation = MapSpatialRelation(spatialRelRaw);
+        var useEnvelopeOnly = relation == RasterCatalogSpatialRelation.EnvelopeIntersects ||
+            (relation == RasterCatalogSpatialRelation.Intersects && IsEnvelopeShaped(normalizedGeometry));
         byte[]? exactGeometry = null;
-        if (relation != RasterCatalogSpatialRelation.EnvelopeIntersects &&
-            !IsEnvelopeShaped(normalizedGeometry))
+        if (!useEnvelopeOnly)
         {
             if (!TryConvertGeometryToWkb(normalizedGeometry, filterSrid, maxCurveVertices, out exactGeometry, out var wkbError))
             {
@@ -746,63 +750,83 @@ internal sealed class ImageServerCatalogQueryHandler
         return fields.Where(field => allowed.Contains(field.Name)).ToArray();
     }
 
-    private static List<long>? ParseObjectIds(string? raw)
+    private static (List<long>? Ids, string? Error) ParseObjectIds(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return null;
+            return (null, null);
         }
 
         var trimmed = raw.Trim();
-        if (trimmed.StartsWith('['))
+        return trimmed.StartsWith('[')
+            ? ParseObjectIdsJsonArray(trimmed)
+            : ParseObjectIdsCsv(trimmed);
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsJsonArray(string trimmed)
+    {
+        try
         {
-            try
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
             {
-                using var doc = JsonDocument.Parse(trimmed);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return (null, "objectIds must be a JSON array or comma-separated list of integer ids.");
+            }
+
+            var ids = new List<long>(doc.RootElement.GetArrayLength());
+            foreach (var element in doc.RootElement.EnumerateArray())
+            {
+                if (TryReadObjectIdElement(element) is not { } id)
                 {
-                    return null;
+                    return (null, "objectIds must contain valid integer ids.");
                 }
 
-                var ids = new List<long>(doc.RootElement.GetArrayLength());
-                foreach (var element in doc.RootElement.EnumerateArray())
-                {
-                    if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var id))
-                    {
-                        ids.Add(id);
-                    }
-                    else if (element.ValueKind == JsonValueKind.String &&
-                             long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
-                    {
-                        ids.Add(stringId);
-                    }
-                }
-                return ids.Count == 0 ? null : ids;
+                ids.Add(id);
             }
-            catch (JsonException)
-            {
-                return null;
-            }
-        }
 
-        var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0)
+            return ids.Count == 0
+                ? (null, "objectIds must contain at least one valid integer id.")
+                : (ids, null);
+        }
+        catch (JsonException)
         {
-            return null;
+            return (null, "objectIds must be a valid JSON array or comma-separated list of integer ids.");
+        }
+    }
+
+    private static long? TryReadObjectIdElement(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var id))
+        {
+            return id;
         }
 
+        if (element.ValueKind == JsonValueKind.String &&
+            long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringId))
+        {
+            return stringId;
+        }
+
+        return null;
+    }
+
+    private static (List<long>? Ids, string? Error) ParseObjectIdsCsv(string trimmed)
+    {
+        var parts = trimmed.Split(',', StringSplitOptions.TrimEntries);
         var parsed = new List<long>(parts.Length);
-        parsed.AddRange(parts
-            .Select(part => long.TryParse(
-                part,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var id)
-                    ? (long?)id
-                    : null)
-            .Where(id => id.HasValue)
-            .Select(id => id.GetValueOrDefault()));
-        return parsed.Count == 0 ? null : parsed;
+        foreach (var part in parts)
+        {
+            if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+            {
+                return (null, $"Invalid objectId '{part}'.");
+            }
+
+            parsed.Add(id);
+        }
+
+        return parsed.Count == 0
+            ? (null, "objectIds must contain at least one valid integer id.")
+            : (parsed, null);
     }
 
     private static bool IsSupportedFormat(string? format)

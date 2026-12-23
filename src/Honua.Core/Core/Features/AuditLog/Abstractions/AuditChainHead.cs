@@ -3,5 +3,5 @@
 
 namespace Honua.Core.Features.AuditLog.Abstractions;
 
-// The newest numbered row of a verified chain.
+// The newest row of a verified chain, and the last number the chain reached at or before it.
 public sealed record AuditChainHead(long Sequence, long AuditId, string EntryHash);

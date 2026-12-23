@@ -72,7 +72,7 @@ Each action declares `id`, `verb`, typed input bindings, typed output slots, `ef
 
 `effectTarget` accepts `source_data`, `derived_artifact`, `map_content`,
 `workspace_content`, `catalog_configuration`, `access_policy`, `deployment`,
-`job_state`, or `observation`. The literal `workspace_content` is an existing workflow-profile value for editor content, not a grouping or tenancy object. Under the AI workflow profile, source data may only be read: no approval flag or proposed rollback permits feature attribute or geometry mutation. Requests to repair source data end in a QA report, simulation, or recommendation for direct human control. This is the accepted [AI data-editing boundary](https://github.com/honua-io/honua-server/blob/3fb2c48d15395f2e49a5a55e4a2445a3387e0145/docs/internal/contributor/adr/0028-ai-data-editing-not-allowed.md).
+`job_state`, or `observation`. The literal `workspace_content` is an existing workflow-profile value for editor content, not a grouping or tenancy object. Under the AI workflow profile, source data may only be read: no approval flag or proposed rollback permits feature attribute or geometry mutation. Requests to repair source data end in a QA report, simulation, or recommendation for direct human control. This is the accepted [AI data-editing boundary](../../adr/0028-ai-data-editing-not-allowed.md).
 
 The validator requires a `rollback` contract for `create`, `update`, `delete`,
 or `execute` actions targeting `map_content`, `workspace_content`,

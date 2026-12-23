@@ -484,27 +484,6 @@ internal static partial class GeoServicesGeometryConverter
         return coords;
     }
 
-    private static LinearRing? FindSmallestCoveringShell(
-        List<LinearRing> shells,
-        GeometryFactory factory,
-        Func<Polygon, bool> covers)
-    {
-        LinearRing? smallestShell = null;
-        var smallestArea = double.PositiveInfinity;
-
-        foreach (var shell in shells)
-        {
-            var shellPolygon = factory.CreatePolygon(shell);
-            if (shellPolygon.Area < smallestArea && covers(shellPolygon))
-            {
-                smallestShell = shell;
-                smallestArea = shellPolygon.Area;
-            }
-        }
-
-        return smallestShell;
-    }
-
     private static Geometry CreatePolygonalGeometry(double[][][] rings, GeometryFactory factory, bool? hasZ, bool? hasM)
     {
         var shells = new List<LinearRing>();
@@ -548,82 +527,18 @@ internal static partial class GeoServicesGeometryConverter
             holes.Clear();
         }
 
-        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>();
-
-        foreach (var hole in holes)
+        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance);
+        if (holes.Count > 0 || shells.Count > 1)
         {
-            // Assign the hole to the smallest shell that covers the whole hole ring. Testing a single
-            // interior point is not enough: with concentric rings that point can also fall inside a
-            // nested island shell that is smaller than the hole itself.
-            var holePolygon = factory.CreatePolygon(hole);
-            var assignedShell = FindSmallestCoveringShell(shells, factory, shellPolygon => shellPolygon.Covers(holePolygon));
+            var lookup = new ShellContainmentLookup(shells, factory);
+            lookup.AssignHoles(holes);
 
-            // Slightly malformed input (a hole that crosses its shell boundary) is not covered by any
-            // shell; fall back to the smallest shell that covers the hole's interior point.
-            if (assignedShell == null)
+            if (holes.Count == 0 && shells.Count > 1)
             {
-                var holePoint = holePolygon.InteriorPoint;
-                assignedShell = FindSmallestCoveringShell(shells, factory, shellPolygon => shellPolygon.Covers(holePoint));
+                lookup.NestSameOrientationShells();
             }
 
-            if (assignedShell == null)
-            {
-                shells.Add(hole);
-                continue;
-            }
-
-            if (!holeAssignments.TryGetValue(assignedShell, out var assignedHoles))
-            {
-                assignedHoles = new List<LinearRing>();
-                holeAssignments[assignedShell] = assignedHoles;
-            }
-
-            assignedHoles.Add(hole);
-        }
-
-        if (holes.Count == 0 && shells.Count > 1)
-        {
-            var shellsToRemove = new List<LinearRing>();
-
-            foreach (var candidate in shells)
-            {
-                var candidatePoint = factory.CreatePoint(candidate.Coordinate);
-                LinearRing? containingShell = null;
-
-                foreach (var shell in shells)
-                {
-                    if (ReferenceEquals(shell, candidate))
-                    {
-                        continue;
-                    }
-
-                    var shellPolygon = factory.CreatePolygon(shell);
-                    if (shellPolygon.Covers(candidatePoint))
-                    {
-                        containingShell = shell;
-                        break;
-                    }
-                }
-
-                if (containingShell == null)
-                {
-                    continue;
-                }
-
-                if (!holeAssignments.TryGetValue(containingShell, out var assignedHoles))
-                {
-                    assignedHoles = new List<LinearRing>();
-                    holeAssignments[containingShell] = assignedHoles;
-                }
-
-                assignedHoles.Add(candidate);
-                shellsToRemove.Add(candidate);
-            }
-
-            if (shellsToRemove.Count != 0)
-            {
-                shells.RemoveAll(shellsToRemove.Contains);
-            }
+            holeAssignments = lookup.Assignments;
         }
 
         var polygons = shells.Select(shell =>

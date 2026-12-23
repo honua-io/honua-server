@@ -246,7 +246,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests(PostgresFix
                 new FixtureConnectionProvider(fixture), dictionaryPool, resource,
                 new FeatureStorageMapping(TableName: tableName, SchemaName: schemaName,
                     PrimaryKeyColumn: "objectid", GeometryColumn: "geom", StorageSrid: 4326),
-                connection: null, connectionEncryptionService: null);
+                connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
             var calendar = await mappedReader.QueryStatisticsAsync(1, new FeatureQuery
             {
                 GroupByFields = ["dateofflight"],

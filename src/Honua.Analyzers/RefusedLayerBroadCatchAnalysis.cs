@@ -54,7 +54,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         }
 
         if (HasPrecedingRefusalCatch(scope.TryStatement, scope.CatchClause, scope.Context)
-            || RefusedLayerCatchFilterAnalysis.FilterExcludesRefusal(scope.CatchClause.Filter, scope.Context))
+            || RefusedLayerCatchFilterAnalysis.FilterExcludesRefusal(scope.CatchClause, scope.Context))
         {
             return false;
         }

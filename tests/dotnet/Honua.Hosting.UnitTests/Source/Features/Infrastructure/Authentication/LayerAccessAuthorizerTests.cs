@@ -251,6 +251,32 @@ public sealed class LayerAccessAuthorizerTests
         decision.IsAllowed.Should().Be(expectedAllowed);
     }
 
+    [Theory]
+    [InlineData(MetadataV2LifecycleStatus.Active, true)]
+    [InlineData(MetadataV2LifecycleStatus.Deprecated, true)]
+    [InlineData(MetadataV2LifecycleStatus.Draft, false)]
+    [InlineData(MetadataV2LifecycleStatus.Retired, false)]
+    [InlineData(MetadataV2LifecycleStatus.Archived, false)]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    public async Task AuthorizeLayerAsync_LayerLifecycle_AdmitsOnlyServedLayers(MetadataV2LifecycleStatus lifecycle, bool expectedAllowed)
+    {
+        var published = BuildPublishedGraph(
+            serviceLifecycle: MetadataV2LifecycleStatus.Active,
+            publicationLifecycle: MetadataV2LifecycleStatus.Active).Graph;
+        var graph = new MetadataV2GraphSnapshot(
+            published with
+            {
+                Resources = [published.Resources.Single() with { Status = new MetadataV2Status { Lifecycle = lifecycle } }]
+            },
+            "\"layer-lifecycle\"",
+            DateTimeOffset.UnixEpoch);
+
+        var decision = await AuthorizeAsync(graph, Principal(new Claim(ClaimTypes.Role, "hr")), AuthorizationOperation.Query);
+
+        decision.IsAllowed.Should().Be(expectedAllowed);
+    }
+
     [UnitTest]
     public async Task AuthorizeLayerAsync_ResourceWithoutPublications_KeepsResourceOnlyPolicy()
     {

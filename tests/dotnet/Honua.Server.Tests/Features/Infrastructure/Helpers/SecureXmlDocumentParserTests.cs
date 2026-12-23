@@ -65,4 +65,33 @@ public sealed class SecureXmlDocumentParserTests
 
         act.Should().Throw<XmlException>().WithMessage("*nesting depth*");
     }
+
+    [UnitTest]
+    public void ExclusiveCanonicalizer_DefaultPrefixTokenInPrefixList_EmitsInScopeDefaultNamespace()
+    {
+        var doc = XDocument.Parse("""
+            <outer xmlns="urn:example:default" xmlns:p="urn:example:prefixed">
+              <p:inner>text</p:inner>
+            </outer>
+            """);
+        var inner = doc.Root!.Element(XName.Get("inner", "urn:example:prefixed"))!;
+
+        var canonical = System.Text.Encoding.UTF8.GetString(ExclusiveCanonicalizer.Canonicalize(inner, ["#default"]));
+
+        canonical.Should().Be("""<p:inner xmlns="urn:example:default" xmlns:p="urn:example:prefixed">text</p:inner>""");
+    }
+
+    [UnitTest]
+    public void ExclusiveCanonicalizer_DefaultPrefixTokenWithUndeclaredChild_EmitsEmptyDefaultNamespace()
+    {
+        var doc = XDocument.Parse("""
+            <outer xmlns="urn:example:default" xmlns:p="urn:example:prefixed">
+              <p:inner xmlns="">text</p:inner>
+            </outer>
+            """);
+
+        var canonical = System.Text.Encoding.UTF8.GetString(ExclusiveCanonicalizer.Canonicalize(doc.Root!, ["#default"]));
+
+        canonical.Should().Contain("""<p:inner xmlns="" xmlns:p="urn:example:prefixed">text</p:inner>""");
+    }
 }

@@ -80,11 +80,14 @@ internal sealed record ShareExportRunResponse
 
 internal sealed record ShareTrafficSummaryResponse
 {
+    public const string NotCollectedStatus = "not-collected";
+
     public ShareItemRefResponse? ItemRef { get; init; }
     public required DateTimeOffset PeriodStart { get; init; }
     public required DateTimeOffset PeriodEnd { get; init; }
     public required ShareTrafficCountsResponse ByInteractionType { get; init; }
     public long TotalRequests { get; init; }
+    public string CollectionStatus { get; init; } = NotCollectedStatus;
 }
 
 internal sealed record ShareTrafficSeriesResponse
@@ -94,6 +97,7 @@ internal sealed record ShareTrafficSeriesResponse
     public required DateTimeOffset PeriodEnd { get; init; }
     public required TimeSpan BucketDuration { get; init; }
     public required ShareTrafficBucketResponse[] Buckets { get; init; }
+    public string CollectionStatus { get; init; } = ShareTrafficSummaryResponse.NotCollectedStatus;
 }
 
 internal sealed record ShareTrafficBucketResponse

@@ -54,7 +54,7 @@ static IEnumerable<JsonElement> Results(JsonDocument document)
 
 static IEnumerable<JsonElement> RunResults(JsonElement run)
 {
-    string[] rules = ["CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851"];
+    string[] rules = ["CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851", "S2699", "S2077"];
     if (!run.TryGetProperty("results", out var results))
     {
         yield break;

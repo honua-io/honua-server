@@ -605,7 +605,8 @@ class AffectedShardVerdictTests(unittest.TestCase):
                        "FORMAT_RESULT": "success", "CI_ROUTER_RESULT": "success",
                        "SERVER_PRODUCER_RESULT": "success", "AFFECTED_SHARDS_RESULT": result,
                        "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
-                       "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped"}
+                       "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped",
+                       "PROTOCOL_PROFILES_RESULT": "skipped"}
                 run = subprocess.run(["bash", "-c", command], env=env, capture_output=True)
                 self.assertEqual(run.returncode == 0, result == "success")
         env.update(GITHUB_EVENT_NAME="workflow_dispatch", AFFECTED_SHARDS_RESULT="skipped")
@@ -622,8 +623,11 @@ class AffectedShardVerdictTests(unittest.TestCase):
                                                 "FORMAT_RESULT", "CI_ROUTER_RESULT", "SERVER_PRODUCER_RESULT",
                                                 "AFFECTED_SHARDS_RESULT")},
                 "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
-                "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped"}
-        for job, variable in (("postgres-compat", "POSTGRES_COMPAT_RESULT"), ("aot-publish-smoke", "AOT_PUBLISH_SMOKE_RESULT")):
+                "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped",
+                "PROTOCOL_PROFILES_RESULT": "skipped"}
+        for job, variable in (("postgres-compat", "POSTGRES_COMPAT_RESULT"),
+                              ("aot-publish-smoke", "AOT_PUBLISH_SMOKE_RESULT"),
+                              ("protocol-profiles", "PROTOCOL_PROFILES_RESULT")):
             self.assertIn(job, required["needs"])
             for result in ("success", "skipped", "failure", "cancelled", ""):
                 with self.subTest(job=job, result=result):

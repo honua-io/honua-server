@@ -40,6 +40,13 @@ public static class MetadataV2GraphSnapshotExtensions
         return binding is null || snapshot.IsRoutable(binding, resource);
     }
 
+    // A layer can be withdrawn from one protocol of its service, so a protocol lists and resolves layers through this.
+    public static bool IsRoutable(
+        this MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        string protocol)
+        => snapshot.IsRoutable(publication) && !ServiceProtocols.IsDisabledOnLayer(publication, protocol);
+
     public static bool IsRoutable(
         this MetadataV2GraphSnapshot snapshot,
         MetadataV2StorageBinding binding,
@@ -57,6 +64,18 @@ public static class MetadataV2GraphSnapshotExtensions
         ArgumentNullException.ThrowIfNull(service);
         return IsKnownEnumValue(service.ServiceType, MetadataV2ServiceType.Unknown) &&
             IsServingStatus(service.Status);
+    }
+
+    public static bool IsServed(this MetadataV2StorageBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        return IsServingStatus(binding.Status);
+    }
+
+    public static bool IsServed(this MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return IsServingStatus(resource.Status);
     }
 
     // Retired entries stay addressable for administration and must not be served.
@@ -249,6 +268,19 @@ public static class MetadataV2GraphSnapshotExtensions
         return snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(storageLayerId, out var publications)
             ? publications
             : EmptyPublications;
+    }
+
+    // Storage layer ids are not unique to a dataset: a feature table and a raster, or two datasets, can carry the same one.
+    public static IEnumerable<MetadataV2Object> ResourcesForStorageLayer(
+        this MetadataV2GraphSnapshot snapshot,
+        int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == storageLayerId)
+            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId))
+            .OfType<MetadataV2Object>()
+            .DistinctBy(static resource => resource.Metadata.Id);
     }
 
     public static MetadataV2StorageResourceResolution ResolveStorageResource(

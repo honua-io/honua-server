@@ -62,7 +62,7 @@ internal static class LayerFieldDomainRules
 
     private static string? ValidateCodedValues(MetadataV2Field field, MetadataV2FieldDomain domain)
     {
-        if (domain.CodedValues.Count is 0 or > MaxCodedValues)
+        if (domain.CodedValues is not { Count: > 0 and <= MaxCodedValues })
         {
             return $"Domain for field '{field.Name}' must include 1 to {MaxCodedValues} coded values.";
         }
@@ -121,14 +121,51 @@ internal static class LayerFieldDomainRules
             : null;
     }
 
-    private static bool IsUnchanged(MetadataV2Field field, MetadataV2FieldDomain domain)
-        => field.Domain is { } current
-           && domain.CodedValues.All(value => value.Code.ValueKind != JsonValueKind.Undefined)
-           && (domain.Range ?? []).All(bound => bound.ValueKind != JsonValueKind.Undefined)
-           && Serialize(current) == Serialize(domain);
+    // A range may be published with bounds that are not numbers. Settings clients read a bound as a number, so numeric text
+    // is reported as the number it spells, and a range with any other bound is reported without its bounds.
+    public static MetadataV2FieldDomain? Report(MetadataV2Field field)
+    {
+        if (field.Domain is not { Range: { } range } domain)
+        {
+            return field.Domain;
+        }
 
-    private static string Serialize(MetadataV2FieldDomain domain)
-        => JsonSerializer.Serialize(domain, LayerFieldConfigurationJsonContext.Default.MetadataV2FieldDomain);
+        var bounds = range.Select(bound => AsNumber(field.Type, bound)).ToArray();
+        return domain with { Range = bounds.All(IsFiniteNumber) ? bounds : null };
+    }
+
+    private static bool IsFiniteNumber(JsonElement value)
+        => value.ValueKind == JsonValueKind.Number && ReadDouble(value) is not null;
+
+    private static bool IsUnchanged(MetadataV2Field field, MetadataV2FieldDomain domain)
+        => IsSameDomain(field, domain) || IsSameDomain(field with { Domain = Report(field) }, domain);
+
+    private static bool IsSameDomain(MetadataV2Field field, MetadataV2FieldDomain domain)
+        => field.Domain is { } current
+           && (domain.CodedValues ?? []).All(value => value.Code.ValueKind != JsonValueKind.Undefined)
+           && (domain.Range ?? []).All(bound => bound.ValueKind != JsonValueKind.Undefined)
+           && HasSameBounds(field, domain.Range ?? [])
+           && SerializeWithoutRange(current) == SerializeWithoutRange(domain);
+
+    private static bool HasSameBounds(MetadataV2Field field, IReadOnlyList<JsonElement> sent)
+    {
+        var current = field.Domain?.Range ?? [];
+        return current.Count == sent.Count && current.Zip(sent).All(pair => IsSameBound(field.Type, pair.First, pair.Second));
+    }
+
+    // Clients may respell a bound when they send back the range they read: 0.0 as 0, or the largest long as its nearest
+    // double, which is too large for the field.
+    private static bool IsSameBound(MetadataV2FieldType type, JsonElement current, JsonElement sent)
+        => current.GetRawText() == sent.GetRawText()
+           || (IsExact(type)
+               ? ReadDecimal(sent) is { } exact && ReadDecimal(current) == exact
+               : ReadDouble(sent) is { } number && number.Equals(ReadDouble(current)))
+           || (!FitsField(type, sent) && ReadDouble(sent) is { } nearest && nearest.Equals(ReadDouble(current)));
+
+    private static string SerializeWithoutRange(MetadataV2FieldDomain domain)
+        => JsonSerializer.Serialize(
+            domain with { Range = null, CodedValues = domain.CodedValues ?? [] },
+            LayerFieldConfigurationJsonContext.Default.MetadataV2FieldDomain);
 
     private static bool IsType(MetadataV2FieldDomain domain, string type)
         => string.Equals(domain.Type, type, StringComparison.OrdinalIgnoreCase);

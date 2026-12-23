@@ -151,7 +151,7 @@ public sealed class PostgresCredentialUnwrapReuseIntegrationTests(PostgresFixtur
                 SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
             },
             new FeatureStorageMapping("reuse_probe", SchemaName: "public", PrimaryKeyColumn: "id", GeometryColumn: null),
-            binding, encryption, boundConnectionProvider: harness.Bound);
+            binding, encryption, readSecurity: new(null, null, null, null), boundConnectionProvider: harness.Bound);
         var page = await reader.QueryPageAsync(1, new FeatureQuery { Limit = 1 });
         page.Items.Should().ContainSingle().Which.Attributes["name"].Should().Be("source database");
     }

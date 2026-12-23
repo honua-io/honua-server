@@ -1,0 +1,27 @@
+{
+  "contractVersion": 1,
+  "sessionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "state": "completed",
+  "fileName": "terrain.las",
+  "mediaType": "application/octet-stream",
+  "sizeBytes": 20,
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "partSizeBytes": 8,
+  "partCount": 3,
+  "acknowledgedParts": [
+    1
+  ],
+  "createdAt": "2027-01-02T03:04:05+00:00",
+  "expiresAt": "2027-01-03T03:04:05+00:00",
+  "artifact": {
+    "contractVersion": 1,
+    "reference": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e",
+    "submitter": "owner-fingerprint",
+    "mediaType": "application/octet-stream",
+    "sizeBytes": 20,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "createdAt": "2027-01-02T04:00:00+00:00",
+    "expiresAt": "2027-01-03T03:04:05+00:00",
+    "retentionClass": "transient"
+  }
+}

@@ -1,16 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
@@ -19,7 +16,6 @@ internal sealed partial class PostgresHonuaLayerSink(
     IServiceScopeFactory serviceScopeFactory,
     PostgresSchemaConfiguration schemaConfiguration) : IHonuaLayerSink
 {
-    private const int InsertChunkSize = 5000;
     private const string ReceiptsTableName = "__honua_layer_sink_receipts";
 
     private readonly NpgsqlDataSource _dataSource = dataSource
@@ -92,6 +88,7 @@ internal sealed partial class PostgresHonuaLayerSink(
         await using var connection = await OpenCheckedWriterAsync(request, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+        await WaitForConflictingLoadsAsync(transaction, request, cancellationToken).ConfigureAwait(false);
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
 
         // Resolve ambiguous commit outcomes using the durable receipt rather than blindly
@@ -107,8 +104,7 @@ internal sealed partial class PostgresHonuaLayerSink(
 
         var table = await ResolveTableAsync(transaction, load, cancellationToken).ConfigureAwait(false);
         var write = new LayerSinkWrite(transaction, table, load) { Payload = LayerSinkPayload.Build(table, load.Rows) };
-        await ReconcileExistingRowsAsync(write, cancellationToken).ConfigureAwait(false);
-        var written = await InsertAsync(write, cancellationToken).ConfigureAwait(false);
+        var written = await WriteRowsAsync(write, cancellationToken).ConfigureAwait(false);
 
         // Inserted — and committed — in the same transaction as the data rows above, so a
         // durable receipt for this batchId exists if and only if the rows were committed.
@@ -118,6 +114,30 @@ internal sealed partial class PostgresHonuaLayerSink(
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
         return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
+    }
+
+    // A repeat of a batch must see the first one's receipt, whatever its load mode. Replace and upsert also
+    // decide what to write from the rows already there, so two of them on one table run in turn.
+    private static async Task WaitForConflictingLoadsAsync(
+        NpgsqlTransaction transaction, HonuaLayerSinkRequest request, CancellationToken cancellationToken)
+    {
+        var table = $"honua-layer-sink:{request.Schema}.{request.Table}";
+        await LockAsync(transaction, $"{table}:batch:{request.BatchId}", cancellationToken).ConfigureAwait(false);
+        if (request.LoadMode != HonuaLayerLoadMode.Append)
+        {
+            await LockAsync(transaction, $"{table}:reconcile", cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task LockAsync(NpgsqlTransaction transaction, string scope, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@scope, 0))", transaction.Connection, transaction)
+        {
+            CommandTimeout = 0,
+        };
+        command.Parameters.AddWithValue("scope", scope);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<NpgsqlConnection> OpenCheckedWriterAsync(HonuaLayerSinkRequest request, CancellationToken cancellationToken)
@@ -178,11 +198,6 @@ internal sealed partial class PostgresHonuaLayerSink(
         await LayerSinkTableCreation.CreateAsync(transaction, load, cancellationToken).ConfigureAwait(false);
         return await LayerSinkTableReader.ReadAsync(transaction, request, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The new sink destination table was not created.");
-    }
-
-    private sealed record LayerSinkWrite(NpgsqlTransaction Transaction, LayerSinkTable Table, LayerSinkLoad Load)
-    {
-        public required LayerSinkPayload Payload { get; init; }
     }
 
     private static async Task EnsureReceiptsTableAsync(
@@ -257,115 +272,33 @@ internal sealed partial class PostgresHonuaLayerSink(
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task ReconcileExistingRowsAsync(LayerSinkWrite write, CancellationToken cancellationToken)
-    {
-        var request = write.Load.Request;
-        var sql = request.LoadMode switch
+    private static Task<long> WriteRowsAsync(LayerSinkWrite write, CancellationToken cancellationToken)
+        => write.Load.Request.LoadMode switch
         {
-            HonuaLayerLoadMode.Replace => $"DELETE FROM {write.Table.QualifiedName}",
-            HonuaLayerLoadMode.Upsert => BuildKeyedDeleteSql(write.Table, request.KeyFields),
-            _ => null,
+            HonuaLayerLoadMode.Replace => ReplaceAsync(write, cancellationToken),
+            HonuaLayerLoadMode.Upsert => new LayerSinkUpsert(write).ExecuteAsync(cancellationToken),
+            _ => InsertAsync(write, cancellationToken),
         };
-        if (sql is null)
-        {
-            return;
-        }
 
-        await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
-        if (request.LoadMode == HonuaLayerLoadMode.Upsert)
-        {
-            command.Parameters.Add("fieldValues", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value = write.Payload.FieldValues;
-            command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value =
-                write.Load.Rows.Select(row => row.AttributesJson).ToArray();
-        }
-
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    // Incoming key values are cast to the key columns' types the same way the insert casts them,
-    // so a key matches by value in its column type rather than by its text, and a null key matches a null key.
-    private static string BuildKeyedDeleteSql(LayerSinkTable table, IReadOnlyList<string> keyFields)
+    private static async Task<long> ReplaceAsync(LayerSinkWrite write, CancellationToken cancellationToken)
     {
-        var matches = keyFields.Select(field => KeyMatch(table, field));
-        return $"""
-            DELETE FROM {table.QualifiedName} AS existing
-            USING unnest(@fieldValues, @attributes) AS incoming(field_values, attributes)
-            CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, incoming.field_values) AS fields
-            WHERE {string.Join(" AND ", matches)}
-            """;
-    }
-
-    private static string KeyMatch(LayerSinkTable table, string field)
-    {
-        var column = SqlIdentifier.QuoteIdentifier(field);
-        if (table.FindField(field) is not null)
-        {
-            return $"existing.{column} IS NOT DISTINCT FROM fields.{column}";
-        }
-
-        return table.AttributesContainer is { } container
-            ? $"existing.{SqlIdentifier.QuoteIdentifier(container.Name)}->>{LayerSinkSql.Literal(field)} IS NOT DISTINCT FROM incoming.attributes->>{LayerSinkSql.Literal(field)}"
-            : throw new HonuaLayerSinkRejectedException($"key field '{field}' has no matching column in the destination.");
+        await using var delete = new NpgsqlCommand(
+            $"DELETE FROM {write.Table.QualifiedName}", write.Transaction.Connection, write.Transaction);
+        await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return await InsertAsync(write, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<long> InsertAsync(LayerSinkWrite write, CancellationToken cancellationToken)
     {
-        var sql = BuildInsertSql(write);
-        var rows = write.Load.Rows;
+        var sql = LayerSinkRowSql.Insert(write);
         long written = 0;
-        for (var offset = 0; offset < rows.Count; offset += InsertChunkSize)
+        foreach (var chunk in write.Chunks())
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var chunk = new Range(offset, Math.Min(offset + InsertChunkSize, rows.Count));
-            await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
-            command.Parameters.Add("wkbs", NpgsqlDbType.Array | NpgsqlDbType.Bytea).Value =
-                rows.Take(chunk).Select(row => row.WellKnownBinary).ToArray();
-            command.Parameters.Add("srids", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value =
-                rows.Take(chunk).Select(row => row.SourceSrid).ToArray();
-            command.Parameters.Add("fieldValues", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value =
-                write.Payload.FieldValues[chunk];
-            command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value =
-                rows.Take(chunk).Select(row => row.AttributesJson).ToArray();
+            await using var command = write.CreateCommand(sql, chunk);
             written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return written;
-    }
-
-    // Geometry is transformed from the SRID each feature carries into the destination's SRID;
-    // field values are cast to their column types by name.
-    private static string BuildInsertSql(LayerSinkWrite write)
-    {
-        var table = write.Table;
-        var targets = new List<string> { SqlIdentifier.QuoteIdentifier(table.GeometryColumn) };
-        var values = new List<string>
-        {
-            $"ST_Transform(ST_SetSRID(ST_GeomFromWKB(payload.wkb), payload.srid), {table.Srid.ToString(CultureInfo.InvariantCulture)})",
-        };
-        foreach (var column in write.Payload.MappedColumns)
-        {
-            targets.Add(SqlIdentifier.QuoteIdentifier(column.Name));
-            values.Add("fields." + SqlIdentifier.QuoteIdentifier(column.Name));
-        }
-
-        if (table.AttributesContainer is { } container)
-        {
-            targets.Add(SqlIdentifier.QuoteIdentifier(container.Name));
-            values.Add("payload.attributes");
-        }
-
-        if (table.PropertiesMirror is { } mirror)
-        {
-            targets.Add(SqlIdentifier.QuoteIdentifier(mirror.Name));
-            values.Add($"payload.attributes - {LayerSinkSql.Literal(LayerSinkSql.ReservedBatchField)}");
-        }
-
-        return $"""
-            INSERT INTO {table.QualifiedName} ({string.Join(", ", targets)})
-            SELECT {string.Join(", ", values)}
-            FROM unnest(@wkbs, @srids, @fieldValues, @attributes) AS payload(wkb, srid, field_values, attributes)
-            CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, payload.field_values) AS fields
-            """;
     }
 
     private static string Identifier(string value, string role)

@@ -120,16 +120,12 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         long? targetCount = null;
         FeatureExtent? targetExtent = null;
         FeatureExtent? comparisonExtent = null;
-        QueryResult<Feature>? sample = null;
         string? readerFailure = null;
-        var censusDisagrees = false;
         // Compile once against one target metadata snapshot; all probes use this predicate.
         var queryTask = BuildCountQueryAsync(layer, cancellationToken);
 
         try
         {
-            // Count and extent probes are cheap aggregates; pull them up-front so we can fall back
-            // to skipped probes when the target catalog itself errors out.
             targetCount = await _featureReader
                 .CountAsync(targetLayerId, await queryTask.ConfigureAwait(false), cancellationToken)
                 .ConfigureAwait(false);
@@ -162,13 +158,9 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
             comparisonBaseline?.SpatialReferenceId is > 0 and var sourceSrid &&
             sourceSrid != observed.SpatialReference)
         {
-            // Same CRS condition as the extent reprojection below. A failed transform stays a
-            // probe failure; it is not counted as missing geometry.
             geometryOutputSrid = sourceSrid;
             try
             {
-                // The canonical query pipeline transforms each geometry before aggregating
-                // its extent. Transforming an already aggregated bbox would inflate bounds.
                 comparisonExtent = await _featureReader.GetExtentAsync(
                     targetLayerId,
                     (await queryTask.ConfigureAwait(false)) with { OutputSrid = sourceSrid },
@@ -181,46 +173,43 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
             }
         }
 
-        try
-        {
-            var comparison = await ReadComparisonFeaturesAsync(
-                targetLayerId,
-                await queryTask.ConfigureAwait(false),
-                targetCount,
-                geometryOutputSrid,
-                pagePopulation: layer.SourceGeometry is not null && layer.SourceHasGeometry,
-                sampleLimit: Math.Clamp(options.SampleSize, MinSampleSize, MaxSampleSize),
-                cancellationToken).ConfigureAwait(false);
-            if (comparison.PopulationUnread)
+        var pagePopulation = layer.SourceGeometry is not null && layer.SourceHasGeometry;
+        var comparison = await ReadComparisonProbeAsync(
+            new ComparisonProbeRequest
             {
-                readerFailure ??= "Target geometry comparison did not cover the filtered population; manual review required.";
-                censusDisagrees = targetCount is not null;
-            }
-            else
-            {
-                sample = comparison.Result;
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            readerFailure ??= "Target catalog sample query failed; manual review required.";
-            Log.ProbeFailed(_logger, layer.SourceLayerId, "sample", ex);
-        }
+                Layer = layer,
+                QueryTask = queryTask,
+                TargetCount = targetCount,
+                GeometryOutputSrid = geometryOutputSrid,
+                Options = options
+            },
+            cancellationToken).ConfigureAwait(false);
+        readerFailure ??= comparison.ReaderFailure;
+        var censusDisagrees = comparison.CensusDisagrees;
+        var sample = comparison.Sample;
+        var populationSummary = comparison.PopulationSummary;
 
         var count = BuildCountProbe(layer, options, targetCount, readerFailure, censusDisagrees);
-        var geometry = layer.SourceHasGeometry
-            ? await BuildGeometryProbe(layer, sample, options, readerFailure, cancellationToken).ConfigureAwait(false)
-            : new MigrationReconciliationGeometryProbe
+        var geometry = !layer.SourceHasGeometry
+            ? new MigrationReconciliationGeometryProbe
             {
                 Sampled = 0,
                 Valid = 0,
                 Ratio = 1d,
                 Classification = MigrationReconciliationClassifications.Pass,
                 Reason = "Geometry validity is not applicable: the source is an attribute-only table."
-            };
+            }
+            : pagePopulation
+                ? BuildStreamedGeometryProbe(layer.SourceGeometry!, populationSummary, readerFailure)
+                : BuildGeometryProbe(layer, sample, options, readerFailure);
         var content = targetCount == 0
             ? BuildEmptyTargetContentProbe(layer)
-            : BuildContentProbe(layer, sample, readerFailure);
+            : pagePopulation
+                ? BuildContentProbeFromFields(
+                    layer,
+                    populationSummary?.TargetFields,
+                    readerFailure)
+                : BuildContentProbe(layer, sample, readerFailure);
         var extent = !layer.SourceHasGeometry
             ? new MigrationReconciliationExtentProbe
             {
@@ -267,103 +256,6 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         }
 
         return await _queryBuilder.BuildAsync(layer, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<(QueryResult<Feature>? Result, bool PopulationUnread)> ReadComparisonFeaturesAsync(
-        int targetLayerId,
-        FeatureQuery compiled,
-        long? knownPopulation,
-        int? outputSrid,
-        bool pagePopulation,
-        int sampleLimit,
-        CancellationToken cancellationToken)
-    {
-        if (!pagePopulation)
-        {
-            var sample = await _featureReader.QueryAsync(
-                targetLayerId,
-                compiled with { Limit = sampleLimit, OutputSrid = outputSrid },
-                cancellationToken).ConfigureAwait(false);
-            return (sample, false);
-        }
-
-        var items = new List<Feature>();
-        var seen = new HashSet<long>();
-        var offset = 0;
-        long total = 0;
-        for (var pageIndex = 0; pageIndex < MaxComparisonPages; pageIndex++)
-        {
-            var page = await _featureReader.QueryAsync(
-                targetLayerId,
-                compiled with
-                {
-                    Limit = ComparisonPageSize,
-                    Offset = offset,
-                    OutputSrid = outputSrid
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            if (page.Items.IsDefaultOrEmpty)
-            {
-                break;
-            }
-
-            if (page.TotalCount > 0)
-            {
-                total = page.TotalCount;
-            }
-
-            var fresh = 0;
-            foreach (var feature in page.Items)
-            {
-                if (seen.Add(feature.Id))
-                {
-                    items.Add(feature);
-                    fresh++;
-                }
-            }
-
-            // A reader that ignores offset repeats the first page. Stop only when the
-            // known population is already in hand; otherwise the unread tail cannot
-            // be certified, including when no count was available.
-            if (fresh == 0)
-            {
-                if (knownPopulation is { } repeatedExpected && items.Count >= repeatedExpected)
-                {
-                    break;
-                }
-
-                return (null, true);
-            }
-
-            offset += page.Items.Length;
-            if (page.HasMoreResults)
-            {
-                continue;
-            }
-
-            // A full page that claims to be last can still hide rows when the known
-            // population is larger. A short terminal page is judged after the loop.
-            if (page.Items.Length >= ComparisonPageSize
-                && knownPopulation is { } expectedPop
-                && items.Count < expectedPop)
-            {
-                continue;
-            }
-
-            break;
-        }
-
-        // A terminal flag does not prove the known population was read. Extra unique
-        // rows, or a query total that contradicts the count, are the same disagreement.
-        if (knownPopulation is { } expected &&
-            (items.Count != expected || (total > 0 && total != expected)))
-        {
-            return (null, true);
-        }
-
-        var reportedTotal = total > 0 ? total : items.Count;
-        return (QueryResult<Feature>.Create(reportedTotal, items.ToImmutableArray()), false);
     }
 
     private static MigrationReconciliationCountProbe BuildCountProbe(
@@ -466,12 +358,11 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         };
     }
 
-    private async Task<MigrationReconciliationGeometryProbe> BuildGeometryProbe(
+    private static MigrationReconciliationGeometryProbe BuildGeometryProbe(
         LayerReconciliationLayerInput layer,
         QueryResult<Feature>? sample,
         LayerReconciliationOptions options,
-        string? readerFailure,
-        CancellationToken cancellationToken)
+        string? readerFailure)
     {
         if (sample is null)
         {
@@ -486,11 +377,6 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         }
 
         var features = sample.Value.Items;
-        if (layer.SourceGeometry is { } census)
-        {
-            return await BuildCensusGeometryProbe(census, features, cancellationToken).ConfigureAwait(false);
-        }
-
         if (features.Length == 0)
         {
             // No features to inspect — treat as pass (the count probe already records the empty
@@ -524,153 +410,6 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
             Ratio = ratio,
             Classification = classification,
             Reason = reason
-        };
-    }
-
-    private async Task<MigrationReconciliationGeometryProbe> BuildCensusGeometryProbe(
-        SourceGeometryCensus census,
-        IReadOnlyList<Feature> features,
-        CancellationToken cancellationToken)
-    {
-        // A source census can contain a large population of invalid geometries. The Postgres
-        // validator evaluates ordered chunks over one connection instead of opening a new
-        // connection for every target row. Keep the provider's per-row result associated with
-        // its exact feature index, including duplicate IDs in a contradictory target read.
-        var batchValidator = _topologyValidator as IBatchGeometryTopologyValidator;
-        var batchValidity = new bool[features.Count];
-        if (batchValidator is not null)
-        {
-            var indexes = new List<int>();
-            var wkbs = new List<byte[]>();
-            for (var index = 0; index < features.Count; index++)
-            {
-                var feature = features[index];
-                if (census.InvalidTargetFeatureIds.Contains(feature.Id) &&
-                    !census.AbsentTargetFeatureIds.Contains(feature.Id) &&
-                    !census.UnconvertedTargetFeatureIds.Contains(feature.Id) &&
-                    feature.Geometry is { Length: > 0 } wkb)
-                {
-                    indexes.Add(index);
-                    wkbs.Add(wkb);
-                }
-            }
-
-            if (wkbs.Count > 0)
-            {
-                try
-                {
-                    var topology = await batchValidator.ValidateTopologiesAsync(wkbs, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (topology.Count != indexes.Count)
-                    {
-                        throw new InvalidOperationException("Topology batch returned an incomplete result set.");
-                    }
-
-                    for (var index = 0; index < indexes.Count; index++)
-                    {
-                        batchValidity[indexes[index]] = topology[index].IsValid;
-                    }
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    return new MigrationReconciliationGeometryProbe
-                    {
-                        Sampled = features.Count,
-                        Classification = MigrationReconciliationClassifications.Fail,
-                        Reason = "Target topology could not be verified against the source census."
-                    };
-                }
-            }
-        }
-
-        var inheritedNull = 0;
-        var inheritedInvalid = 0;
-        var rewrites = 0;
-        var sampledPresent = 0;
-        var sampledPresentValid = 0;
-        var sampledLosses = 0;
-        var wellFormedIds = new HashSet<long>();
-        var valid = 0;
-        for (var featureIndex = 0; featureIndex < features.Count; featureIndex++)
-        {
-            var feature = features[featureIndex];
-            var wellFormed = IsGeometryWellFormed(feature.Geometry);
-            if (wellFormed)
-            {
-                valid++;
-                wellFormedIds.Add(feature.Id);
-            }
-
-            if (census.AbsentTargetFeatureIds.Contains(feature.Id))
-            {
-                if (wellFormed)
-                {
-                    rewrites++;
-                }
-                else
-                {
-                    inheritedNull++;
-                }
-
-                continue;
-            }
-
-            if (census.InvalidTargetFeatureIds.Contains(feature.Id) &&
-                !census.UnconvertedTargetFeatureIds.Contains(feature.Id))
-            {
-                // WKB presence is not topology. A header-only payload that is still invalid
-                // stays an inherited source defect. Without a validator, fail closed.
-                if (batchValidator is not null
-                    ? batchValidity[featureIndex]
-                    : await IsTopologicallyValidAsync(feature.Geometry, cancellationToken).ConfigureAwait(false))
-                {
-                    rewrites++;
-                }
-                else
-                {
-                    inheritedInvalid++;
-                }
-
-                continue;
-            }
-
-            sampledPresent++;
-            if (wellFormed)
-            {
-                sampledPresentValid++;
-                continue;
-            }
-
-            if (!census.UnconvertedTargetFeatureIds.Contains(feature.Id))
-            {
-                sampledLosses++;
-            }
-        }
-
-        var unconvertedLosses = census.UnconvertedTargetFeatureIds.Count(
-            targetId => !wellFormedIds.Contains(targetId));
-
-        var migrationLosses = unconvertedLosses + sampledLosses;
-        var inherited = inheritedNull + inheritedInvalid;
-        var ratio = sampledPresent == 0
-            ? 1d
-            : (double)sampledPresentValid / sampledPresent;
-        var classification = migrationLosses > 0
-            ? MigrationReconciliationClassifications.Fail
-            : rewrites > 0
-                ? MigrationReconciliationClassifications.Warn
-                : MigrationReconciliationClassifications.Pass;
-
-        return new MigrationReconciliationGeometryProbe
-        {
-            Sampled = features.Count,
-            Valid = valid,
-            Ratio = ratio,
-            InheritedSourceDefects = inherited,
-            MigrationLosses = migrationLosses,
-            SourceDefectRewrites = rewrites,
-            Classification = classification,
-            Reason = DescribeCensusGeometry(migrationLosses, inheritedNull, inheritedInvalid, rewrites)
         };
     }
 
@@ -753,9 +492,23 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         QueryResult<Feature>? sample,
         string? readerFailure)
     {
-        var sourceFields = NormalizeSourceFieldNames(layer);
-
         if (sample is null)
+        {
+            return BuildContentProbeFromFields(layer, targetFields: null, readerFailure);
+        }
+
+        var targetFields = new HashSet<string>(StringComparer.Ordinal);
+        CollectAttributeKeys(sample.Value.Items, targetFields);
+        return BuildContentProbeFromFields(layer, targetFields, readerFailure);
+    }
+
+    private static MigrationReconciliationContentProbe BuildContentProbeFromFields(
+        LayerReconciliationLayerInput layer,
+        HashSet<string>? targetFields,
+        string? readerFailure)
+    {
+        var sourceFields = NormalizeSourceFieldNames(layer);
+        if (targetFields is null)
         {
             return new MigrationReconciliationContentProbe
             {
@@ -770,25 +523,6 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
                     ? null
                     : readerFailure ?? "Target sample query returned no result; cannot inspect attribute keys."
             };
-        }
-
-        var features = sample.Value.Items;
-        var targetFields = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var feature in features)
-        {
-            // Not rewritten as features.Where(f => f.Attributes is not null): the nested loop
-            // accumulates into the shared targetFields set (not a pure filter/project), and moving
-            // the null check into a separate lambda would lose the null-narrowing on
-            // feature.Attributes for the nested foreach below.
-            if (feature.Attributes is null)
-            {
-                continue;
-            }
-
-            foreach (var key in feature.Attributes.Keys.Where(static k => !string.IsNullOrWhiteSpace(k)))
-            {
-                targetFields.Add(key.Trim());
-            }
         }
 
         var targetFieldArray = targetFields

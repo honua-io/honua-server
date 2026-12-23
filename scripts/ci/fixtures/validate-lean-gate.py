@@ -425,7 +425,7 @@ def require_required_gate_contract(text: str) -> None:
         text=block[0],
     )
     require(
-        r"^    needs: \[pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke\]$",
+        r"^    needs: \[pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles\]$",
         "keep the fail-closed aggregator dependencies over build/tests, format, "
         "CI router validation, affected shards, the server-test producer, the protocol proofs and the path-gated lanes",
         text=block[0],
@@ -436,14 +436,16 @@ require_required_gate_contract(PR_GATE_TEXT)
 for old, new in (
     ("name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}", "name: PR Gate"),
     ("'PR Gate (draft)' || 'PR Gate'", "'PR Gate' || 'PR Gate (draft)'"),
-    ("needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]",
-     "needs: [pr-gate, fast-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]"),
-    ("protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]",
-     "protocol-client-tests, postgres-compat, aot-publish-smoke]"),
-    ("serving-smoke-verdict, postgres-compat, aot-publish-smoke]",
-     "serving-smoke-verdict, aot-publish-smoke]"),
-    ("postgres-compat, aot-publish-smoke]",
-     "postgres-compat]"),
+    ("needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]",
+     "needs: [pr-gate, fast-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]"),
+    ("protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]",
+     "protocol-client-tests, postgres-compat, aot-publish-smoke, protocol-profiles]"),
+    ("serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]",
+     "serving-smoke-verdict, aot-publish-smoke, protocol-profiles]"),
+    ("postgres-compat, aot-publish-smoke, protocol-profiles]",
+     "postgres-compat, protocol-profiles]"),
+    ("aot-publish-smoke, protocol-profiles]",
+     "aot-publish-smoke]"),
 ):
     if old not in PR_GATE_TEXT:
         raise AssertionError("required aggregator mutation must change the workflow")

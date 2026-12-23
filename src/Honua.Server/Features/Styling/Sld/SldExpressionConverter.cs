@@ -75,7 +75,7 @@ internal static class SldExpressionConverter
             return new MapLibreExpression(false);
         }
 
-        if (SldExpressionParser.ParseFiniteDouble(literal) is { } number)
+        if (IsCanonicalNumericLabel(literal) && SldExpressionParser.ParseFiniteDouble(literal) is { } number)
         {
             return new MapLibreExpression(number);
         }

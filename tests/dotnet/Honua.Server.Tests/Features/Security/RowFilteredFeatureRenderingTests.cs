@@ -7,7 +7,6 @@ using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Security;
 
@@ -74,14 +73,8 @@ public sealed class RowFilteredFeatureRenderingTests : IAsyncLifetime
         using var response = await _fixture.Client.GetAsync(url);
         var bytes = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(bytes));
-        using var bitmap = SKBitmap.Decode(bytes)!;
-        return Enumerable.Range(0, bitmap.Height)
-            .SelectMany(y => Enumerable.Range(0, bitmap.Width).Select(x => bitmap.GetPixel(x, y)))
-            .Count(IsDrawn);
+        return DrawnPixels.Count(bytes);
     }
-
-    private static bool IsDrawn(SKColor pixel)
-        => pixel.Alpha > 0 && (pixel.Red < 250 || pixel.Green < 250 || pixel.Blue < 250);
 
     private async Task InsertPointFeatureAsync()
     {

@@ -163,7 +163,8 @@ public sealed partial class ExactTypesPublishIntegrationTests(PostgresFixture fi
             new FeatureStorageMapping("ledger", SchemaName: _schema, PrimaryKeyColumn: "id",
                 GeometryColumn: "geom", StorageSrid: 4326),
             connection: null,
-            connectionEncryptionService: null);
+            connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
     }
 
     private static MetadataV2Object LedgerResource()

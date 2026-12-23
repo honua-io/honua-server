@@ -83,6 +83,50 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Contains(jobFindings, f => f.Subject.WorkloadId == "test-workload");
     }
 
+    [UnitTheory]
+    [InlineData("next", EvidencePostureVocabulary.Completeness.Partial)]
+    [InlineData(null, EvidencePostureVocabulary.Completeness.Complete)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_FailedJobPages_PublishPartialEvidenceOnlyWhenPagesRemainUnread(string? nextCursor, string expected)
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage
+            {
+                Items = [BuildJob("failed", ExecutionJobStatus.Failed, "aws-batch")],
+                NextCursor = nextCursor,
+            });
+
+        var evaluation = await CreateService(jobStore: jobStore).EvaluateWithEvidenceAsync();
+
+        var source = Assert.Single(evaluation.Posture.Sources,
+            item => OpsFindingEvidenceMap.RequiredSourceIds(OpsFindingsService.RuleBackgroundJobFailed).Contains(item.SourceId));
+        Assert.Equal(expected, source.Completeness);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_FailedJobPagesRemainUnread_KeepsTheQueueDepthFindingActionable()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns([BuildJob("queued", ExecutionJobStatus.Queued, "aws-batch")]);
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage
+            {
+                Items = [BuildJob("failed", ExecutionJobStatus.Failed, "aws-batch")],
+                NextCursor = "next",
+            });
+        var service = CreateService(jobStore: jobStore, options: new OpsFindingsOptions { GpQueueDepthThreshold = 1 });
+
+        var evaluation = await service.EvaluateWithEvidenceAsync();
+
+        var queueDepth = Assert.Single(evaluation.Findings, finding => finding.Rule == OpsFindingsService.RuleGpQueueDepth);
+        var failedJob = Assert.Single(evaluation.Findings, finding => finding.Rule == OpsFindingsService.RuleBackgroundJobFailed);
+        Assert.True(OpsFindingEvidenceMap.TryGetActionableRequiredSources(evaluation, queueDepth, out _));
+        Assert.False(OpsFindingEvidenceMap.TryGetActionableRequiredSources(evaluation, failedJob, out _));
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task OpsHealthSnapshot_WithFailedFileImportInLast24h_ReportsFailedCountsAndDegradesOverallStatus()
