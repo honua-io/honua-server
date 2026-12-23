@@ -224,9 +224,17 @@ internal sealed class ImageServerMeasureHandler
             toGeometry = parsedTo;
         }
 
+        return TryValidateGeometryForOperation(normalizedOperation, fromGeometry.GeometryType, out error);
+    }
+
+    private static bool TryValidateGeometryForOperation(
+        string normalizedOperation,
+        string geometryType,
+        out string? error)
+    {
         if ((normalizedOperation is "esrimensurationpoint" or "esrimensurationpoint3d" or
              "esrimensurationdistanceandangle" or "esrimensurationdistanceandangle3d") &&
-            !string.Equals(fromGeometry.GeometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(geometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
         {
             error = "Point mensuration operations require geometryType=esriGeometryPoint.";
             return false;
@@ -234,12 +242,13 @@ internal sealed class ImageServerMeasureHandler
 
         if ((normalizedOperation is "esrimensurationareaandperimeter" or "esrimensurationareaandperimeter3d" or
              "esrimensurationcentroid" or "esrimensurationcentroid3d") &&
-            string.Equals(fromGeometry.GeometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
+            string.Equals(geometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
         {
             error = "Area, perimeter, and centroid mensuration require polygon or envelope geometry.";
             return false;
         }
 
+        error = null;
         return true;
     }
 
