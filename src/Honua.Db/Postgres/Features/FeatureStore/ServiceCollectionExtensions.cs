@@ -32,13 +32,15 @@ internal sealed class PostgresFeaturePlannerOptions
     public bool DisableJitForSourceSpatialCounts { get; init; }
     public bool? PreferSerialSourceSpatialCounts { get; init; }
     public bool ForceCustomPlanForPointViewports { get; init; }
+    public bool ReuseTableTotals { get; init; } = true;
 
     public static PostgresFeaturePlannerOptions FromConfiguration(IConfiguration configuration) => new()
     {
         PreferSerialBoundedSpatialReads = configuration.GetValue<bool?>("Database:PreferSerialBoundedSpatialReads"),
         DisableJitForSourceSpatialCounts = configuration.GetValue<bool>("Database:DisableJitForSourceSpatialCounts"),
         PreferSerialSourceSpatialCounts = configuration.GetValue<bool?>("Database:PreferSerialSourceSpatialCounts"),
-        ForceCustomPlanForPointViewports = configuration.GetValue<bool>("Database:ForceCustomPlanForPointViewports")
+        ForceCustomPlanForPointViewports = configuration.GetValue<bool>("Database:ForceCustomPlanForPointViewports"),
+        ReuseTableTotals = configuration.GetValue("Database:ReuseTableTotals", defaultValue: true)
     };
 }
 
@@ -132,7 +134,8 @@ internal static class ServiceCollectionExtensions
             {
                 SourceChangeLog = provider.GetService<ILayerSourceChangeLog>(),
                 AdmissionGate = provider.GetService<IRuntimeTunableAdmissionGate>(),
-                ForceCustomPlanForPointViewports = planner.ForceCustomPlanForPointViewports
+                ForceCustomPlanForPointViewports = planner.ForceCustomPlanForPointViewports,
+                ReuseTableTotals = planner.ReuseTableTotals
             });
 
         // Register segregated interfaces

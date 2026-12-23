@@ -441,6 +441,15 @@ See PostgreSQL's [JIT decision documentation](https://www.postgresql.org/docs/17
 and Npgsql's [batch transaction behavior](https://www.npgsql.org/doc/basic-usage.html#batching)
 for the underlying planner and transaction semantics.
 
+### Whole-table totals
+
+An unfiltered request with an exact total counts every row its snapshot can see.
+A database session keeps the total it counted and returns it again only while
+PostgreSQL reports the same snapshot. Any committed transaction in the cluster
+changes the snapshot, so a busy database scans for most totals. Set
+`Database__ReuseTableTotals=false` to scan for every total, for example to size
+a database for its write-heavy hours.
+
 ## Related pages
 
 - [Data sources overview](README.md)

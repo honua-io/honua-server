@@ -5,7 +5,9 @@ using System.Reflection;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -47,6 +49,20 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
         sql.Should().StartWith("SELECT COUNT(*)::bigint FROM");
         sql.Should().NotContain("pg_current_snapshot").And.NotContain("__honua_total_basis");
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void PlannerOptions_ReuseTableTotals_IsOnUnlessConfiguredOff(string? setting, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:ReuseTableTotals"] = setting })
+            .Build();
+
+        PostgresFeaturePlannerOptions.FromConfiguration(configuration).ReuseTableTotals.Should().Be(expected);
     }
 
     private static string BuildCountSql(string builder, FeatureQuery query)

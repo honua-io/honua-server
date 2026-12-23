@@ -111,6 +111,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
+
+    internal bool ReuseTableTotals { get; init; } = true;
     internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
 
     public IFeatureReader Reader => this;
@@ -147,6 +149,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         {
             AdmissionGate = this.AdmissionGate,
             ForceCustomPlanForPointViewports = this.ForceCustomPlanForPointViewports,
+            ReuseTableTotals = this.ReuseTableTotals,
             SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
         };
     }

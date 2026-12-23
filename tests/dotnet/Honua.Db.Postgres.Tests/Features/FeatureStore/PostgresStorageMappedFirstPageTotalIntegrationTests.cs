@@ -26,6 +26,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
     private string _schema = null!;
     private MetadataV2Bbox? _publishedExtent;
     private bool _forceCustomPlanForPointViewports;
+    private bool _reuseTableTotals = true;
     private int? _layerDiscriminator;
     private MetadataV2GeometryType _geometryType = MetadataV2GeometryType.Point;
     private NpgsqlDataSource _source = null!;
@@ -367,6 +368,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
         preferSerialSourceSpatialCounts: _preferSerialSourceSpatialCounts)
         {
             AdmissionGate = _admissionGate,
-            ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports
+            ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports,
+            ReuseTableTotals = _reuseTableTotals
         };
 }

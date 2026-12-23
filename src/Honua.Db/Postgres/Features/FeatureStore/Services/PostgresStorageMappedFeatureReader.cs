@@ -71,6 +71,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
 
+    internal bool ReuseTableTotals { get; init; } = true;
+
     bool IRasterPointBatchReader.SupportsImplicitPrimaryKeyOrder => _mapping.IsSourceBacked;
 
     public PostgresStorageMappedFeatureReader(

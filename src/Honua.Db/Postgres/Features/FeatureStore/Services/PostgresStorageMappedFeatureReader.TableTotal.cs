@@ -61,8 +61,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     // A caller's transaction sees its own uncommitted rows, and only a session the pool hands back
     // with its settings intact can find what it remembered.
-    private static bool CanReuseTableTotal(NpgsqlConnectionLease connection) =>
-        connection.Transaction is null && System.Transactions.Transaction.Current is null &&
+    private bool CanReuseTableTotal(NpgsqlConnectionLease connection) =>
+        ReuseTableTotals && connection.Transaction is null && System.Transactions.Transaction.Current is null &&
         PooledSessionState.SurvivesLease(connection.Connection);
 
     // The source and filter builders themselves decide, so nothing they add can be counted as the whole table.
