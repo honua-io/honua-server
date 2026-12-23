@@ -33,6 +33,7 @@ INVENTORY_WORKERS = 8
 INVENTORY_ATTEMPTS = 3
 PAGE_SIZE = 100
 MAX_BATCH_RUNS = 100
+PUBLICATION_BUDGET = timedelta(minutes=10)
 ARTIFACT_RETENTION_DAYS = 7
 MAX_ZIP_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
@@ -358,6 +359,7 @@ def record_expired_runs(runs, versions, retention_cutoff):
 
 
 def sweep(checkpoint):
+    publication_deadline = utc_now() + PUBLICATION_BUDGET
     started = utc_now() - timedelta(minutes=5)
     retention_cutoff = started - timedelta(days=ARTIFACT_RETENTION_DAYS)
     cursor = load_cursor()
@@ -374,7 +376,7 @@ def sweep(checkpoint):
         identity = str(run['id'])
         if identity in recorded:
             continue
-        if run['id'] not in batch:
+        if run['id'] not in batch or utc_now() >= publication_deadline:
             deferred.append(timestamp(run['updated_at']))
             continue
         artifacts = inventory(f'actions/runs/{run["id"]}/artifacts', 'artifacts')

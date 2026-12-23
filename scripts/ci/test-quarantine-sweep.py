@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -116,6 +117,35 @@ class SweepTests(unittest.TestCase):
             state, publish = self.execute([artifact(1), artifact(2, 11)], {10: source(), 11: source(11)}, cursor([999]))
         self.assertEqual([1], state['artifact_ids'])
         self.assertEqual(1, publish.call_count)
+
+    def test_a_sweep_out_of_time_saves_its_progress_and_the_next_one_continues(self):
+        evidence = [artifact(1), artifact(2, 11), artifact(3, 12)]
+        runs = {i: source(i) for i in (10, 11, 12)}
+        clock = [sweep.timestamp('2026-11-16T00:00:00Z')]
+
+        def slow_publish(*_):
+            clock[0] += sweep.PUBLICATION_BUDGET / 2
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / 'cursor.json'
+            with patch.object(sweep, 'utc_now', side_effect=lambda: clock[0]), \
+                    patch.object(sweep, 'load_cursor', return_value=cursor()), \
+                    patch.object(sweep, 'source_runs', return_value=list(runs.values())), \
+                    patch.object(sweep, 'inventory', side_effect=lambda path, key:
+                        [item for item in evidence if item['workflow_run']['id'] == int(path.split('/')[2])]), \
+                    patch.object(sweep, 'api', side_effect=lambda path: runs[int(path.split('/')[2])]), \
+                    patch.object(sweep, 'publish_run', side_effect=slow_publish) as publish:
+                sweep.sweep(checkpoint)
+            state = json.loads(checkpoint.read_text())
+        self.assertEqual([10, 11], [call.args[0]['id'] for call in publish.call_args_list])
+        self.assertEqual([1, 2], state['artifact_ids'])
+        _, publish = self.execute(evidence, runs, state)
+        self.assertEqual([12], [call.args[0]['id'] for call in publish.call_args_list])
+
+    def test_the_job_outlasts_the_publication_budget(self):
+        workflow = (Path(__file__).resolve().parents[2] / sweep.WORKFLOW).read_text()
+        job_limit = int(re.search(r'^    timeout-minutes: (\d+)$', workflow, re.MULTILINE).group(1))
+        self.assertGreaterEqual(job_limit * 60, 2 * sweep.PUBLICATION_BUDGET.total_seconds())
 
     def test_empty_runs_count_toward_budget_and_resume_equal_timestamp_backlog(self):
         runs = {i: source(i) for i in range(1, 1201)}
