@@ -25,8 +25,9 @@ internal sealed class OpsHeartbeatReplica : IReadinessCheckService, IAsyncDispos
             .AddSingleton<OpsHeartbeatHealthMetricsSampler>()
             .BuildServiceProvider();
         _coordinator = new OpsHeartbeatCoordinator(
-            jobStore, publisher, _services.GetRequiredService<IServiceScopeFactory>(), clock)
+            jobStore, publisher, _services.GetRequiredService<IServiceScopeFactory>())
         {
+            Clock = clock ?? TimeProvider.System,
             ReadinessTimeout = TimeSpan.FromMilliseconds(100),
             NotReadyLeaseTimeout = TimeSpan.FromSeconds(3),
         };
@@ -36,17 +37,13 @@ internal sealed class OpsHeartbeatReplica : IReadinessCheckService, IAsyncDispos
 
     public bool IsReady { get; set; } = true;
 
-    public bool ReadinessHangs { get; init; }
+    public TimeSpan ReadinessDelay { get; init; }
 
     public Task PublishAsync(string stackName) => _coordinator.PublishAsync(stackName, CancellationToken.None);
 
     public async Task<ReadinessResult> CheckReadinessAsync(CancellationToken cancellationToken = default)
     {
-        if (ReadinessHangs)
-        {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-        }
-
+        await Task.Delay(ReadinessDelay, cancellationToken);
         return IsReady
             ? ReadinessResult.Ready()
             : ReadinessResult.NotReady("Database unavailable", ReadinessReasonCodes.DatabaseUnavailable);

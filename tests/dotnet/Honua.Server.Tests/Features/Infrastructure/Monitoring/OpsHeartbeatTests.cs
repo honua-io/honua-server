@@ -98,12 +98,12 @@ public sealed class OpsHeartbeatTests : IAsyncLifetime
         await ExpireLeaseAsync($"{stack}:not-ready");
         await second.PublishAsync(stack);
 
-        publisher.ReportedReadiness.Should().Equal(false, false);
+        publisher.ReportedReadiness.Should().Equal(false, null, false);
     }
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task PublishAsync_NotReadyReplicaBesideAReadyOne_ReportsOnlyItsFailedMigration()
+    public async Task PublishAsync_NotReadyReplicasBesideAReadyOne_EachReportsOnlyItsOwnState()
     {
         var stack = $"heartbeat-{Guid.NewGuid():N}";
         var publisher = new RecordingPublisher();
@@ -115,13 +115,12 @@ public sealed class OpsHeartbeatTests : IAsyncLifetime
         await ExpireLeaseAsync(stack);
 
         await starting.PublishAsync(stack);
-        publisher.Reports.Should().ContainSingle("the ready replica speaks for the stack");
-        await ExpireLeaseAsync($"{stack}:not-ready");
+        await failed.PublishAsync(stack);
         await failed.PublishAsync(stack);
         await ready.PublishAsync(stack);
 
-        publisher.ReportedReadiness.Should().Equal(true, null, true);
-        publisher.Reports[1].MigrationFailed.Should().BeTrue();
+        publisher.ReportedReadiness.Should().Equal(true, null, null, true);
+        publisher.Reports.Select(report => report.MigrationFailed).Should().Equal(false, null, true, false);
     }
 
     [IntegrationTest]
