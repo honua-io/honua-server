@@ -58,6 +58,22 @@ public sealed class ImageServerComputePixelLocationPayloadTests
             context, result, StatusCodes.Status400BadRequest);
     }
 
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData("""[{"x":10,"y":20},"bad"]""")]
+    [InlineData("""[{"x":10,"y":20},{"x":1}]""")]
+    [InlineData("""{"geometries":[{"x":10,"y":20},42]}""")]
+    public async Task ComputePixelLocationAsync_MixedValidAndInvalidPoints_ReturnsBadRequest(string geometries)
+    {
+        var context = ImageServerTestFixtures.CreateContext(Path);
+
+        var result = await CreateHandler().ComputePixelLocationAsync(
+            context, 1, Values(geometries), CancellationToken.None);
+
+        await GeoServicesErrorAssertions.AssertGeoServicesErrorAsync(
+            context, result, StatusCodes.Status400BadRequest);
+    }
+
     private static Dictionary<string, StringValues> Values(string geometries)
         => new()
         {

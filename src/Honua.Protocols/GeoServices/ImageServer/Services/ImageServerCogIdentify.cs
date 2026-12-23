@@ -20,6 +20,8 @@ internal sealed record ImageServerCogIdentifyRequest(ImageServerCogLayer Layer, 
 
     // A renderingRule asks for the rendered value; COG pixels are raw samples only.
     public bool HasRenderingRule { get; init; }
+
+    public long[]? LockRasterIds { get; init; }
 }
 
 // The COG that answered (described as a raster) with its pixel, or the refusal instead.
@@ -265,7 +267,14 @@ internal sealed class ImageServerCogPoints
     // null when no readable COG covers the point.
     public async Task<ImageServerCogIdentifyResult?> ReadAsync(ImageServerCogIdentifyRequest request, CancellationToken cancellationToken)
     {
-        var covering = _registrations.Where(registration => ImageServerCogIdentify.Covers(registration.Metadata!, request)).ToArray();
+        IEnumerable<CogRegistration> candidates = _registrations;
+        if (request.LockRasterIds is { } lockIds)
+        {
+            var byId = _registrations.ToDictionary(static r => r.Id);
+            candidates = lockIds.Distinct().Where(byId.ContainsKey).Select(id => byId[id]);
+        }
+
+        var covering = candidates.Where(registration => ImageServerCogIdentify.Covers(registration.Metadata!, request)).ToArray();
         return covering.Length == 0
             ? null
             : await ImageServerCogIdentify.ReadFirstWithDataAsync(
