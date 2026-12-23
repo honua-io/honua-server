@@ -51,6 +51,42 @@ public sealed class McpAgentTokenRegistryTests
         AgentPrincipal.IsAgent(queryReplay).Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("X-API-Key: agent-key", "Authorization: ApiKey agent-key")]
+    [InlineData("X-API-Key: agent-key", "Authorization: apikey  agent-key ")]
+    [InlineData("X-API-Key: agent-key", "Authorization: Basic dXNlcjphZ2VudC1rZXk=")]
+    [InlineData("Authorization: ApiKey agent-key", "X-API-Key: agent-key")]
+    [InlineData("Authorization: ApiKey agent-key", "Authorization: Bearer agent-key")]
+    public void IsRecordedRequest_SameCredentialOnAnotherTransport_IsRecognized(
+        string recordedHeader, string presentedHeader)
+    {
+        var registry = new McpAgentTokenRegistry();
+        registry.RecordAuthenticatedMcpRequest(WithHeader(recordedHeader));
+
+        registry.IsRecordedRequest(WithHeader(presentedHeader)).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("ApiKey person-key")]
+    [InlineData("ApiKey")]
+    [InlineData("Basic dXNlcjpwZXJzb24ta2V5")]
+    [InlineData("Basic not-base64")]
+    public void IsRecordedRequest_DifferentOrMissingCredential_IsNotRecognized(string authorization)
+    {
+        var registry = new McpAgentTokenRegistry();
+        registry.RecordAuthenticatedMcpRequest(WithHeader("X-API-Key: agent-key"));
+
+        registry.IsRecordedRequest(WithHeader($"Authorization: {authorization}")).Should().BeFalse();
+    }
+
+    private static DefaultHttpContext WithHeader(string header)
+    {
+        var separator = header.IndexOf(": ", StringComparison.Ordinal);
+        var context = new DefaultHttpContext { User = Authenticated() };
+        context.Request.Headers[header[..separator]] = header[(separator + 2)..];
+        return context;
+    }
+
     [UnitTest]
     [SecurityTest]
     public void RequestScopedAgentOrigin_IsHonoredByPrincipalCallersEvenWhenUserPrincipalLacksAgentRole()

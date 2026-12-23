@@ -76,8 +76,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
         description:
-            "Assigning an interpolated string directly to DbCommand.CommandText or passing one to a DbCommand " +
-            "constructor risks SQL injection, unquoted-identifier bugs, or unparameterized LIMIT/OFFSET clauses. " +
+            "Assigning an interpolated string directly to the CommandText of a DbCommand or DbBatchCommand, or passing one " +
+            "to their constructors or to DbDataSource.CreateCommand, risks SQL injection, unquoted-identifier bugs, or unparameterized LIMIT/OFFSET clauses. " +
             "Pass runtime values (including numeric limits) as parameters, use compile-time constants, or wrap " +
             "identifiers with canonical quoting helpers.");
 
@@ -99,6 +99,9 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 nodeContext => AnalyzeObjectCreation(nodeContext, reportedLocations),
                 SyntaxKind.ObjectCreationExpression,
                 SyntaxKind.ImplicitObjectCreationExpression);
+            compilationContext.RegisterSyntaxNodeAction(
+                nodeContext => AnalyzeDataSourceCreateCommand(nodeContext, reportedLocations),
+                SyntaxKind.InvocationExpression);
         });
     }
 
@@ -135,24 +138,40 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (!InheritsFromDbCommand(ctor.ContainingType))
+        if (!CarriesCommandText(ctor.ContainingType))
         {
             return;
         }
 
-        var commandTextArgument = FindCommandTextArgument(creation.ArgumentList, ctor);
+        InspectCommandTextArgument(creation.ArgumentList, ctor, new SqlInspectionState(context, reportedLocations));
+    }
+
+    private static void AnalyzeDataSourceCreateCommand(SyntaxNodeAnalysisContext context, ConcurrentDictionary<Location, byte> reportedLocations)
+    {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        if (invocation.ArgumentList.Arguments.Count == 0
+            || context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method
+            || !string.Equals(method.Name, "CreateCommand", StringComparison.Ordinal)
+            || !InheritsFromAny(method.ContainingType, "System.Data.Common.DbDataSource"))
+        {
+            return;
+        }
+
+        InspectCommandTextArgument(invocation.ArgumentList, method, new SqlInspectionState(context, reportedLocations));
+    }
+
+    private static void InspectCommandTextArgument(ArgumentListSyntax argumentList, IMethodSymbol method, SqlInspectionState state)
+    {
+        var commandTextArgument = FindCommandTextArgument(argumentList, method);
         if (commandTextArgument is null)
         {
             return;
         }
 
-        InspectSqlExpression(
-            commandTextArgument,
-            new SqlInspectionState(context, reportedLocations),
-            OperandPolicy.InterpolatedOnly);
+        InspectSqlExpression(commandTextArgument, state, OperandPolicy.InterpolatedOnly);
     }
 
-    private static ExpressionSyntax? FindCommandTextArgument(ArgumentListSyntax argumentList, IMethodSymbol ctor)
+    private static ExpressionSyntax? FindCommandTextArgument(ArgumentListSyntax argumentList, IMethodSymbol method)
     {
         for (var i = 0; i < argumentList.Arguments.Count; i++)
         {
@@ -161,11 +180,11 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             if (argument.NameColon is not null)
             {
                 var name = argument.NameColon.Name.Identifier.Text;
-                parameter = ctor.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+                parameter = method.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
             }
-            else if (i < ctor.Parameters.Length)
+            else if (i < method.Parameters.Length)
             {
-                parameter = ctor.Parameters[i];
+                parameter = method.Parameters[i];
             }
 
             if (parameter is not null && IsCommandTextParameter(parameter))
@@ -184,6 +203,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 || string.Equals(parameter.Name, "commandText", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(parameter.Name, "sql", StringComparison.OrdinalIgnoreCase));
 
+    // Ordered from the most lenient to the strictest.
     private enum OperandPolicy
     {
         InterpolatedOnly,
@@ -206,12 +226,24 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         {
             Context = context;
             ReportedLocations = reportedLocations;
-            VisitedLocals = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+            VisitedLocals = new Dictionary<ILocalSymbol, OperandPolicy>(SymbolEqualityComparer.Default);
         }
 
         public SyntaxNodeAnalysisContext Context { get; }
         public ConcurrentDictionary<Location, byte> ReportedLocations { get; }
-        public HashSet<ILocalSymbol> VisitedLocals { get; }
+        private Dictionary<ILocalSymbol, OperandPolicy> VisitedLocals { get; }
+
+        // A local met again under a stricter policy is inspected again.
+        public bool TryVisit(ILocalSymbol local, OperandPolicy policy)
+        {
+            if (VisitedLocals.TryGetValue(local, out var visited) && visited >= policy)
+            {
+                return false;
+            }
+
+            VisitedLocals[local] = policy;
+            return true;
+        }
     }
 
     private static void InspectSqlExpression(
@@ -392,7 +424,7 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
 
         if (symbol is ILocalSymbol local)
         {
-            if (!state.VisitedLocals.Add(local))
+            if (!state.TryVisit(local, policy))
             {
                 return;
             }
@@ -595,32 +627,19 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        return InheritsFromDbCommand(property.ContainingType);
+        return CarriesCommandText(property.ContainingType);
     }
 
-    private static bool InheritsFromDbCommand(ITypeSymbol? type)
+    private static bool CarriesCommandText(ITypeSymbol? type)
+        => InheritsFromAny(type, "System.Data.Common.DbCommand", "System.Data.Common.DbBatchCommand", "System.Data.IDbCommand")
+            || type?.AllInterfaces.Any(static iface =>
+                string.Equals(iface.ToDisplayString(), "System.Data.IDbCommand", StringComparison.Ordinal)) == true;
+
+    private static bool InheritsFromAny(ITypeSymbol? type, params string[] fullTypeNames)
     {
-        if (type is null)
+        for (var current = type; current is not null; current = current.BaseType)
         {
-            return false;
-        }
-
-        var current = type;
-        while (current is not null)
-        {
-            var name = current.ToDisplayString();
-            if (string.Equals(name, "System.Data.Common.DbCommand", StringComparison.Ordinal)
-                || string.Equals(name, "System.Data.IDbCommand", StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            current = current.BaseType;
-        }
-
-        foreach (var iface in type.AllInterfaces)
-        {
-            if (string.Equals(iface.ToDisplayString(), "System.Data.IDbCommand", StringComparison.Ordinal))
+            if (fullTypeNames.Contains(current.ToDisplayString(), StringComparer.Ordinal))
             {
                 return true;
             }

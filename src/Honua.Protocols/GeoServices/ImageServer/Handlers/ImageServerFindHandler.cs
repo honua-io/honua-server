@@ -351,7 +351,7 @@ internal sealed class ImageServerFindHandler
 
         return new ImageServerFindImage
         {
-            Id = item.ObjectId,
+            Id = ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID") ? null : item.ObjectId,
             Uri = ImageServerCatalogSecurity.IsMasked(maskedFields, "Name") ? null : item.Name,
             AcquisitionDate = ImageServerCatalogSecurity.IsMasked(maskedFields, "AcquisitionDate")
                 ? null : item.AcquisitionDate?.ToUnixTimeMilliseconds(),
