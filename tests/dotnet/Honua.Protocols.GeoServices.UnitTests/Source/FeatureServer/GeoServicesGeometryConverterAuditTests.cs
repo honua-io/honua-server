@@ -182,7 +182,7 @@ public sealed class GeoServicesGeometryConverterAuditTests
     [UnitTest]
     public void ShellContainmentBudget_AllowsExactLimitAndRejectsOneOver()
     {
-        var collectorBudget = new GeoServicesGeometryConverter.ShellContainmentBudget(2);
+        var collectorBudget = new ShellContainmentBudget(2);
         collectorBudget.TryConsume().Should().BeTrue();
         collectorBudget.TryConsume().Should().BeTrue();
         collectorBudget.ThrowIfExceeded();
@@ -190,7 +190,7 @@ public sealed class GeoServicesGeometryConverterAuditTests
         var throwExceeded = () => collectorBudget.ThrowIfExceeded();
         throwExceeded.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
 
-        var directBudget = new GeoServicesGeometryConverter.ShellContainmentBudget(2);
+        var directBudget = new ShellContainmentBudget(2);
         directBudget.ConsumeOrThrow();
         directBudget.ConsumeOrThrow();
         var throwConsume = () => directBudget.ConsumeOrThrow();
