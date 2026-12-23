@@ -373,6 +373,10 @@ internal static class CollectionsEndpoints
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (ResourceNotFoundException)
         {
             OgcFeaturesLog.CollectionNotFound(logger, collectionId);
@@ -472,6 +476,10 @@ internal static class CollectionsEndpoints
                 "An error occurred while retrieving the queryables schema.");
         }
         catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
         }

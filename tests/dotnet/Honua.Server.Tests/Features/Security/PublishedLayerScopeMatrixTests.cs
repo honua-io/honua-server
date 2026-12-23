@@ -590,17 +590,29 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         {
             using var client = fixture.App.CreateAdminClient();
             var datasetName = previous.Resources.Single(static resource => resource.Metadata.Id == "res-layer-0").Metadata.Name;
+            var statuses = new Dictionary<string, System.Net.HttpStatusCode>();
             foreach (var url in new[]
                 {
                     "/odata/Features(0)",
+                    "/ogc/features/collections/0",
+                    "/ogc/features/collections/0/queryables",
                     "/ogc/features/collections/0/items",
+                    "/ogc/features/collections/0/items/1",
+                    "/ogc/tiles/collections/0",
+                    "/ogc/maps/collections/0/map?bbox=-123,37,-122,38&width=64&height=64&f=png",
+                    "/stac/collections/0",
+                    "/stac/collections/0/queryables",
+                    "/stac/collections/0/items",
+                    "/tiles/0/0/0/0.mvt",
                     $"/ogc/features/collections/{datasetName}/items",
                     $"/ogc/tiles/collections/{datasetName}/tiles/WebMercatorQuad/0/0/0",
                 })
             {
                 using var refused = await client.GetAsync(url);
-                refused.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest, url);
+                statuses[url] = refused.StatusCode;
             }
+
+            statuses.Should().AllSatisfy(static answer => answer.Value.Should().Be(System.Net.HttpStatusCode.BadRequest, answer.Key));
 
             using var listing = JsonDocument.Parse(await client.GetStringAsync("/ogc/features/collections?f=json"));
             var collectionIds = listing.RootElement.GetProperty("collections").EnumerateArray()
