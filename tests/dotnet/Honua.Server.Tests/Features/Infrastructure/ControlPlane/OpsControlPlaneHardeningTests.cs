@@ -122,7 +122,7 @@ public sealed class OpsControlPlaneHardeningTests
     }
 
     [UnitTest]
-    public async Task AwsEcsBackend_TransientErrorsInObserveAndRollback_KeepCurrentStatusForRetry()
+    public async Task AwsEcsBackend_TransientErrorsInObserveDeferAndRollbackKeepsCurrentStatusForRetry()
     {
         var throttling = new AmazonECSException("Rate exceeded")
         {
@@ -162,8 +162,8 @@ public sealed class OpsControlPlaneHardeningTests
             },
         };
 
-        var observeResult = await backend.ObserveAsync(operation);
-        observeResult.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        var observeAct = () => backend.ObserveAsync(operation);
+        await observeAct.Should().ThrowAsync<DeployProviderTransientException>();
 
         ecs.NextException = new HttpRequestException("transient network error");
         var rollbackResult = await backend.RollbackAsync(operation);
