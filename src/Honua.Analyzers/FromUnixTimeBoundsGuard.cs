@@ -107,7 +107,17 @@ internal static class FromUnixTimeBoundsGuard
                 return ApplyStatementsStep(block.Statements, statement, query, ref bounds);
 
             case SwitchSectionSyntax switchSection when child is StatementSyntax statement:
-                return ApplyStatementsStep(switchSection.Statements, statement, query, ref bounds);
+                {
+                    var sectionOutcome = ApplyStatementsStep(switchSection.Statements, statement, query, ref bounds);
+                    if (sectionOutcome != ParentStepOutcome.Continue)
+                    {
+                        return sectionOutcome;
+                    }
+
+                    return SwitchSectionLabelsWriteToVariable(switchSection.Labels, query.VariableName)
+                        ? ParentStepOutcome.Invalidated
+                        : ParentStepOutcome.Continue;
+                }
 
             case IfStatementSyntax ifStatement:
                 return ApplyBranchBounds(ExtractIfBounds(child, ifStatement, query), ref bounds)
@@ -131,8 +141,10 @@ internal static class FromUnixTimeBoundsGuard
                         : ParentStepOutcome.Continue);
 
             case SwitchExpressionArmSyntax arm when child == arm.Expression:
-                bounds |= ExtractSwitchArmBounds(arm, query);
-                return ParentStepOutcome.Continue;
+                return ApplyBranchBounds(ExtractSwitchArmBounds(arm, query), ref bounds)
+                    ?? (arm.WhenClause is not null && WritesToVariable(arm.WhenClause.Condition, query.VariableName)
+                        ? ParentStepOutcome.Invalidated
+                        : ParentStepOutcome.Continue);
 
             default:
                 if (ParentInvalidatesOuterGuard(child, parent, query.VariableName))
@@ -193,8 +205,54 @@ internal static class FromUnixTimeBoundsGuard
                 => WritesToVariable(lockStmt.Expression, variableName),
             FixedStatementSyntax fixedStmt when child == fixedStmt.Statement
                 => WritesToVariable(fixedStmt.Declaration, variableName),
+            CatchClauseSyntax catchClause when child == catchClause.Block
+                => catchClause.Filter is not null && WritesToVariable(catchClause.Filter.FilterExpression, variableName),
+            TryStatementSyntax tryStmt when child is CatchClauseSyntax || child == tryStmt.Finally
+                => TryStatementInvalidatesOuterGuard(child, tryStmt, variableName),
             _ => false,
         };
+
+    private static bool SwitchSectionLabelsWriteToVariable(SyntaxList<SwitchLabelSyntax> labels, string variableName)
+    {
+        foreach (var label in labels)
+        {
+            if (label is CasePatternSwitchLabelSyntax { WhenClause: { } whenClause }
+                && WritesToVariable(whenClause.Condition, variableName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryStatementInvalidatesOuterGuard(SyntaxNode child, TryStatementSyntax tryStmt, string variableName)
+    {
+        if (WritesToVariable(tryStmt.Block, variableName))
+        {
+            return true;
+        }
+
+        foreach (var catchClause in tryStmt.Catches)
+        {
+            if (child is CatchClauseSyntax && catchClause.SpanStart >= child.SpanStart)
+            {
+                break;
+            }
+
+            if (catchClause.Filter is not null && WritesToVariable(catchClause.Filter.FilterExpression, variableName))
+            {
+                return true;
+            }
+
+            if (child == tryStmt.Finally && WritesToVariable(catchClause.Block, variableName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsExecutionBoundary(SyntaxNode node)
         => node is LambdaExpressionSyntax
@@ -394,6 +452,11 @@ internal static class FromUnixTimeBoundsGuard
         if (node is PostfixUnaryExpressionSyntax postfix
             && (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
             && IsVariable(postfix.Operand, variableName))
+        {
+            return true;
+        }
+
+        if (node is RefExpressionSyntax refExpression && IsVariable(refExpression.Expression, variableName))
         {
             return true;
         }
