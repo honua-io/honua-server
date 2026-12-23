@@ -764,7 +764,7 @@ def maps_service() -> None:
 def styles_service() -> None:
     cell = _cell("client-cert/qgis/ogc-api-styles/styling.ogc-api-styles", "OGC API - Styles 1.0", "core+mapbox-styles")
     cell.primary_request_url = STYLES
-    advertised = url("/ogc/styles/Browser%20Points")
+    advertised = url("/ogc/styles/res-layer-2000")
 
     with cell.check("positive", "apply the collection's advertised MapLibre stylesheet to its vector tiles") as c:
         with qgiskit.recording() as recorder:
@@ -784,7 +784,7 @@ def styles_service() -> None:
         c.detail = f"loadDefaultStyle {ok}; statuses {statuses}"
     with cell.check("auth", "styles of the protected collection require a valid credential") as c:
         with qgiskit.recording() as recorder:
-            _vector_tiles("anonymous", "2010", url("/ogc/styles/Authenticated%20Browser%20Points?f=mapbox")).loadDefaultStyle()
+            _vector_tiles("anonymous", "2010", url("/ogc/styles/res-layer-2010?f=mapbox")).loadDefaultStyle()
         statuses = [item.status for item in recorder.matching("/ogc/styles/")]
         expect(401 in statuses, f"anonymous stylesheet request statuses {statuses}")
         c.detail = f"anonymous {statuses}"
