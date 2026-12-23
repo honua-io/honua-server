@@ -74,7 +74,8 @@ class NightlyGateCommandTests(unittest.TestCase):
         blocked = self.gate([("failure",), ("success", timedelta(days=1))])
         self.assertEqual(blocked.returncode, 1, blocked.stderr)
         self.assertIn("::error::Nightly conformance: the last nightly run ended with failure", blocked.stdout)
-        self.assertEqual(self.gate([("success",), ("failure", timedelta(days=1))]).returncode, 0)
+        passed = self.gate([("success",), ("failure", timedelta(days=1))])
+        self.assertEqual((passed.returncode, passed.stdout), (0, "The last nightly run succeeded\n"))
         self.assertEqual(self.gate().returncode, 1)
         for days, status in ((2, 0), (3, 1)):
             self.assertEqual(self.gate([("success", timedelta(days=days, minutes=1))]).returncode, status)

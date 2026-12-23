@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import grpc
 
@@ -152,6 +153,8 @@ class GrpcFaultTests(ProxyTestCase):
         self.assertEqual(self.assert_fails(grpc.StatusCode.INTERNAL, self.read).details(), "no such field")
         self.arm(kind="respond", status=200, headers={"content-type": "application/grpc"})
         self.assertEqual(self.raw_call().response.fields, [("content-type", "application/grpc")])
+        self.arm(kind="respond", status=503, body="not now")
+        self.assertEqual(b"".join(self.raw_call().chunks), b"not now")
         self.arm(kind="respond", status=200, body={"error": {"message": "not a message"}})
         self.assert_fails(grpc.StatusCode.UNKNOWN, self.read)
         self.assertEqual(self.service.methods, [])
@@ -182,6 +185,20 @@ class GrpcFaultTests(ProxyTestCase):
             self.assertGreaterEqual(time.monotonic() - started, shortest)
             self.assertEqual(self.fired(), ["slow"])
 
+    def test_only_a_delay_waits_for_the_client(self):
+        self.arm(kind="delay", milliseconds=1500, match={"path": STREAM})
+        self.arm(kind="hold", match={"path": READ}, releaseAfter={"path": "/never"}, timeoutSeconds=0.01)
+        waits = []
+
+        def is_lost(_, stream, within_seconds=0):
+            waits.append(within_seconds)
+            return stream.is_reset
+
+        with mock.patch("http2.Http2Connection.is_lost", is_lost):
+            list(self.stream())
+            self.read()
+        self.assertEqual(waits, [1.5] * PAGE_COUNT + [0])
+
     def test_a_slow_stream_can_outlast_a_deadline(self):
         self.arm(kind="delay", milliseconds=150)
         self.assert_fails(grpc.StatusCode.DEADLINE_EXCEEDED, lambda: list(self.stream(timeout=0.4)))
@@ -209,7 +226,8 @@ class GrpcFaultTests(ProxyTestCase):
                 held.cancel()
                 self.send("GET", "/item")
                 self.await_until(lambda: "client-gone" in self.outcomes())
-                self.assertEqual(self.outcomes().count("client-gone"), 1)
+                self.assertEqual(
+                    [entry["fault"]["kind"] for entry in self.logged() if entry["outcome"] == "client-gone"], ["hold"])
                 self.call(self.control, "DELETE", "/log")
 
     def test_cut_ends_a_stream_after_the_set_number_of_bytes(self):
