@@ -187,16 +187,16 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
 
     private static LayerRelationshipUpdateItem OriginRelationship(
         int relatedLayer, int? geoServicesId, string id = "relationship") => new()
-    {
-        Id = id,
-        Name = $"To layer {relatedLayer}",
-        RelatedStorageLayerId = relatedLayer,
-        OriginField = "objectid",
-        DestinationField = "objectid",
-        Role = "origin",
-        Cardinality = "one-to-many",
-        GeoServicesRelationshipId = geoServicesId,
-    };
+        {
+            Id = id,
+            Name = $"To layer {relatedLayer}",
+            RelatedStorageLayerId = relatedLayer,
+            OriginField = "objectid",
+            DestinationField = "objectid",
+            Role = "origin",
+            Cardinality = "one-to-many",
+            GeoServicesRelationshipId = geoServicesId,
+        };
 
     private static async Task<HttpResponseMessage> PutRelationshipAsync(HttpClient client, int layerId, params LayerRelationshipUpdateItem[] items)
     {
