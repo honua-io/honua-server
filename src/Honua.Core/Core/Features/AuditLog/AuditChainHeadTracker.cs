@@ -121,7 +121,9 @@ internal sealed class AuditChainHeadTracker
         {
             return Head is null || row.CoveredByKey
                 ? null
-                : new AuditChainBreak(link.AuditId, $"audit_id {link.AuditId} has no chain_seq after numbered rows and is not covered by the chain key.");
+                : new AuditChainBreak(
+                    link.AuditId,
+                    $"audit_id {link.AuditId} has no chain_seq after numbered rows and is not covered by the chain key. Configure AuditLog:ChainVerification:Key before rolling updates so unnumbered rows from the previous release verify.");
         }
 
         // The number reached before a chain that now starts at an unnumbered row went with the removed rows.
