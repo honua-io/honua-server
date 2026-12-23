@@ -252,13 +252,13 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [Operation(Operations.QueryRelatedRecords)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
-    [InlineData("FeatureServer")]
-    [InlineData("MapServer")]
-    public async Task QueryRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsTheAdvertisedLayer(string serviceType)
+    [InlineData("FeatureServer", "svc-test-feature")]
+    [InlineData("MapServer", "svc-test-map")]
+    public async Task QueryRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsTheAdvertisedLayer(string serviceType, string serviceId)
         => await WithRelatedLayersAsync(
-            static layers =>
+            layers =>
             {
-                var primary = layers.First(static layer => layer.ServiceId == "svc-test-feature");
+                var primary = layers.Single(layer => layer.ServiceId == serviceId);
                 return layers.Except([primary]).Append(primary with { LayerIndex = 90, ServiceLocalId = "90", IsPrimary = true })
                     .Append(primary with
                     {
