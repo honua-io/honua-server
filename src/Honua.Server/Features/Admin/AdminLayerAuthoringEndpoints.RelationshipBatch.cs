@@ -85,6 +85,7 @@ internal static partial class AdminLayerAuthoringEndpoints
                 }
             }
 
+            ReciprocalRelationshipEdits.UpdateOtherSides(snapshot, replacements);
             var candidate = snapshot.Graph with
             {
                 Resources = snapshot.Graph.Resources.Select(resource =>

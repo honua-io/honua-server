@@ -239,6 +239,51 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         (await response.Content.ReadAsStringAsync()).Should().Contain("GeoServices relationship id").And.Contain("is free");
     }
 
+    [IntegrationTheory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/relationships")]
+    public async Task PutRelationships_EditingOneSideOfAReciprocalPair_UpdatesTheOtherSide(int editedLayer, int otherLayer)
+    {
+        PrepareRelationshipBatchGraph();
+        using var client = _fixture.CreateAdminClient();
+        foreach (var layer in new[] { 0, 1 })
+        {
+            using var stored = await PutRelationshipAsync(client, layer, PairedRelationship(layer, "one-to-many"));
+            stored.Be200Ok();
+        }
+
+        using (var edited = await PutRelationshipAsync(
+            client, editedLayer, PairedRelationship(editedLayer, "one-to-one", ownField: "category")))
+        {
+            edited.Be200Ok();
+        }
+
+        var other = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById[$"res-layer-{otherLayer}"].Relationships
+            .Should().ContainSingle().Subject;
+        other.Id.Should().Be($"side-{otherLayer}");
+        other.Name.Should().Be($"From layer {otherLayer}");
+        other.GeoServicesRelationshipId.Should().Be(7);
+        other.OriginField.Should().Be("objectid");
+        other.DestinationField.Should().Be("category");
+        other.Cardinality.Should().Be("one-to-one");
+        await AssertServiceListsRelationshipsAsync(client, 1);
+    }
+
+    private static LayerRelationshipUpdateItem PairedRelationship(int layer, string cardinality, string ownField = "objectid") => new()
+    {
+        Id = $"side-{layer}",
+        Name = $"From layer {layer}",
+        RelatedStorageLayerId = 1 - layer,
+        OriginField = ownField,
+        DestinationField = "objectid",
+        Role = layer == 0 ? "origin" : "destination",
+        Cardinality = cardinality,
+        GeoServicesRelationshipId = 7,
+    };
+
     // Layers 0 and 1 both hold relationship id 0, as a graph saved before the ids were checked can.
     private async Task StoreSharedRelationshipIdAsync(HttpClient client)
     {
