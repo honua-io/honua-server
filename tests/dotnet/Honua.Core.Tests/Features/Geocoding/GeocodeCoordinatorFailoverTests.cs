@@ -117,6 +117,39 @@ public sealed class GeocodeCoordinatorFailoverTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ForwardGeocodeAsync_ProviderRateLimitErrorCode_ReturnsSanitizedRateLimitFailure()
+    {
+        const string secretDetail = "upstream-quota-token=do-not-leak";
+        var provider = new FakeGeocodeProvider(
+            "nominatim",
+            new GeocodeProviderCapabilities(SupportsForwardGeocode: true))
+        {
+            ForwardException = new GeocodeProviderException($"Nominatim API returned TooManyRequests: {secretDetail}")
+            {
+                ProviderName = "nominatim",
+                ErrorCode = GeocodeErrorCodes.RateLimitExceeded
+            }
+        };
+
+        var coordinator = CreateCoordinator(
+            providers: [provider],
+            defaultProvider: "nominatim",
+            maxFailoverAttempts: 1);
+
+        var result = await coordinator.ForwardGeocodeAsync(
+            new ForwardGeocodeRequest("1 Test St", 1, 4326, null),
+            providerName: "nominatim",
+            allowFailover: false,
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains(GeocodeLimitMetadata.RateLimitMarker, result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(secretDetail, result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ForwardGeocodeAsync_AllProvidersLackCapability_FailsWithNoProviderSupportsMessage()
     {
         var incapableA = new FakeGeocodeProvider(

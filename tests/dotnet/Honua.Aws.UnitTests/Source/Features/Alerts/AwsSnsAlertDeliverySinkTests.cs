@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Alerts;
 using Honua.Alerts.Ops;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -178,6 +179,39 @@ public sealed class AwsSnsAlertDeliverySinkTests
             TriggerType = AlertTriggerType.Threshold,
             PayloadJson = JsonSerializer.Serialize(payload, OpsNotificationJsonContext.Default.OpsAlertPayload),
         };
+    }
+
+    [UnitTest]
+    public async Task CheckAsync_WithInvalidTopicArn_RefusesWithoutCallingAwsOrPublishing()
+    {
+        var publisher = new FakeSnsPublisher();
+        var sink = new AwsSnsAlertDeliverySink(
+            publisher,
+            Options.Create(CreateOptionsWithSns("not-an-arn")),
+            NullLogger<AwsSnsAlertDeliverySink>.Instance);
+
+        var result = await sink.CheckAsync();
+
+        Assert.Equal(AlertSinkCheckStatus.Misconfigured, result.Status);
+        Assert.Equal(0, publisher.ProbeCallCount);
+        Assert.Equal(0, publisher.PublishCallCount);
+        Assert.DoesNotContain("not-an-arn", result.Summary, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task CheckAsync_WithValidTopicArn_ProbesWithoutPublishingTestAlert()
+    {
+        var publisher = new FakeSnsPublisher();
+        var sink = new AwsSnsAlertDeliverySink(
+            publisher,
+            Options.Create(CreateOptionsWithSns()),
+            NullLogger<AwsSnsAlertDeliverySink>.Instance);
+
+        var result = await sink.CheckAsync();
+
+        Assert.Equal(AlertSinkCheckStatus.Healthy, result.Status);
+        Assert.Equal(1, publisher.ProbeCallCount);
+        Assert.Equal(0, publisher.PublishCallCount);
     }
 
     [UnitTest]

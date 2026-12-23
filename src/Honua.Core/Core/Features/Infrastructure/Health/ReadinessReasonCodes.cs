@@ -7,6 +7,8 @@ public static class ReadinessReasonCodes
 {
     public const string HeaderName = "X-Honua-Readiness-Reason";
 
+    public const string Draining = "draining";
+
     public const string MigrationsFailed = "migrations-failed";
 
     public const string MigrationsInProgress = "migrations-in-progress";

@@ -4,9 +4,12 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.HealthCheck.Abstractions;
+using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Monitoring;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -52,6 +55,7 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
 
         readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         readiness.Headers.CacheControl?.NoStore.Should().BeTrue();
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName).Should().ContainSingle().Which.Should().Be(ReadinessReasonCodes.Draining);
         (await readiness.Content.ReadAsStringAsync()).Should().Be("Not Ready");
         liveness.StatusCode.Should().Be(HttpStatusCode.OK);
     }
@@ -362,6 +366,165 @@ public sealed class HealthEndpointsTests : IClassFixture<TestWebApplicationFacto
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/ready")]
+    public async Task ReadinessProbe_WithHealthyDatabase_ReturnsNoReasonHeaderAndNoStore()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                UseReadinessDoubles(services, new MockHealthyDatabaseChecker());
+            });
+        });
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/healthz/ready");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl?.NoStore.Should().BeTrue();
+        response.Headers.Contains(ReadinessReasonCodes.HeaderName).Should().BeFalse();
+        (await response.Content.ReadAsStringAsync()).Should().Be("Ready");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/ready")]
+    [SecurityTest]
+    public async Task ReadinessProbe_WhenDatabaseThrowsSecretDetails_ReturnsSanitized503WhileLivenessStaysHealthy()
+    {
+        const string secretMessage = "Host=secret-db.internal;Password=super-secret-value";
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                UseReadinessDoubles(services, new ThrowingDatabaseChecker(new InvalidOperationException(secretMessage)));
+            });
+        });
+
+        using var client = factory.CreateClient();
+        using var readiness = await client.GetAsync("/healthz/ready");
+        using var liveness = await client.GetAsync("/healthz/live");
+
+        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        readiness.Headers.CacheControl?.NoStore.Should().BeTrue();
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName)
+            .Should().ContainSingle().Which.Should().Be(ReadinessReasonCodes.DatabaseUnavailable);
+        var body = await readiness.Content.ReadAsStringAsync();
+        body.Should().Be("Not Ready");
+        body.Should().NotContain("secret-db");
+        body.Should().NotContain("super-secret-value");
+        body.Should().NotContain("InvalidOperationException");
+        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await liveness.Content.ReadAsStringAsync()).Should().Be("Healthy");
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/ready")]
+    [InlineData("running", ReadinessReasonCodes.MigrationsInProgress)]
+    [InlineData("failed", ReadinessReasonCodes.MigrationsFailed)]
+    [InlineData("pending", ReadinessReasonCodes.MigrationsNotCompleted)]
+    public async Task ReadinessProbe_WithIncompleteMigrations_Returns503AndTypedReasonWhileLivenessStaysHealthy(
+        string state,
+        string expectedReason)
+    {
+        await using var factory = CreateMigrationStateFactory(state);
+        using var client = factory.CreateClient();
+        ApplyMigrationTransition(factory.Services.GetRequiredService<MigrationState>(), state);
+
+        using var readiness = await client.GetAsync("/healthz/ready");
+        using var liveness = await client.GetAsync("/healthz/live");
+
+        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        readiness.Headers.CacheControl?.NoStore.Should().BeTrue();
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName)
+            .Should().ContainSingle().Which.Should().Be(expectedReason);
+        (await readiness.Content.ReadAsStringAsync()).Should().Be("Not Ready");
+        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await liveness.Content.ReadAsStringAsync()).Should().Be("Healthy");
+    }
+
+    private WebApplicationFactory<Program> CreateMigrationStateFactory(string state)
+        => _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                UseReadinessDoubles(services, new MockHealthyDatabaseChecker());
+                if (state == "pending")
+                {
+                    services.AddScoped<IReadinessCheckService>(_ =>
+                        new Honua.Server.Features.HealthCheck.ReadinessCheckService(
+                            new MockHealthyDatabaseChecker(),
+                            new MigrationState(),
+                            Microsoft.Extensions.Logging.Abstractions.NullLogger<Honua.Server.Features.HealthCheck.ReadinessCheckService>.Instance));
+                }
+            });
+        });
+
+    private static void ApplyMigrationTransition(MigrationState migrationState, string state)
+    {
+        if (state == "running")
+        {
+            migrationState.MarkRunning("applying migrations");
+        }
+        else if (state == "failed")
+        {
+            migrationState.MarkFailed("migration boom");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/ready")]
+    public async Task ReadinessProbe_WithDegradedCache_Returns503CacheUnavailableWhileLivenessStaysHealthy()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                UseReadinessDoubles(services, new MockHealthyDatabaseChecker());
+                services.AddSingleton<ICacheHealthChecker>(new UnhealthyCacheChecker());
+            });
+        });
+
+        using var client = factory.CreateClient();
+        using var readiness = await client.GetAsync("/healthz/ready");
+        using var liveness = await client.GetAsync("/healthz/live");
+
+        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName)
+            .Should().ContainSingle().Which.Should().Be(ReadinessReasonCodes.CacheUnavailable);
+        (await readiness.Content.ReadAsStringAsync()).Should().Be("Not Ready");
+        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ReadinessCheck)]
+    [Endpoint("GET /healthz/ready")]
+    public async Task ReadinessProbe_WithUnavailableFeatureChangeStore_Returns503WhileLivenessStaysHealthy()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IDatabaseHealthChecker>(_ => new MockHealthyDatabaseChecker());
+                services.AddSingleton<IFeatureChangeEventStoreHealth>(new UnavailableFeatureChangeEventStore());
+            });
+        });
+
+        using var client = factory.CreateClient();
+        using var readiness = await client.GetAsync("/healthz/ready");
+        using var liveness = await client.GetAsync("/healthz/live");
+
+        readiness.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        readiness.Headers.GetValues(ReadinessReasonCodes.HeaderName)
+            .Should().ContainSingle().Which.Should().Be(ReadinessReasonCodes.FeatureChangeEventStorageUnavailable);
+        (await readiness.Content.ReadAsStringAsync()).Should().Be("Not Ready");
+        liveness.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static async Task<long> MeasureBestLatencyAsync(HttpClient client, string path, HttpStatusCode expectedStatusCode, int samples = 3)
     {
         using (var warmupResponse = await client.GetAsync(path))
@@ -399,4 +562,27 @@ internal sealed class MockUnhealthyDatabaseChecker : IDatabaseHealthChecker
     {
         return Task.FromResult(false);
     }
+}
+
+internal sealed class ThrowingDatabaseChecker(Exception exception) : IDatabaseHealthChecker
+{
+    public Task<bool> IsDatabaseHealthyAsync(CancellationToken cancellationToken = default)
+        => Task.FromException<bool>(exception);
+}
+
+internal sealed class UnhealthyCacheChecker : ICacheHealthChecker
+{
+    public bool IsUsingFallback => false;
+
+    public bool IsProcessLocal => false;
+
+    public Task<bool> IsCacheHealthyAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+}
+
+internal sealed class UnavailableFeatureChangeEventStore : IFeatureChangeEventStoreHealth
+{
+    public bool CanPersistEvents => false;
+
+    public bool IsUsingInMemoryFallback => false;
 }

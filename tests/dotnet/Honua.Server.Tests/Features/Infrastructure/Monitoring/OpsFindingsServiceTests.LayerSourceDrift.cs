@@ -1,0 +1,86 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.ControlPlane;
+using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Monitoring;
+using Honua.TestKit.Attributes;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
+
+public sealed partial class OpsFindingsServiceTests
+{
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_PublishedLayerWithRenamedColumn_RaisesCriticalFindingNamingLayerAndColumnAndClearsWhenFixed()
+    {
+        var probe = Substitute.For<ILayerSourceDriftProbe>();
+        probe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(new LayerSourceDriftScanResult(
+                [new LayerSourceDriftEntry(42, "parcels")
+                {
+                    QualifiedTableName = "public.parcels",
+                    SourceMissing = false,
+                    ChangedColumns = ["owner_name"],
+                }]));
+
+        var service = CreateDriftService(probe);
+        var evaluation = await service.EvaluateWithEvidenceAsync();
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("parcels", finding.Title, StringComparison.Ordinal);
+        Assert.Contains("owner_name", finding.Explanation, StringComparison.Ordinal);
+        Assert.Contains("column:owner_name", finding.EvidenceRefs, StringComparer.Ordinal);
+        Assert.Equal([OpsFindingsService.LayerSourceDriftSourceId], OpsFindingEvidenceMap.RequiredSourceIds(finding));
+
+        probe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(new LayerSourceDriftScanResult([]));
+
+        var cleared = await service.EvaluateWithEvidenceAsync();
+        Assert.DoesNotContain(cleared.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_LayerSourceDriftScanTruncatedOrPartiallyFailed_PublishesPartialEvidence()
+    {
+        var probe = Substitute.For<ILayerSourceDriftProbe>();
+        probe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(new LayerSourceDriftScanResult([]) { Truncated = true });
+
+        var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+
+        var source = Assert.Single(
+            evaluation.Posture.Sources,
+            item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, source.Completeness);
+        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.Truncated, source.ReasonCodes);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_LayerSourceDriftProbeUnavailable_PublishesUnavailableEvidence()
+    {
+        var probe = Substitute.For<ILayerSourceDriftProbe>();
+        probe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<LayerSourceDriftScanResult>(new InvalidOperationException("catalog down")));
+
+        var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+
+        var source = Assert.Single(
+            evaluation.Posture.Sources,
+            item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, source.Completeness);
+        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.SourceUnavailable, source.ReasonCodes);
+    }
+
+    private static OpsFindingsService CreateDriftService(ILayerSourceDriftProbe probe)
+        => new(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            extendedSignals: new OpsFindingsExtendedSignals { LayerSourceDriftProbe = probe });
+}

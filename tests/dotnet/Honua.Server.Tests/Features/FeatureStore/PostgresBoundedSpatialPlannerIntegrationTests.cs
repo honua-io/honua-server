@@ -157,7 +157,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         {
             Options = "-c max_parallel_workers_per_gather=2"
         }.ConnectionString;
-        var binding = new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer(),
+        var binding = new FeatureProviderBinding(new MetadataV2Service(), resource,
+            new MetadataV2Layer { ResourceId = resource.Metadata.Id },
             new MetadataV2StorageBinding { ResourceId = resource.Metadata.Id }, CreateMapping(sourceBacked: true),
             1, store, new DataConnection { Id = "planner-bound", IsEncrypted = false, ConnectionString = connectionString });
         var reader = (IPagedFeatureReader)((IBindableFeatureDataProvider)store).CreateReaderForBinding(binding);

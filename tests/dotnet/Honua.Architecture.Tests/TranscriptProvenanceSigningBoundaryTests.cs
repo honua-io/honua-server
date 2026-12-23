@@ -23,6 +23,7 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
         var sourceFiles = Directory
             .EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
             .ToArray();
+        sourceFiles.Should().NotBeEmpty("Honua.Ai source tree must contain C# files to scan");
         var syntaxTrees = sourceFiles
             .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path))
             .ToArray();
