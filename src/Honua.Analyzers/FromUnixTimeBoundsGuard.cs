@@ -54,16 +54,22 @@ internal static class FromUnixTimeBoundsGuard
         public SyntaxNodeAnalysisContext AnalysisContext { get; }
     }
 
+    private enum ParentStepStatus
+    {
+        Continue,
+        Invalidated,
+    }
+
     private readonly struct ParentStepResult
     {
-        public ParentStepResult(BoundFlags addedBounds, bool invalidated)
+        public ParentStepResult(BoundFlags addedBounds, ParentStepStatus status)
         {
             AddedBounds = addedBounds;
-            Invalidated = invalidated;
+            Status = status;
         }
 
         public BoundFlags AddedBounds { get; }
-        public bool Invalidated { get; }
+        public ParentStepStatus Status { get; }
     }
 
     public static bool HasBothBoundsGuard(EpochCallContext request, string variableName)
@@ -87,7 +93,7 @@ internal static class FromUnixTimeBoundsGuard
                 return true;
             }
 
-            if (step.Invalidated)
+            if (step.Status == ParentStepStatus.Invalidated)
             {
                 return false;
             }
@@ -111,12 +117,20 @@ internal static class FromUnixTimeBoundsGuard
                 && (binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression))
                 => new ParentStepResult(
                     ExtractLogicalChainBounds(child, binary, query),
-                    WritesToVariable(binary.Left, query.VariableName)),
+                    WritesToVariable(binary.Left, query.VariableName)
+                        ? ParentStepStatus.Invalidated
+                        : ParentStepStatus.Continue),
             SwitchExpressionArmSyntax arm when child == arm.Expression
                 => new ParentStepResult(
                     ExtractSwitchArmBounds(arm, query),
-                    arm.WhenClause is not null && WritesToVariable(arm.WhenClause.Condition, query.VariableName)),
-            _ => new ParentStepResult(BoundFlags.None, ParentInvalidatesOuterGuard(child, parent, query.VariableName)),
+                    arm.WhenClause is not null && WritesToVariable(arm.WhenClause.Condition, query.VariableName)
+                        ? ParentStepStatus.Invalidated
+                        : ParentStepStatus.Continue),
+            _ => new ParentStepResult(
+                BoundFlags.None,
+                ParentInvalidatesOuterGuard(child, parent, query.VariableName)
+                    ? ParentStepStatus.Invalidated
+                    : ParentStepStatus.Continue),
         };
 
     private static ParentStepResult EvaluateStatementsStep(
@@ -125,7 +139,9 @@ internal static class FromUnixTimeBoundsGuard
         BoundsQuery query)
     {
         var (statementBounds, invalidated) = ExtractPrecedingStatementsBounds(statements, currentStatement, query);
-        return new ParentStepResult(statementBounds, invalidated);
+        return new ParentStepResult(
+            statementBounds,
+            invalidated ? ParentStepStatus.Invalidated : ParentStepStatus.Continue);
     }
 
     private static ParentStepResult EvaluateSwitchSectionStep(
@@ -134,16 +150,20 @@ internal static class FromUnixTimeBoundsGuard
         BoundsQuery query)
     {
         var section = EvaluateStatementsStep(switchSection.Statements, currentStatement, query);
-        var invalidated = section.Invalidated
-            || SwitchSectionLabelsWriteToVariable(switchSection.Labels, query.VariableName);
-        return new ParentStepResult(section.AddedBounds, invalidated);
+        var status = section.Status == ParentStepStatus.Invalidated
+            || SwitchSectionLabelsWriteToVariable(switchSection.Labels, query.VariableName)
+            ? ParentStepStatus.Invalidated
+            : ParentStepStatus.Continue;
+        return new ParentStepResult(section.AddedBounds, status);
     }
 
     private static ParentStepResult EvaluateIfStep(SyntaxNode child, IfStatementSyntax ifStatement, BoundsQuery query)
         => new(
             ExtractIfBounds(child, ifStatement, query),
             (child == ifStatement.Statement || child == ifStatement.Else)
-                && WritesToVariable(ifStatement.Condition, query.VariableName));
+                && WritesToVariable(ifStatement.Condition, query.VariableName)
+                ? ParentStepStatus.Invalidated
+                : ParentStepStatus.Continue);
 
     private static ParentStepResult EvaluateConditionalStep(
         SyntaxNode child,
@@ -152,7 +172,9 @@ internal static class FromUnixTimeBoundsGuard
         => new(
             ExtractConditionalBounds(child, conditional, query),
             (child == conditional.WhenTrue || child == conditional.WhenFalse)
-                && WritesToVariable(conditional.Condition, query.VariableName));
+                && WritesToVariable(conditional.Condition, query.VariableName)
+                ? ParentStepStatus.Invalidated
+                : ParentStepStatus.Continue);
 
     private static bool ParentInvalidatesOuterGuard(SyntaxNode child, SyntaxNode parent, string variableName)
         => parent switch
