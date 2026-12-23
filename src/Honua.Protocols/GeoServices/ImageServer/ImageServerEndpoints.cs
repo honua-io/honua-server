@@ -62,28 +62,32 @@ internal static class ImageServerEndpoints
     public static void MapImageServerEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapImageServerSoapEndpoints();
-        MapImageServerRouteGroup(app, "/rest/services/{id:int}/ImageServer", ImageServerRouteScope.LayerId);
-        MapImageServerRouteGroup(app, "/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer", ImageServerRouteScope.ServiceId);
-    }
 
-    private static void MapImageServerRouteGroup(
-        IEndpointRouteBuilder app,
-        string prefix,
-        ImageServerRouteScope scope)
-    {
-        var group = app.MapGroup(prefix)
+        var layerGroup = app.MapGroup("/rest/services/{id:int}/ImageServer")
             .WithTags("ImageServer")
             .AllowAnonymous()
             .AddEndpointFilter(ApplyLimitsTimeoutToken);
+        MapServiceCoreRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapCatalogRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapFindAndMeasureRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapAnalysisRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapRasterGeometryRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapExportTilesRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapStyleAndCubeRoutes(layerGroup, ImageServerRouteScope.LayerId);
+        MapMetadataResourceRoutes(layerGroup, ImageServerRouteScope.LayerId);
 
-        MapServiceCoreRoutes(group, scope);
-        MapCatalogRoutes(group, scope);
-        MapFindAndMeasureRoutes(group, scope);
-        MapAnalysisRoutes(group, scope);
-        MapRasterGeometryRoutes(group, scope);
-        MapExportTilesRoutes(group, scope);
-        MapStyleAndCubeRoutes(group, scope);
-        MapMetadataResourceRoutes(group, scope);
+        var serviceGroup = app.MapGroup("/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer")
+            .WithTags("ImageServer")
+            .AllowAnonymous()
+            .AddEndpointFilter(ApplyLimitsTimeoutToken);
+        MapServiceCoreRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapCatalogRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapFindAndMeasureRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapAnalysisRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapRasterGeometryRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapExportTilesRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapStyleAndCubeRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
+        MapMetadataResourceRoutes(serviceGroup, ImageServerRouteScope.ServiceId);
     }
 
     private static RouteHandlerBuilder WithRouteMeta(
