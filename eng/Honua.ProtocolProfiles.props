@@ -105,6 +105,7 @@
       <Content Remove="ogc-tiles-openapi.json" />
       <Content Remove="ogc-maps-openapi.json" />
       <Content Remove="ogc-coverages-openapi.json" />
+      <Content Remove="ogc-edr-openapi.json" />
       <Content Remove="ogc-processes-openapi.json" />
       <Content Remove="ogc-styles-openapi.json" />
     </ItemGroup>
