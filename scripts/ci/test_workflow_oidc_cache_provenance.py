@@ -171,6 +171,8 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
     def test_worker_nvidia_geoai_promotes_scanned_image_without_rebuild(self) -> None:
         wf = load_workflow("worker-nvidia-geoai-image.yml")
         build_job = wf["jobs"]["build-scan-sign"]
+        scan_step = step_by_name(build_job, "Scan image with Trivy (CRITICAL/HIGH)")
+        self.assertEqual(str((scan_step.get("with") or {}).get("exit-code")), "1")
         export_step = step_by_name(build_job, "Export scanned image archive for promotion")
         self.assertIn("docker save", export_step["run"])
         self.assertIn("sha256sum", export_step["run"])
