@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Microsoft.Extensions.Configuration;
 
 namespace Honua.ControlPlane;
@@ -30,7 +31,7 @@ internal sealed record ExecutionWorkerLaunch
 
     public const string ExecutionAttemptVariable = "HONUA_EXECUTION_ATTEMPT";
 
-    public const int MaxSupportedContractVersion = 1;
+    public const int MaxSupportedContractVersion = RasterSourceContract.JobContractVersion;
 
     public required string OperationId { get; init; }
 

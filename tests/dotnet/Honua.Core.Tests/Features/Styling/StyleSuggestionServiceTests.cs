@@ -114,6 +114,30 @@ public sealed class StyleSuggestionServiceTests
         result.Edition.Should().Be(HonuaEdition.Enterprise);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SuggestAsync_NumericCategories_AreSpelledAsMapLibreClientsSpellThem()
+    {
+        var profile = new FieldProfile
+        {
+            FieldName = "dose",
+            FieldType = "Double",
+            TotalCount = 100,
+            MinValue = 0.00005,
+            MaxValue = 1,
+            DistinctCount = 2,
+            SampleValues = [new SampleValue("0.00005", 60), new SampleValue("1.0", 40)]
+        };
+        var stub = new StubFieldProfilingService(profiles: [profile], numericValues: []);
+        var resource = CreateResource("test", MetadataV2GeometryType.Point, [Field("dose", MetadataV2FieldType.Double)]);
+
+        var service = new StyleSuggestionService(stub, NullLogger<StyleSuggestionService>.Instance);
+        var result = await service.SuggestAsync(
+            resource, 1, new StyleSuggestionOptions { PreferredMethod = ClassificationMethod.UniqueValue });
+
+        result.Classification!.Categories.Should().Equal("0.00005", "1");
+    }
+
     private static MetadataV2Object CreateResource(
         string name,
         MetadataV2GeometryType geometryType,

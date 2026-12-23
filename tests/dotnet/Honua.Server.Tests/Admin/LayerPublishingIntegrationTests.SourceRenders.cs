@@ -35,6 +35,33 @@ public sealed partial class LayerPublishingIntegrationTests
         CountDrawnPixels(image).Should().BePositive();
     }
 
+    [IntegrationTheory]
+    [InlineData("""<PointSymbolizer><Graphic><Mark><WellKnownName>circle</WellKnownName><Fill><CssParameter name="fill"><ogc:Function name="Recode"><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>12</ogc:Literal><ogc:Literal>#ff0000</ogc:Literal><ogc:Literal>13</ogc:Literal><ogc:Literal>#00ff00</ogc:Literal></ogc:Function></CssParameter></Fill></Mark><Size>30</Size></Graphic></PointSymbolizer>""")]
+    [InlineData("""<ogc:Filter><ogc:PropertyIsEqualTo><ogc:PropertyName>zone</ogc:PropertyName><ogc:Literal>12</ogc:Literal></ogc:PropertyIsEqualTo></ogc:Filter><PointSymbolizer><Graphic><Mark><WellKnownName>circle</WellKnownName><Fill><CssParameter name="fill">#ff0000</CssParameter></Fill></Mark><Size>30</Size></Graphic></PointSymbolizer>""")]
+    [Operation(Operations.Export)]
+    [Protocol(TestProtocols.Admin, TestProtocols.MapServer)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapExport_SldNumberOnExactDecimalColumn_DrawsTheMatchingClass(string rule)
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{_tableName} ADD COLUMN zone numeric(10,2) NOT NULL DEFAULT 12;");
+        TrackPublishedLayer(await PublishLayerAsync(
+            SourceTablePublishRequest("Exact decimal classes", exactlyTypedFields: ["id", "name", "zone"])));
+        using var sld = new StringContent($"""
+            <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
+              <NamedLayer><Name>zones</Name><UserStyle><FeatureTypeStyle><Rule><Name>zone</Name>{rule}</Rule></FeatureTypeStyle></UserStyle></NamedLayer>
+            </StyledLayerDescriptor>
+            """, System.Text.Encoding.UTF8, "application/xml");
+        using var imported = await _client.PostAsync($"/api/v1/admin/metadata/layers/{_layerId}/style/import-sld", sld);
+        imported.StatusCode.Should().Be(HttpStatusCode.OK, await imported.Content.ReadAsStringAsync());
+
+        var image = await GetImageAsync(
+            $"/rest/services/{_serviceName}/MapServer/export?bbox=0,0,2,2&bboxSR=4326&imageSR=4326"
+            + $"&size=64,64&format=png32&transparent=true&layers=show:{_layerIndex}&f=image");
+
+        using var bitmap = SKBitmap.Decode(image);
+        bitmap.GetPixel(32, 32).Should().Be(new SKColor(255, 0, 0));
+    }
+
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Protocol(TestProtocols.Admin, TestProtocols.MapServer)]

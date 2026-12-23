@@ -863,6 +863,39 @@ public sealed class Fes20ParserTests
         act.Should().Throw<Fes20ParseException>().WithMessage("*srsName*");
     }
 
+    [UnitTheory]
+    [InlineData("<fes:Literal></fes:Literal>")]
+    [InlineData("<fes:Literal/>")]
+    [InlineData("""<fes:Literal type="xs:string"/>""")]
+    public void ParseFilter_EmptyLiteral_ComparesWithEmptyText(string literalXml)
+    {
+        var filter = Fes20Parser.ParseFilter($"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+              <fes:PropertyIsNotEqualTo>
+                <fes:ValueReference>name</fes:ValueReference>
+                {literalXml}
+              </fes:PropertyIsNotEqualTo>
+            </fes:Filter>
+            """);
+
+        filter.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(string.Empty, LiteralType.Text));
+    }
+
+    [UnitTest]
+    public void ParseFilter_EmptyNumericLiteral_ThrowsParseException()
+    {
+        var act = () => Fes20Parser.ParseFilter("""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>population</fes:ValueReference>
+                <fes:Literal type="xs:int"/>
+              </fes:PropertyIsEqualTo>
+            </fes:Filter>
+            """);
+
+        act.Should().Throw<Fes20ParseException>();
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
