@@ -81,9 +81,7 @@ internal static class ImageServerCatalogSecurity
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var pinned = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, secondaryLayerId);
-        MetadataV2Object[] resources = pinned?.Resource is { } published
-            ? [published]
-            : RasterSourcesOf(snapshot, secondaryLayerId);
+        var resources = RasterSourcesOf(snapshot, secondaryLayerId, pinned?.Resource);
         foreach (var resource in resources)
         {
             var services = PublishingServices(snapshot, resource, pinned);
@@ -97,12 +95,25 @@ internal static class ImageServerCatalogSecurity
         return null;
     }
 
-    // Without a published layer, nothing says which dataset the raster belongs to, so the caller needs access to every candidate.
-    private static MetadataV2Object[] RasterSourcesOf(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    // The pixels come from raster storage, so a feature layer that shares the number never supplies the policy while a raster
+    // does. Published rasters are preferred, and the caller needs access to every one that remains.
+    private static MetadataV2Object[] RasterSourcesOf(
+        MetadataV2GraphSnapshot snapshot, int storageLayerId, MetadataV2Object? pinned)
     {
+        var publishedRasters = ImageServerV2Lookups.PublishedRasters(snapshot, storageLayerId);
+        if (publishedRasters.Length > 0)
+        {
+            return publishedRasters;
+        }
+
         var resources = snapshot.ResourcesForStorageLayer(storageLayerId).ToArray();
         var rasters = resources.Where(static resource => resource.Type == MetadataV2ObjectType.RasterDataset).ToArray();
-        return rasters.Length > 0 ? rasters : resources;
+        if (rasters.Length > 0)
+        {
+            return rasters;
+        }
+
+        return pinned is null ? resources : [pinned];
     }
 
     private static MetadataV2Service[] PublishingServices(
@@ -115,6 +126,7 @@ internal static class ImageServerCatalogSecurity
             .Distinct()
             .ToArray();
         return services.Length == 0 && pinned is { } pinnedLayer &&
+            string.Equals(pinnedLayer.Resource?.Metadata.Id, resource.Metadata.Id, StringComparison.Ordinal) &&
             snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService)
                 ? [pinnedService]
                 : services;
