@@ -809,7 +809,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             cts.Token);
 
         // Drain handshake plus the exact replayed event to confirm replayCursor reached stored.Cursor.
-        await WaitForWebSocketCursorAsync(ws, stored.Cursor, serviceId, unexpectedEventId: null, cts.Token);
+        await WaitForWebSocketCursorAsync(ws, new WebSocketCursorWait(stored.Cursor, serviceId), cts.Token);
 
         // Locate the session we connected with so we can stage a synthetic broadcast.
         await WaitForSessionAsync(sessionManager, clientLabel, cts.Token);
@@ -846,18 +846,21 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             RequestId = $"req-fence-probe-{Guid.NewGuid():N}"
         });
 
-        var sawStale = await WaitForWebSocketCursorAsync(ws, probe.Cursor, serviceId, staleEventId, cts.Token);
+        var sawStale = await WaitForWebSocketCursorAsync(
+            ws,
+            new WebSocketCursorWait(probe.Cursor, serviceId, staleEventId),
+            cts.Token);
         sawStale.Should().BeFalse(
             "the default-subscription cursor fence must drop queued frames whose cursor is at or below replayCursor");
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "test done", CancellationToken.None);
     }
 
+    private sealed record WebSocketCursorWait(long TargetCursor, string ServiceId, string? UnexpectedEventId = null);
+
     private static async Task<bool> WaitForWebSocketCursorAsync(
         WebSocket webSocket,
-        long targetCursor,
-        string serviceId,
-        string? unexpectedEventId,
+        WebSocketCursorWait wait,
         CancellationToken cancellationToken)
     {
         var sawUnexpected = false;
@@ -870,17 +873,17 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
                 continue;
             }
 
-            if (unexpectedEventId is not null &&
+            if (wait.UnexpectedEventId is not null &&
                 frame.TryGetProperty("eventId", out var eventIdProp) &&
-                eventIdProp.GetString() == unexpectedEventId)
+                eventIdProp.GetString() == wait.UnexpectedEventId)
             {
                 sawUnexpected = true;
             }
 
             if (frame.TryGetProperty("cursor", out var cursorProp) &&
-                cursorProp.GetInt64() == targetCursor &&
+                cursorProp.GetInt64() == wait.TargetCursor &&
                 frame.TryGetProperty("serviceId", out var svc) &&
-                svc.GetString() == serviceId)
+                svc.GetString() == wait.ServiceId)
             {
                 return sawUnexpected;
             }
