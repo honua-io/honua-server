@@ -39,11 +39,12 @@ def _complete_testng(opts: dict | None = None) -> str:
     omit_config = cfg.get("omit_config_method")
     counts = {"total": 0, "PASS": 0, "FAIL": 0, "SKIP": 0}
     classes_xml: list[str] = []
-    for class_name in sorted(parser.MANDATORY_VERDICT_CLASSES - omitted_classes):
+    required_methods = parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS
+    for class_name in sorted({class_name for class_name, _ in required_methods} - omitted_classes):
         items: list[str] = []
         if class_name == parser.CONFORMANCE_CLASS and omit_config != (parser.CONFORMANCE_CLASS, "storeRequirementClassesInTestContext"):
             items.append(f'<test-method status="{config_status}" name="storeRequirementClassesInTestContext" is-config="true" />')
-        for _, method_name in sorted(m for m in parser.MANDATORY_VERDICT_METHODS if m[0] == class_name and m not in omitted_methods):
+        for _, method_name in sorted(m for m in required_methods if m[0] == class_name and m not in omitted_methods):
             status, xml = _render_method(class_name, method_name, overrides)
             counts["total"] += 1
             if status in counts:
@@ -129,6 +130,14 @@ class EdrDiagnosticTests(unittest.TestCase):
                 self.assertEqual(2, exit_code)
                 self.assertIn(missing_class, " ".join(payload["infrastructureErrors"]))
 
+    def test_unexecuted_query_method_fails_closed(self) -> None:
+        for method in sorted(parser.EXECUTED_QUERY_METHODS):
+            for options in ({"overrides": {method: ("SKIP", "no collections")}}, {"omitted_methods": frozenset({method})}):
+                with self.subTest(method=method, options=options), tempfile.TemporaryDirectory() as directory:
+                    payload, exit_code = self._parse(self._files(Path(directory), _complete_testng(options)))
+                    self.assertEqual(2, exit_code)
+                    self.assertIn(method[1], " ".join(payload["infrastructureErrors"]))
+
     def test_missing_pinned_method_and_unmapped_class_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             xml = _complete_testng({"omitted_methods": frozenset({(parser.CUBE_CLASS, "cubeBboxParameterDefinition")})})
@@ -154,13 +163,15 @@ class EdrDiagnosticTests(unittest.TestCase):
                 self.assertIn(expected, " ".join(payload["infrastructureErrors"]))
         with tempfile.TemporaryDirectory() as directory:
             swapped = _complete_testng().replace('failed="0"', 'failed="1"', 1)
-            swapped = swapped.replace(f'passed="{len(parser.MANDATORY_VERDICT_METHODS)}"', f'passed="{len(parser.MANDATORY_VERDICT_METHODS) - 1}"', 1)
+            passed = len(parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS)
+            self.assertIn(f'passed="{passed}"', swapped)
+            swapped = swapped.replace(f'passed="{passed}"', f'passed="{passed - 1}"', 1)
             payload, exit_code = self._parse(self._files(Path(directory), swapped))
         self.assertEqual(2, exit_code)
         self.assertIn("totals do not match", " ".join(payload["infrastructureErrors"]))
 
     def test_all_skip_and_nonzero_exit_fail_closed(self) -> None:
-        overrides = {m: ("SKIP", "skipped") for m in parser.MANDATORY_VERDICT_METHODS}
+        overrides = {m: ("SKIP", "skipped") for m in parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS}
         with tempfile.TemporaryDirectory() as directory:
             payload, exit_code = self._parse(self._files(Path(directory), _complete_testng({"overrides": overrides})), {"exit_code": 1})
         self.assertEqual(2, exit_code)

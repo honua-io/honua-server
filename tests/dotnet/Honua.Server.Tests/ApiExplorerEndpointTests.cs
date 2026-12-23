@@ -36,5 +36,25 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("Honua API Explorer");
+        content.Should().NotContain("edr/openapi.json", "the EDR surface is off by default and its definition returns 404");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /docs")]
+    public async Task Docs_WhenEdrIsEnabled_ListsEdrApiDefinition()
+    {
+        var fixture = new WebAppFixture().ConfigureWebHost(builder => builder
+            .UseSetting("HONUA_SERVE_API_DOCS", "true")
+            .UseSetting("Capabilities:Experimental:serve.ogc-api-edr:Enabled", "true"));
+        try
+        {
+            await fixture.InitializeAsync();
+            (await fixture.Client.GetStringAsync("/docs")).Should().Contain("edr/openapi.json");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -55,7 +56,7 @@ public sealed class LoadBalancerScaleOutTests
         foreach (var path in paths)
         {
             using var response = await SendRequestAsync(client, path);
-            ((int)response.StatusCode).Should().BeLessThan(500, $"upstream should respond for '{path}'");
+            response.StatusCode.Should().Be(HttpStatusCode.OK, $"upstream should answer '{path}'");
             await response.Content.ReadAsByteArrayAsync();
 
             var hasInstanceHeader = response.Headers.TryGetValues("X-Instance-ID", out var instanceHeaders);
@@ -80,7 +81,7 @@ public sealed class LoadBalancerScaleOutTests
         {
             using (var restResponse = await SendRequestAsync(client, "/rest/services?f=json"))
             {
-                ((int)restResponse.StatusCode).Should().BeLessThan(500);
+                restResponse.StatusCode.Should().Be(HttpStatusCode.OK);
                 await restResponse.Content.ReadAsByteArrayAsync();
                 restResponse.Headers.TryGetValues("X-Instance-ID", out var headers).Should().BeTrue();
                 restInstances.Add(headers!.First());
@@ -88,7 +89,7 @@ public sealed class LoadBalancerScaleOutTests
 
             using (var odataResponse = await SendRequestAsync(client, "/odata/$metadata"))
             {
-                ((int)odataResponse.StatusCode).Should().BeLessThan(500);
+                odataResponse.StatusCode.Should().Be(HttpStatusCode.OK);
                 await odataResponse.Content.ReadAsByteArrayAsync();
                 odataResponse.Headers.TryGetValues("X-Instance-ID", out var headers).Should().BeTrue();
                 odataInstances.Add(headers!.First());
@@ -112,7 +113,7 @@ public sealed class LoadBalancerScaleOutTests
     private static async Task<HttpResponseMessage> SendRequestAsync(HttpClient client, string path)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("application/json, application/xml;q=0.9");
         request.Headers.ConnectionClose = true;
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }

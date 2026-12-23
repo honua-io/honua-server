@@ -25,8 +25,9 @@ The diagnostic parser (`parse_edr_results.py`) requires complete execution of:
 - `Collections` and `CollectionsResponse` (`/edr/collections`)
 - `PositionCollections` (`/edr/collections/{collectionId}/position`)
 - `CubeCollections` (`/edr/collections/{collectionId}/cube`)
+- `QueryCollections` no-parameter, `coords` and position checks, which must return a pass or fail verdict rather than a skip
 
-Optional ETS classes (`ApiDefinition`, `AreaCollections`, `TrajectoryCollections`, `CorridorCollections`, `LocationsCollections`, `QueryCollections`, JSON/GeoJSON/EDRGeoJSON encodings) are mapped when emitted and fail closed if an unknown class or method appears.
+Optional ETS classes (`ApiDefinition`, `AreaCollections`, `TrajectoryCollections`, `CorridorCollections`, `LocationsCollections`, the other `QueryCollections` checks, JSON/GeoJSON/EDRGeoJSON encodings) are mapped when emitted and fail closed if an unknown class or method appears.
 
 The suite reads the API definition from the `apiDefinition` entry of `docker/cite/ogc-api-edr/config/test-run-props.xml` (`/edr/openapi.json`) and aborts without it.
 

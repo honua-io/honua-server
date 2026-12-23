@@ -173,6 +173,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -234,6 +240,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -260,7 +272,7 @@
             "required": true,
             "style": "form",
             "explode": false,
-            "description": "Bounding box as minLon,minLat,maxLon,maxLat, or with minimum and maximum height as six numbers, in CRS84.",
+            "description": "Bounding box in CRS84 as minLon,minLat,maxLon,maxLat, or as minLon,minLat,minHeight,maxLon,maxLat,maxHeight. Longitudes must be within -180 to 180 and latitudes within -90 to 90, each minimum below its maximum, so a box cannot cross the antimeridian. Heights do not filter the result, but the minimum may not exceed the maximum.",
             "schema": {
               "type": "array",
               "minItems": 4,
@@ -312,6 +324,12 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -442,6 +460,26 @@
       },
       "NotAcceptable": {
         "description": "The requested media type is not offered.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The collection requires credentials.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The caller may not read the collection.",
         "content": {
           "application/problem+json": {
             "schema": {

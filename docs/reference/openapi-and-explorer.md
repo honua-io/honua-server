@@ -26,7 +26,7 @@ Runtime documents reflect the running build and base URL — use them for client
 
 ## Interactive explorer (`/docs`)
 
-A Scalar-based explorer is mapped at `/docs` with documents for Features, Coverages, Tiles, Maps, Processes, and the Admin API.
+A Scalar-based explorer is mapped at `/docs` with documents for Features, Coverages, Tiles, Maps, Processes, and the Admin API. EDR is listed when that Preview surface is enabled.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

@@ -66,6 +66,8 @@ public static class EdrEndpoints
             .WithSummary("Get OGC API - EDR collection metadata")
             .Produces<EdrCollection>(StatusCodes.Status200OK, MediaTypes.Json)
             .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable);
     }
@@ -80,6 +82,8 @@ public static class EdrEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "application/prs.coveragejson+json")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable);
 
@@ -91,6 +95,8 @@ public static class EdrEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "application/prs.coveragejson+json")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable);
     }
