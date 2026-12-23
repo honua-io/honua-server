@@ -41,10 +41,11 @@ def _is_attestation_entry(entry):
     return isinstance(platform, dict) and platform.get('os') == 'unknown' and platform.get('architecture') == 'unknown'
 
 
-def _collect_image_labels(value, label, found):
+def _collect_image_labels(value, label):
+    found = set()
     if isinstance(value, dict):
         if _is_attestation_entry(value):
-            return
+            return found
         for key, child in value.items():
             if key.lower() == 'unknown/unknown' or _is_attestation_entry(child):
                 continue
@@ -52,18 +53,17 @@ def _collect_image_labels(value, label, found):
                 labels = child.get('Labels') or child.get('labels') or {}
                 found.add(labels.get(label))
             else:
-                _collect_image_labels(child, label, found)
+                found.update(_collect_image_labels(child, label))
     elif isinstance(value, list):
         for child in value:
-            _collect_image_labels(child, label, found)
+            found.update(_collect_image_labels(child, label))
+    return found
 
 
 def image_labels(reference, label):
     result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', reference,
                              '--format', '{{json .Image}}'], capture_output=True, text=True, check=True)
-    found = set()
-    _collect_image_labels(json.loads(result.stdout), label, found)
-    return found
+    return _collect_image_labels(json.loads(result.stdout), label)
 
 
 def existing(reference, release_version, *, revision=''):

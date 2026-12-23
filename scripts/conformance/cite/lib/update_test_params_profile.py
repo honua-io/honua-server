@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Update the <parsers:profile> element in a CITE test-params.xml file with XML escaping."""
 
+import argparse
 import re
-import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -22,9 +22,11 @@ def update_profile(path: Path, profile: str) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: update_test_params_profile.py <test-params.xml> <profile>")
-    update_profile(Path(sys.argv[1]), sys.argv[2])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("xml_path", type=Path)
+    parser.add_argument("profile")
+    args = parser.parse_args()
+    update_profile(args.xml_path, args.profile)
 
 
 if __name__ == "__main__":
