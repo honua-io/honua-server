@@ -53,6 +53,7 @@ public static partial class EndpointRegistry
         // OGC API - Environmental Data Retrieval (EDR)
         new("GET", "/edr"),
         new("GET", "/edr/conformance"),
+        new("GET", "/edr/openapi.json"),
         new("GET", "/edr/collections"),
         new("GET", "/edr/collections/{collectionId}"),
         new("GET", "/edr/collections/{collectionId}/position"),

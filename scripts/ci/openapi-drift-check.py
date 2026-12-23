@@ -150,6 +150,12 @@ SPECS: tuple[SpecConfig, ...] = (
         protocol_paths=("/ogc/coverages",),
     ),
     SpecConfig(
+        name="ogc-api-edr",
+        path=Path("src/Honua.Server/ogc-edr-openapi.json"),
+        prefix=None,  # inferred -> /edr
+        protocol_paths=("/edr",),
+    ),
+    SpecConfig(
         name="stac-api",
         path=None,  # inline; extracted from CatalogEndpoints.cs
         prefix="",

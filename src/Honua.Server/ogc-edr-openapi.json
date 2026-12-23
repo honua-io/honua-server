@@ -1,0 +1,631 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Honua OGC API Environmental Data Retrieval",
+    "description": "Position and cube queries over registered raster coverages, answered as CoverageJSON.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/edr"
+    }
+  ],
+  "tags": [
+    {
+      "name": "OGC API - EDR"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrLandingPage",
+        "summary": "Landing page",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MetadataFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Links to the API definition, conformance declaration and collections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LandingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/conformance": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrConformance",
+        "summary": "Conformance declaration",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MetadataFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conformance classes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConformanceDeclaration"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrOpenApi",
+        "summary": "API definition",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OpenApiFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.0 definition of this API",
+            "content": {
+              "application/vnd.oai.openapi+json;version=3.0": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/collections": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrCollections",
+        "summary": "List collections",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MetadataFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Collections that answer position and cube queries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collections"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrCollection",
+        "summary": "Describe a collection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CollectionId"
+          },
+          {
+            "$ref": "#/components/parameters/MetadataFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Collection metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/position": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrPosition",
+        "summary": "Query values at one or more positions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CollectionId"
+          },
+          {
+            "name": "coords",
+            "in": "query",
+            "required": true,
+            "style": "form",
+            "explode": false,
+            "description": "WKT POINT, or MULTIPOINT with at most 100 positions, in CRS84 longitude/latitude order. Example: POINT(-122.4 37.8).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Datetime"
+          },
+          {
+            "$ref": "#/components/parameters/ParameterName"
+          },
+          {
+            "$ref": "#/components/parameters/Crs"
+          },
+          {
+            "$ref": "#/components/parameters/CoverageFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A PointSeries coverage, or a coverage collection for MULTIPOINT",
+            "content": {
+              "application/prs.coveragejson+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageJson"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The requested datetime does not intersect the collection's temporal extent."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    },
+    "/collections/{collectionId}/cube": {
+      "get": {
+        "tags": [
+          "OGC API - EDR"
+        ],
+        "operationId": "getEdrCube",
+        "summary": "Query a grid of values inside a bounding box",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CollectionId"
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": true,
+            "style": "form",
+            "explode": false,
+            "description": "Bounding box as minLon,minLat,maxLon,maxLat, or with minimum and maximum height as six numbers, in CRS84.",
+            "schema": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 6,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Datetime"
+          },
+          {
+            "$ref": "#/components/parameters/ParameterName"
+          },
+          {
+            "name": "resolution-x",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "description": "Number of samples on each axis. Values above 20 are answered with 20 samples; the default is 8.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 8
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Crs"
+          },
+          {
+            "$ref": "#/components/parameters/CoverageFormat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A Grid coverage",
+            "content": {
+              "application/prs.coveragejson+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageJson"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The requested datetime does not intersect the collection's temporal extent."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "406": {
+            "$ref": "#/components/responses/NotAcceptable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "CollectionId": {
+        "name": "collectionId",
+        "in": "path",
+        "required": true,
+        "description": "Collection identifier.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "MetadataFormat": {
+        "name": "f",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "Metadata encoding.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "json",
+            "application/json"
+          ]
+        }
+      },
+      "OpenApiFormat": {
+        "name": "f",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "API definition encoding.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "json"
+          ]
+        }
+      },
+      "CoverageFormat": {
+        "name": "f",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "Coverage encoding.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "CoverageJSON",
+            "covjson",
+            "application/prs.coveragejson+json",
+            "application/prs.coverage+json"
+          ],
+          "default": "CoverageJSON"
+        }
+      },
+      "Datetime": {
+        "name": "datetime",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "RFC 3339 instant, or an interval start/end where either end may be '..'.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ParameterName": {
+        "name": "parameter-name",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "Comma-separated parameter names from the collection's parameter_names. All parameters are returned when it is omitted.",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "Crs": {
+        "name": "crs",
+        "in": "query",
+        "required": false,
+        "style": "form",
+        "explode": false,
+        "description": "Coordinate reference system of the request and the response, from the collection's crs list.",
+        "schema": {
+          "type": "string",
+          "default": "CRS84"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "A query parameter is missing, unknown or invalid.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The collection does not exist or has no coverage.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      },
+      "NotAcceptable": {
+        "description": "The requested media type is not offered.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Link": {
+        "type": "object",
+        "required": [
+          "href",
+          "rel"
+        ],
+        "properties": {
+          "href": {
+            "type": "string"
+          },
+          "rel": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "LandingPage": {
+        "type": "object",
+        "required": [
+          "links"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            }
+          }
+        }
+      },
+      "ConformanceDeclaration": {
+        "type": "object",
+        "required": [
+          "conformsTo"
+        ],
+        "properties": {
+          "conformsTo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Collections": {
+        "type": "object",
+        "required": [
+          "links",
+          "collections"
+        ],
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            }
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Collection"
+            }
+          }
+        }
+      },
+      "Collection": {
+        "type": "object",
+        "required": [
+          "id",
+          "links",
+          "extent",
+          "data_queries",
+          "parameter_names"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            }
+          },
+          "extent": {
+            "type": "object"
+          },
+          "data_queries": {
+            "type": "object"
+          },
+          "crs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "output_formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parameter_names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "CoverageJson": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Coverage",
+              "CoverageCollection"
+            ]
+          },
+          "domain": {
+            "type": "object"
+          },
+          "parameters": {
+            "type": "object"
+          },
+          "ranges": {
+            "type": "object"
+          },
+          "coverages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

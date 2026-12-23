@@ -3,6 +3,7 @@
 
 using Honua.Infrastructure.Capabilities;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.Ogc.Api.Edr.Models;
 using Honua.Protocols.Ogc.Common;
@@ -38,6 +39,16 @@ public static class EdrEndpoints
             .WithName("GetEdrConformance")
             .WithSummary("Get OGC API - EDR conformance classes")
             .Produces<EdrConformance>(StatusCodes.Status200OK, MediaTypes.Json)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status406NotAcceptable);
+
+        group.MapGet("/openapi.json", GetOpenApiSpec)
+            .WithDisplayName("EDR API OpenAPI Specification")
+            .WithName("GetEdrOpenApiSpec")
+            .WithSummary("Get OpenAPI 3.0 specification for OGC API - EDR")
+            .AllowAnonymous()
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
+            .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable);
 
@@ -86,6 +97,9 @@ public static class EdrEndpoints
 
     private static IResult GetLandingPage(HttpContext context)
         => EdrHandler.GetLandingPage(context);
+
+    private static Task<IResult> GetOpenApiSpec(HttpContext context, IWebHostEnvironment environment)
+        => EdrHandler.GetOpenApiSpecAsync(context, environment);
 
     private static IResult GetConformance(HttpContext context)
         => EdrHandler.GetConformance(context);
