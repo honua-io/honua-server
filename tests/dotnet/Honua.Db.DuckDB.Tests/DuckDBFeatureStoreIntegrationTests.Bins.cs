@@ -43,6 +43,31 @@ public partial class DuckDBFeatureStoreIntegrationTests
     }
 
     [Fact]
+    public async Task QueryBinsAsync_QueryLimit_ReturnsTheFirstBins()
+    {
+        var limited = new FeatureQuery { Limit = 2 };
+        var interval = new BinDefinition { Type = BinType.AutoInterval, Field = "area", NumBins = 5 };
+        var classes = new BinDefinition { Type = BinType.Classification, Field = "area" };
+
+        var intervalRows = await _store.QueryBinsAsync(LayerId, limited, interval);
+        var classRows = await _store.QueryBinsAsync(LayerId, limited, classes);
+
+        Assert.Equal(2, intervalRows.Length);
+        Assert.Equal(100.5, Boundary(intervalRows[0], "lowerBoundary"), precision: 6);
+        Assert.Equal(2, classRows.Length);
+    }
+
+    [Fact]
+    public async Task QueryDateBinsAsync_QueryLimit_ReturnsTheFirstBoundary()
+    {
+        var dateBin = new DateBinDefinition { BinField = "start_time", FixedInterval = TimeSpan.FromDays(7), FixedIntervalOrigin = MondayFirstOfJanuary2024 };
+
+        var row = Assert.Single(await _store.QueryDateBinsAsync(LayerId, new FeatureQuery { Limit = 1 }, dateBin));
+
+        Assert.Equal(MondayFirstOfJanuary2024, AsUtcInstant(row["boundary"]));
+    }
+
+    [Fact]
     public async Task QueryBinsAsync_FixedBoundaries_GroupsByBoundaryRanges()
     {
         var bin = new BinDefinition
