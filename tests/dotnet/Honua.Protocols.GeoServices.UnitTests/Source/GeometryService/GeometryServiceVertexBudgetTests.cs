@@ -269,16 +269,17 @@ public sealed class GeometryServiceVertexBudgetTests
 
         byte[]? projectedSourceWkb = null;
         var operationService = Substitute.For<IGeometryOperationService>();
-        operationService.ProjectAsync(Arg.Any<byte[]>(), 3857, 4326, Arg.Any<CancellationToken>())
+        operationService.ProjectManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 3857, 4326, Arg.Any<CancellationToken>())
             .Returns(callInfo =>
             {
-                projectedSourceWkb = callInfo.ArgAt<byte[]>(0);
-                return projectedSourceWkb;
+                var wkbs = callInfo.ArgAt<IReadOnlyList<byte[]>>(0);
+                projectedSourceWkb = wkbs.Should().ContainSingle().Subject;
+                return wkbs;
             });
-        operationService.AreaAsync(Arg.Any<byte[]>(), 4326, Arg.Any<CancellationToken>())
-            .Returns(250_000_000d);
-        operationService.LengthAsync(Arg.Any<byte[]>(), 4326, Arg.Any<CancellationToken>())
-            .Returns(60_000d);
+        operationService.AreaManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 4326, Arg.Any<CancellationToken>())
+            .Returns([250_000_000d]);
+        operationService.LengthManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 4326, Arg.Any<CancellationToken>())
+            .Returns([60_000d]);
 
         var handler = new GeometryServiceHandler(
             operationService,
@@ -305,7 +306,7 @@ public sealed class GeometryServiceVertexBudgetTests
         var densifiedGeometry = new WKBReader().Read(projectedSourceWkb!);
         densifiedGeometry.NumPoints.Should().BeGreaterThan(5,
             "preserveShape must linearly densify the 100 km projected segments before projecting to 4326");
-        await operationService.Received(1).AreaAsync(Arg.Any<byte[]>(), 4326, Arg.Any<CancellationToken>());
-        await operationService.Received(1).LengthAsync(Arg.Any<byte[]>(), 4326, Arg.Any<CancellationToken>());
+        await operationService.Received(1).AreaManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 4326, Arg.Any<CancellationToken>());
+        await operationService.Received(1).LengthManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 4326, Arg.Any<CancellationToken>());
     }
 }
