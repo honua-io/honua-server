@@ -83,7 +83,7 @@ internal static partial class LayerValidationHelpers
             tenantId,
             applyTenantScope: true);
         if (resolved.AmbiguityError is null && !lookup.Snapshot.Graph.Publications
-            .Where(layer => layer.LayerIndex == lookup.LayerId && lookup.Snapshot.IsRoutable(layer))
+            .Where(layer => layer.LayerIndex == lookup.LayerId)
             .Skip(1)
             .Any())
         {

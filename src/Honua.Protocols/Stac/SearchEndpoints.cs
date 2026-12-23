@@ -1009,9 +1009,15 @@ internal static partial class SearchEndpoints
                 right.Feature,
                 right.Target.Resource,
                 right.OrderBy);
+            if (comparison == 0)
+            {
+                comparison = left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
+            }
+
+            // Collections of one dataset can hold the same item, and pages need one fixed order.
             return comparison != 0
                 ? comparison
-                : left.Target.LayerIndex.CompareTo(right.Target.LayerIndex);
+                : string.CompareOrdinal(left.Target.Publication.Metadata.Id, right.Target.Publication.Metadata.Id);
         });
     }
 

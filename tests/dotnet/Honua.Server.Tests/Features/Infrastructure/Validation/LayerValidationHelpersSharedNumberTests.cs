@@ -133,6 +133,8 @@ public sealed class LayerValidationHelpersSharedNumberTests
 
         number.Means(remaining).Should().BeFalse();
         access.NotFound.Should().BeTrue();
+        (await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 7, "OgcFeatures"))
+            .NotFound.Should().BeTrue("the layer number they share stays with the primary layer too");
         LayerValidationHelpers.AdvertisedCollectionId(snapshot, remaining, snapshot.ResolveResource(remaining)).Should().Be("blue-public");
     }
 

@@ -600,7 +600,7 @@ internal sealed partial class ODataQueryHandler(
             var cacheTtl = canCache ? _cacheOptions.GetQueryTtlWithJitter() : TimeSpan.Zero;
 
             var cacheKey = canCache
-                ? ResponseCacheUtilities.BuildODataLayerKey(layerId, context.Request)
+                ? ResponseCacheUtilities.BuildODataLayerKey(layerId, layerValidation.Publication?.Metadata.Id, context.Request)
                 : null;
 
             if (canCache && cacheKey != null)
