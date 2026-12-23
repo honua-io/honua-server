@@ -26,12 +26,16 @@ class Http2ExchangeHandler(ExchangeHandler):
         self._stream = stream
 
     def send_whole(self, status: int, headers: Headers, body: bytes) -> None:
-        self._send_head(status, headers, is_last=not body)
-        self._http2.send_data(self._stream, body, is_last=True)
+        head = self._head(status, headers)
+        if not body:
+            self._http2.end_stream(self._stream, head)
+            return
+        self._http2.send_headers(self._stream, head)
+        self._http2.send_data(self._stream, body)
+        self._http2.end_stream(self._stream, [])
 
-    def _send_head(self, status: int, headers: Headers, is_last: bool) -> None:
-        fields = [(name.lower(), value) for name, value in headers]
-        self._http2.send_headers(self._stream, [(":status", str(status)), *fields], is_last)
+    def _head(self, status: int, headers: Headers) -> Headers:
+        return [(":status", str(status)), *((name.lower(), value) for name, value in headers)]
 
     def reset_connection(self) -> None:
         self._http2.reset()
@@ -79,10 +83,12 @@ class Http2ExchangeHandler(ExchangeHandler):
             chunks = iter(list(chunks))
             details["releasedBy"] = self.context.faults.hold(exchange.request)
             self._require_client()
+        head = self._head(call.status, call.response.fields)
         if call.response.has_only_headers:
             self.finish_exchange(exchange, call.status, details)
-        self._send_head(call.status, call.response.fields, is_last=call.response.has_only_headers)
-        if not call.response.has_only_headers:
+            self._http2.end_stream(self._stream, head)
+        else:
+            self._http2.send_headers(self._stream, head)
             for chunk in chunks:
                 exchange.sent_bytes += len(chunk)
                 self._http2.send_data(self._stream, chunk)

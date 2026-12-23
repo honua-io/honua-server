@@ -28,6 +28,7 @@ from request_log import READ_SIZE, ReceivedRequest, reset_socket
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 PREFACE_SECONDS = 5
 SEND_SLICE_MICROSECONDS = 50_000
+CLIENT_SIDE, SERVER_SIDE = (H2Configuration(client_side=side, header_encoding="utf-8") for side in (True, False))
 
 
 def opens_with_http2(connection: socket.socket) -> bool:
@@ -74,10 +75,10 @@ class Http2Connection:
     What is sent after the other side left raises an OSError or an H2Error.
     """
 
-    def __init__(self, connection: socket.socket, is_client: bool, on_request: Callable[[Stream], None] | None = None):
+    def __init__(self, connection: socket.socket, side: H2Configuration, on_request: Callable[[Stream], None] | None = None):
         self._socket = connection
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 0, SEND_SLICE_MICROSECONDS))
-        self._protocol = H2Connection(H2Configuration(client_side=is_client, header_encoding="utf-8"))
+        self._protocol = H2Connection(side)
         self._on_request = on_request
         self._streams: dict[int, Stream] = {}
         self._changed = threading.Condition()
@@ -130,7 +131,7 @@ class Http2Connection:
             ended = [stream for event in events if (stream := self._apply(event))]
             self._changed.notify_all()
         with suppress(OSError):
-            self._flush(is_receiving=True)
+            self._send_unless_another_does()
         for stream in ended if self._on_request else ():
             threading.Thread(target=self._on_request, args=(stream,), daemon=True).start()
 
@@ -157,31 +158,42 @@ class Http2Connection:
             return stream
         return None
 
-    def _flush(self, is_receiving: bool = False) -> None:
-        """Send what is due without the lock, so receiving goes on while the other side takes its time.
-
-        One thread sends at a time, and it also sends what the others add meanwhile. The others wait for that, except
-        the thread that receives.
-        """
+    def _flush(self) -> None:
+        """Send what is due, after what another thread sends."""
         while True:
             with self._changed:
-                self._changed.wait_for(lambda: is_receiving or not self._is_sending)
-                if self._has_lost_data:
-                    raise ConnectionResetError("the connection ended before everything was sent")
-                data = None if self._is_sending else self._protocol.data_to_send()
-                if not data:
-                    return
-                self._is_sending = True
-            try:
-                self._send_all(data)
-            except OSError:
-                with self._changed:
-                    self._has_lost_data = True
-                raise
-            finally:
-                with self._changed:
-                    self._is_sending = False
-                    self._changed.notify_all()
+                self._changed.wait_for(lambda: not self._is_sending)
+                data = self._take_due()
+            if not data:
+                return
+            self._send_taken(data)
+
+    def _send_unless_another_does(self) -> None:
+        """For the thread that receives, which goes on while the other side takes its time to read."""
+        with self._changed:
+            data = b"" if self._is_sending else self._take_due()
+        if data:
+            self._send_taken(data)
+
+    def _take_due(self) -> bytes:
+        """Hold the lock. The caller has to send what it takes, and no other thread sends meanwhile."""
+        if self._has_lost_data:
+            raise ConnectionResetError("the connection ended before everything was sent")
+        data = self._protocol.data_to_send()
+        self._is_sending = bool(data)
+        return data
+
+    def _send_taken(self, data: bytes) -> None:
+        try:
+            self._send_all(data)
+        except OSError:
+            with self._changed:
+                self._has_lost_data = True
+            raise
+        finally:
+            with self._changed:
+                self._is_sending = False
+                self._changed.notify_all()
 
     def _send_all(self, data: bytes) -> None:
         """Send in short attempts, so a connection that ends here is not held open by a receiver that reads nothing."""
@@ -201,9 +213,13 @@ class Http2Connection:
         with self._changed:
             stream = Stream(self._protocol.get_next_available_stream_id())
             self._streams[stream.number] = stream
-        self.send_headers(stream, headers, is_last=not body)
+        if not body:
+            self.end_stream(stream, headers)
+            return stream
+        self.send_headers(stream, headers)
         try:
-            self.send_data(stream, body, is_last=True)
+            self.send_data(stream, body)
+            self.end_stream(stream, [])
         except (OSError, H2Error):
             """The server can reply before it has the whole request. Without a reply, waiting for its headers fails."""
         return stream
@@ -226,21 +242,22 @@ class Http2Connection:
         with self._changed:
             return self._changed.wait_for(lambda: stream.is_reset or self._is_closed or self._has_lost_data, within_seconds)
 
-    def send_headers(self, stream: Stream, headers: Headers, is_last: bool = False) -> None:
+    def send_headers(self, stream: Stream, headers: Headers) -> None:
         with self._changed:
-            self._protocol.send_headers(stream.number, headers, end_stream=is_last)
+            self._protocol.send_headers(stream.number, headers)
         self._flush()
 
-    def send_data(self, stream: Stream, data: bytes, is_last: bool = False) -> None:
+    def send_data(self, stream: Stream, data: bytes) -> None:
         """Send as fast as the receiver makes room. No data sends nothing."""
         while data:
             with self._changed:
                 self._wait_until(stream, lambda: self._room(stream) > 0)
                 part, data = data[:self._room(stream)], data[self._room(stream):]
-                self._protocol.send_data(stream.number, part, end_stream=is_last and not data)
+                self._protocol.send_data(stream.number, part)
             self._flush()
 
     def end_stream(self, stream: Stream, trailers: Headers) -> None:
+        """End with these headers, which are the only ones when none came before."""
         with self._changed:
             if trailers:
                 self._protocol.send_headers(stream.number, trailers, end_stream=True)
@@ -268,7 +285,7 @@ class Call:
     def send(self, request: ReceivedRequest) -> None:
         """Send the request, and wait for the headers of the response."""
         self._connection = Http2Connection(
-            socket.create_connection((self._address.hostname, self._address.port)), is_client=True)
+            socket.create_connection((self._address.hostname, self._address.port)), CLIENT_SIDE)
         threading.Thread(target=self._connection.receive_all, daemon=True).start()
         pseudo_headers = [(":method", request.method), (":scheme", "http"), (":authority", self._address.netloc),
                           (":path", request.target)]
@@ -296,7 +313,7 @@ def serve_http2(connection: socket.socket, answer: Callable[[Http2Connection, St
         except (OSError, H2Error):
             """The client left before it had its answer, which is part of the tests."""
 
-    http2 = Http2Connection(connection, is_client=False, on_request=answer_unless_gone)
+    http2 = Http2Connection(connection, SERVER_SIDE, answer_unless_gone)
     try:
         http2.receive_all()
     finally:

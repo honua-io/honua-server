@@ -30,9 +30,12 @@ HOLD = {"kind": "hold", "match": {"path": "^/first$"}, "releaseAfter": {"path": 
 APPLY_EDITS, APPLY_SERVICE_EDITS = (f"/geospatial.v1.FeatureService/{name}" for name in ("ApplyEdits", "ApplyServiceEdits"))
 
 
-def framed(message: bytes, is_compressed: bool = False) -> bytes:
-    sent = gzip.compress(message) if is_compressed else message
-    return bytes([is_compressed]) + len(sent).to_bytes(4, "big") + sent
+def framed(message: bytes) -> bytes:
+    return b"\0" + len(message).to_bytes(4, "big") + message
+
+
+def framed_compressed(message: bytes) -> bytes:
+    return b"\1" + framed(gzip.compress(message))[1:]
 
 
 def text_field(number: int, text: bytes) -> bytes:
@@ -126,7 +129,7 @@ class GrpcMessageTests(unittest.TestCase):
             return log.request(ReceivedRequest("POST", path, list(headers), body))["headerSha256"]
 
     def test_messages_are_found_however_the_body_is_split(self):
-        body = framed(b"first") + framed(b"") + framed(b"third", is_compressed=True)
+        body = framed(b"first") + framed(b"") + framed_compressed(b"third")
         for size in (1, 4, 7, len(body)):
             chunks = [body[start:start + size] for start in range(0, len(body), size)]
             self.assertEqual(b"".join(frames_in(chunks)), body)
@@ -146,10 +149,10 @@ class GrpcMessageTests(unittest.TestCase):
 
     def test_the_key_of_an_edit_is_read_from_its_field_of_the_message(self):
         for path, field in ((APPLY_EDITS, 8), (APPLY_SERVICE_EDITS, 4)):
-            for is_compressed in (False, True):
-                with self.subTest(path=path, is_compressed=is_compressed):
+            for frame in (framed, framed_compressed):
+                with self.subTest(path=path, frame=frame.__name__):
                     message = self.OTHER_FIELDS + text_field(field, b"key-1") + self.OTHER_FIELDS
-                    self.assertEqual(idempotency_key(path, framed(message, is_compressed)), b"key-1")
+                    self.assertEqual(idempotency_key(path, frame(message)), b"key-1")
                     self.assertEqual(idempotency_key(f"/gis{path}", framed(message)), b"key-1")
                     self.assertIsNone(idempotency_key(path, framed(self.OTHER_FIELDS + text_field(12 - field, b"key-1"))))
 
@@ -178,7 +181,7 @@ class GrpcMessageTests(unittest.TestCase):
         self.assertEqual(self.logged_hashes(APPLY_EDITS, framed(b"")), {})
 
     def test_a_credential_in_a_compressed_message_is_found(self):
-        body = framed(text_field(1, SECRET.encode()), is_compressed=True)
+        body = framed_compressed(text_field(1, SECRET.encode()))
         for content_type in ("application/grpc", "application/grpc-web+proto"):
             received = ReceivedRequest("POST", APPLY_EDITS, [("Content-Type", content_type)], body)
             self.assertEqual(Credentials([SECRET]).places(received), ["body"])

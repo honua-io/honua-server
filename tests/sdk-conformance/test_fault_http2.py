@@ -47,16 +47,19 @@ class UnreadReplyTests(unittest.TestCase):
         client_side, server_side = socket.socketpair()
         self.addCleanup(client_side.close)
         self.addCleanup(server_side.close)
-        is_full, was_sent, was_lost = threading.Event(), threading.Event(), threading.Event()
+        is_full, was_sent = threading.Event(), threading.Event()
+        was_lost = {1: threading.Event(), 3: threading.Event()}
 
         def reply(http2, stream):
             if stream.number == 3:
                 is_full.wait(WAIT_SECONDS)
             try:
-                http2.send_headers(stream, [(":status", "200")], is_last=stream.number == 3)
-                was_sent.set() if stream.number == 3 else http2.send_data(stream, bytes(64 * READ_SIZE))
+                http2.send_headers(stream, [(":status", "200")])
+                if stream.number == 1:
+                    http2.send_data(stream, bytes(64 * READ_SIZE))
+                was_sent.set()
             except OSError:
-                was_lost.set() if stream.number == 3 else None
+                was_lost[stream.number].set()
 
         threading.Thread(target=serve_http2, args=(server_side, reply), daemon=True).start()
         client = client_with_wide_windows()
@@ -66,7 +69,7 @@ class UnreadReplyTests(unittest.TestCase):
         threading.Timer(0.3, is_full.set).start()
         self.assertFalse(was_sent.wait(0.8))
         client_side.close()
-        self.assertTrue(was_lost.wait(WAIT_SECONDS))
+        self.assertTrue(was_lost[3].wait(WAIT_SECONDS))
         self.assertFalse(was_sent.is_set())
 
     def test_a_client_that_reads_nothing_can_still_give_up(self):
