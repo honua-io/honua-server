@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -175,26 +176,83 @@ public sealed class GpEnvironmentProbe
         try
         {
             using var process = new Process { StartInfo = startInfo };
+            var collector = new ProcessOutputDrain();
+            process.OutputDataReceived += collector.OnStdout;
+            process.ErrorDataReceived += collector.OnStderr;
             if (!process.Start())
             {
                 return null;
             }
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync();
-            var stderrTask = process.StandardError.ReadToEndAsync();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             if (!process.WaitForExit(timeoutMs))
             {
                 TryKillProcessTree(process);
                 return null;
             }
 
-            return Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(2))
-                ? stdoutTask.Result
-                : null;
+            return collector.WaitForStdout(TimeSpan.FromSeconds(2));
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or AggregateException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
         {
             return null;
+        }
+    }
+
+    private sealed class ProcessOutputDrain
+    {
+        private readonly object _gate = new();
+        private readonly StringBuilder _stdout = new();
+        private bool _hasLine;
+        private int _openStreams = 2;
+
+        public void OnStdout(object sender, DataReceivedEventArgs e) => Record(e.Data, _stdout);
+
+        public void OnStderr(object sender, DataReceivedEventArgs e) => Record(e.Data, null);
+
+        public string? WaitForStdout(TimeSpan timeout)
+        {
+            var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+            lock (_gate)
+            {
+                while (_openStreams > 0)
+                {
+                    var remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0 || !Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining)))
+                    {
+                        return null;
+                    }
+                }
+
+                return _stdout.ToString();
+            }
+        }
+
+        private void Record(string? line, StringBuilder? buffer)
+        {
+            lock (_gate)
+            {
+                if (line is null)
+                {
+                    _openStreams--;
+                    Monitor.PulseAll(_gate);
+                    return;
+                }
+
+                if (buffer is null)
+                {
+                    return;
+                }
+
+                if (_hasLine)
+                {
+                    buffer.Append('\n');
+                }
+
+                buffer.Append(line);
+                _hasLine = true;
+            }
         }
     }
 
