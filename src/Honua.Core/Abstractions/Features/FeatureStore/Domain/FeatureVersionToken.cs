@@ -33,7 +33,7 @@ public static class FeatureVersionToken
         var attributes = feature.Attributes;
         foreach (var field in resource.SchemaFields.Where(static field => field.Type == MetadataV2FieldType.Decimal))
         {
-            if (attributes.TryGetValue(field.Name, out var value) && TryReadDecimal(value, out var number))
+            if (attributes.TryGetValue(field.Name, out var value) && ReadExactDecimal(value) is { } number)
             {
                 attributes = attributes.SetItem(field.Name, number.ToString("G29", CultureInfo.InvariantCulture));
             }
@@ -42,7 +42,7 @@ public static class FeatureVersionToken
         return feature with { Attributes = attributes };
     }
 
-    private static bool TryReadDecimal(object? value, out decimal number)
+    private static decimal? ReadExactDecimal(object? value)
     {
         var text = value switch
         {
@@ -52,25 +52,33 @@ public static class FeatureVersionToken
             double or float or decimal or long or int => Convert.ToString(value, CultureInfo.InvariantCulture),
             _ => null
         };
-        number = 0;
         return text is not null
             && text.Count(char.IsAsciiDigit) <= ExactDecimalDigits
-            && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
-            && TryCountDecimalPlaces(text, out var decimalPlaces)
-            && decimalPlaces <= ExactDecimalDigits;
+            && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && CountDecimalPlaces(text) <= ExactDecimalDigits
+            ? number
+            : null;
     }
 
-    // False for an exponent that decimal parsing accepts and an integer cannot hold.
-    private static bool TryCountDecimalPlaces(string number, out long decimalPlaces)
+    // Null for an exponent that decimal parsing accepts and an integer cannot hold.
+    private static long? CountDecimalPlaces(string number)
     {
         var exponentAt = number.IndexOfAny(['e', 'E']);
         var mantissa = exponentAt < 0 ? number : number[..exponentAt];
         var pointAt = mantissa.IndexOf('.', StringComparison.Ordinal);
-        var exponent = 0;
-        var exponentIsReadable = exponentAt < 0
-            || int.TryParse(number.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out exponent);
-        decimalPlaces = (pointAt < 0 ? 0L : mantissa.Length - pointAt - 1) - exponent;
-        return exponentIsReadable;
+        var writtenPlaces = pointAt < 0 ? 0L : mantissa.Length - pointAt - 1;
+        if (exponentAt < 0)
+        {
+            return writtenPlaces;
+        }
+
+        return int.TryParse(
+            number.AsSpan(exponentAt + 1),
+            NumberStyles.AllowLeadingSign | NumberStyles.AllowTrailingWhite,
+            CultureInfo.InvariantCulture,
+            out var exponent)
+            ? writtenPlaces - exponent
+            : null;
     }
 
     private static Feature WithoutRepeatedId(Feature feature, MetadataV2Object resource)

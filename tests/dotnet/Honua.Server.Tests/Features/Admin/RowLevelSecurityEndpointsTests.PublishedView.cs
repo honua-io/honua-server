@@ -32,14 +32,7 @@ public sealed partial class RowLevelSecurityEndpointsTests
         Guid? maskPolicyId = null;
         try
         {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-                CREATE TABLE public.{view}_base (id integer PRIMARY KEY, category text, {MaskedViewColumn} text, geom geometry(Point, 4326));
-                INSERT INTO public.{view}_base VALUES
-                    (1, 'test', 'private one', ST_SetSRID(ST_Point(1, 1), 4326)),
-                    (2, 'sample', 'private two', ST_SetSRID(ST_Point(2, 2), 4326)),
-                    (3, 'test', 'private three', ST_SetSRID(ST_Point(3, 3), 4326));
-                CREATE VIEW public.{view} AS SELECT id, category, {MaskedViewColumn}, geom FROM public.{view}_base;
-                """);
+            await CreateViewAsync(view);
             var layer = await PublishViewAsync(admin, view);
             string[] reads =
             [
@@ -51,9 +44,7 @@ public sealed partial class RowLevelSecurityEndpointsTests
             caller.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.CategoryHeader, "test");
             foreach (var read in reads)
             {
-                var before = await ReadPropertiesAsync(caller, read);
-                before.Should().HaveCount(3, read);
-                before.Should().OnlyContain(static properties => CarriesMaskedColumn(properties), read);
+                await AssertReadsEverythingAsync(caller, read);
             }
 
             rowPolicyId = await CreatePolicyAsync(admin, view);
@@ -61,10 +52,7 @@ public sealed partial class RowLevelSecurityEndpointsTests
 
             foreach (var read in reads)
             {
-                var visible = await ReadPropertiesAsync(caller, read);
-                visible.Select(static properties => properties.GetProperty("category").GetString())
-                    .Should().Equal(["test", "test"], read);
-                visible.Should().OnlyContain(static properties => !CarriesMaskedColumn(properties), read);
+                await AssertReadsOnlyWhatThePoliciesAllowAsync(caller, read);
             }
         }
         finally
@@ -74,6 +62,30 @@ public sealed partial class RowLevelSecurityEndpointsTests
             await _fixture.Postgres.ExecuteDdlUnderLockAsync(
                 $"DROP VIEW IF EXISTS public.{view}; DROP TABLE IF EXISTS public.{view}_base;");
         }
+    }
+
+    private Task CreateViewAsync(string view) => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+        CREATE TABLE public.{view}_base (id integer PRIMARY KEY, category text, {MaskedViewColumn} text, geom geometry(Point, 4326));
+        INSERT INTO public.{view}_base VALUES
+            (1, 'test', 'private one', ST_SetSRID(ST_Point(1, 1), 4326)),
+            (2, 'sample', 'private two', ST_SetSRID(ST_Point(2, 2), 4326)),
+            (3, 'test', 'private three', ST_SetSRID(ST_Point(3, 3), 4326));
+        CREATE VIEW public.{view} AS SELECT id, category, {MaskedViewColumn}, geom FROM public.{view}_base;
+        """);
+
+    private static async Task AssertReadsEverythingAsync(HttpClient caller, string read)
+    {
+        var rows = await ReadPropertiesAsync(caller, read);
+        rows.Should().HaveCount(3, read);
+        rows.Should().OnlyContain(static properties => CarriesMaskedColumn(properties), read);
+    }
+
+    private static async Task AssertReadsOnlyWhatThePoliciesAllowAsync(HttpClient caller, string read)
+    {
+        var rows = await ReadPropertiesAsync(caller, read);
+        rows.Select(static properties => properties.GetProperty("category").GetString())
+            .Should().Equal(["test", "test"], read);
+        rows.Should().OnlyContain(static properties => !CarriesMaskedColumn(properties), read);
     }
 
     private async Task<PublishedLayerSummary> PublishViewAsync(HttpClient admin, string view)

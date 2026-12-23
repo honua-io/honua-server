@@ -62,13 +62,13 @@ public sealed class CorsConfigurationTests
     }
 
     [UnitTheory]
-    [InlineData(CorsConfiguration.DevelopmentPolicy, true)]
-    [InlineData(CorsConfiguration.ProductionPolicy, false)]
-    public async Task Policy_ExposesTheZarrStoreIdOfATileToOtherOrigins(string policyName, bool isDevelopment)
+    [InlineData(CorsConfiguration.DevelopmentPolicy)]
+    [InlineData(CorsConfiguration.ProductionPolicy)]
+    public async Task Policy_ExposesTheZarrStoreIdOfATileToOtherOrigins(string policyName)
     {
         var policy = await ResolvePolicyAsync(
             policyName,
-            isDevelopment,
+            isDevelopment: policyName == CorsConfiguration.DevelopmentPolicy,
             new Dictionary<string, string?>
             {
                 ["Cors:DevelopmentOrigins:0"] = "http://localhost:3000",
