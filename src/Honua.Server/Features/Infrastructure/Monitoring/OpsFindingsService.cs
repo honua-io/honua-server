@@ -163,9 +163,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             storeSources.Add(externalSource);
         }
 
-        return CreateEvaluation(now, findings,
-            BuildEvidencePosture(now, options, rollupDegraded, alertSource, storeSources, managedTargets))
-            with { UncheckedFindingIds = layerSourceDrift.UncheckedFindingIds };
+        var posture = BuildEvidencePosture(now, options, rollupDegraded, alertSource, storeSources, managedTargets);
+        return CreateEvaluation(now, findings, posture) with { UncheckedFindingIds = layerSourceDrift.UncheckedFindingIds };
     }
 
     private static OpsFindingsEvaluation CreateEvaluation(
