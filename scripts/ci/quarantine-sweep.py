@@ -358,6 +358,13 @@ def record_expired_runs(runs, versions, retention_cutoff):
     return recorded
 
 
+def publish_new_artifacts(run, artifacts, seen):
+    items = candidates(artifacts, seen).get(run['id'], [])
+    if items:
+        publish_run(run, items, seen)
+    return bool(items)
+
+
 def warn_about_runs_out_of_time(count):
     if count:
         print(f'::warning::The publication budget ran out; {count} source run(s) wait for the next sweep')
@@ -393,10 +400,7 @@ def sweep(checkpoint):
             continue
         recorded[identity] = run['updated_at']
         retained.update(item['id'] for item in artifacts)
-        items = candidates(artifacts, seen).get(run['id'], [])
-        if items:
-            publish_run(run, items, seen)
-            completed += 1
+        completed += publish_new_artifacts(run, artifacts, seen)
         seen.update(item['id'] for item in artifacts)
     # Keep an overlap for completions racing this sweep; deferred runs remain eligible.
     boundary = min([started, *deferred, *out_of_time])

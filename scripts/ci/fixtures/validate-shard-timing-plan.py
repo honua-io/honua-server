@@ -138,7 +138,8 @@ class SchedulingTests(unittest.TestCase):
                 (root / 'wrong-tier.timing.json').write_text(json.dumps(timing('A', index=1, filter=incorrect)))
                 (root / 'wrong-selection.timing.json').write_text(json.dumps(timing('A', index=2, filter=correct + '&FullyQualifiedName~Foreign')))
                 (root / 'wrong-slow.timing.json').write_text(json.dumps(timing('A', index=3, filter=correct.replace('Tier!=Slow', 'Tier=Fast'))))
-                samples = plan.observations(config(), root, now=NOW, catalog=catalog)
+                filters = {shard['shard_name']: plan.effective_filter(shard, catalog) for shard in config()['shards']}
+                samples = plan.usable_runs(config(), root, plan.RunCriteria(filters, NOW))
                 self.assertEqual(len(samples['A']), 1)
                 self.assertTrue(samples['A'][0]['timing'].endswith('good.timing.json'))
 

@@ -96,11 +96,11 @@ class RunCriteria(NamedTuple):
     max_age_days: int = 30
 
 
-def observations(config, directory, *, now=None, max_age_days=30, catalog=None):
+def observations(config, directory, now=None):
     """The usable runs of full CI."""
-    catalog = load_catalog() if catalog is None else catalog
+    catalog = load_catalog()
     filters = {shard['shard_name']: effective_filter(shard, catalog) for shard in config['shards']}
-    return usable_runs(config, directory, RunCriteria(filters, now or datetime.now(timezone.utc), max_age_days))
+    return usable_runs(config, directory, RunCriteria(filters, now or datetime.now(timezone.utc)))
 
 
 def pull_request_observations(config, directory, now=None):
