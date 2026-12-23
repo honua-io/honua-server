@@ -31,6 +31,8 @@ internal sealed partial class OgcFeaturesGeometryServices
     private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create(RingOrientationOption.DoNotModify);
     private WKBReader? _wkbReader;
     private WKBReader DefaultReader => _wkbReader ??= new WKBReader();
+    private WKBReader? _packedLineReader;
+    private WKBReader PackedLineReader => _packedLineReader ??= new WKBReader(PackedLineServices);
 
     public OgcFeaturesGeometryServices(
         IGeometryService geometryService,

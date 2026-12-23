@@ -20,7 +20,6 @@ internal sealed partial class OgcFeaturesGeometryServices
     private static readonly NtsGeometryServices DefaultServices = NtsGeometryServices.Instance;
     private static readonly NtsGeometryServices PackedLineServices = new(
         PackedCoordinateSequenceFactory.DoubleFactory, DefaultServices.DefaultPrecisionModel, DefaultServices.DefaultSRID);
-    private WKBReader? _packedLineReader;
 
     private WKBReader SelectShapeReader(ReadOnlySpan<byte> wkb)
     {
@@ -32,7 +31,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         }
 
         // Lines are read by index. Polygon orientation checks also access Coordinate objects.
-        return _packedLineReader ??= new WKBReader(PackedLineServices);
+        return PackedLineReader;
     }
 
     internal void WriteWkbGeometry(
