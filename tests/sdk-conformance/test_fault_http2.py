@@ -17,7 +17,7 @@ from unittest import mock
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
-from h2.events import RequestReceived
+from h2.events import DataReceived, RequestReceived, StreamEnded
 from h2.settings import SettingCodes
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -27,6 +27,7 @@ from http2 import PREFACE, Call, opens_with_http2, serve_http2  # noqa: E402
 from request_log import READ_SIZE, ReceivedRequest  # noqa: E402
 
 WAIT_SECONDS = 10
+SMALL_BUFFER = 4096
 
 
 def client_with_wide_windows():
@@ -40,6 +41,17 @@ def client_with_wide_windows():
 def get(client, stream_id):
     client.send_headers(
         stream_id, [(":method", "GET"), (":scheme", "http"), (":authority", "test"), (":path", "/")], end_stream=True)
+
+
+def connected_over_tcp(test):
+    """A client and a server side, of which the server side has room for little that is not yet received."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    test.addCleanup(listener.close)
+    client_side = socket.create_connection(listener.getsockname())
+    test.addCleanup(client_side.close)
+    server_side, _ = listener.accept()
+    server_side.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SMALL_BUFFER)
+    return client_side, server_side
 
 
 class UnreadReplyTests(unittest.TestCase):
@@ -71,6 +83,30 @@ class UnreadReplyTests(unittest.TestCase):
         client_side.close()
         self.assertTrue(was_lost[3].wait(WAIT_SECONDS))
         self.assertFalse(was_sent.is_set())
+
+    def test_replies_that_are_sent_at_the_same_time_arrive_whole(self):
+        client_side, server_side = connected_over_tcp(self)
+        client_side.settimeout(WAIT_SECONDS)
+
+        def reply(http2, stream):
+            http2.send_headers(stream, [(":status", "200")])
+            http2.send_data(stream, bytes([stream.number]) * (16 * READ_SIZE))
+            http2.end_stream(stream, [])
+
+        threading.Thread(target=serve_http2, args=(server_side, reply), daemon=True).start()
+        client = client_with_wide_windows()
+        replies = {number: b"" for number in (1, 3, 5, 7)}
+        for number in replies:
+            get(client, number)
+        client_side.sendall(client.data_to_send())
+        unfinished = set(replies)
+        while unfinished:
+            for event in client.receive_data(client_side.recv(READ_SIZE)):
+                if isinstance(event, DataReceived):
+                    replies[event.stream_id] += event.data
+                if isinstance(event, StreamEnded):
+                    unfinished.remove(event.stream_id)
+        self.assertEqual(replies, {number: bytes([number]) * (16 * READ_SIZE) for number in replies})
 
     def test_a_client_that_reads_nothing_can_still_give_up(self):
         """The reply fills the buffers of the connection, so the proxy waits to send while the client resets the stream."""
@@ -119,12 +155,7 @@ class ClosingTests(unittest.TestCase):
 
 class ResetTests(unittest.TestCase):
     def test_a_reset_reaches_a_client_that_has_left_a_reply_unread(self):
-        listener = socket.create_server(("127.0.0.1", 0))
-        self.addCleanup(listener.close)
-        client_side = socket.create_connection(listener.getsockname())
-        self.addCleanup(client_side.close)
-        server_side, _ = listener.accept()
-        server_side.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, READ_SIZE)
+        client_side, server_side = connected_over_tcp(self)
 
         def reply(http2, stream):
             if stream.number == 3:
