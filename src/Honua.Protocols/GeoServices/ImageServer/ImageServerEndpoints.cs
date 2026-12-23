@@ -273,6 +273,7 @@ internal static class ImageServerEndpoints
     {
         (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/keyProperties", KeyPropertiesGetByService) : group.MapGet("/keyProperties", KeyPropertiesGet))
             .WithRouteMeta(scope, new() { Name = "GetKeyProperties", DisplayName = "Get Key Properties", Summary = "Get raster key properties", Description = "ArcGIS ImageServer keyProperties contract. Returns per-band properties, data type, band count, and NoData for the layer's primary raster.", ServiceDescription = "" }).Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType).Produces(404);
+        // Client SDKs request keyProperties and legend by POST; without these mirrors they receive a 405.
         (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/keyProperties", KeyPropertiesPostByService) : group.MapPost("/keyProperties", KeyPropertiesPost))
             .WithRouteMeta(scope, new() { Name = "GetKeyPropertiesPost", ServiceName = "GetKeyPropertiesByServicePost", DisplayName = "Get Key Properties (POST)", Summary = "Get raster key properties using POST", Description = "POST equivalent of the ArcGIS ImageServer keyProperties endpoint", ServiceDescription = "" }).Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType).Produces(404);
         (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/legend", GetLegendByService) : group.MapGet("/legend", GetLegend))
@@ -285,6 +286,7 @@ internal static class ImageServerEndpoints
             .WithRouteMeta(scope, new() { Name = "GetImageServerColormap", DisplayName = "Get Image Server Colormap", Summary = "Get the active renderer's colormap", Description = "Returns the Esri-shaped colormap resource ([value, r, g, b] stops) when the renderingRule resolves a colormap; returns a not-available response otherwise", ServiceDescription = "" }).ProducesJson<ColormapResourceResponse>();
         (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/colormap", GetColormapPostByService) : group.MapPost("/colormap", GetColormapPost))
             .WithRouteMeta(scope, new() { Name = "GetImageServerColormapPost", ServiceName = "GetImageServerColormapByServicePost", DisplayName = "Get Image Server Colormap (POST)", Summary = "Get the active renderer's colormap using POST", Description = "POST equivalent of the ImageServer colormap resource" }).ProducesJson<ColormapResourceResponse>();
+        // The raster-function analyzer stays unexposed: /computeClass is not part of the ImageServer contract.
         (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/computeClassStatistics", ComputeClassStatisticsGetByService) : group.MapGet("/computeClassStatistics", ComputeClassStatisticsGet))
             .WithRouteMeta(scope, new() { Name = "ImageServerComputeClassStatisticsGet", DisplayName = "Compute Class Statistics (GET)", Summary = "Compute class statistics signatures", Description = "ArcGIS ImageServer computeClassStatistics contract. Requires classDescriptions; returns per-class count, per-band mean, band summaries, and a covariance signature computed over each class training AOI.", ServiceDescription = "" }).ProducesJsonOrNotImplemented<ComputeClassStatisticsResponse>();
         (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/computeClassStatistics", ComputeClassStatisticsPostByService) : group.MapPost("/computeClassStatistics", ComputeClassStatisticsPost))
@@ -301,6 +303,7 @@ internal static class ImageServerEndpoints
 
     private static void MapMetadataResourceRoutes(RouteGroupBuilder group, ImageServerRouteScope scope)
     {
+        // Client SDKs hydrate these read-only resources by GET or by POST.
         (scope == ImageServerRouteScope.ServiceId ? group.MapGet("/statistics", GetStatisticsResourceByService) : group.MapGet("/statistics", GetStatisticsResource))
             .WithRouteMeta(scope, new() { Name = "GetImageServerStatistics", DisplayName = "Get Raster Statistics", Summary = "Get per-band raster statistics", Description = "Returns Esri-shaped per-band statistics for the layer's primary raster or resolved mosaic", ServiceDescription = "" }).ProducesJson<StatisticsResourceResponse>();
         (scope == ImageServerRouteScope.ServiceId ? group.MapPost("/statistics", GetStatisticsResourcePostByService) : group.MapPost("/statistics", GetStatisticsResourcePost))

@@ -5,9 +5,8 @@ using System.Globalization;
 using System.Text;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
-using Honua.Routing.Features.Routing.Providers;
 
-namespace Honua.Server.Tests.Routing;
+namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed class MockRoutingProvider : IRoutingProvider
 {

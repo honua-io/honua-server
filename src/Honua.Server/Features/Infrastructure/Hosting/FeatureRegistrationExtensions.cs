@@ -206,7 +206,7 @@ internal static class FeatureRegistrationExtensions
         services.AddPrintingTools();
 #endif
         services.AddGeoprocessing(configuration);
-        // Routing subsystem: selects the routing provider via
+        // Routing subsystem: selects pgRouting or the mock provider via
         // Routing:Provider. The GeoServices NAServer adapter consumes IRoutingProvider.
         Honua.Routing.Features.Routing.ServiceCollectionExtensions.AddRouting(services, configuration);
         // Job-orchestration substrate (queue + log store) used by AddGeoprocessing.
