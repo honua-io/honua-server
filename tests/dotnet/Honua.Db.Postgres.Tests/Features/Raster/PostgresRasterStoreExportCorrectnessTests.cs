@@ -190,21 +190,17 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     [InlineData("16BUI", "65535", "ARRAY[ARRAY[0, 120], ARRAY[255, 65535]]", "{{1,120},{255,NULL}}")]
     [InlineData("16BSI", "NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
     [InlineData("32BF", "NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
-    public async Task ExportMosaicAsync_SamplesInsideTheByteRange_KeepsValidBlackAndWhiteOpaque(
+    public async Task ExportImageAsync_SamplesInsideTheByteRange_KeepsValidBlackAndWhiteOpaque(
         string pixelType, string noData, string values, string expected)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
         {
             var grid = new RasterGrid($"'{pixelType}'::text, 0, {noData}", $"{values}::double precision[][]");
-            long[] rasterIds =
-            [
-                await InsertGridRasterAsync(schemaName, "byte-range", grid),
-                await InsertGridRasterAsync(schemaName, "byte-range-copy", grid),
-            ];
+            var rasterId = await InsertGridRasterAsync(schemaName, "byte-range", grid);
 
-            var exported = await CreateStore(schemaName).ExportMosaicAsync(
-                LayerId, rasterIds, RasterMergeStrategy.Newest, new RasterQuery { OutputFormat = RasterFormat.PNG });
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
 
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
