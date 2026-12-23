@@ -4,22 +4,17 @@
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Shared.Models;
-using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Middleware;
-using Honua.Infrastructure.Security;
-using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Protocols.GeoServices.NAServer;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
