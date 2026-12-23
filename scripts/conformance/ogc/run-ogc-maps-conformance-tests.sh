@@ -16,7 +16,11 @@ RESULTS_DIR="ogc-maps-results"
 CONFIGURATION="Release"
 VERBOSE=false
 
-TEST_PROJECT="tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj"
+TEST_PROJECTS=(
+    tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj
+    tests/dotnet/Honua.Protocols.OgcApi.ComponentTests/Honua.Protocols.OgcApi.ComponentTests.csproj
+    tests/dotnet/Honua.Protocols.OgcApi.UnitTests/Honua.Protocols.OgcApi.UnitTests.csproj
+)
 TEST_FILTER="FullyQualifiedName~OgcMapsConformanceTests|FullyQualifiedName~OgcMapsBasicTests|FullyQualifiedName~OgcMapsConformanceHandlerTests"
 
 usage() {
@@ -64,65 +68,57 @@ fi
 
 mkdir -p "$RESULTS_DIR"
 
-TRX_FILE="$RESULTS_DIR/ogc-maps-conformance.trx"
 LOG_FILE="$RESULTS_DIR/ogc-maps-conformance.log"
 SUMMARY_FILE="$RESULTS_DIR/ogc-maps-summary.md"
 
-rm -f "$TRX_FILE" "$LOG_FILE" "$SUMMARY_FILE"
+rm -f "$RESULTS_DIR"/*.trx "$LOG_FILE" "$SUMMARY_FILE"
 
 echo -e "${BLUE}OGC API - Maps Conformance Tests${NC}"
 echo "================================="
 
-set +e
-dotnet test "$TEST_PROJECT" \
-    --configuration "$CONFIGURATION" \
-    --filter "$TEST_FILTER" \
-    --results-directory "$RESULTS_DIR" \
-    --logger "trx;LogFileName=$(basename "$TRX_FILE")" \
-    > "$LOG_FILE" 2>&1
-TEST_EXIT_CODE=$?
-set -e
+TEST_EXIT_CODE=0
+for project in "${TEST_PROJECTS[@]}"; do
+    dotnet test "$project" \
+        --configuration "$CONFIGURATION" \
+        --filter "$TEST_FILTER" \
+        --results-directory "$RESULTS_DIR" \
+        --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
+        >> "$LOG_FILE" 2>&1 || TEST_EXIT_CODE=$?
+done
 
 if [[ "$VERBOSE" == "true" ]]; then
     cat "$LOG_FILE"
 fi
-
-if [[ ! -f "$TRX_FILE" ]]; then
-    ALT_TRX=$(find "$RESULTS_DIR" -maxdepth 2 -type f -name "*.trx" | sort | tail -n 1 || true)
-    if [[ -n "$ALT_TRX" ]]; then
-        TRX_FILE="$ALT_TRX"
-    fi
-fi
-
-extract_counter() {
-    local line="$1"
-    local counter="$2"
-    local value
-    value=$(printf "%s\n" "$line" | sed -n "s/.* ${counter}=\"\\([0-9]\\+\\)\".*/\\1/p")
-    if [[ -n "$value" ]]; then
-        printf "%s\n" "$value"
-    else
-        printf "0\n"
-    fi
-}
 
 TOTAL_TESTS=0
 PASSED_TESTS=0
 FAILED_TESTS=0
 SKIPPED_TESTS=0
 
-if [[ -f "$TRX_FILE" ]]; then
-    COUNTERS_LINE=$(grep -m1 "<Counters " "$TRX_FILE" || true)
-    if [[ -n "$COUNTERS_LINE" ]]; then
-        TOTAL_TESTS=$(extract_counter "$COUNTERS_LINE" "total")
-        PASSED_TESTS=$(extract_counter "$COUNTERS_LINE" "passed")
-        FAILED_TESTS=$(extract_counter "$COUNTERS_LINE" "failed")
-        SKIPPED_TESTS=$(extract_counter "$COUNTERS_LINE" "notExecuted")
-        if [[ "$SKIPPED_TESTS" == "0" ]]; then
-            SKIPPED_TESTS=$(extract_counter "$COUNTERS_LINE" "skipped")
-        fi
+counter() {
+    sed -n "s/.*<Counters.* $2=\"\([0-9]\+\)\".*/\1/p" "$1" | head -n 1
+}
+
+for project in "${TEST_PROJECTS[@]}"; do
+    trx="$RESULTS_DIR/$(basename "$project" .csproj).trx"
+    total=0
+    if [[ -f "$trx" ]]; then
+        total=$(counter "$trx" total)
+        total=${total:-0}
     fi
-fi
+    if [[ "$total" -eq 0 ]]; then
+        echo -e "${RED}No conformance tests were executed in $project${NC}"
+        [[ "$TEST_EXIT_CODE" -ne 0 ]] || TEST_EXIT_CODE=1
+        continue
+    fi
+    passed=$(counter "$trx" passed)
+    failed=$(counter "$trx" failed)
+    executed=$(counter "$trx" executed)
+    TOTAL_TESTS=$((TOTAL_TESTS + total))
+    PASSED_TESTS=$((PASSED_TESTS + passed))
+    FAILED_TESTS=$((FAILED_TESTS + failed))
+    SKIPPED_TESTS=$((SKIPPED_TESTS + total - executed))
+done
 
 if [[ "$TOTAL_TESTS" -gt 0 ]]; then
     SUCCESS_RATE=$(awk -v p="$PASSED_TESTS" -v t="$TOTAL_TESTS" 'BEGIN { printf "%.1f", (p/t)*100 }')
@@ -133,10 +129,10 @@ fi
 {
     echo "# OGC API - Maps Conformance Summary"
     echo
-    echo "- Test project: \`$TEST_PROJECT\`"
+    echo "- Test projects: \`${TEST_PROJECTS[*]}\`"
     echo "- Configuration: \`$CONFIGURATION\`"
     echo "- Filter: \`$TEST_FILTER\`"
-    echo "- TRX: \`$TRX_FILE\`"
+    echo "- TRX: \`$RESULTS_DIR/*.trx\`"
     echo "- Raw log: \`$LOG_FILE\`"
     echo
     echo "## Results"
@@ -160,11 +156,6 @@ echo "Raw test log saved to: $LOG_FILE"
 if [[ "$TEST_EXIT_CODE" -ne 0 ]]; then
     echo -e "${RED}OGC API - Maps conformance tests failed${NC}"
     exit "$TEST_EXIT_CODE"
-fi
-
-if [[ "$TOTAL_TESTS" -eq 0 ]]; then
-    echo -e "${RED}No conformance tests were executed${NC}"
-    exit 1
 fi
 
 if [[ "$FAILED_TESTS" -ne 0 ]]; then
