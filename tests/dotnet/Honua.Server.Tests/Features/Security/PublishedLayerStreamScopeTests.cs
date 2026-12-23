@@ -80,6 +80,36 @@ public sealed class PublishedLayerStreamScopeTests(PublishedLayerScopeMatrixFixt
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/streaming/features")]
+    [InlineData("serviceId=test&layers=0")]
+    [InlineData("layers=0")]
+    public async Task Stream_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed(string primaryLayer)
+    {
+        const string Stream = "/api/v1/streaming/features?mode=delta&";
+        var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            using var visitor = fixture.App.CreateClient();
+            visitor.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+
+            using var refused = await visitor.GetAsync(Stream + primaryLayer, HttpCompletionOption.ResponseHeadersRead);
+            using var served = await visitor.GetAsync(
+                Stream + $"serviceId={PublishedLayerScopeMatrixFixture.FilteredService}&layers={PublishedLayerScopeMatrixFixture.FilteredIndex}",
+                HttpCompletionOption.ResponseHeadersRead);
+
+            refused.StatusCode.Should().BeOneOf(
+                System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.NotFound);
+            served.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+            fixture.ShowLayersToBackgroundWork();
+        }
+    }
+
     private static async Task<string> ReadThroughAsync(StreamReader reader, string marker, CancellationToken cancellationToken)
     {
         var text = new StringBuilder();

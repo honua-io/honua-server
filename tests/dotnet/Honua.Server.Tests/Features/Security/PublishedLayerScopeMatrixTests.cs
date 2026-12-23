@@ -3,17 +3,24 @@
 
 using System.IO.Compression;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Grpc.Core;
+using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Security;
@@ -225,6 +232,122 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         var names = response.Features.Select(static feature => feature.Attributes["name"].StringValue).ToArray();
         names.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow);
         names.Count(static name => name == PublishedLayerScopeMatrixFixture.HiddenRow).Should().Be(hiddenRows);
+    }
+
+    // The visitor is not signed in. Only the services of the filtered layer admit anyone; the others admit no one but the owner.
+    [IntegrationTheory]
+    [Protocol(
+        TestProtocols.FeatureServer, TestProtocols.MapServer, TestProtocols.ODataV4, TestProtocols.Stac, TestProtocols.Wfs20,
+        TestProtocols.Wms13, TestProtocols.Wmts10, TestProtocols.OgcApiFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /odata/Features({layerId})")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [InlineData(Rest + "/query?where=1%3D1&outFields=name&f=json")]
+    [InlineData("/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=name&f=json")]
+    [InlineData("/rest/services/{service}/MapServer/identify?f=json&tolerance=40&layers=all:{layer}&" + MapExtent)]
+    [InlineData(Items + "&f=json")]
+    [InlineData("/odata/Features({layer})?$top=1000")]
+    [InlineData("/stac/collections/pub-stac-0{suffix}/items?limit=1000")]
+    [InlineData(Wfs)]
+    [InlineData("/ogc/services/{service}/wms?LAYERS={service}:Test_Layer&QUERY_LAYERS={service}:Test_Layer&" + FeatureInfo)]
+    [InlineData("/ogc/services/{service}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0")]
+    [InlineData("/ogc/tiles/collections/pub-layer-0{suffix}/tiles/WebMercatorQuad/8/99/40?f=mvt")]
+    public async Task Layer_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed(string url)
+    {
+        var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
+        try
+        {
+            using var owner = fixture.App.CreateAdminClient();
+            using var visitor = fixture.App.CreateClient();
+            using var served = await owner.GetAsync(fixture.Address(url, LayerView.Unfiltered));
+            served.IsSuccessStatusCode.Should().BeTrue("the owner may read the layer and fills any cache first");
+
+            using var refused = await visitor.GetAsync(fixture.Address(url, LayerView.Unfiltered));
+            using var other = await visitor.GetAsync(fixture.Address(url, LayerView.Filtered));
+
+            var answer = await refused.Content.ReadAsStringAsync();
+            (refused.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound
+                || answer.Contains("\"code\":499", StringComparison.Ordinal)
+                || answer.Contains("ExceptionReport", StringComparison.Ordinal)).Should().BeTrue("{0}: {1}", refused.StatusCode, answer);
+            answer.Should().NotContain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            (await PublishedLayerScopeMatrixFixture.ReadBodyAsync(other)).Should().NotContain("\"error\"")
+                .And.NotContain("ExceptionReport").And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task GrpcQuery_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed()
+    {
+        var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
+        try
+        {
+            using var visitor = new FeatureServiceGrpcClient(fixture.App);
+            Task<string[]> NamesAsync(string service, int layer) => QueryNamesAsync(visitor, service, layer);
+
+            var primary = () => NamesAsync(WebAppFixture.TestServiceId, 0);
+
+            (await primary.Should().ThrowAsync<RpcException>()).Which.StatusCode
+                .Should().BeOneOf(StatusCode.Unauthenticated, StatusCode.PermissionDenied, StatusCode.NotFound);
+            (await NamesAsync(PublishedLayerScopeMatrixFixture.FilteredService, PublishedLayerScopeMatrixFixture.FilteredIndex))
+                .Should().Equal(PublishedLayerScopeMatrixFixture.ShownRow);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    private static async Task<string[]> QueryNamesAsync(FeatureServiceGrpcClient client, string service, int layer)
+    {
+        var response = await client.Service.QueryFeaturesAsync(
+            new Proto.QueryFeaturesRequest { ServiceId = service, LayerId = layer, Where = "1=1", OutFields = { "name" } },
+            client.Headers);
+        return [.. response.Features.Select(static feature => feature.Attributes["name"].StringValue)];
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Mcp)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeaturesTool_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed()
+    {
+        fixture.RestrictUnfilteredLayerTo("dataset-owner");
+        try
+        {
+            var primary = () => QueryThroughToolAsync(WebAppFixture.TestServiceId, 0, "analyst");
+
+            await primary.Should().ThrowAsync<Exception>();
+            (await QueryThroughToolAsync(PublishedLayerScopeMatrixFixture.FilteredService, PublishedLayerScopeMatrixFixture.FilteredIndex, "analyst"))
+                .Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            (await QueryThroughToolAsync(WebAppFixture.TestServiceId, 0, "dataset-owner"))
+                .Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow, "a caller with the role may read the same layer");
+        }
+        finally
+        {
+            fixture.RestrictUnfilteredLayerTo(null);
+        }
+    }
+
+    private async Task<string> QueryThroughToolAsync(string serviceId, int serviceLayerIndex, string role)
+    {
+        using var scope = fixture.App.Services.CreateScope();
+        _ = new SchemaContext { CurrentSchema = fixture.App.CurrentSchema };
+        var context = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, role), new Claim(ClaimTypes.Role, role)], "Test")),
+        };
+        var result = await new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance).InvokeAsync(
+            context, JsonSerializer.SerializeToElement(new { serviceId, serviceLayerIndex, limit = 1000 }), CancellationToken.None);
+        return result.StructuredContent?.GetRawText() ?? "";
     }
 
     private async Task<string> ReadAsync(string template, LayerView view)
