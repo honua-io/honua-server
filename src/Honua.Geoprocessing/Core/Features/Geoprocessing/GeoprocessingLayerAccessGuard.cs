@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Validation;
@@ -173,8 +174,17 @@ internal sealed class GeoprocessingLayerAccessGuard
         int layerId,
         CancellationToken cancellationToken)
     {
-        var result = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(
-            context, layerId, requiredProtocol: null, cancellationToken).ConfigureAwait(false);
+        LayerValidationHelpers.LayerReadAccessResult result;
+        try
+        {
+            result = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(
+                context, layerId, requiredProtocol: null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PublishedLayerNotNamedException)
+        {
+            // Which layer the job reads through is decided by JobInputLayerBinder. This gate asks whether there is one.
+            result = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        }
 
         if (!result.NotFound && result.Decision.IsAllowed)
         {

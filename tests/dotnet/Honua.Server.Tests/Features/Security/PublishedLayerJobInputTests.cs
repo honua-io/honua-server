@@ -1,0 +1,231 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
+using Honua.Geoprocessing;
+using Honua.Geoprocessing.Execution;
+using Honua.Infrastructure.Security;
+using Honua.Db.Postgres.Features.Geoprocessing;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Security;
+
+// Each case submits a job through the job service and then runs the job it recorded against the database.
+[Collection("Database")]
+[Protocol(TestProtocols.Infrastructure)]
+[Operation(Operations.Query)]
+public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture fixture)
+    : IClassFixture<PublishedLayerScopeMatrixFixture>
+{
+    private const string SourceProcess = "conversion.feature-project";
+    private const string DatasetNumber = "0";
+    private const string OwnerRole = "dataset-owner";
+    private const string UnfilteredLayer = WebAppFixture.TestServiceId + "/0";
+    private const string FilteredLayer = PublishedLayerScopeMatrixFixture.FilteredService + "/41";
+
+    [IntegrationTheory]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    [InlineData(DatasetNumber, "admin", true)]
+    [InlineData(FilteredLayer, "admin", false)]
+    [InlineData(FilteredLayer, "analyst", false)]
+    [InlineData(UnfilteredLayer, "analyst", true)]
+    public async Task SubmitJob_InputLayer_JobReadsThatLayer(string layer, string role, bool readsHiddenRow)
+    {
+        fixture.ShowLayersToBackgroundWork();
+
+        var names = await RunAsync(await SubmitAsync(layer, role));
+
+        names.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow);
+        names.Contains(PublishedLayerScopeMatrixFixture.HiddenRow).Should().Be(readsHiddenRow);
+        names.Length.Should().Be(readsHiddenRow ? (int)fixture.AllRows : 1);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task SubmitJob_UnnamedInputOfLayersWithDifferentFilters_IsRefused()
+    {
+        fixture.ShowLayersToBackgroundWork();
+
+        var submit = () => SubmitAsync(DatasetNumber, "analyst");
+
+        (await submit.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("service/layer number");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task SubmitJob_UnnamedInputGrantedThroughOneLayer_JobReadsThatLayer()
+    {
+        fixture.RestrictUnfilteredLayerTo(OwnerRole);
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+
+            var names = await RunAsync(await SubmitAsync(DatasetNumber, "analyst"));
+            var throughTheOtherLayer = () => SubmitAsync(UnfilteredLayer, "analyst");
+
+            names.Should().Equal(PublishedLayerScopeMatrixFixture.ShownRow);
+            await throughTheOtherLayer.Should().ThrowAsync<GeoprocessingAuthorizationException>();
+        }
+        finally
+        {
+            fixture.RestrictUnfilteredLayerTo(null);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task SubmitJob_DifferentLayersOfOneDataset_AreDifferentRequests()
+    {
+        fixture.ShowLayersToBackgroundWork();
+
+        var filtered = await SubmitAsync(FilteredLayer, "admin");
+        var unfiltered = await SubmitAsync(UnfilteredLayer, "admin");
+
+        // A retry with the same idempotency key is matched by this fingerprint.
+        filtered.Audit.RequestFingerprint.Should().NotBe(unfiltered.Audit.RequestFingerprint);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task SubmitJob_LayerNamedOnceAndNumberedOnce_IsRefused()
+    {
+        fixture.ShowLayersToBackgroundWork();
+
+        var submit = () => SubmitAsync(
+            "admin",
+            "analytics.spatial-join",
+            new Dictionary<string, string> { ["layerId"] = FilteredLayer, ["joinLayerId"] = DatasetNumber });
+
+        (await submit.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("through one layer");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task ExecuteJob_InputLayerNoLongerPublished_ReadsNothing()
+    {
+        fixture.ShowLayersToBackgroundWork();
+        var job = await SubmitAsync(FilteredLayer, "analyst");
+        var submitter = job.Audit.SubmitterSecurityContext!;
+        var withdrawn = job with
+        {
+            Audit = job.Audit with
+            {
+                SubmitterSecurityContext = submitter with
+                {
+                    InputLayers = [.. submitter.InputLayers!.Select(static input => input with { LayerId = "withdrawn" })],
+                },
+            },
+        };
+
+        var result = await ExecuteAsync(withdrawn, new List<string>());
+
+        result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
+    }
+
+    private Task<ExecutionJobRecord> SubmitAsync(string layer, string role)
+        => SubmitAsync(role, SourceProcess, new Dictionary<string, string> { ["layerId"] = layer, ["targetSrid"] = "3857" });
+
+    private async Task<ExecutionJobRecord> SubmitAsync(string role, string processId, Dictionary<string, string> inputs)
+    {
+        var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
+        authorization
+            .EvaluateAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+        var approval = Substitute.For<IOperatorApprovalEvaluator>();
+        approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>()).Returns(ApprovalRequirement.NotRequired());
+        var jobs = Substitute.For<IExecutionJobStore>().WithTrySet();
+        jobs.TryCreateAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>()).Returns(true);
+        var service = new GeoprocessingJobService(
+            Substitute.For<IUniversalProgressStore>(),
+            [],
+            authorization,
+            approval,
+            new BuiltInProcessCatalog(),
+            NullLogger<GeoprocessingJobService>.Instance,
+            Options(),
+            jobs,
+            Substitute.For<IJobQueue>(),
+            layerAccessAuthorizer: fixture.App.GetService<ILayerAccessAuthorizer>(),
+            serviceScopeFactory: fixture.App.GetService<IServiceScopeFactory>(),
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "submitter"), new Claim(ClaimTypes.NameIdentifier, "submitter"), new Claim(ClaimTypes.Role, role)],
+            "Test"));
+        return await service.SubmitJobAsync(
+            new AnalysisPlan
+            {
+                PlanId = "layer-input",
+                IntentId = "layer-input",
+                Steps =
+                [
+                    new AnalysisPlanStep
+                    {
+                        StepId = "read",
+                        Kind = AnalysisPlanStepKind.Geoprocess,
+                        ProcessId = processId,
+                        Inputs = inputs,
+                    },
+                ],
+            },
+            null,
+            principal);
+    }
+
+    private async Task<string[]> RunAsync(ExecutionJobRecord job)
+    {
+        var artifacts = new List<string>();
+        var result = await ExecuteAsync(job, artifacts);
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        var artifact = artifacts.Should().ContainSingle().Which;
+        using var features = JsonDocument.Parse(Convert.FromBase64String(artifact[(artifact.IndexOf(',') + 1)..]));
+        return
+        [
+            .. features.RootElement.GetProperty("features").EnumerateArray()
+                .Select(static feature => feature.GetProperty("properties").TryGetProperty("name", out var name) ? name.GetString() ?? "" : ""),
+        ];
+    }
+
+    private async Task<JobExecutionResult> ExecuteAsync(ExecutionJobRecord job, List<string> artifacts)
+    {
+        await using var services = new ServiceCollection()
+            .AddSingleton<IDagFeatureSource>(new HonuaLayerDagSource(
+                fixture.App.GetService<IStreamingFeatureStore>(), fixture.App.GetService<IMetadataV2GraphProvider>()))
+            .BuildServiceProvider();
+        var executor = new LayerFeatureProjectExecutor(
+            services.GetRequiredService<IServiceScopeFactory>(), Options(), NullLogger<LayerFeatureProjectExecutor>.Instance);
+        var context = Substitute.For<IJobExecutionContext>();
+        context.When(target => target.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => artifacts.Add(call.ArgAt<string>(0)));
+        using var scope = JobSecurityScope.Begin(job.Audit.SubmitterSecurityContext);
+        return await executor.ExecuteAsync(job with { Status = ExecutionJobStatus.Running }, context, CancellationToken.None);
+    }
+
+    private static IOptionsMonitor<GeoprocessingExecutorOptions> Options()
+    {
+        var options = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();
+        options.CurrentValue.Returns(new GeoprocessingExecutorOptions());
+        return options;
+    }
+}

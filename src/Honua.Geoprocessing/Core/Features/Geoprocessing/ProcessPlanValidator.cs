@@ -261,6 +261,12 @@ internal static partial class ProcessPlanValidator
                     continue;
                 }
 
+                if (spec is { ValueType: ProcessParameterValueType.LayerId, LayerAccess: ProcessLayerAccess.Read }
+                    && JobInputLayerBinder.IsLayerName(inputValue))
+                {
+                    continue;
+                }
+
                 if (!IsValidForType(inputValue, spec.ValueType, out var typeErrorDetail))
                 {
                     violations.Add(new GeoprocessingValidationFailure
@@ -2790,7 +2796,7 @@ internal static partial class ProcessPlanValidator
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId)
                     || layerId < 0)
                 {
-                    errorDetail = $"expected non-negative integer layer identifier, got '{value}'";
+                    errorDetail = $"expected a layer number or a published layer as 'service/layer number', got '{value}'";
                     return false;
                 }
                 return true;
