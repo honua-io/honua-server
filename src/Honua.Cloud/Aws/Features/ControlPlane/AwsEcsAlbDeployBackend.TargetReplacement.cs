@@ -63,15 +63,87 @@ internal sealed partial class AwsEcsAlbDeployBackend
         return observation with { UpdatedDeployParameters = parameters };
     }
 
-    // Carrying the parameters also keeps the start time of a target replacement that spans this reading.
-    private DeployObservation ObserveUnsettledService(WorkflowOperationRecord operation, DeployObservation observation)
+    private static bool IsStartingFromZeroTasks(DeployOperationSpec spec, AwsEcsServiceState canaryServiceState)
+        => !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
+           DistinctStableService(spec) is not null &&
+           canaryServiceState.RunningCount == 0 &&
+           canaryServiceState.PendingCount == 0 &&
+           canaryServiceState.DesiredCount > 0;
+
+    private static bool ShouldObserveZeroTrafficTaskDefinition(
+        WorkflowOperationRecord operation, AwsAlbWeightSummary albWeights, AwsEcsServiceState serviceState)
+        => !ReleaseImageDigest.IsImmutable(operation.Deploy!.DesiredRevision) &&
+           albWeights.MatchesExpectedShare(0) &&
+           serviceState.DesiredCount > 0 &&
+           operation.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling;
+
+    private async Task<DeployObservation> ObserveUnsettledCanaryAsync(
+        ZeroTrafficObservationContext context, AwsAlbWeightSummary albWeights, CancellationToken cancellationToken)
     {
-        var spec = operation.Deploy!;
-        if (spec.TrafficExposedAt is null)
+        var spec = context.Operation.Deploy!;
+        var unsettled = new DeployObservation
         {
-            return observation;
+            Status = spec.TrafficExposedAt is null ? WorkflowOperationStatus.Submitted : WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = context.Operation.ProviderOperationId,
+            ObservedRevision = context.PrimaryRevision,
+            Message = $"ECS canary service '{context.Target.CanaryService}' is reconciling: {context.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
+        };
+        return !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && albWeights.MatchesExpectedShare(0)
+            ? ObserveBoundedWait(context.Operation, unsettled)
+            : await ObserveUnsettledTargetsAsync(context.Operation, unsettled, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<DeployObservation> ObserveZeroTrafficTaskDefinitionAsync(
+        ZeroTrafficObservationContext context, CancellationToken cancellationToken)
+    {
+        var spec = context.Operation.Deploy!;
+        var health = await AlbClient.DescribeTargetHealthAsync(
+                context.Target.CanaryTargetGroupArn!, context.Target.Region, cancellationToken)
+            .ConfigureAwait(false);
+        if (health.HealthyCount >= context.DesiredCount)
+        {
+            await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
+            var share = context.DesiredCanaryWeight ?? 100;
+            await SetCanaryShareAsync(context.Target, share, cancellationToken).ConfigureAwait(false);
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Reconciling,
+                ProviderOperationId = context.Operation.ProviderOperationId,
+                ObservedRevision = context.PrimaryRevision,
+                Message = $"ECS canary service '{context.Target.CanaryService}' is now healthy and routing {share}% of traffic to task definition '{context.DesiredTaskDefinition}'."
+            };
         }
 
+        return ObserveBoundedWait(context.Operation, new DeployObservation
+        {
+            Status = spec.TrafficExposedAt is null ? WorkflowOperationStatus.Submitted : WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = context.Operation.ProviderOperationId,
+            ObservedRevision = context.PrimaryRevision,
+            Message = "ECS candidate is waiting for healthy load balancer targets before taking traffic."
+        });
+    }
+
+    private sealed record ZeroTrafficObservationContext
+    {
+        public required WorkflowOperationRecord Operation { get; init; }
+        public required AwsEcsAlbDeployTarget Target { get; init; }
+        public int? DesiredCanaryWeight { get; init; }
+        public required string DesiredTaskDefinition { get; init; }
+        public string? PrimaryRevision { get; init; }
+        public int DesiredCount { get; init; }
+        public string? Reason { get; init; }
+    }
+
+    // Carrying the parameters also keeps the start time of a target replacement that spans this reading.
+    private DeployObservation ObserveUnsettledService(WorkflowOperationRecord operation, DeployObservation observation)
+        => operation.Deploy!.TrafficExposedAt is null
+            ? observation
+            : ObserveBoundedWait(operation, observation);
+
+    // Bounds both unsettled rollouts and zero-traffic cold-start waits so permanently unhealthy targets never stall.
+    private DeployObservation ObserveBoundedWait(WorkflowOperationRecord operation, DeployObservation observation)
+    {
+        var spec = operation.Deploy!;
         if (ReadTimestamp(spec.Parameters, ServiceUnsettledSinceParameterKey) is not { } unsettledSince)
         {
             return observation with

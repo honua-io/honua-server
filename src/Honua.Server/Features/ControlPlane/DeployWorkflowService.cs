@@ -549,6 +549,11 @@ internal sealed partial class DeployWorkflowService
                     operation = AdmissionRefused(
                         operation with { Status = DeterminePersistedStatus(planningResult.Plan) }, ex);
                 }
+                catch (DeployProviderTransientException ex) when (backend is IResumableDeployBackend resumable &&
+                    resumable.CanResumeSubmission(operation))
+                {
+                    operation = DeferTransientSubmission(operation, ex);
+                }
                 catch (OperationCanceledException)
                 {
                     throw;
@@ -751,6 +756,12 @@ internal sealed partial class DeployWorkflowService
             var refused = AdmissionRefused(preliminary with { Status = operation.Status }, ex);
             return await SaveSubmissionAsync(preliminary, refused, cancellationToken).ConfigureAwait(false);
         }
+        catch (DeployProviderTransientException ex) when (backend is IResumableDeployBackend resumable &&
+            resumable.CanResumeSubmission(preliminary))
+        {
+            var deferred = DeferTransientSubmission(preliminary, ex);
+            return await SaveSubmissionAsync(preliminary, deferred, cancellationToken).ConfigureAwait(false);
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -773,6 +784,14 @@ internal sealed partial class DeployWorkflowService
             return await SaveSubmissionAsync(preliminary, failed, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static WorkflowOperationRecord DeferTransientSubmission(
+        WorkflowOperationRecord operation, DeployProviderTransientException failure)
+        => DeployWorkflowReconciler.WithTransientDeferral(operation, DateTimeOffset.UtcNow, failure.Message) with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = null
+        };
 
     private static WorkflowOperationRecord AdmissionRefused(
         WorkflowOperationRecord operation, DeployAdmissionBlockedException refusal)
