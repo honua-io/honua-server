@@ -1,0 +1,196 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Alerts;
+using Honua.ControlPlane;
+using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
+
+namespace Honua.Server.Features.ControlPlane.Remediation;
+
+internal sealed class StuckJobRequeueRemediationCandidate(
+    IJobQueue jobQueue,
+    AutoRemediationGuard guard)
+{
+    internal const string ActionName = "ops.remediate.stuck_job_requeue";
+    private readonly AutoRemediationBudgetTracker _budget = new();
+
+    public Task<AutoRemediationOutcome> TryRemediateAsync(
+        ExecutionJobRecord? job,
+        CancellationToken cancellationToken = default)
+    {
+        var targetId = job?.OperationId ?? string.Empty;
+        var now = guard.UtcNow;
+        var options = guard.Options;
+        var denial = guard.CheckStuckJobRequeueSwitches() ?? ValidateJob(job, options, now);
+        if (denial is not null)
+        {
+            return Task.FromResult(AutoRemediationOutcome.Refused(targetId, denial));
+        }
+
+        var budgetRequest = BuildBudgetRequest(job!, options, now);
+        return _budget.CheckBudget(budgetRequest) is { } budgetDenial
+            ? Task.FromResult(AutoRemediationOutcome.Refused(targetId, budgetDenial))
+            : ExecuteRequeueAsync(job!, budgetRequest, cancellationToken);
+    }
+
+    private Task<AutoRemediationOutcome> ExecuteRequeueAsync(
+        ExecutionJobRecord job,
+        AutoRemediationBudgetRequest budgetRequest,
+        CancellationToken cancellationToken)
+        => guard.ExecuteAuditedAsync(new AutoRemediationExecution
+        {
+            Action = ActionName,
+            ResourceType = "execution-job",
+            ResourceId = job.OperationId,
+            CorrelationId = $"remediate-job-{Guid.NewGuid():N}",
+            SuccessReason = "requeued",
+            Timestamp = budgetRequest.Now,
+            RunAsync = async ct =>
+            {
+                await jobQueue.RequeueAsync(job.OperationId, job.Priority, visibleAfter: null, ct)
+                    .ConfigureAwait(false);
+                return 1;
+            },
+            RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
+            FormatSuccessDetails = (_, attempt) => $"Requeued stuck queued job (attempt {attempt}).",
+        }, cancellationToken);
+
+    private static AutoRemediationBudgetRequest BuildBudgetRequest(
+        ExecutionJobRecord job,
+        AutoRemediationCandidateOptions options,
+        DateTimeOffset now) => new()
+        {
+            SnapshotKey = $"{job.OperationId}:v{job.Version}",
+            TargetId = job.OperationId,
+            Now = now,
+            Window = TimeSpan.FromSeconds(options.StuckJobWindowSeconds),
+            MaxPerTarget = options.StuckJobMaxRequeuesPerJob,
+            MaxPerWindow = options.StuckJobMaxActionsPerWindow,
+        };
+
+    private static string? ValidateJob(ExecutionJobRecord? job, AutoRemediationCandidateOptions options, DateTimeOffset now)
+    {
+        if (job is null)
+        {
+            return "missing-job";
+        }
+
+        if (job.Status != ExecutionJobStatus.Queued)
+        {
+            return "status-not-queued";
+        }
+
+        if (job.CancellationRequestedAt is not null)
+        {
+            return "cancellation-requested";
+        }
+
+        if (!string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal))
+        {
+            return "unsupported-backend";
+        }
+
+        return now - job.UpdatedAt < TimeSpan.FromSeconds(options.StuckJobStaleSeconds) ? "not-stale" : null;
+    }
+}
+
+internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
+    IAlertDispatchHealth alertHealth,
+    IAlertDispatchStore dispatchStore,
+    AutoRemediationGuard guard)
+{
+    internal const string ActionName = "ops.remediate.alert_dispatch_drain";
+    private const string TargetId = "alert-dispatch-dead-letters";
+    private readonly AutoRemediationBudgetTracker _budget = new();
+
+    public Task<AutoRemediationOutcome> TryRemediateAsync(CancellationToken cancellationToken = default)
+    {
+        var now = guard.UtcNow;
+        var options = guard.Options;
+        var denial = guard.CheckAlertDrainSwitches() ?? ValidateAlertState(alertHealth, options, now);
+        if (denial is not null)
+        {
+            return Task.FromResult(AutoRemediationOutcome.Refused(TargetId, denial));
+        }
+
+        var observation = alertHealth.LastObservation!;
+        var budgetRequest = BuildBudgetRequest(observation, options, now);
+        if (_budget.CheckBudget(budgetRequest) is { } budgetDenial)
+        {
+            return Task.FromResult(AutoRemediationOutcome.Refused(TargetId, budgetDenial));
+        }
+
+        var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
+        return ExecuteDrainAsync(batchSize, budgetRequest, cancellationToken);
+    }
+
+    private Task<AutoRemediationOutcome> ExecuteDrainAsync(
+        int batchSize,
+        AutoRemediationBudgetRequest budgetRequest,
+        CancellationToken cancellationToken)
+        => guard.ExecuteAuditedAsync(new AutoRemediationExecution
+        {
+            Action = ActionName,
+            ResourceType = "alert-dispatch",
+            ResourceId = TargetId,
+            CorrelationId = $"remediate-alerts-{Guid.NewGuid():N}",
+            SuccessReason = "drained",
+            Timestamp = budgetRequest.Now,
+            RunAsync = ct => dispatchStore.RedriveDeadLettersAsync(budgetRequest.Now, batchSize, ct),
+            RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
+            FormatSuccessDetails = (redriven, _) => $"Redrove {redriven} dead-lettered alert dispatch row(s).",
+        }, cancellationToken);
+
+    private static AutoRemediationBudgetRequest BuildBudgetRequest(
+        AlertDispatchObservation observation,
+        AutoRemediationCandidateOptions options,
+        DateTimeOffset now) => new()
+        {
+            SnapshotKey = $"{observation.ObservedAt!.Value:O}:{observation.Backlog.DeadLetteredCount}:{observation.Backlog.PendingCount}",
+            TargetId = TargetId,
+            Now = now,
+            Window = TimeSpan.FromSeconds(options.AlertDrainWindowSeconds),
+            MaxPerTarget = options.AlertDrainMaxDrainsPerWindow,
+            MaxPerWindow = options.AlertDrainMaxDrainsPerWindow,
+        };
+
+    private static string? ValidateAlertState(
+        IAlertDispatchHealth alertHealth,
+        AutoRemediationCandidateOptions options,
+        DateTimeOffset now)
+    {
+        if (!alertHealth.IsDispatcherEnabled)
+        {
+            return "dispatcher-disabled";
+        }
+
+        if (alertHealth.IsStoragePollFailing)
+        {
+            return "storage-poll-failing";
+        }
+
+        var observation = alertHealth.LastObservation;
+        if (observation?.ObservedAt is not { } observedAt)
+        {
+            return "observation-unavailable";
+        }
+
+        if (now - observedAt > TimeSpan.FromSeconds(options.AlertDrainObservationMaxAgeSeconds))
+        {
+            return "observation-stale";
+        }
+
+        var backlog = observation.Backlog;
+        if (backlog.DeadLetteredCount < options.AlertDrainMinDeadLetterCount)
+        {
+            return "below-dead-letter-threshold";
+        }
+
+        var affectedChannels = backlog.Channels.Where(static c => c.DeadLetteredCount > 0).ToArray();
+        return affectedChannels.Length > 0 && affectedChannels.All(static c => c.IsPaused)
+            ? "all-affected-channels-paused"
+            : null;
+    }
+}
