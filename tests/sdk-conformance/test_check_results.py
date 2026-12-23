@@ -20,7 +20,7 @@ sys.path.insert(0, str(SUITE_DIR))
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, gap_list_problems, read, repository_suite)
+    Exam, InvalidInput, gap_list_problems, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -325,6 +325,12 @@ class RepositoryFilesTests(unittest.TestCase):
             result = self.run_checker(run, [listed], answer_key)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertRegex(result.stdout, f"the js gap for R07 on odata .* {text}")
+
+    def test_every_listed_gap_is_stale_once_all_it_covers_passes(self):
+        for listed in self.suite.gaps:
+            with self.subTest(gap=listed):
+                all_pass = [(case, None) for case in cases_for(self.suite, listed["sdk"])]
+                self.assertEqual(stale_part(listed, all_pass), "everything it covers")
 
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS

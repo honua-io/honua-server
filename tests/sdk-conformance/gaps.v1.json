@@ -2,60 +2,6 @@
   "$schema": "./gaps.schema.json",
   "gaps": [
     {
-      "sdk": "dotnet",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "dotnet",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
       "sdk": "js",
       "scenario": "R08",
       "transport": "geoservices-rest",

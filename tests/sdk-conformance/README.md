@@ -265,8 +265,7 @@ skipped never passes. It fails when a combination that applies at the tier is mi
 that is not in the scenario list. The tier `nightly` includes `pr`, and `candidate` includes both.
 
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
-combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
-provide on that transport. It has a ticket and lasts at most 30 days from `added`.
+combinations. Its `cause` is `sdk` or `server`. It has a ticket and lasts at most 30 days from `added`.
 
 With `observations` a gap excuses only the values it names, and the rest of the scenario still has to be right. Use it
 whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
