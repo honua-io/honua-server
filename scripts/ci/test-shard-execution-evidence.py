@@ -175,11 +175,13 @@ sys.exit(int(os.environ['CHILD_EXIT']))
             env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'],
                    'CAPTURE': str(capture), 'FOUNDATION_RESULTS_DIR': str(root / 'results'),
                    'NuGetPackageSourceCredentials_github-honua': 'synthetic-test-credential'}
-            run = subprocess.run(['bash', str(ROOT / 'scripts/ci/run-foundation-family.sh'), 'run', 'protocols'],
+            runner = ['bash', str(ROOT / 'scripts/ci/run-foundation-family.sh')]
+            family = subprocess.check_output([*runner, 'projects', 'protocols'], text=True).split()
+            run = subprocess.run([*runner, 'run', 'protocols'],
                                  env=env, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(0, run.returncode, run.stdout + run.stderr)
             calls = [json.loads(line) for line in capture.read_text().splitlines()]
-            self.assertEqual(7, len(calls))
+            self.assertCountEqual(family, [call['args'][1] for call in calls])
             for call in calls:
                 args = call['args']
                 with self.subTest(project=args[1]):
