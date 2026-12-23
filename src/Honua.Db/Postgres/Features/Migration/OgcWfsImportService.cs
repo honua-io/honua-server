@@ -156,11 +156,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var skipped = 0;
         string? targetFailure = null;
         string? targetFailureCode = null;
-        var targetTables = new WfsTargetTables(serviceUri, WfsTargetTableNames.ByFeatureType(
-            SelectResources(inventory, requestedFeatureTypes: null).Resources.Select(resource => resource.Name)))
-        {
-            FormerServiceUri = string.IsNullOrWhiteSpace(request.MovedFromServiceUrl) ? null : new Uri(request.MovedFromServiceUrl, UriKind.Absolute)
-        };
+        var targetTables = CreateTargetTables(request, targetSchema, inventory);
 
         foreach (var resource in selectedResources)
         {
@@ -184,7 +180,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
             if (request.DryRun)
             {
-                var planned = await PlanTargetTableAsync(targetTables, targetSchema, resource.Name, cancellationToken).ConfigureAwait(false);
+                var planned = await PlanTargetTableAsync(targetTables, resource.Name, cancellationToken).ConfigureAwait(false);
                 perFeatureType.Add(new OgcWfsImportedFeatureType
                 {
                     SourceName = resource.Name,
@@ -203,7 +199,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
             try
             {
-                var target = await ResolveTargetTableAsync(targetTables, targetSchema, resource.Name, cancellationToken).ConfigureAwait(false);
+                var target = await ResolveTargetTableAsync(targetTables, resource.Name, cancellationToken).ConfigureAwait(false);
                 tableName = target.Table;
                 var outcome = await ImportFeatureTypeAsync(
                         request,
@@ -335,7 +331,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             // A cancelled request may still have been granted, so the release does not wait for confirmation.
             targetLockRequested = true;
             await AcquireTargetLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
-            await WfsTargetTables.RequireNotTakenAsync(connection, targetSchema, target, cancellationToken).ConfigureAwait(false);
+            await WfsTargetTables.RequireNotTakenAsync(connection, target, cancellationToken).ConfigureAwait(false);
             await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             if (!request.OverwriteExisting &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
@@ -524,32 +520,6 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             {
                 Log.CleanupFailed(_logger, targetSchema, tableName, ex);
             }
-        }
-    }
-
-    private async Task<WfsTargetTable> ResolveTargetTableAsync(
-        WfsTargetTables targetTables, string targetSchema, string featureType, CancellationToken cancellationToken)
-    {
-        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var recorded = await ImportSourceScopes.ReadAsync(lease.Connection, targetSchema, cancellationToken).ConfigureAwait(false);
-        return targetTables.Resolve(featureType, recorded);
-    }
-
-    // A plan is still useful when the database cannot be read, so it says which part was not checked.
-    private async Task<WfsTargetTable> PlanTargetTableAsync(
-        WfsTargetTables targetTables, string targetSchema, string featureType, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await ResolveTargetTableAsync(targetTables, targetSchema, featureType, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
-        {
-            Log.TargetTableNotChecked(_logger, featureType, ex);
-            return targetTables.Resolve(featureType, []) with
-            {
-                Warning = "The target table name could not be checked against earlier imports, so the import may use another table."
-            };
         }
     }
 

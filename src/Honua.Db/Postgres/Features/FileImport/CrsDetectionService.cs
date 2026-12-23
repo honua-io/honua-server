@@ -26,6 +26,9 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<CrsDetectionService> _logger;
 
+    private static readonly string[] _geographicBaseKeywords =
+        ["GEOGCS", "BASEGEOGCRS", "BASEGEODCRS", "GEOGRAPHICCRS", "GEODCRS", "GEOGCRS"];
+
     private static readonly FrozenDictionary<string, int> _wellKnownEpsgCodes =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -238,34 +241,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     }
 
     private static int FindGeographicBaseBlockEnd(string wkt)
-    {
-        if (WktCrsScope.TryFindMember(wkt, "GEOGCS", out _, out var wkt1End))
-        {
-            return wkt1End;
-        }
-
-        if (WktCrsScope.TryFindMember(wkt, "BASEGEOGCRS", out _, out var wkt2BaseEnd))
-        {
-            return wkt2BaseEnd;
-        }
-
-        if (WktCrsScope.TryFindMember(wkt, "BASEGEODCRS", out _, out var wkt2BaseGeodEnd))
-        {
-            return wkt2BaseGeodEnd;
-        }
-
-        if (WktCrsScope.TryFindMember(wkt, "GEOGRAPHICCRS", out _, out var wkt2GeographicEnd))
-        {
-            return wkt2GeographicEnd;
-        }
-
-        if (WktCrsScope.TryFindMember(wkt, "GEODCRS", out _, out var wkt2GeodEnd))
-        {
-            return wkt2GeodEnd;
-        }
-
-        return WktCrsScope.TryFindMember(wkt, "GEOGCRS", out _, out var wkt2End) ? wkt2End : -1;
-    }
+        => _geographicBaseKeywords.Select(keyword => WktCrsScope.FindMember(wkt, keyword)).FirstOrDefault(member => member is not null)?.End ?? -1;
 
     public int? DetectFromEpsgCode(string epsgCode)
     {

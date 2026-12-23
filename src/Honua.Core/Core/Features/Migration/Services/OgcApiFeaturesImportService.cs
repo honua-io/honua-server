@@ -336,12 +336,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 nextUri = nextLink != null ? MigrationSourceUrls.ResolveUri(nextLink.Href, nextUri) : null;
             }
 
-            if (tally.RepeatedFeatures > 0)
-            {
-                warnings.Add(
-                    $"The source repeated {tally.RepeatedFeatures} feature identifier(s) across its pages. Each identifier is stored once, " +
-                    "so other features may have been missed; run the import again when the source is not changing.");
-            }
+            warnings.AddRange(tally.RepeatWarnings);
 
             var featureCountParity = BuildFeatureCountParity(
                 sourceFeatureCountReported,
@@ -1044,18 +1039,22 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
     private sealed class ImportTally
     {
         private readonly HashSet<string> _storedIds = new(StringComparer.Ordinal);
+        private int _repeatedFeatures;
 
         public int PagesFetched { get; set; }
 
         public int FeaturesSkipped { get; set; }
 
-        public int RepeatedFeatures { get; private set; }
+        public IReadOnlyList<string> RepeatWarnings => _repeatedFeatures == 0
+            ? []
+            : [$"The source repeated {_repeatedFeatures} feature identifier(s) across its pages. Each identifier is stored once, " +
+                "so other features may have been missed; run the import again when the source is not changing."];
 
         // Rows are keyed by source identifier, so a repeated feature does not add one.
         public int FeaturesImported => _storedIds.Count;
 
         public void AddStored(IEnumerable<OgcApiFeaturesSinkFeature> batch)
-            => RepeatedFeatures += batch.Count(feature => !_storedIds.Add(feature.SourceFeatureId));
+            => _repeatedFeatures += batch.Count(feature => !_storedIds.Add(feature.SourceFeatureId));
     }
 
     private sealed record OgcApiFeaturesItemLink(string Rel, string Href, string? Type);

@@ -107,15 +107,20 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, await response.Content.ReadAsStringAsync());
     }
 
-    [IntegrationTheory]
-    [InlineData("old-address", true)]
-    [InlineData("https://old.example/wfs", false)]
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
-    public async Task Start_WithUnusableMovedFromServiceUrl_ReturnsBadRequest(string movedFrom, bool overwrite)
+    public Task Start_WithRelativeMovedFromServiceUrl_ReturnsBadRequest()
+        => AssertMoveRefusedAsync(new { ServiceUrl = "https://example.com/wfs", MovedFromServiceUrl = "old-address", OverwriteExisting = true, DryRun = true });
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public Task Start_WithMovedFromServiceUrlButNoOverwrite_ReturnsBadRequest()
+        => AssertMoveRefusedAsync(
+            new { ServiceUrl = "https://example.com/wfs", MovedFromServiceUrl = "https://old.example/wfs", OverwriteExisting = false, DryRun = true });
+
+    private async Task AssertMoveRefusedAsync(object request)
     {
-        using var response = await _client.PostAsJsonAsync(
-            "/api/v1/admin/import/ogc-wfs/start",
-            new { ServiceUrl = "https://example.com/wfs", MovedFromServiceUrl = movedFrom, OverwriteExisting = overwrite, DryRun = true });
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/import/ogc-wfs/start", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("movedFromServiceUrl");

@@ -173,9 +173,9 @@ public sealed partial class OgcWfsImportServiceTests
         var filled = await ImportAsync(WithFeatureTypes("demo:roads"), NamedPoint("first"), RequestInto(schema.Name));
         var table = TableOf(filled, "demo:roads");
         await using var connection = await fixture.GetConnectionAsync();
-        var target = new WfsTargetTable(table, new ImportSourceScope(table, "demo:roads", "s=other|wfs"));
+        var target = new WfsTargetTable(schema.Name, table, new ImportSourceScope(table, "demo:roads", "s=other|wfs"));
 
-        var check = () => WfsTargetTables.RequireNotTakenAsync(connection, schema.Name, target, CancellationToken.None);
+        var check = () => WfsTargetTables.RequireNotTakenAsync(connection, target, CancellationToken.None);
 
         await check.Should().ThrowAsync<WfsTargetTableTakenException>().WithMessage("*Run this import again.");
     }

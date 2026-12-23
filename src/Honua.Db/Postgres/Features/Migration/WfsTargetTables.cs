@@ -7,7 +7,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
-internal sealed record WfsTargetTable(string Table, ImportSourceScope Source)
+internal sealed record WfsTargetTable(string Schema, string Table, ImportSourceScope Source)
 {
     // The source the table is recorded as holding now; the import replaces that record when it publishes its rows.
     public string? RecordedSignature { get; init; }
@@ -17,7 +17,7 @@ internal sealed record WfsTargetTable(string Table, ImportSourceScope Source)
 
 // Chooses the table for a feature type. A type keeps the table recorded for it, whatever other types its service
 // publishes, and never takes a table recorded for another service.
-internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string, string> namesByFeatureType)
+internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDictionary<string, string> namesByFeatureType)
 {
     private const string FeatureTypeScope = "wfs";
 
@@ -26,6 +26,8 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
         "service", "version", "request", "typename", "typenames", "outputformat", "count", "maxfeatures", "startindex",
         "token", "access_token", "apikey", "api_key", "key", "authkey", "sig", "signature",
     };
+
+    public string Schema { get; } = schema;
 
     public Uri? FormerServiceUri { get; init; }
 
@@ -64,21 +66,21 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
                 + "moved to a new address, import again with movedFromServiceUrl set to its earlier address and overwriteExisting=true.",
         };
 
-        WfsTargetTable Target(string table) => new(table, new ImportSourceScope(table, featureType, signature))
+        WfsTargetTable Target(string table) => new(Schema, table, new ImportSourceScope(table, featureType, signature))
         {
             RecordedSignature = recorded.FirstOrDefault(scope => scope.Table == table)?.Signature,
         };
     }
 
     public static async Task RequireNotTakenAsync(
-        NpgsqlConnection connection, string schemaName, WfsTargetTable target, CancellationToken cancellationToken)
+        NpgsqlConnection connection, WfsTargetTable target, CancellationToken cancellationToken)
     {
-        var recorded = await ImportSourceScopes.ReadAsync(connection, schemaName, cancellationToken).ConfigureAwait(false);
+        var recorded = await ImportSourceScopes.ReadAsync(connection, target.Schema, cancellationToken).ConfigureAwait(false);
         if (recorded.FirstOrDefault(scope => scope.Table == target.Table)?.Signature is { } signature
             && signature != target.RecordedSignature
             && signature != target.Source.Signature)
         {
-            throw new WfsTargetTableTakenException(schemaName, target.Table);
+            throw new WfsTargetTableTakenException(target.Schema, target.Table);
         }
     }
 

@@ -16,13 +16,13 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 public sealed class GeoParquetIntervalTests
 {
     [UnitTheory]
-    [InlineData(14, 3, 4_005, "P14M3DT4.005S")]
-    [InlineData(0, 0, 0, "PT0S")]
-    [InlineData(1, 0, 0, "P1M")]
-    [InlineData(0, 0, 90_000, "PT90S")]
-    public async Task ReadStreamingAsync_IntervalColumn_ReadsAnIsoDuration(int months, int days, int milliseconds, string expected)
+    [InlineData(new[] { 14, 3, 4_005 }, "P14M3DT4.005S")]
+    [InlineData(new[] { 0, 0, 0 }, "PT0S")]
+    [InlineData(new[] { 1, 0, 0 }, "P1M")]
+    [InlineData(new[] { 0, 0, 90_000 }, "PT90S")]
+    public async Task ReadStreamingAsync_IntervalColumn_ReadsAnIsoDuration(int[] monthsDaysMilliseconds, string expected)
     {
-        await using var stream = await CreateFileAsync(new Interval(months, days, milliseconds));
+        await using var stream = await CreateFileAsync(new Interval(monthsDaysMilliseconds[0], monthsDaysMilliseconds[1], monthsDaysMilliseconds[2]));
         var values = new List<object?>();
         await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
         {

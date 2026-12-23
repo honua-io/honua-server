@@ -103,16 +103,9 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
-        if (!IsAbsentOrHttpUrl(request.MovedFromServiceUrl))
+        if (DescribeUnusableMove(request) is { } moveError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "movedFromServiceUrl must be an absolute HTTP or HTTPS URL.", StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.MovedFromServiceUrl) && request.OverwriteExisting != true)
-        {
-            await AdminResponseWriter.WriteErrorAsync(
-                context, "movedFromServiceUrl requires overwriteExisting=true, because it replaces the tables filled from that address.", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, moveError, StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -169,9 +162,25 @@ internal static partial class OgcWfsImportEndpoints
         await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult).ExecuteAsync(context).ConfigureAwait(false);
     }
 
-    private static bool IsAbsentOrHttpUrl(string? url)
-        => string.IsNullOrWhiteSpace(url)
-            || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps));
+    private static string? DescribeUnusableMove(OgcWfsImportApiRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.MovedFromServiceUrl))
+        {
+            return null;
+        }
+
+        if (!IsHttpUrl(request.MovedFromServiceUrl))
+        {
+            return "movedFromServiceUrl must be an absolute HTTP or HTTPS URL.";
+        }
+
+        return request.OverwriteExisting == true
+            ? null
+            : "movedFromServiceUrl requires overwriteExisting=true, because it replaces the tables filled from that address.";
+    }
+
+    private static bool IsHttpUrl(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 
     private static int? TryFailureStatusCode(OgcWfsImportResult result)
     {
