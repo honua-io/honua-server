@@ -275,25 +275,15 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
 
         try
         {
-            var groupResponse = await _client.Value.DescribeDBParameterGroupsAsync(
-                    new DescribeDBParameterGroupsRequest { DBParameterGroupName = parameterGroupName },
-                    cancellationToken)
+            var groupFamily = await DescribeParameterGroupFamilyAsync(parameterGroupName, cancellationToken)
                 .ConfigureAwait(false);
-            var groupFamily = groupResponse?.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupFamily;
             if (string.IsNullOrWhiteSpace(groupFamily))
             {
                 return false;
             }
 
-            var versionResponse = await _client.Value.DescribeDBEngineVersionsAsync(
-                    new DescribeDBEngineVersionsRequest
-                    {
-                        Engine = snapshot.Engine,
-                        EngineVersion = snapshot.EngineVersion,
-                    },
-                    cancellationToken)
+            var snapshotFamily = await DescribeSnapshotParameterGroupFamilyAsync(snapshot, cancellationToken)
                 .ConfigureAwait(false);
-            var snapshotFamily = versionResponse?.DBEngineVersions?.FirstOrDefault()?.DBParameterGroupFamily;
             return !string.IsNullOrWhiteSpace(snapshotFamily)
                 && string.Equals(groupFamily, snapshotFamily, StringComparison.OrdinalIgnoreCase);
         }
@@ -301,6 +291,32 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         {
             return false;
         }
+    }
+
+    private async Task<string?> DescribeParameterGroupFamilyAsync(
+        string parameterGroupName,
+        CancellationToken cancellationToken)
+    {
+        var response = await _client.Value.DescribeDBParameterGroupsAsync(
+                new DescribeDBParameterGroupsRequest { DBParameterGroupName = parameterGroupName },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return response?.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupFamily;
+    }
+
+    private async Task<string?> DescribeSnapshotParameterGroupFamilyAsync(
+        DBSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        var response = await _client.Value.DescribeDBEngineVersionsAsync(
+                new DescribeDBEngineVersionsRequest
+                {
+                    Engine = snapshot.Engine,
+                    EngineVersion = snapshot.EngineVersion,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return response?.DBEngineVersions?.FirstOrDefault()?.DBParameterGroupFamily;
     }
 
     private static AwsRdsSourceInstanceSettings MapSourceInstanceSettings(DBInstance source, string? parameterGroupName)
