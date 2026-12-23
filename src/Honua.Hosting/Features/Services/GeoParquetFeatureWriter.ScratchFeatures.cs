@@ -79,6 +79,7 @@ public static partial class GeoParquetFeatureWriter
         Int32Array a => a.GetValue(0),
         Int16Array a => a.GetValue(0),
         DoubleArray a => a.GetValue(0),
+        Decimal128Array a => a.GetValue(0),
         FloatArray a => a.GetValue(0),
         BooleanArray a => a.GetValue(0),
         StringArray a => a.GetString(0),

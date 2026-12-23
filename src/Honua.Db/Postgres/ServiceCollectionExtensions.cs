@@ -264,6 +264,10 @@ internal static partial class ServiceCollectionExtensions
             new PostgresOpsHealthRollupStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"]));
+        services.AddScoped<ILayerUsageStore>(serviceProvider =>
+            new PostgresLayerUsageStore(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
         AddOpsIncidentServices(services, configuration);
         services.AddScoped<IOpsAutonomyPolicyStore>(serviceProvider =>
             new PostgresOpsAutonomyPolicyStore(
@@ -1084,7 +1088,8 @@ internal static partial class ServiceCollectionExtensions
         services.AddSingleton<IDatabaseCompatibilityChecker>(provider =>
             new PostgresDatabaseCompatibilityChecker(
                 provider.GetRequiredService<ILogger<PostgresDatabaseCompatibilityChecker>>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken)));
+                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken),
+                coreSchemaMigrations.UpgradeFloor is { } upgradeFloor ? upgradeFloor.VerifyAsync : null));
 
         return services;
     }

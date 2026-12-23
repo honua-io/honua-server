@@ -50,8 +50,18 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         last.HasMoreResults.Should().BeFalse();
     }
 
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_ZeroLimitWithRows_ReturnsEmptyPageWithHasMoreResults()
+    {
+        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 0, Offset = 0 });
+
+        page.Items.IsDefault.Should().BeFalse();
+        page.Items.Should().BeEmpty();
+        page.HasMoreResults.Should().BeTrue();
+        page.TotalCount.Should().BeNull();
+    }
+
     [IntegrationTheory]
-    [InlineData(0, 0)]
     [InlineData(1, 2)]
     public async Task QueryGeoServicesRawPointPageAsync_NoRowsInRange_ReturnsEmptyPage(int limit, int offset)
     {

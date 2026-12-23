@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
 
@@ -9,53 +10,24 @@ public sealed class LayerUsageOptions
 {
     public const string SectionName = "Observability:LayerUsage";
 
+    private const int MaxRetentionDays = 3_650;
+
     public bool Enabled { get; set; }
 
     public double SampleRate { get; set; } = 0.01;
 
     public int RetentionDays { get; set; } = 30;
 
-    public int MaxEntries { get; set; } = 10_000;
-}
+    public int MaxStoredRows { get; set; } = 1_000_000;
 
-public sealed record LayerUsageRecord
-{
-    public required DateTimeOffset Timestamp { get; init; }
+    public bool ExportToAuditSinks { get; set; }
 
-    public required string Protocol { get; init; }
+    internal int EffectiveRetentionDays => Math.Clamp(RetentionDays, 1, MaxRetentionDays);
 
-    public required string Operation { get; init; }
+    // A live settings edit below 1 is a mistake, not a request to delete the history.
+    internal int EffectiveMaxStoredRows => MaxStoredRows >= 1 ? MaxStoredRows : int.MaxValue;
 
-    public string? Service { get; init; }
-
-    public required IReadOnlyList<string> LayerIds { get; init; }
-
-    public required string CallerId { get; init; }
-
-    public required int StatusCode { get; init; }
-
-    public required long Bytes { get; init; }
-
-    public required double DurationMs { get; init; }
-
-    public string? Bbox { get; init; }
-}
-
-public sealed record LayerUsageRollupEntry
-{
-    public string? Service { get; init; }
-
-    public required string LayerId { get; init; }
-
-    public required long RequestCount { get; init; }
-
-    public required long ErrorCount { get; init; }
-
-    public required long TotalBytes { get; init; }
-
-    public required double TotalDurationMs { get; init; }
-
-    public required DateTimeOffset LastSeenAt { get; init; }
+    internal DateTimeOffset KeepSince(DateTimeOffset now) => now - TimeSpan.FromDays(EffectiveRetentionDays);
 }
 
 public sealed record LayerUsageRollupResponse
@@ -64,20 +36,14 @@ public sealed record LayerUsageRollupResponse
 
     public required int RetentionDays { get; init; }
 
+    // Null when nothing was sampled. Usage before this moment, and use no sample caught, is unknown, not zero.
+    public DateTimeOffset? OldestSampleAt { get; init; }
+
     public required long TotalSampledRequests { get; init; }
 
     public required IReadOnlyList<LayerUsageRollupEntry> Layers { get; init; }
-}
 
-public interface ILayerUsageStore
-{
-    void Record(LayerUsageRecord record);
-
-    int PruneExpired(DateTimeOffset now);
-
-    LayerUsageRollupResponse GetRollup(DateTimeOffset? since = null);
-
-    IReadOnlyList<LayerUsageRecord> ListSince(DateTimeOffset? since = null);
+    public required bool LayersTruncated { get; init; }
 }
 
 [JsonSourceGenerationOptions(

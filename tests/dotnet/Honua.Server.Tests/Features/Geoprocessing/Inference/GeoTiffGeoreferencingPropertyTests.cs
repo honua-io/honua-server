@@ -186,29 +186,46 @@ public sealed class GeoTiffGeoreferencingPropertyTests
     {
         var corpus = GeoTiffFuzzCorpus.RegressionCases().Select(item => item.Bytes).ToArray();
 
-        // Warm every parser branch before measuring so tier-zero JIT work is not
-        // attributed to a metadata read.
-        for (var warmup = 0; warmup < 8; warmup++)
-        {
-            foreach (var bytes in corpus)
-            {
-                _ = GeoTiffGeoreferencing.TryRead(bytes, out _);
-            }
-        }
+        // Warm every parser branch past tiered-JIT promotion before sampling.
+        RunCorpus(corpus, repetitions: 64);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var repetition = 0; repetition < 64; repetition++)
-        {
-            foreach (var bytes in corpus)
-            {
-                _ = GeoTiffGeoreferencing.TryRead(bytes, out _);
-            }
-        }
+        var shortRun = MinAllocatedBytes(corpus, repetitions: 64, trials: 5);
+        var longRun = MinAllocatedBytes(corpus, repetitions: 512, trials: 5);
 
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        allocated.Should().BeLessThanOrEqualTo(
+        (longRun - shortRun).Should().BeLessThanOrEqualTo(
+            0,
+            "managed allocation must not grow with the number of metadata parses");
+        longRun.Should().BeLessThanOrEqualTo(
             256,
             "the parser is a span-only metadata reader and input size must not drive managed allocation");
+    }
+
+    private static long MinAllocatedBytes(byte[][] corpus, int repetitions, int trials)
+    {
+        var minimum = long.MaxValue;
+        for (var trial = 0; trial < trials; trial++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            RunCorpus(corpus, repetitions);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (allocated < minimum)
+            {
+                minimum = allocated;
+            }
+        }
+
+        return minimum;
+    }
+
+    private static void RunCorpus(byte[][] corpus, int repetitions)
+    {
+        for (var repetition = 0; repetition < repetitions; repetition++)
+        {
+            foreach (var bytes in corpus)
+            {
+                _ = GeoTiffGeoreferencing.TryRead(bytes, out _);
+            }
+        }
     }
 
     [UnitTest]

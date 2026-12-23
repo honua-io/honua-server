@@ -4,6 +4,8 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Server.Features.Admin.LayerUsage;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -15,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Admin;
 
+[Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Security)]
 public sealed class LayerUsageEndpointsTests
@@ -28,7 +31,7 @@ public sealed class LayerUsageEndpointsTests
     public async Task GetRollup_AsPlatformAdmin_ReturnsServiceScopedCounts()
     {
         await using var fixture = await StartAsync();
-        SeedUsage(fixture);
+        await SeedUsageAsync(fixture);
         using var admin = CreateAdminClient(fixture);
 
         using var response = await admin.GetAsync(RollupPath);
@@ -59,7 +62,7 @@ public sealed class LayerUsageEndpointsTests
     public async Task GetExport_AsPlatformAdmin_StreamsNdjsonWithNoSniff()
     {
         await using var fixture = await StartAsync();
-        SeedUsage(fixture);
+        await SeedUsageAsync(fixture);
         using var admin = CreateAdminClient(fixture);
 
         using var response = await admin.GetAsync(ExportPath);
@@ -92,7 +95,7 @@ public sealed class LayerUsageEndpointsTests
 
     private static async Task<WebAppFixture> StartAsync()
     {
-        var fixture = new WebAppFixture().ConfigureWebHost(builder =>
+        var fixture = new WebAppFixture().UsePrivateDatabase().ConfigureWebHost(builder =>
         {
             builder.UseEnvironment("Test");
             builder.UseSetting("HONUA_DEV_AUTH", "false");
@@ -104,35 +107,30 @@ public sealed class LayerUsageEndpointsTests
         return fixture;
     }
 
-    private static void SeedUsage(WebAppFixture fixture)
+    private static async Task SeedUsageAsync(WebAppFixture fixture)
     {
-        var store = fixture.Services.GetRequiredService<ILayerUsageStore>();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ILayerUsageStore>();
         var now = DateTimeOffset.UtcNow;
-        store.Record(new LayerUsageRecord
-        {
-            Timestamp = now.AddMinutes(-2),
-            Protocol = "geoservices",
-            Operation = "query",
-            Service = "svc-a",
-            LayerIds = ["0"],
-            CallerId = "key-a",
-            StatusCode = StatusCodes.Status200OK,
-            Bytes = 64,
-            DurationMs = 5.0
-        });
-        store.Record(new LayerUsageRecord
-        {
-            Timestamp = now.AddMinutes(-1),
-            Protocol = "geoservices",
-            Operation = "query",
-            Service = "svc-b",
-            LayerIds = ["0"],
-            CallerId = "key-b",
-            StatusCode = StatusCodes.Status200OK,
-            Bytes = 128,
-            DurationMs = 8.0
-        });
+        await store.AppendAsync(
+        [
+            Sample(now.AddMinutes(-2), "svc-a"),
+            Sample(now.AddMinutes(-1), "svc-b"),
+        ]);
     }
+
+    private static LayerUsageRecord Sample(DateTimeOffset timestamp, string service) => new()
+    {
+        Timestamp = timestamp,
+        Protocol = "geoservices",
+        Operation = "query",
+        Service = service,
+        LayerIds = ["0"],
+        CallerId = $"key-{service}",
+        StatusCode = StatusCodes.Status200OK,
+        Bytes = 64,
+        DurationMs = 5.0
+    };
 
     private static HttpClient CreateAdminClient(WebAppFixture fixture)
         => fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
