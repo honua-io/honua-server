@@ -15,7 +15,7 @@ namespace Honua.Server.Tests;
 [Collection("Database.CoreEndpoints")]
 public sealed class ApiExplorerEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = CreateFixture(edrEnabled: false);
+    private readonly WebAppFixture _fixture = CreateFixture([]);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -44,7 +44,7 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
     [Endpoint("GET /docs")]
     public async Task Docs_WhenEdrIsEnabled_ListsEdrApiDefinition()
     {
-        var fixture = CreateFixture(edrEnabled: true);
+        var fixture = CreateFixture(["serve.ogc-api-edr"]);
         try
         {
             await fixture.InitializeAsync();
@@ -57,13 +57,11 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
     }
 
     // appsettings.Test.json enables every Preview capability; production enables none.
-    private static WebAppFixture CreateFixture(bool edrEnabled) => new WebAppFixture()
+    private static WebAppFixture CreateFixture(IEnumerable<string> enabledCapabilities) => new WebAppFixture()
         .ConfigureWebHost(builder => builder
             .UseSetting("HONUA_SERVE_API_DOCS", "true")
             .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["Capabilities:Experimental:Enabled"] = "false",
-                    ["Capabilities:Experimental:serve.ogc-api-edr:Enabled"] = edrEnabled.ToString(),
-                })));
+                enabledCapabilities
+                    .Select(id => KeyValuePair.Create<string, string?>($"Capabilities:Experimental:{id}:Enabled", "true"))
+                    .Append(KeyValuePair.Create<string, string?>("Capabilities:Experimental:Enabled", "false")))));
 }

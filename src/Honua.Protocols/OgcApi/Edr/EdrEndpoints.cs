@@ -21,6 +21,7 @@ public static class EdrEndpoints
             .WithTags("OGC API - EDR");
 
         MapMetadataEndpoints(group);
+        MapApiDefinitionEndpoint(group);
         MapQueryEndpoints(group);
     }
 
@@ -42,16 +43,6 @@ public static class EdrEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable);
 
-        group.MapGet("/openapi.json", GetOpenApiSpec)
-            .WithDisplayName("EDR API OpenAPI Specification")
-            .WithName("GetEdrOpenApiSpec")
-            .WithSummary("Get OpenAPI 3.0 specification for OGC API - EDR")
-            .AllowAnonymous()
-            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
-            .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
-            .Produces(StatusCodes.Status400BadRequest)
-            .Produces(StatusCodes.Status406NotAcceptable);
-
         group.MapGet("/collections", GetCollections)
             .WithDisplayName("EDR Collections")
             .WithName("GetEdrCollections")
@@ -69,6 +60,19 @@ public static class EdrEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status406NotAcceptable);
+    }
+
+    private static void MapApiDefinitionEndpoint(RouteGroupBuilder group)
+    {
+        group.MapGet("/openapi.json", GetOpenApiSpec)
+            .WithDisplayName("EDR API OpenAPI Specification")
+            .WithName("GetEdrOpenApiSpec")
+            .WithSummary("Get OpenAPI 3.0 specification for OGC API - EDR")
+            .AllowAnonymous()
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
+            .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable);
     }
 

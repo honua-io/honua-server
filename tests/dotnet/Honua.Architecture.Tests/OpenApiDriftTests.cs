@@ -74,17 +74,6 @@ public sealed class OpenApiDriftTests
             coveragesSpecEndpoints,
             coveragesRegistryEndpoints);
 
-        var edrSpecEndpoints = LoadOpenApiEndpoints(ResolveOpenApiPath("ogc-edr-openapi.json"));
-        var edrRegistryEndpoints = EndpointRegistry.All
-            .Where(endpoint => endpoint.Path.StartsWith("/edr", StringComparison.OrdinalIgnoreCase))
-            .Select(endpoint => FormatKey(endpoint.Method, endpoint.Path))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        AssertSpecMatchesRegistry(
-            "OGC API EDR",
-            edrSpecEndpoints,
-            edrRegistryEndpoints);
-
         var processesSpecEndpoints = LoadOpenApiEndpoints(ResolveOpenApiPath("ogc-processes-openapi.json"));
         var processesRegistryEndpoints = EndpointRegistry.All
             .Where(endpoint => endpoint.Path.StartsWith("/ogc/processes", StringComparison.OrdinalIgnoreCase))
@@ -106,6 +95,21 @@ public sealed class OpenApiDriftTests
             "OGC API Styles",
             stylesSpecEndpoints,
             stylesRegistryEndpoints);
+    }
+
+    [ArchitectureTest]
+    public void EdrOpenApiSpec_AlignsWithEndpointRegistry()
+    {
+        var edrSpecEndpoints = LoadOpenApiEndpoints(ResolveOpenApiPath("ogc-edr-openapi.json"));
+        var edrRegistryEndpoints = EndpointRegistry.All
+            .Where(endpoint => endpoint.Path.StartsWith("/edr", StringComparison.OrdinalIgnoreCase))
+            .Select(endpoint => FormatKey(endpoint.Method, endpoint.Path))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        AssertSpecMatchesRegistry(
+            "OGC API EDR",
+            edrSpecEndpoints,
+            edrRegistryEndpoints);
     }
 
     [ArchitectureTest]
