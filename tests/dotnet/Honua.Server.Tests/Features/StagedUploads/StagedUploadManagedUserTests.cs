@@ -79,6 +79,7 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
         await ShouldRefuseEveryWriteAsync(uploader, id, HttpStatusCode.BadRequest);
 
         await SetActiveAsync(user, active: true);
+        await SetRolesAsync(user, ["admin"]);
         using var returned = await SignInAsync(user);
         await ShouldStillHoldOnlyTheFirstPartAsync(returned, id);
     }
