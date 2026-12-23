@@ -825,27 +825,29 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static OgcCoverageAxisMetadata[] ReadWcsAxes(XElement coverageElement)
     {
-        var axisLabels = Descendants(coverageElement, "axisLabels")
-            .SelectMany(static element => SplitTokens(element.Value))
-            .Concat(Descendants(coverageElement, "Envelope")
-                .SelectMany(static element => SplitTokens(element.Attribute("axisLabels")?.Value)))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var lower = Descendants(coverageElement, "lowerCorner")
-            .SelectMany(static element => SplitTokens(element.Value))
-            .ToArray();
-        var upper = Descendants(coverageElement, "upperCorner")
-            .SelectMany(static element => SplitTokens(element.Value))
-            .ToArray();
+        var envelope = Descendants(coverageElement, "Envelope")
+            .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
+            .FirstOrDefault(static element => element.Attribute("axisLabels") is not null);
+        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
+        var lower = SplitTokens(envelope is null ? null : ChildValue(envelope, "lowerCorner"));
+        var upper = SplitTokens(envelope is null ? null : ChildValue(envelope, "upperCorner"));
 
-        return axisLabels
-            .Select((axis, index) => new OgcCoverageAxisMetadata
+        // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
+        return Descendants(coverageElement, "axisLabels")
+            .SelectMany(static element => SplitTokens(element.Value))
+            .Concat(envelopeLabels)
+            .Distinct(StringComparer.Ordinal)
+            .Select(axis =>
             {
-                Name = axis,
-                AxisType = NormalizeAxisType(axis),
-                LowerBound = index < lower.Length ? lower[index] : null,
-                UpperBound = index < upper.Length ? upper[index] : null,
-                Subsettable = true
+                var position = Array.FindIndex(envelopeLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
+                return new OgcCoverageAxisMetadata
+                {
+                    Name = axis,
+                    AxisType = NormalizeAxisType(axis),
+                    LowerBound = lower.ElementAtOrDefault(position),
+                    UpperBound = upper.ElementAtOrDefault(position),
+                    Subsettable = true
+                };
             })
             .OrderBy(static axis => axis.Name, StringComparer.Ordinal)
             .ToArray();
@@ -1571,30 +1573,24 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }
 
         var firstBbox = bbox[0];
-        if (firstBbox.ValueKind != JsonValueKind.Array || firstBbox.GetArrayLength() < 4)
+        if (firstBbox.ValueKind != JsonValueKind.Array || firstBbox.GetArrayLength() is not (4 or 6))
         {
             return [];
         }
 
-        return
-        [
-            new OgcCoverageAxisMetadata
+        // A bbox lists every lower bound before the first upper bound.
+        string[] axisNames = ["x", "y", "z"];
+        var dimensions = firstBbox.GetArrayLength() / 2;
+        return axisNames.Take(dimensions)
+            .Select((axis, index) => new OgcCoverageAxisMetadata
             {
-                Name = "x",
-                AxisType = "x",
-                LowerBound = firstBbox[0].ToString(),
-                UpperBound = firstBbox[2].ToString(),
+                Name = axis,
+                AxisType = axis,
+                LowerBound = firstBbox[index].ToString(),
+                UpperBound = firstBbox[index + dimensions].ToString(),
                 Subsettable = true
-            },
-            new OgcCoverageAxisMetadata
-            {
-                Name = "y",
-                AxisType = "y",
-                LowerBound = firstBbox[1].ToString(),
-                UpperBound = firstBbox[3].ToString(),
-                Subsettable = true
-            }
-        ];
+            })
+            .ToArray();
     }
 
     private static OgcCoverageFormatMetadata[] ReadOgcApiCoverageFormats(JsonElement collection)
