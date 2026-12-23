@@ -30,7 +30,7 @@ using these five target labels:
 
 | Target label | Meaning |
 | --- | --- |
-| `CloudFormation Launch Stack` | Executed by or specifically supporting the certified AWS Launch Stack ECS Fargate install (runtime observability, watchdog kill switch, RDS cell restore, AWS Batch execution). |
+| `CloudFormation Launch Stack` | Executed by or specifically supporting the certified AWS Launch Stack ECS Fargate install (runtime observability, watchdog kill switch, RDS cell restore). |
 | `Separate ECS deploy backend` | The server's in-process `honua-aws-ecs-alb` / `honua-gitops-aws-ecs` deploy backends, their ECS/ELBv2 helpers, and their certification harness. Does **not** drive CloudFormation stack updates. |
 | `Other cloud/orchestrator target` | AWS Lambda, Kubernetes / Argo Rollouts, Azure, Docker Compose, Terraform post-apply validation, or GP-buffer canary rehearsal. |
 | `Shared` | Substrate-neutral control-plane state, durable job orchestration, operation gateway, rollback/health/telemetry evaluation, release workflows, and DI composition used across targets (including Launch Stack). |
@@ -40,7 +40,7 @@ using these five target labels:
 
 | Area | Files | Primary target(s) |
 | --- | ---: | --- |
-| `src/Honua.Cloud/Aws/Features/ControlPlane/` | 23 | Separate ECS deploy backend (14), CloudFormation Launch Stack (4), Other: Lambda (3), Shared (2) |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/` | 23 | Separate ECS deploy backend (14), CloudFormation Launch Stack (1), Other: AWS Batch (3), Other: Lambda (3), Shared (2) |
 | `src/Honua.Cloud/Aws/Features/Monitoring/` | 2 | CloudFormation Launch Stack |
 | `src/Honua.Cloud/Aws/Features/Observability/` | 2 | CloudFormation Launch Stack |
 | `src/Honua.Cloud/Azure/Features/ControlPlane/` | 3 | Other: Azure |
@@ -90,9 +90,20 @@ registered in `src/Honua.Server/Startup/BatchAndDeployBackendsRegistration.cs` (
 | `src/Honua.Cloud/Aws/Features/Observability/AwsOpsHeartbeatPublisher.cs` | `src/Honua.Server/Features/Infrastructure/Monitoring/OpsHeartbeatRegistration.cs:31` | `Honua.Server.Tests/Features/Infrastructure/Monitoring/OpsHeartbeatPublisherTests.cs` | **Keep** (CloudWatch `PutMetricData` heartbeat) |
 | `src/Honua.Cloud/Aws/Features/Observability/AwsOpsEventQueue.cs` | `src/Honua.Server/Features/Infrastructure/Monitoring/ObservabilityServiceCollectionExtensions.cs:141` (`AddAwsOpsEventQueue`) | No direct unit test file | **Keep** (SQS ops-event queue consumer) |
 | `src/Honua.Cloud/Aws/Features/ControlPlane/AwsCellRestoreClients.cs` | `src/Honua.Server/Features/ControlPlane/Restore/RestoreAwsAdapters.cs` | `Honua.Server.Tests/Features/ControlPlane/AwsRestoreNetworkingTests.cs` | **Keep** (RDS cell-restore client) |
-| `src/Honua.Cloud/Aws/Features/ControlPlane/AwsBatchComputeBackend.cs` | `BatchAndDeployBackendsRegistration.cs` | `Honua.CloudIntegration.Tests/AwsBatchExecutionRealCertificationTests.cs`, `AwsBatchComputeBackendTests.cs`, `AwsBatchJobDefinitionTierSelectorTests.cs`, `AwsBatchRequestCancellationTests.cs`, `AwsBatchServiceUrlPolicyTests.cs`, `AwsBatchStackTagTests.cs`, `AwsBatchStateMapperTests.cs`, `CustomCodeSubmitTests.cs`, `ManagedGpuPack*.cs`, `CustomCodeArtifactIngestorTests.cs`, `GeoprocessingJobServiceTests.cs` | **Keep** (remote GP/import execution on AWS Batch) |
-| `src/Honua.Cloud/Aws/Features/ControlPlane/AwsBatchJobClient.cs` | `BatchAndDeployBackendsRegistration.cs`, `AwsBatchComputeBackend.cs` | Same AWS Batch suite + `AuditFixPlatform_AwsTests.cs`, `CustomCodeBatchBoundaryTests.cs`, `GpDeploymentHandoffTests.cs` | **Keep** |
-| `src/Honua.Cloud/Aws/Features/ControlPlane/CustomCodeRunWindow.cs` | `AwsBatchComputeBackend.cs` | Covered via `AwsBatchComputeBackendTests.cs` | **Keep** |
+
+### Other cloud/orchestrator target (optional AWS Batch remote execution)
+
+The certified Launch Stack ECS/Fargate install runs background imports in-process
+(`runner: in-process`) and managed GP jobs on the local baseline. The files below serve
+the `honua-aws-batch` remote execution backend — used by the `aws-serverless` substrate
+and when an operator explicitly opts into remote AWS Batch GP/import workloads — rather
+than being required by the default Launch Stack install.
+
+| File | Callers (`src/`) | Tests | Recommendation |
+| --- | --- | --- | --- |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/AwsBatchComputeBackend.cs` | `BatchAndDeployBackendsRegistration.cs` | `Honua.CloudIntegration.Tests/AwsBatchExecutionRealCertificationTests.cs`, `AwsBatchComputeBackendTests.cs`, `AwsBatchJobDefinitionTierSelectorTests.cs`, `AwsBatchRequestCancellationTests.cs`, `AwsBatchServiceUrlPolicyTests.cs`, `AwsBatchStackTagTests.cs`, `AwsBatchStateMapperTests.cs`, `CustomCodeSubmitTests.cs`, `ManagedGpuPack*.cs`, `CustomCodeArtifactIngestorTests.cs`, `GeoprocessingJobServiceTests.cs` | **Keep/review (`#7881`)** — optional remote GP/import backend (`aws-serverless` / opted-in Batch) |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/AwsBatchJobClient.cs` | `BatchAndDeployBackendsRegistration.cs`, `AwsBatchComputeBackend.cs` | Same AWS Batch suite + `AuditFixPlatform_AwsTests.cs`, `CustomCodeBatchBoundaryTests.cs`, `GpDeploymentHandoffTests.cs` | **Keep/review (`#7881`)** — pairs with `AwsBatchComputeBackend` |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/CustomCodeRunWindow.cs` | `AwsBatchComputeBackend.cs` | Covered via `AwsBatchComputeBackendTests.cs` | **Keep/review (`#7881`)** — pairs with `AwsBatchComputeBackend` |
 
 ### Shared (AWS telemetry & workload adapters)
 
