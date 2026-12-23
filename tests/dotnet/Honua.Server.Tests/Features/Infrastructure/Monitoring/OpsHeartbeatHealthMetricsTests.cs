@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 
@@ -240,7 +241,33 @@ public sealed class OpsHeartbeatHealthMetricsTests
             .Returns(Task.FromException(new InvalidOperationException("CloudWatch down")));
         var act = () => coordinator.PublishAsync("honua-stack", CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>();
-        await jobStore.Received(1).ReleaseLeaseAsync("ops-heartbeat:honua-stack", Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await jobStore.Received(1).ReleaseLeaseAsync("ops-heartbeat:honua-stack:not-ready", Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Coordinator_DatabaseUnavailable_ReportsNotReadyInEveryAlarmPeriod(bool readinessHangs)
+    {
+        var clock = new SteppingTimeProvider();
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.TryAcquireLeaseAsync(default!, default!, default, default)
+            .ReturnsForAnyArgs(Task.FromException<bool>(new NpgsqlException("connection refused")));
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        var reports = new List<OpsHeartbeatHealthMetrics>();
+        publisher.PublishAsync("honua-stack", Arg.Do<OpsHeartbeatHealthMetrics>(reports.Add), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        await using var replica = new OpsHeartbeatReplica(jobStore, publisher, clock) { IsReady = false, ReadinessHangs = readinessHangs };
+
+        await replica.PublishAsync("honua-stack");
+        await replica.PublishAsync("honua-stack");
+        reports.Should().ContainSingle().Which.ReadinessHealthy.Should().BeFalse();
+        clock.Now += OpsHeartbeatCoordinator.ReportIntervalWithoutDatabase;
+        await replica.PublishAsync("honua-stack");
+
+        reports.Should().HaveCount(2).And.OnlyContain(report => report.ReadinessHealthy == false);
+        await publisher.DidNotReceive().PublishAsync("honua-stack", Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -334,6 +361,13 @@ public sealed class OpsHeartbeatHealthMetricsTests
             WorkloadName = "test-workload",
         },
     };
+
+    private sealed class SteppingTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 23, 5, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {

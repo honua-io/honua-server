@@ -69,6 +69,77 @@ public sealed class OpsHeartbeatTests : IAsyncLifetime
         publisher.Count.Should().Be(2);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_NotReadyReplicaReportsFirst_ReadyReplicaStillPublishesItsHeartbeat()
+    {
+        var stack = $"heartbeat-{Guid.NewGuid():N}";
+        var publisher = new RecordingPublisher();
+        await using var notReady = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+        await using var ready = new OpsHeartbeatReplica(CreateStore(), publisher);
+
+        await notReady.PublishAsync(stack);
+        await ready.PublishAsync(stack);
+
+        publisher.ReportedReadiness.Should().Equal(false, true);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_EveryReplicaNotReady_OneOfThemReportsTheStackNotReadyPerWindow()
+    {
+        var stack = $"heartbeat-{Guid.NewGuid():N}";
+        var publisher = new RecordingPublisher();
+        await using var first = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+        await using var second = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+
+        await first.PublishAsync(stack);
+        await second.PublishAsync(stack);
+        await ExpireLeaseAsync($"{stack}:not-ready");
+        await second.PublishAsync(stack);
+
+        publisher.ReportedReadiness.Should().Equal(false, false);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_NotReadyReplicaBesideAReadyOne_ReportsOnlyItsFailedMigration()
+    {
+        var stack = $"heartbeat-{Guid.NewGuid():N}";
+        var publisher = new RecordingPublisher();
+        await using var ready = new OpsHeartbeatReplica(CreateStore(), publisher);
+        await using var starting = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+        await using var failed = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+        failed.Migrations.MarkFailed("schema");
+        await ready.PublishAsync(stack);
+        await ExpireLeaseAsync(stack);
+
+        await starting.PublishAsync(stack);
+        publisher.Reports.Should().ContainSingle("the ready replica speaks for the stack");
+        await ExpireLeaseAsync($"{stack}:not-ready");
+        await failed.PublishAsync(stack);
+        await ready.PublishAsync(stack);
+
+        publisher.ReportedReadiness.Should().Equal(true, null, true);
+        publisher.Reports[1].MigrationFailed.Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_LastReadyReplicaIsGone_NotReadyReplicaReportsTheStackNotReady()
+    {
+        var stack = $"heartbeat-{Guid.NewGuid():N}";
+        var publisher = new RecordingPublisher();
+        await using var replica = new OpsHeartbeatReplica(CreateStore(), publisher);
+        await using var other = new OpsHeartbeatReplica(CreateStore(), publisher) { IsReady = false };
+        await replica.PublishAsync(stack);
+        await ExpireLeaseAsync($"{stack}:ready-task");
+
+        await other.PublishAsync(stack);
+
+        publisher.ReportedReadiness.Should().Equal(true, false);
+    }
+
     private PostgresExecutionJobStore CreateStore() => new(
         new JobStoreDatabase(_postgres.DataSource),
         Options.Create(new JobStoreOptions()),
@@ -86,6 +157,8 @@ public sealed class OpsHeartbeatTests : IAsyncLifetime
     {
         private int _count;
         internal bool Fail { get; set; }
+        internal List<OpsHeartbeatHealthMetrics> Reports { get; } = [];
+        internal IEnumerable<bool?> ReportedReadiness => Reports.Select(report => report.ReadinessHealthy);
         public int Count => Volatile.Read(ref _count);
 
         public Task PublishAsync(string stackName, CancellationToken cancellationToken)
@@ -96,6 +169,12 @@ public sealed class OpsHeartbeatTests : IAsyncLifetime
                 throw new InvalidOperationException("CloudWatch unavailable");
             }
 
+            return Task.CompletedTask;
+        }
+
+        public Task PublishAsync(string stackName, OpsHeartbeatHealthMetrics metrics, CancellationToken cancellationToken)
+        {
+            Reports.Add(metrics);
             return Task.CompletedTask;
         }
     }
