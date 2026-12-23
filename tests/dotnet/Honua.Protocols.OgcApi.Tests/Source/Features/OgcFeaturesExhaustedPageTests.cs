@@ -87,8 +87,10 @@ public sealed class OgcFeaturesExhaustedPageTests(OgcFeaturesExhaustedPageTests.
         page.ReadBufferedAsync(Arg.Any<CancellationToken>()).Returns(buffered);
         fixture.Reader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(buffered);
         fixture.Reader.CountAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(remaining);
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
         reader.TryOpenCountedPageAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(ValueTask.FromResult<ICountedFeaturePage?>(page));
+#pragma warning restore CA2012
         fixture.Reader.ClearReceivedCalls();
         try
         {
@@ -101,8 +103,10 @@ public sealed class OgcFeaturesExhaustedPageTests(OgcFeaturesExhaustedPageTests.
         }
         finally
         {
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
             reader.TryOpenCountedPageAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
                 .Returns(ValueTask.FromResult<ICountedFeaturePage?>(null));
+#pragma warning restore CA2012
         }
     }
 
