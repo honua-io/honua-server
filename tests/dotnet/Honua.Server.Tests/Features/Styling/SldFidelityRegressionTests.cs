@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -159,21 +160,36 @@ public sealed class SldFidelityRegressionTests
     [UnitTest]
     public void SldToMapLibre_RecodeWithNumberTextLabels_MatchesOnText()
     {
-        const string xml = """
-        <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
-          <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>codes</Name>
-            <PolygonSymbolizer><Fill><CssParameter name="fill"><ogc:Function name="Recode"><ogc:PropertyName>code</ogc:PropertyName><ogc:Literal>12</ogc:Literal><ogc:Literal>#ff0000</ogc:Literal><ogc:Literal>13</ogc:Literal><ogc:Literal>#00ff00</ogc:Literal></ogc:Function></CssParameter></Fill></PolygonSymbolizer>
-          </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
-        </StyledLayerDescriptor>
-        """;
-
-        var match = SldToMapLibreConverter.Convert(SldParser.Parse(xml))
-            .Layers.Should().ContainSingle().Subject.Paint!["fill-color"].Items!;
+        var match = ConvertRecode("12").Layers.Should().ContainSingle().Subject.Paint!["fill-color"].Items!;
 
         match[1].Items![0].StringValue.Should().Be("to-string");
         match[2].Kind.Should().Be(MapLibreExpressionKind.String);
         match[2].StringValue.Should().Be("12");
     }
+
+    [UnitTest]
+    public void SldToMapLibre_RecodeWithOtherNumberSpelling_ComparesNumbersAndWarns()
+    {
+        var conversion = ConvertRecode("12.0");
+
+        conversion.Layers.Should().ContainSingle().Subject.Paint!["fill-color"].Items![2].NumberValue.Should().Be(12d);
+        conversion.Diagnostics.Should().ContainSingle(d => d.Construct == "Recode" && d.Message.Contains("code"));
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(StoredTwelves))]
+    public void SldToMapLibre_NumberTextInFilterAndRecode_MatchesEveryStoredTypeWhenTheServerDraws(object stored)
+    {
+        var properties = ImmutableDictionary<string, object?>.Empty.Add("code", stored);
+        var zoom = RenderZoom.NotDerivable("this test evaluates no zoom expression");
+        var filter = ConvertFilter("PropertyIsEqualTo", "12").Layers.Single().Filter!.Value;
+        var color = ConvertRecode("12").Layers.Single().Paint!["fill-color"];
+
+        ExpressionEvaluator.Evaluate(filter, properties, zoom).Should().Be(true);
+        ExpressionEvaluator.Evaluate(color, properties, zoom).Should().Be("#ff0000");
+    }
+
+    public static TheoryData<object> StoredTwelves => new() { "12", 12, 12L, 12d, 12.00m };
 
     [UnitTheory]
     [InlineData("<ogc:PropertyName>name</ogc:PropertyName><ogc:Literal> Rd</ogc:Literal>", "TextSymbolizer.Label")]
@@ -238,6 +254,14 @@ public sealed class SldFidelityRegressionTests
           <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>class</Name>
             <ogc:Filter><ogc:{predicate}><ogc:PropertyName>code</ogc:PropertyName><ogc:Literal>{literal}</ogc:Literal></ogc:{predicate}></ogc:Filter>
             <PolygonSymbolizer><Fill><CssParameter name="fill">#ff0000</CssParameter></Fill></PolygonSymbolizer>
+          </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
+        </StyledLayerDescriptor>
+        """));
+
+    private static SldConversionResult ConvertRecode(string firstKey) => SldToMapLibreConverter.Convert(SldParser.Parse($"""
+        <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
+          <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>codes</Name>
+            <PolygonSymbolizer><Fill><CssParameter name="fill"><ogc:Function name="Recode"><ogc:PropertyName>code</ogc:PropertyName><ogc:Literal>{firstKey}</ogc:Literal><ogc:Literal>#ff0000</ogc:Literal><ogc:Literal>13</ogc:Literal><ogc:Literal>#00ff00</ogc:Literal></ogc:Function></CssParameter></Fill></PolygonSymbolizer>
           </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
         </StyledLayerDescriptor>
         """));

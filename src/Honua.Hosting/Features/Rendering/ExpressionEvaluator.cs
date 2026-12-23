@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Honua.Core.Features.Shared.Services;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
@@ -235,7 +236,7 @@ internal static partial class ExpressionEvaluator
         }
 
         var input = Evaluate(array[1], properties, zoom);
-        var inputStr = input?.ToString();
+        var inputStr = ToText(input);
 
         // match, input, label1, output1, label2, output2, ..., fallback
         for (int i = 2; i < length - 1; i += 2)
@@ -598,7 +599,7 @@ internal static partial class ExpressionEvaluator
             return "";
         }
 
-        return Evaluate(array[1], properties, zoom)?.ToString() ?? "";
+        return ToText(Evaluate(array[1], properties, zoom)) ?? "";
     }
 
     private static double EvaluateToNumber(MapLibreExpression[] array, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
@@ -718,7 +719,18 @@ internal static partial class ExpressionEvaluator
     }
 
     private static bool CompareEqual(object? a, object? b) =>
-        string.Equals(a?.ToString(), b?.ToString(), StringComparison.Ordinal);
+        string.Equals(ToText(a), ToText(b), StringComparison.Ordinal);
+
+    // Styles are written for MapLibre clients, so a number is spelled as they spell it: a decimal 12.00 is "12".
+    // Whole decimals keep every digit, because a long identifier does not fit in a double.
+    private static string? ToText(object? value) => value switch
+    {
+        null => null,
+        double number => EcmaScriptNumberFormatter.Format(number),
+        decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),
+        decimal number => EcmaScriptNumberFormatter.Format((double)number),
+        _ => value.ToString()
+    };
 
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 

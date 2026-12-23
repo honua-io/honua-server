@@ -157,8 +157,8 @@ public static class MetadataV2GraphSnapshotExtensions
             : EmptyPublications;
     }
 
-    // Publishing a layer writes one publication per publication type under the same layer index, so anything that
-    // lists or draws the layers of a service goes through this. Hidden and withdrawn publications are dropped first,
+    // Publishing a layer writes one publication per publication type under the same layer index; this picks one of
+    // them for each layer, so a caller that lists or draws the layers of a service handles each once. Hidden and withdrawn publications are dropped first,
     // so they cannot stand in for a visible one; a layer published only as another type is still served.
     public static IEnumerable<MetadataV2Layer> LayersServedThrough(
         this MetadataV2GraphSnapshot snapshot,

@@ -44,6 +44,29 @@ public class ExpressionEvaluatorTests
         result.Should().BeNull();
     }
 
+    public static TheoryData<object, string> NumberSpellings => new()
+    {
+        { 12.00m, "12" },
+        { 12.50m, "12.5" },
+        { 9007199254740993m, "9007199254740993" },
+        { 0.00001d, "0.00001" },
+        { 12, "12" }
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(NumberSpellings))]
+    public void Evaluate_ToString_SpellsNumbersAsMapLibreClientsDo(object stored, string expected)
+    {
+        var props = Props(("code", stored));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["to-string", ["get", "code"]]"""), props, _noZoom)
+            .Should().Be(expected);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["get", "code"], "{{expected}}"]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["match", ["get", "code"], "{{expected}}", "hit", "miss"]"""), props, _noZoom)
+            .Should().Be("hit");
+    }
+
     [UnitTest]
     public void Evaluate_HasExpression_ReturnsTrueWhenPresent()
     {

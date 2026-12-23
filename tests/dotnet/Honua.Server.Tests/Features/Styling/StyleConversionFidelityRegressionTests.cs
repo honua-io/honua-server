@@ -170,6 +170,24 @@ public sealed class StyleConversionFidelityRegressionTests
     }
 
     [UnitTest]
+    public void MapLibreToGeoServices_BooleanMatchLabelsOnSize_ApplyToTheirValue()
+    {
+        const string style = """
+        {"version":8,"sources":{"s":{"type":"vector"}},"layers":[
+          {"id":"wells","type":"circle","source":"s","source-layer":"wells","paint":{
+            "circle-color":["match",["get","open"],true,"#ff0000",false,"#00ff00","#0000ff"],
+            "circle-radius":["match",["get","open"],true,9,false,3,1]}}]}
+        """;
+        var points = new StyleLayerDescriptor(1, "wells", MetadataV2GeometryType.Point);
+
+        using var doc = JsonDocument.Parse(MapLibreToGeoServicesConverter.ConvertWithDowngrades(style, points).DrawingInfoJson);
+        var sizes = doc.RootElement.GetProperty("renderer").GetProperty("uniqueValueInfos").EnumerateArray()
+            .Select(info => info.GetProperty("symbol").GetProperty("size").GetDouble());
+
+        sizes.Should().Equal(13.5, 4.5);
+    }
+
+    [UnitTest]
     public void MapLibreToGeoServices_GroupedMatchLabelsOnIconImage_ExpandsIntoIndividualUniqueValues()
     {
         const string style = """

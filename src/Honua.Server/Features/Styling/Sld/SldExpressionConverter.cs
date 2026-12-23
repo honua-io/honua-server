@@ -126,6 +126,11 @@ internal static class SldExpressionConverter
         // Text labels also match numbers; only a spelling such as "1.0" needs numeric labels to match the number 1.
         var needsNumericLabels = recode.Entries.All(e => IsCanonicalNumericLabel(e.Data))
             && !recode.Entries.All(e => IsNumberText(e.Data));
+        if (needsNumericLabels)
+        {
+            context.Warn("Recode", $"Recode keys are compared as numbers; attribute '{recode.PropertyName}' does not match them when it holds text.");
+        }
+
         var getProp = Expr("get", new MapLibreExpression(recode.PropertyName));
         var items = new List<MapLibreExpression>
         {
