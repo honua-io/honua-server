@@ -55,7 +55,8 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
         var id = await BeginWithFirstPartAsync(uploader);
 
         await SetRolesAsync(user, []);
-        await ShouldRefuseEveryRouteAsync(uploader, id, HttpStatusCode.Forbidden);
+        (await uploader.GetAsync(id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldRefuseEveryWriteAsync(uploader, id, HttpStatusCode.Forbidden);
 
         await SetRolesAsync(user, ["admin"]);
         await ShouldStillHoldOnlyTheFirstPartAsync(uploader, id);
@@ -66,14 +67,16 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
     [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
     [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
-    public async Task EveryRoute_AfterTheUserIsDeactivated_IsUnauthorizedUntilTheyReturn()
+    public async Task EveryRoute_AfterTheUserIsDeactivated_IsRefusedUntilTheyReturn()
     {
         const string user = "deactivated-uploader@example.com";
         using var uploader = await SignInAsAdminAsync(user);
         var id = await BeginWithFirstPartAsync(uploader);
 
         await SetActiveAsync(user, active: false);
-        await ShouldRefuseEveryRouteAsync(uploader, id, HttpStatusCode.Unauthorized);
+        (await uploader.GetAsync(id)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        // The browser's request token belonged to the signed-in user, so a write is refused before its session is read.
+        await ShouldRefuseEveryWriteAsync(uploader, id, HttpStatusCode.BadRequest);
 
         await SetActiveAsync(user, active: true);
         using var returned = await SignInAsync(user);
@@ -87,10 +90,9 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
         return id;
     }
 
-    private static async Task ShouldRefuseEveryRouteAsync(UploadSessionClient uploader, Guid id, HttpStatusCode status)
+    private static async Task ShouldRefuseEveryWriteAsync(UploadSessionClient uploader, Guid id, HttpStatusCode status)
     {
         (await uploader.CreateAsync(Describe(_content), "refused")).StatusCode.Should().Be(status);
-        (await uploader.GetAsync(id)).StatusCode.Should().Be(status);
         (await uploader.PutPartAsync(id, 2, _content[4..])).StatusCode.Should().Be(status);
         (await uploader.CompleteAsync(id)).StatusCode.Should().Be(status);
         (await uploader.AbortAsync(id)).StatusCode.Should().Be(status);
