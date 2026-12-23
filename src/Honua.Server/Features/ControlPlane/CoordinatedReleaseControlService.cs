@@ -41,7 +41,7 @@ internal sealed partial class CoordinatedReleaseControlService(
         // package-based read endpoint can recompute it without a separate store index.
         var effectiveIdempotencyKey = (string.IsNullOrWhiteSpace(idempotencyKey) ? metadataPlan.PackageId : idempotencyKey).Trim();
         var operationId = CreateOperationId(metadataPlan.PackageId, effectiveIdempotencyKey);
-        var requestFingerprint = CreateRequestFingerprint(container, metadataPlan, targetEnvironment);
+        var request = new ReleaseRequest(container, metadataPlan, targetEnvironment);
 
         var context = CoordinatedReleasePrincipal.Capture(
             new CoordinatedReleaseContext
@@ -73,7 +73,7 @@ internal sealed partial class CoordinatedReleaseControlService(
                 Reason = reason,
                 IdempotencyKey = effectiveIdempotencyKey,
                 CorrelationId = correlationId,
-                RequestFingerprint = requestFingerprint
+                RequestFingerprint = CreateRequestFingerprint(request)
             },
             Concurrency = new OperationConcurrencyPolicy
             {
@@ -84,7 +84,7 @@ internal sealed partial class CoordinatedReleaseControlService(
         };
 
         var legacy = await TryReuseLegacyAsync(
-            effectiveIdempotencyKey, requestFingerprint, cancellationToken).ConfigureAwait(false);
+            effectiveIdempotencyKey, request, cancellationToken).ConfigureAwait(false);
         if (legacy is not null)
         {
             return legacy;
@@ -96,7 +96,7 @@ internal sealed partial class CoordinatedReleaseControlService(
             var existing = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (existing != null)
             {
-                EnsureMatchingIdempotentRequest(existing, effectiveIdempotencyKey, requestFingerprint);
+                EnsureMatchingIdempotentRequest(existing, effectiveIdempotencyKey, request);
                 return existing;
             }
 
@@ -106,9 +106,14 @@ internal sealed partial class CoordinatedReleaseControlService(
         return operation;
     }
 
+    private sealed record ReleaseRequest(
+        CoordinatedReleaseContainerSpec Container,
+        MetadataReleaseExecutionPlan Plan,
+        string TargetEnvironment);
+
     private async Task<WorkflowOperationRecord?> TryReuseLegacyAsync(
         string effectiveIdempotencyKey,
-        string requestFingerprint,
+        ReleaseRequest request,
         CancellationToken cancellationToken)
     {
         var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", effectiveIdempotencyKey);
@@ -123,7 +128,7 @@ internal sealed partial class CoordinatedReleaseControlService(
             return null;
         }
 
-        EnsureMatchingIdempotentRequest(legacy, effectiveIdempotencyKey, requestFingerprint);
+        EnsureMatchingIdempotentRequest(legacy, effectiveIdempotencyKey, request);
         return legacy;
     }
 
@@ -305,11 +310,10 @@ internal sealed partial class CoordinatedReleaseControlService(
     private static void EnsureMatchingIdempotentRequest(
         WorkflowOperationRecord existing,
         string idempotencyKey,
-        string requestFingerprint)
+        ReleaseRequest request)
     {
-        var existingFingerprint = existing.Audit.RequestFingerprint;
-        if (!string.IsNullOrWhiteSpace(existingFingerprint) &&
-            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal) &&
+        if ((string.Equals(existing.Audit.RequestFingerprint, CreateRequestFingerprint(request), StringComparison.Ordinal) ||
+             IsTheRequestOfAnEarlierBuild(existing, request)) &&
             string.Equals(existing.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal))
         {
             return;
@@ -319,11 +323,39 @@ internal sealed partial class CoordinatedReleaseControlService(
             $"Idempotency key '{existing.Audit.IdempotencyKey}' is already associated with a different coordinated-release request.");
     }
 
-    private static string CreateRequestFingerprint(
-        CoordinatedReleaseContainerSpec container,
-        MetadataReleaseExecutionPlan plan,
-        string targetEnvironment)
+    // The earlier fingerprint left out part of the request, so the stored request has to match as well. The rollout
+    // replaces the stored current image with the one it observed, which says nothing about the request.
+    private static bool IsTheRequestOfAnEarlierBuild(WorkflowOperationRecord existing, ReleaseRequest request)
     {
+        if (existing.CoordinatedRelease is not { } release ||
+            !string.Equals(existing.Audit.RequestFingerprint, CreateEarlierRequestFingerprint(request), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var storedContainer = string.IsNullOrWhiteSpace(release.ContainerOperationId)
+            ? release.Container
+            : release.Container with { CurrentImage = request.Container.CurrentImage };
+        var stored = new ReleaseRequest(storedContainer, release.MetadataPlan, release.TargetEnvironment);
+        return string.Equals(CreateRequestFingerprint(stored), CreateRequestFingerprint(request), StringComparison.Ordinal);
+    }
+
+    private static string CreateEarlierRequestFingerprint(ReleaseRequest request)
+        => HashFingerprint(new StringBuilder()
+            .Append("environment=").Append(request.TargetEnvironment.Trim()).Append('\n')
+            .Append("package=").Append(request.Plan.PackageId.Trim()).Append('\n')
+            .Append("containerTarget=").Append(request.Container.TargetId.Trim()).Append('\n')
+            .Append("containerImage=").Append(request.Container.DesiredImage.Trim()).Append('\n')
+            .Append("resource=").Append(request.Plan.ResourceSemanticId.Trim()).Append('\n')
+            .Append("field=").Append(request.Plan.NewFieldName.Trim()).Append('\n')
+            .Append("scriptId=").Append(request.Plan.Script.ScriptId.Trim()).Append('\n'));
+
+    private static string HashFingerprint(StringBuilder text)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+
+    private static string CreateRequestFingerprint(ReleaseRequest request)
+    {
+        var (container, plan, targetEnvironment) = request;
         var builder = new StringBuilder();
         MetadataReleaseControlService.AppendFingerprintField(builder, "requestedEnvironment", targetEnvironment);
         MetadataReleaseControlService.AppendFingerprintField(builder, "containerTarget", container.TargetId);
@@ -335,7 +367,7 @@ internal sealed partial class CoordinatedReleaseControlService(
             container.RequiresExplicitApproval ? "1" : "0");
         MetadataReleaseControlService.AppendPlanFingerprintFields(builder, plan);
 
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+        return HashFingerprint(builder);
     }
 
     internal static string CreateOperationId(string packageId, string? idempotencyKey)
