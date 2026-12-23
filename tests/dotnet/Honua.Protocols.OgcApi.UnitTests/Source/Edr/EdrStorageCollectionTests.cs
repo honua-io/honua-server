@@ -446,7 +446,7 @@ public sealed class EdrStorageCollectionTests
         return (services, new EdrHandler(new EdrDependencies(graph, rasterStore, Substitute.For<ICoordinateTransformService>())), rasterStore, held.Lease);
     }
 
-    private static IMetadataV2GraphProvider BuildDemMetadataProvider() =>
+    private static TestMetadataV2GraphProvider BuildDemMetadataProvider() =>
         new TestMetadataV2GraphBuilder()
             .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages])
             .AddResource("dem", "dem", MetadataV2ObjectType.RasterDataset, accessPolicy: Anonymous())
