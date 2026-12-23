@@ -399,7 +399,7 @@ internal static class TierTraitScanner
         return names;
     }
 
-    private static int ScanTypeUntieredMethods(Type? type, ISet<string> names)
+    private static int ScanTypeUntieredMethods(Type? type, SortedSet<string> names)
     {
         // Static classes hold no xUnit test methods; a null FullName would produce an
         // unusable baseline key, so both are skipped before any attribute is read.
