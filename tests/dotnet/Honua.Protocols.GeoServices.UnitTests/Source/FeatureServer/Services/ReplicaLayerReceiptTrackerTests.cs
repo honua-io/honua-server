@@ -77,6 +77,45 @@ public sealed class ReplicaLayerReceiptTrackerTests
         tracker.HasUnrecordedDispatch.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task ExecuteAsync_AddsOnlyUnknownCommitOutcome_RecordsReceiptInsteadOfReleasing()
+    {
+        var reservationStore = new ScriptedCompleteReservationStore(failCount: 0);
+        var tracker = await CreateTrackerAsync(reservationStore);
+        var response = new ApplyEditsResponse
+        {
+            Success = false,
+            AddResults =
+            [
+                new EditResult
+                {
+                    Success = false,
+                    Error = new EditError { Code = GeoServicesEditErrorCodes.CommitOutcomeUnknown, Description = "unknown" }
+                }
+            ]
+        };
+        var indeterminate = FeatureServerReplicaEditApplier.CollectEditIndexes(
+            response,
+            new FeatureServerReplicaEditApplier.EditSlotSets([0], [], []),
+            committed: false);
+        indeterminate.Should().Equal(0);
+
+        await tracker.ExecuteAsync(
+            publicLayerId: 0,
+            () => Task.FromResult(new ReplicaLayerApplyResult(
+                0,
+                AppliedAdds: 0,
+                AppliedUpdates: 0,
+                AppliedDeletes: 0,
+                Failed: true,
+                FailureMessage: "unknown",
+                IndeterminateEditIndexes: indeterminate)),
+            CancellationToken.None);
+
+        reservationStore.CompleteCalls.Should().Be(1);
+        tracker.HasUnrecordedDispatch.Should().BeFalse();
+    }
+
     private static async Task<ReplicaLayerReceiptTracker> CreateTrackerAsync(IIdempotencyReservationStore reservationStore)
     {
         var store = new DistributedReplicaUploadIdempotencyStore(
