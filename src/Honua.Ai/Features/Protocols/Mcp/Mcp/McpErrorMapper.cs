@@ -422,13 +422,6 @@ internal static class McpErrorMapper
         }
     });
 
-    private static McpJsonRpcError InvalidArgument(string message) => new()
-    {
-        Code = JsonRpcInvalidParams,
-        Message = message,
-        Data = new McpErrorData { Code = Codes.InvalidArgument },
-    };
-
     public static McpJsonRpcError SessionPrincipalMismatch() => new()
     {
         Code = JsonRpcServerError,

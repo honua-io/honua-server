@@ -152,27 +152,26 @@ internal static class StacV2Lookups
             return await ResolveByNameAsync(lookup, cancellationToken).ConfigureAwait(false);
         }
 
-        var numbered = visible.FindAll(item => item.StorageLayerId == number).ToArray();
-        return numbered.Length > 0
-            ? await ResolveByStorageNumberAsync(context, numbered, cancellationToken).ConfigureAwait(false)
+        var numbered = visible.FindAll(item => item.StorageLayerId == number);
+        return numbered.Count > 0
+            ? await ResolveByStorageNumberAsync(lookup with { Visible = numbered }, number, cancellationToken).ConfigureAwait(false)
             : await ResolveByLayerIndexAsync(lookup, number, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record CollectionLookup(HttpContext Context, List<ResolvedStacPublication> Visible, string CollectionId);
 
     private static async Task<StacPublicationResolution> ResolveByStorageNumberAsync(
-        HttpContext context, ResolvedStacPublication[] numbered, CancellationToken cancellationToken)
+        CollectionLookup numbered, int storageLayerId, CancellationToken cancellationToken)
     {
-        var storageLayerId = numbered[0].StorageLayerId;
-        var snapshot = numbered[0].Snapshot;
+        var snapshot = numbered.Visible[0].Snapshot;
         var number = SharedLayerName.ForStorageNumber(snapshot, storageLayerId);
-        var meant = AmongMeant(number, numbered);
+        var meant = AmongMeant(number, [.. numbered.Visible]);
         if (meant.Length == 0)
         {
             return default;
         }
 
-        var readable = await FilterReadableStacMatchesAsync(context, meant, cancellationToken).ConfigureAwait(false);
+        var readable = await FilterReadableStacMatchesAsync(numbered.Context, meant, cancellationToken).ConfigureAwait(false);
         number.EnsureDecidedFor(readable.Select(static item => item.Publication));
         return new StacPublicationResolution(
             readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, storageLayerId) : meant[0], null);
