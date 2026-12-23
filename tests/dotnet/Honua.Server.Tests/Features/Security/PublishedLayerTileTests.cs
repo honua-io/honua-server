@@ -119,6 +119,29 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
         archived.ErrorMessage.Should().Contain("does not say which layer");
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.Admin)]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Archive_PrimaryLayerIsWithdrawn_DoesNotTakeTheOtherLayer(bool withdrawnIsListedFirst)
+    {
+        _fixture.App.MutateV2Graph(graph =>
+        {
+            var layers = graph.Publications.Select(static layer => layer.ResourceId != "res-layer-1" || IsTheOther(layer)
+                ? layer
+                : layer with { IsPrimary = true, Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } });
+            return graph with { Publications = [.. layers.OrderBy(layer => IsTheOther(layer) == withdrawnIsListedFirst)] };
+        });
+
+        var archived = await RunAsync("archive", service: null);
+
+        archived.ErrorMessage.Should().Contain("does not say which layer");
+    }
+
+    private static bool IsTheOther(MetadataV2Layer layer)
+        => layer.Metadata.Id.EndsWith(PublishedLayerReadFixture.OtherLayerSuffix, StringComparison.Ordinal);
+
     private Task<TileOperationProgress> SeedAsync(string service) => RunAsync("seed", service);
 
     private async Task<TileOperationProgress> RunAsync(string operation, string? service)

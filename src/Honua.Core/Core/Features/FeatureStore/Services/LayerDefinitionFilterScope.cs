@@ -102,8 +102,20 @@ public readonly record struct LayerReadSecurityTarget(
     // dataset has the same filter the number is enough; once they differ it names no layer, and the read is refused.
     internal static MetadataV2Layer? FindUnambiguousLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource)
     {
-        var layers = snapshot.Index.PublicationsByResource[resource.Metadata.Id].Where(snapshot.IsRoutable).ToArray();
-        return layers.Select(layer => ViewOf(snapshot, resource, layer)).Distinct().Skip(1).Any() ? null : layers.FirstOrDefault();
+        var layers = LayersTheNumberCanMean(snapshot, resource);
+        return layers.Select(layer => ViewOf(snapshot, resource, layer)).Distinct().Skip(1).Any()
+            ? null
+            : Array.Find(layers, snapshot.IsRoutable);
+    }
+
+    // A withdrawn primary layer still counts beside the published ones, so its number does not come to mean one of them.
+    private static MetadataV2Layer[] LayersTheNumberCanMean(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource)
+    {
+        var layers = snapshot.Index.PublicationsByResource[resource.Metadata.Id].ToArray();
+        var published = Array.FindAll(layers, snapshot.IsRoutable);
+        return published.Length == 0 || Array.Exists(published, static layer => layer.IsPrimary)
+            ? published
+            : Array.FindAll(layers, layer => layer.IsPrimary || snapshot.IsRoutable(layer));
     }
 
     // Two layers of a dataset are the same view of it when they have the same filters.
@@ -119,8 +131,9 @@ public readonly record struct LayerReadSecurityTarget(
                 .Order(StringComparer.Ordinal)));
 
     private static bool HasFilteredLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource)
-        => snapshot.Index.PublicationsByResource[resource.Metadata.Id]
-            .Any(publication => !string.IsNullOrWhiteSpace(publication.PermanentFilter?.Expression) && snapshot.IsRoutable(publication));
+        => Array.Exists(
+            LayersTheNumberCanMean(snapshot, resource),
+            static layer => !string.IsNullOrWhiteSpace(layer.PermanentFilter?.Expression));
 
     // Tiles and other shared copies are kept only for a view that every caller of the dataset may see in full.
     public bool HasPermanentFilter => PermanentFilters().Any();
@@ -197,23 +210,6 @@ public static class LayerDefinitionFilterScope
             || CurrentFor(resource) is not null
                 ? Enter(Ambient.Value)
                 : Push(LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource));
-
-    // For a number that was stored and is read later: it does not come to mean another layer because the primary one is withdrawn.
-    public static IDisposable PushLayerMeantBy(MetadataV2GraphSnapshot snapshot, int storageLayerId)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        if (snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource)
-        {
-            var layers = snapshot.PublicationsForStorageLayer(storageLayerId)
-                .Where(layer => string.Equals(layer.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)).ToArray();
-            if (layers.Length > 0 && SharedLayerName.ForStorageNumber(snapshot, storageLayerId).MeantAmong(layers).Count == 0)
-            {
-                throw new PublishedLayerNotNamedException(resource.Metadata.Id);
-            }
-        }
-
-        return PushOnlyLayerOf(snapshot, storageLayerId);
-    }
 
     // For a reader bound to one layer: it reads as that layer unless its caller already said what the read is for.
     public static IDisposable PushUnlessNamed(MetadataV2Object resource, MetadataV2Layer? boundLayer)

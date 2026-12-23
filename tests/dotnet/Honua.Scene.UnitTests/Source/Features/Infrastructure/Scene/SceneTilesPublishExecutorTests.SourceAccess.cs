@@ -92,6 +92,24 @@ public sealed partial class SceneTilesPublishExecutorTests
         _featureSource.LastLayer!.PublishedLayer!.PermanentFilter!.Expression.Should().Be("name = 'open'");
     }
 
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(null, "name = 'open'")]
+    [InlineData("name = 'open'", null)]
+    public async Task Execute_PrimaryLayerIsWithdrawn_IsRefusedBeforeReadingFeatures(string? primaryFilter, string? otherFilter)
+    {
+        var graph = PublishAs(BuildSceneGraph(), primaryFilter, otherFilter);
+        var primary = graph.Publications[0];
+        var withdrawn = primary with { IsPrimary = true, Status = primary.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } };
+        _metadataProvider.SetGraph(graph with { Publications = [withdrawn, graph.Publications[1]] });
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>();
+        _featureSource.StreamInvocationCount.Should().Be(0);
+    }
+
     private static MetadataV2Graph PublishAs(MetadataV2Graph graph, params string?[] layerFilters) => graph with
     {
         Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc", Name = "svc" } }],

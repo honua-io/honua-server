@@ -92,7 +92,7 @@ internal sealed partial class TileOperationExecutionCore
                 throw new TileOperationTargetException("The tile operation layer is ambiguous; specify a serviceId with an unambiguous layer binding.");
             }
 
-            var publication = candidates[0];
+            var publication = Array.Find(candidates, snapshot.IsRoutable) ?? candidates[0];
             if (!snapshot.IsRoutable(publication))
             {
                 throw new TileOperationTargetException("The tile operation target is not routable.");
