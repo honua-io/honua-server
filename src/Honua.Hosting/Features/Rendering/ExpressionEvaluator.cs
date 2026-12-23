@@ -727,6 +727,7 @@ internal static partial class ExpressionEvaluator
     {
         null => null,
         double number => EcmaScriptNumberFormatter.Format(number),
+        float number => EcmaScriptNumberFormatter.Format(double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)),
         decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),
         decimal number => EcmaScriptNumberFormatter.Format((double)number),
         _ => value.ToString()
