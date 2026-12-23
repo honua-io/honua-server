@@ -136,15 +136,6 @@ public sealed partial class FeatureProviderQueryRouter
         return ResolveBindingCoreAsync(layer, new BindingRequest(operation, null), cancellationToken);
     }
 
-    public async Task<FeatureProviderBinding?> TryResolveMaskedQueryBindingAsync(
-        MetadataV2ServiceLayerTriple layer,
-        IRegisteredLayerMaskSource masks,
-        CancellationToken cancellationToken)
-    {
-        var query = await TryPrepareRegisteredQueryAsync(layer, masks, cancellationToken).ConfigureAwait(false);
-        return query is null ? null : await query.ResolveMaskedBindingAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     internal async ValueTask<RegisteredQuery?> TryPrepareRegisteredQueryAsync(
         MetadataV2ServiceLayerTriple layer,
         IRegisteredLayerMaskSource masks,

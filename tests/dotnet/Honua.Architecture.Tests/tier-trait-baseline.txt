@@ -25,7 +25,6 @@ Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServi
 Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.GPServerEsriTaskAliasEndpointTests.TaskInfo_NativeJobTask_PublishesItUnderBothAddressingForms`0(System.String)
 Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_Post_UsesFormBodyValues`0(System.String)
 Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerEndpointTests.MapServer_Legend_WithClassifiedRenderer_ReturnsPerClassEntries`0(System.String,System.String,System.String)
-Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithAllLayersHidden_ReturnsBlankImage`0(System.Boolean)
 Honua.Protocols.GeoServices.Tests:Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithLayersVisibilityPrefix_ReturnsImageJson`0(System.String)
 Honua.Protocols.OgcClassic.Tests:Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_PropertyNameWildcard_ReturnsAllProperties`0(System.String)
 Honua.Protocols.OgcClassic.Tests:Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_QualifiedResourceIdWithoutTypeNames_ReturnsFeature`0(System.String)

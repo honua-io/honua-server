@@ -10001,6 +10001,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesExhaustedPageTests.GetItems_ExactPreflightExhaustsPage_DoesNotReadOrCountAgain",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesExhaustedPageTests.GetItems_OneRemainingMatch_ReadsLastRow",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesExhaustedPageTests.GetItems_ReaderRequiresPageValidation_StillReadsPage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesExhaustedPageTests.GetItems_SparseCountedPage_UsesReconciledTotalAndReleasesPage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesHiddenFieldTests.GmlStream_OmitsHiddenFields",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesHiddenFieldTests.Output_OmitsHiddenFields",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesHiddenFieldTests.Query_RejectsHiddenFields",
@@ -15965,6 +15966,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_ZoomedOutRenders_DrawTheFeature",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterPublish_IsDrawn",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterTileWasServed_IsDrawn",
         "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsWmtsEndpointTests.GetCapabilities_LayerExtentCannotBeComputed_OmitsLayerAndAdminListsWmtsOmission",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicFeatureInfoHiddenFieldTests.Wmts_GetFeatureInfo_OmitsHiddenFields",
@@ -19242,6 +19244,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.VectorTile_RowInsertedAfterTileWasServed_IsIncluded",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.MVT_GetTile_ShouldReturnProtobuf",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
         "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateProtocols_DisableFeatureServer_BlocksLayerTiles",

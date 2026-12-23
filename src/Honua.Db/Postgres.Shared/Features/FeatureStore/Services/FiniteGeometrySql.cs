@@ -8,9 +8,6 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 // expression: the guard reads it several times.
 internal static class FiniteGeometrySql
 {
-    public static string NullIfNonFinite(string column)
-        => NullUnless(IsFinite(column), column);
-
     // A bounding box can skip a late NaN. Length and perimeter also visit interior vertices,
     // while points use their ordinates and multipoints use their centroid. Multiply each value
     // by zero before adding so even very large finite values cannot overflow the sum. Infinity
