@@ -72,6 +72,7 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
     private async Task RenewUntilReleasedAsync(CancellationToken released)
     {
         var interval = _context.Duration / RenewalsPerLease;
+        var attemptTimeout = interval / 2;
         var renewedAt = Stopwatch.GetTimestamp();
         using var timer = new PeriodicTimer(interval);
         try
@@ -79,13 +80,13 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(released).ConfigureAwait(false))
             {
                 var attemptedAt = Stopwatch.GetTimestamp();
-                switch (await TryRenewAsync(interval / 2, released).ConfigureAwait(false))
+                switch (await TryRenewAsync(attemptTimeout, released).ConfigureAwait(false))
                 {
                     case RenewalResult.Renewed:
                         renewedAt = attemptedAt;
                         break;
-                    // The next attempt could come after the lease has ended.
-                    case RenewalResult.Failed when Stopwatch.GetElapsedTime(renewedAt) + interval < _context.Duration:
+                    // Another attempt is made only when it would finish before the lease ends.
+                    case RenewalResult.Failed when Stopwatch.GetElapsedTime(renewedAt) + interval + attemptTimeout < _context.Duration:
                         break;
                     default:
                         Log.LeaseLost(_context.Logger, _claim.HolderId);
