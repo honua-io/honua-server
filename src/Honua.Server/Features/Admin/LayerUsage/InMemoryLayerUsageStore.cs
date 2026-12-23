@@ -1,185 +1,110 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Microsoft.Extensions.Options;
+using System.Runtime.CompilerServices;
+using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
 
+// For servers whose catalog is not in PostgreSQL. The history belongs to this process, so it is lost
+// on restart and is not shared between servers.
 internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
 {
+    internal const int Capacity = 10_000;
+
     private readonly Lock _gate = new();
     private readonly Queue<LayerUsageRecord> _records = new();
-    private readonly IOptionsMonitor<LayerUsageOptions> _options;
-    private readonly TimeProvider _timeProvider;
 
-    public InMemoryLayerUsageStore(IOptionsMonitor<LayerUsageOptions> options, TimeProvider timeProvider)
+    public Task AppendAsync(IReadOnlyList<LayerUsageRecord> records, CancellationToken cancellationToken = default)
     {
-        _options = options ?? throw new ArgumentNullException(nameof(options));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    }
-
-    public void Record(LayerUsageRecord record)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-        var current = _options.CurrentValue;
-        var maxEntries = Math.Max(1, current.MaxEntries);
-
+        ArgumentNullException.ThrowIfNull(records);
         lock (_gate)
         {
-            PruneLocked(record.Timestamp, current.RetentionDays);
-            while (_records.Count >= maxEntries)
+            foreach (var record in records)
+            {
+                _records.Enqueue(record);
+            }
+
+            TrimLocked(Capacity);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<int> PruneAsync(LayerUsageRetention retention, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var before = _records.Count;
+            while (_records.TryPeek(out var oldest) && oldest.Timestamp < retention.KeepSince)
             {
                 _records.Dequeue();
             }
 
-            _records.Enqueue(record);
+            TrimLocked(retention.MaxRows);
+            return Task.FromResult(before - _records.Count);
         }
     }
 
-    public int PruneExpired(DateTimeOffset now)
+    public Task<LayerUsageRollup> GetRollupAsync(LayerUsageWindow window, CancellationToken cancellationToken = default)
     {
-        var retentionDays = _options.CurrentValue.RetentionDays;
-        lock (_gate)
-        {
-            return PruneLocked(now, retentionDays);
-        }
-    }
-
-    public LayerUsageRollupResponse GetRollup(DateTimeOffset? since = null)
-    {
-        var current = _options.CurrentValue;
-        var now = _timeProvider.GetUtcNow();
-        var byLayer = new Dictionary<LayerKey, LayerAccumulator>(LayerKeyComparer.Instance);
-        long totalRequests = 0;
-
-        lock (_gate)
-        {
-            PruneLocked(now, current.RetentionDays);
-            foreach (var record in _records)
-            {
-                if (since.HasValue && record.Timestamp < since.Value)
-                {
-                    continue;
-                }
-
-                totalRequests++;
-                AccumulateRecord(byLayer, record);
-            }
-        }
-
-        var entries = byLayer.Values
-            .Select(static acc => acc.ToEntry())
+        var records = Snapshot(window);
+        var layers = records
+            .SelectMany(static record => record.LayerIds.Select(layerId => (record.Service, LayerId: layerId, Record: record)))
+            .GroupBy(static usage => (Service: usage.Service?.ToUpperInvariant(), LayerId: usage.LayerId.ToUpperInvariant()))
+            .Select(static group => ToEntry([.. group]))
             .OrderByDescending(static entry => entry.RequestCount)
             .ThenBy(static entry => entry.Service, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static entry => entry.LayerId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        return new LayerUsageRollupResponse
+        return Task.FromResult(new LayerUsageRollup
         {
-            Since = since,
-            RetentionDays = Math.Max(1, current.RetentionDays),
-            TotalSampledRequests = totalRequests,
-            Layers = entries
-        };
+            TotalSampledRequests = records.Length,
+            OldestSampleAt = records.Length > 0 ? records.Min(static record => record.Timestamp) : null,
+            Layers = [.. layers.Take(LayerUsageRollup.MaxLayers)],
+            LayersTruncated = layers.Length > LayerUsageRollup.MaxLayers,
+        });
     }
 
-    public IReadOnlyList<LayerUsageRecord> ListSince(DateTimeOffset? since = null)
+    public async IAsyncEnumerable<LayerUsageRecord> ReadAsync(
+        LayerUsageWindow window,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var retentionDays = _options.CurrentValue.RetentionDays;
-        var now = _timeProvider.GetUtcNow();
-
-        lock (_gate)
+        foreach (var record in Snapshot(window))
         {
-            PruneLocked(now, retentionDays);
-            return _records
-                .Where(record => !since.HasValue || record.Timestamp >= since.Value)
-                .ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return record;
         }
+
+        await Task.CompletedTask.ConfigureAwait(false);
     }
 
-    private int PruneLocked(DateTimeOffset now, int retentionDays)
+    private void TrimLocked(int maxRows)
     {
-        var cutoff = now - TimeSpan.FromDays(Math.Max(1, retentionDays));
-        var removed = 0;
-        while (_records.Count > 0 && _records.Peek().Timestamp < cutoff)
+        while (_records.Count > maxRows)
         {
             _records.Dequeue();
-            removed++;
-        }
-
-        return removed;
-    }
-
-    private static void AccumulateRecord(Dictionary<LayerKey, LayerAccumulator> byLayer, LayerUsageRecord record)
-    {
-        var service = string.IsNullOrWhiteSpace(record.Service) ? null : record.Service.Trim();
-        foreach (var layerId in record.LayerIds)
-        {
-            if (string.IsNullOrWhiteSpace(layerId))
-            {
-                continue;
-            }
-
-            var key = new LayerKey(service ?? string.Empty, layerId);
-            if (!byLayer.TryGetValue(key, out var accumulator))
-            {
-                accumulator = new LayerAccumulator(service, layerId);
-                byLayer[key] = accumulator;
-            }
-
-            accumulator.Add(record);
         }
     }
 
-    private readonly record struct LayerKey(string Service, string LayerId);
-
-    private sealed class LayerKeyComparer : IEqualityComparer<LayerKey>
+    private LayerUsageRecord[] Snapshot(LayerUsageWindow window)
     {
-        public static readonly LayerKeyComparer Instance = new();
-
-        public bool Equals(LayerKey x, LayerKey y) =>
-            StringComparer.OrdinalIgnoreCase.Equals(x.Service, y.Service) &&
-            StringComparer.OrdinalIgnoreCase.Equals(x.LayerId, y.LayerId);
-
-        public int GetHashCode(LayerKey obj) =>
-            HashCode.Combine(
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Service),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.LayerId));
-    }
-
-    private sealed class LayerAccumulator(string? service, string layerId)
-    {
-        private long _requestCount;
-        private long _errorCount;
-        private long _totalBytes;
-        private double _totalDurationMs;
-        private DateTimeOffset _lastSeenAt = DateTimeOffset.MinValue;
-
-        public void Add(LayerUsageRecord record)
+        lock (_gate)
         {
-            _requestCount++;
-            if (record.StatusCode >= StatusCodes.Status400BadRequest)
-            {
-                _errorCount++;
-            }
-
-            _totalBytes += record.Bytes;
-            _totalDurationMs += record.DurationMs;
-            if (record.Timestamp > _lastSeenAt)
-            {
-                _lastSeenAt = record.Timestamp;
-            }
+            return [.. _records.Where(record => record.Timestamp >= window.Since && record.Timestamp <= window.Until)];
         }
-
-        public LayerUsageRollupEntry ToEntry() => new()
-        {
-            Service = service,
-            LayerId = layerId,
-            RequestCount = _requestCount,
-            ErrorCount = _errorCount,
-            TotalBytes = _totalBytes,
-            TotalDurationMs = _totalDurationMs,
-            LastSeenAt = _lastSeenAt
-        };
     }
+
+    private static LayerUsageRollupEntry ToEntry((string? Service, string LayerId, LayerUsageRecord Record)[] usages) => new()
+    {
+        Service = usages[0].Service,
+        LayerId = usages[0].LayerId,
+        RequestCount = usages.Length,
+        ErrorCount = usages.Count(static usage => usage.Record.IsError),
+        TotalBytes = usages.Sum(static usage => usage.Record.Bytes),
+        TotalDurationMs = usages.Sum(static usage => usage.Record.DurationMs),
+        LastSeenAt = usages.Max(static usage => usage.Record.Timestamp),
+    };
 }

@@ -62,6 +62,9 @@
          Honua.Server migrations. Keeping this numbered root embedded prevents Docker/test
          provisioning from becoming an unjournaled second schema authority. -->
     <EmbeddedResource Include="Migrations\*.sql" />
+    <EmbeddedResource Include="..\..\..\eng\schema\released-schemas.v1.json"
+                      Link="Migrations\released-schemas.v1.json"
+                      LogicalName="Honua.Db.Postgres.released-schemas.v1.json" />
     <EmbeddedResource Include="Features\FileImport\EsriProjectedCrsNames.txt"
                       LogicalName="Honua.Db.Postgres.Features.FileImport.EsriProjectedCrsNames.txt" />
   </ItemGroup>

@@ -516,6 +516,15 @@ internal sealed partial class PbfQueryFormatter
             case short s:
                 writer.WriteSInt32Always(4, s);
                 break;
+            case decimal d when d == decimal.Truncate(d) && d is >= 0 and <= ulong.MaxValue:
+                writer.WriteUInt64Always(7, (ulong)d);
+                break;
+            case decimal d when d == decimal.Truncate(d) && d is >= long.MinValue and < 0:
+                writer.WriteInt64Always(6, (long)d);
+                break;
+            case decimal d when d == decimal.Truncate(d):
+                writer.WriteStringAlways(1, d.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                break;
             case decimal d:
                 writer.WriteDoubleAlways(3, (double)d);
                 break;

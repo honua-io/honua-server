@@ -51,6 +51,10 @@ public sealed class ColumnInfo
 
     public int? MaxLength { get; init; }
 
+    public int? NumericPrecision { get; init; }
+
+    public int? NumericScale { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsInternalImportColumn { get; init; }
 

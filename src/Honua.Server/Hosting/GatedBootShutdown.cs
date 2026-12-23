@@ -30,7 +30,7 @@ internal static class GatedBootShutdown
     internal static bool IsSchemaCompatibilityRefusal(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        return exception is DatabaseSchemaCompatibilityException;
+        return exception is DatabaseSchemaCompatibilityException or DatabaseUpgradeNotSupportedException;
     }
 
     // Letting this provider exception escape aborts native AOT instead of returning a refusal.

@@ -111,6 +111,61 @@ public sealed class GeoServicesExactFieldConventionsTests
         arguments[2].Should().Be(MetadataV2FieldType.Decimal);
     }
 
+    [UnitTest]
+    public void DecimalField_CarriesAdditivePrecisionAndScaleThroughGeoServicesMetadata()
+    {
+        var field = new MetadataV2Field
+        {
+            Name = "amount",
+            Type = MetadataV2FieldType.Decimal,
+            Precision = 20,
+            Scale = 4,
+            SqlType = "numeric(20,4)"
+        };
+
+        var mappedQuery = Honua.Protocols.GeoServices.FeatureServer.Services.QueryFormatter.MapFieldInfo(field, "objectid");
+        mappedQuery.Type.Should().Be("esriFieldTypeDouble");
+        mappedQuery.SqlType.Should().Be("sqlTypeNumeric");
+        mappedQuery.Precision.Should().Be(20);
+        mappedQuery.Scale.Should().Be(4);
+
+        var mappedLayer = FeatureServerEndpoints.MapFieldInfoV2(field, "objectid");
+        mappedLayer.Precision.Should().Be(20);
+        mappedLayer.Scale.Should().Be(4);
+
+        var serialized = JsonSerializer.Serialize(mappedQuery, FeatureServerJsonContext.Default.GeoServicesFieldInfo);
+        serialized.Should().Contain("\"precision\":20").And.Contain("\"scale\":4");
+
+        var plain = Honua.Protocols.GeoServices.FeatureServer.Services.QueryFormatter.MapFieldInfo(
+            new MetadataV2Field { Name = "ratio", Type = MetadataV2FieldType.Double }, "objectid");
+        var plainSerialized = JsonSerializer.Serialize(plain, FeatureServerJsonContext.Default.GeoServicesFieldInfo);
+        plainSerialized.Should().NotContain("\"precision\"").And.NotContain("\"scale\"");
+    }
+
+    [UnitTest]
+    public void ResolveIntegralSumFieldType_MixedWideAndFractionalRows_EmitsStringToPreserveExactness()
+    {
+        var stringFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mixedInt64Rows = new IReadOnlyDictionary<string, object?>[]
+        {
+            new Dictionary<string, object?> { ["total"] = 9_007_199_254_740_993L },
+            new Dictionary<string, object?> { ["total"] = 1.5m }
+        };
+        FeatureServerQueryHandler.ResolveIntegralSumFieldType(mixedInt64Rows, "total", stringFields)
+            .Should().Be(MetadataV2FieldType.String);
+        stringFields.Should().Contain("total");
+
+        var stringFieldsWide = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mixedWideRows = new IReadOnlyDictionary<string, object?>[]
+        {
+            new Dictionary<string, object?> { ["total"] = ulong.MaxValue },
+            new Dictionary<string, object?> { ["total"] = 0.25m }
+        };
+        FeatureServerQueryHandler.ResolveIntegralSumFieldType(mixedWideRows, "total", stringFieldsWide)
+            .Should().Be(MetadataV2FieldType.String);
+        stringFieldsWide.Should().Contain("total");
+    }
+
     private static object? Invoke(string method, params object?[] arguments)
         => typeof(FeatureServerQueryHandler)
             .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!
