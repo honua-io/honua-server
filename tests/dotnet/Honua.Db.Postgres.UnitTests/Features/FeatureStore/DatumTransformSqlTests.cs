@@ -356,18 +356,6 @@ public sealed class DatumTransformSqlTests
             .Should().Be(AxisOrder.EastNorth);
     }
 
-    [UnitTheory]
-    [InlineData("urn:ogc:def:crs:EPSG:6.9:25831", "http://www.opengis.net/def/crs/EPSG/0/25831")]
-    [InlineData("urn:x-ogc:def:crs:EPSG::4326", "http://www.opengis.net/def/crs/EPSG/0/4326")]
-    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
-    [InlineData("urn:ogc:def:crs:OGC:2:84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
-    [InlineData("CRS:84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
-    public void PostgresCrsRegistry_NormalizeIdentifier_SupportsVersionedUrnsAndCrs84Aliases(
-        string input, string expected)
-    {
-        PostgresCrsRegistry.NormalizeIdentifier(input).Should().Be(expected);
-    }
-
     [UnitTest]
     public async Task PostgresCrsRegistry_NewScope_DoesNotReuseDatabaseDefinitions()
     {

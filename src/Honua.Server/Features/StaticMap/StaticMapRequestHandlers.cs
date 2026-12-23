@@ -359,7 +359,7 @@ internal static partial class StaticMapEndpoints
                 var featureQuery = new FeatureQuery
                 {
                     SpatialFilter = spatialFilter,
-                    SpatialReferenceSrid = ResolveLayerSrid(service, layer.Resource),
+                    SpatialReferenceSrid = service.ResolveSrid(layer.Resource),
                     OutputSrid = renderSrid,
                     Limit = MaxFeaturesPerLayer,
                     SqlFilter = sqlFilter
@@ -831,11 +831,6 @@ internal static partial class StaticMapEndpoints
 
         return (result.SqlFilter, null);
     }
-
-    private static int ResolveLayerSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? SpatialReference.WGS84.Wkid;
 
     internal readonly record struct StaticMapRenderLayer(
         MetadataV2Object Resource,

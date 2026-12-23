@@ -10,6 +10,11 @@ namespace Honua.Core.Features.Shared.Models;
 public static partial class CrsIdentifier
 {
     public const int Wgs84EpsgCode = 4326;
+    public const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+    public const string EpsgUriPrefix = "http://www.opengis.net/def/crs/EPSG/0/";
+    private const string EpsgUrnPrefix = "urn:ogc:def:crs:EPSG::";
+    private const string EpsgPrefix = "EPSG:";
+    private const string SridPrefix = "SRID=";
 
     public static bool TryParseEpsgCode(string? identifier, out int epsgCode)
     {
@@ -84,6 +89,38 @@ public static partial class CrsIdentifier
 
         return trimmed;
     }
+
+    // One spelling for each CRS a registry can hold: the CRS84 URI, an EPSG URI, or the identifier as given.
+    public static string NormalizeToUri(string identifier)
+    {
+        var trimmed = Unwrap(identifier);
+        if (IsCrs84(trimmed))
+        {
+            return Crs84Uri;
+        }
+
+        trimmed = WithoutPrefix(trimmed, SridPrefix);
+        if (TryParseEpsgCode(trimmed, out var epsgCode))
+        {
+            return FormattableString.Invariant($"{EpsgUriPrefix}{epsgCode}");
+        }
+
+        if (trimmed.StartsWith(EpsgUriPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        trimmed = WithoutPrefix(trimmed, trimmed.StartsWith(EpsgUrnPrefix, StringComparison.OrdinalIgnoreCase) ? EpsgUrnPrefix : EpsgPrefix);
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)
+            ? FormattableString.Invariant($"{EpsgUriPrefix}{code}")
+            : trimmed;
+    }
+
+    public static bool TryReadNormalizedCode(string normalizedIdentifier, out int epsgCode)
+        => int.TryParse(WithoutPrefix(normalizedIdentifier, EpsgUriPrefix), NumberStyles.Integer, CultureInfo.InvariantCulture, out epsgCode);
+
+    private static string WithoutPrefix(string value, string prefix)
+        => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? value[prefix.Length..] : value;
 
     // A bare positive code ("4326"). Leading zeros are refused so a single
     // identifier never has two spellings here.

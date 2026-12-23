@@ -126,4 +126,21 @@ public sealed class CrsIdentifierTests
             code.Should().Be(0);
         }
     }
+
+    [UnitTheory]
+    [InlineData("urn:ogc:def:crs:EPSG:6.9:25831", "http://www.opengis.net/def/crs/EPSG/0/25831")]
+    [InlineData("urn:x-ogc:def:crs:EPSG::4326", "http://www.opengis.net/def/crs/EPSG/0/4326")]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("urn:ogc:def:crs:OGC:2:84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("CRS:84", "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData("SRID=3857", "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    [InlineData("EPSG:04326", "http://www.opengis.net/def/crs/EPSG/0/4326")]
+    [InlineData("<EPSG:3857>", "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/2154", "http://www.opengis.net/def/crs/EPSG/0/2154")]
+    [InlineData("urn:ogc:def:crs:EPSG::local", "local")]
+    [InlineData("local", "local")]
+    public void NormalizeToUri_GivesEveryKnownSpellingOneUri(string input, string expected)
+    {
+        CrsIdentifier.NormalizeToUri(input).Should().Be(expected);
+    }
 }

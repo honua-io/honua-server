@@ -1276,17 +1276,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 condition.StatisticType,
                 fieldExpression,
                 condition.FieldType ?? field.Type);
-            var comparison = condition.Operator switch
-            {
-                HavingComparisonOperator.Equal => "=",
-                HavingComparisonOperator.NotEqual => "<>",
-                HavingComparisonOperator.GreaterThan => ">",
-                HavingComparisonOperator.GreaterThanOrEqual => ">=",
-                HavingComparisonOperator.LessThan => "<",
-                HavingComparisonOperator.LessThanOrEqual => "<=",
-                _ => throw new ArgumentOutOfRangeException(nameof(query))
-            };
-            clauses.Add($"{aggregate} {comparison} {sql.AddParameter(condition.BoundValue())}");
+            clauses.Add($"{aggregate} {condition.Operator.ToSql()} {sql.AddParameter(condition.BoundValue())}");
         }
 
         sql.Append(CultureInfo.InvariantCulture, $" HAVING {string.Join(" AND ", clauses)}");
