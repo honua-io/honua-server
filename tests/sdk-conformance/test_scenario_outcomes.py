@@ -27,6 +27,11 @@ ANSWER_KEY = {"layers": {
     "points_filtered": {"count": 600}},
     "queries": {"group3InView": {"idsSha256": "view"}}}
 
+DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
+    "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
+    "rank3Count": 7, "enabledCount": 8, "unknownCount": 9, "lateResponseCount": 1, "cancelledRequestCount": 0,
+    "staleDisplayCount": 0, "settledCount": 6, "settledAmountSum": 60, "failedLoadState": "error"}
+
 
 @dataclass(frozen=True)
 class OutcomeExpectation:
@@ -95,12 +100,9 @@ class AlternativeOutcomeTests(unittest.TestCase):
                 self.assertTrue(failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
 
     def test_dashboard_totals(self):
-        complete = {"saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250,
-                    "loadedAmountSum": 900, "rank3Count": 7, "enabledCount": 8, "unknownCount": 9, "lateResponseCount": 1,
-                    "settledCount": 6, "settledAmountSum": 60, "failedLoadState": "error"}
+        complete = DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE
         self.assert_outcomes("U01", OutcomeExpectation({}, complete, [
-            ("saysPartial", True), ("shownCount", 0), ("shownAmountSum", 0), ("lateResponseCount", 0),
-            ("settledCount", 5), ("settledAmountSum", 0), ("failedLoadState", "empty"), ("lateResponseCount", 999999),
+            ("saysPartial", True), ("shownCount", 0), ("shownAmountSum", 0), ("failedLoadState", "empty"),
             ("loadedRowCount", 0), ("loadedRowCount", -50), ("loadedRowCount", 50251), ("loadedAmountSum", 0),
             ("loadedAmountSum", -999), ("loadedAmountSum", 901)]))
         self.assertTrue(failures(
@@ -115,6 +117,18 @@ class AlternativeOutcomeTests(unittest.TestCase):
                            {"shownAmountSum": 901, "loadedAmountSum": 901}):
             self.assertTrue(failures(
                 scenario_by_id("U01"), ScenarioRun({}, {**partial, **impossible}, ANSWER_KEY)))
+
+    def test_a_replaced_dashboard_query_may_be_cancelled_or_ignored_but_never_shown(self):
+        ignored = DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE
+        cancelled = {**ignored, "lateResponseCount": 0, "cancelledRequestCount": 1}
+        one_of_two_cancelled = {**ignored, "cancelledRequestCount": 1}
+        for accepted in (ignored, cancelled, one_of_two_cancelled):
+            self.assert_outcomes("U01", OutcomeExpectation({}, accepted, [
+                ("staleDisplayCount", 1), ("settledCount", 5), ("settledAmountSum", 50),
+                ("lateResponseCount", 21), ("lateResponseCount", -1),
+                ("cancelledRequestCount", 21), ("cancelledRequestCount", -1)]))
+        never_overtaken = {**ignored, "lateResponseCount": 0, "cancelledRequestCount": 0}
+        self.assertTrue(failures(scenario_by_id("U01"), ScenarioRun({}, never_overtaken, ANSWER_KEY)))
 
     def test_map_features(self):
         complete = {"defaultDrawnCount": 600, "saysPartial": False, "largeDrawnCount": 50250, "loadedRowCount": 50250,

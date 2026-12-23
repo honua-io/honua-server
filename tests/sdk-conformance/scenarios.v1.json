@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -699,7 +699,7 @@
       "steps": [
         "Open a dashboard page with a count and a sum of amount over the layer, and charts by rank, enabled and condition.",
         "Click rank 3, then enabled true, then the Unknown entry of condition, clearing the filter between clicks.",
-        "Set the filter rank = 5 and then rank = 7, and hold the response for rank = 5 until the response for rank = 7 has arrived.",
+        "Set the filter rank = 5 and then rank = 7, and hold the response for rank = 5 until the response for rank = 7 has arrived. Set rank = 7 only when the request for rank = 5 has been sent, and go on when that request has ended.",
         "Make the next load fail."
       ],
       "observations": {
@@ -718,8 +718,16 @@
         "enabledCount": {"type": "integer", "description": "Count after clicking enabled true"},
         "unknownCount": {"type": "integer", "description": "Count after clicking Unknown"},
         "lateResponseCount": {"type": "integer", "description": "Responses for rank = 5 that arrived after the response for rank = 7"},
-        "settledCount": {"type": "integer", "description": "Count on the page after the late response"},
-        "settledAmountSum": {"type": "integer", "description": "Sum on the page after the late response"},
+        "cancelledRequestCount": {
+          "type": "integer",
+          "description": "Requests for rank = 5 that the client cancelled, before their response arrived, after the filter rank = 7 was set"
+        },
+        "staleDisplayCount": {
+          "type": "integer",
+          "description": "Times the page showed the count or the sum for rank = 5 after the filter rank = 7 was set, taken from every change of the page and not only from its last state"
+        },
+        "settledCount": {"type": "integer", "description": "Count on the page after every request for rank = 5 has ended"},
+        "settledAmountSum": {"type": "integer", "description": "Sum on the page after every request for rank = 5 has ended"},
         "failedLoadState": {"type": "string", "description": "State shown after the failed load: error, empty or value"}
       },
       "assertions": [
@@ -746,8 +754,27 @@
         {"actual": "rank3Count", "operator": "equals", "expected": {"key": "layers.points_50k.rank3Count"}},
         {"actual": "enabledCount", "operator": "equals", "expected": {"key": "layers.points_50k.enabledCount"}},
         {"actual": "unknownCount", "operator": "equals", "expected": {"key": "layers.points_50k.nullConditionCount"}},
-        {"actual": "lateResponseCount", "operator": "atLeast", "expected": {"value": 1}},
-        {"actual": "lateResponseCount", "operator": "atMost", "expected": {"value": 20}},
+        {
+          "anyOf": [
+            [
+              {"actual": "lateResponseCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "lateResponseCount", "operator": "atMost", "expected": {"value": 20}},
+              {"actual": "cancelledRequestCount", "operator": "equals", "expected": {"value": 0}}
+            ],
+            [
+              {"actual": "lateResponseCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "cancelledRequestCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cancelledRequestCount", "operator": "atMost", "expected": {"value": 20}}
+            ],
+            [
+              {"actual": "lateResponseCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "lateResponseCount", "operator": "atMost", "expected": {"value": 20}},
+              {"actual": "cancelledRequestCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cancelledRequestCount", "operator": "atMost", "expected": {"value": 20}}
+            ]
+          ]
+        },
+        {"actual": "staleDisplayCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "settledCount", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.count"}},
         {"actual": "settledAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.amountSum"}},
         {"actual": "failedLoadState", "operator": "equals", "expected": {"value": "error"}}

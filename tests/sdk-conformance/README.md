@@ -115,8 +115,8 @@ or is missing.
 `version` is `major.minor.patch`.
 
 - A new scenario, or a new SDK, transport or parameter value on an existing one, raises the minor version.
-- A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
-  minor version too.
+- A new layer in the seed, an exception, or a corrected assertion that no SDK could pass or that refused a right
+  outcome raises the minor version too.
 - A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
