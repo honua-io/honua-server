@@ -9,6 +9,7 @@ Set SDK_CONFORMANCE_DSN to a migrated database to run the seed as well; without 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,10 +20,12 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
+from assertions import failures, parameter_combinations  # noqa: E402
 import seed  # noqa: E402
 
 SCENARIOS = json.loads(seed.SCENARIOS_PATH.read_text(encoding="utf-8"))
 DSN = os.environ.get("SDK_CONFORMANCE_DSN")
+AUXILIARY_TABLES = ("attachments", "replicas", "replica_conflicts")
 CATALOG_LAYER = re.compile(r"^    \((\d+), '(\w+)', +'[^']+', +'\w+', \d+, (?:NULL|'\w+')\),?$", re.MULTILINE)
 
 
@@ -51,7 +54,8 @@ class SeededDatabaseTests(unittest.TestCase):
 
         cls.connection = psycopg.connect(DSN, autocommit=True)
         cls.addClassCleanup(cls.connection.close)
-        cls.answer_key = seed.seed(cls.connection)
+        seed.require_test_database(cls.connection)
+        cls.answer_key = seed.seed(cls.connection, SCENARIOS)
 
     def fetch(self, query):
         return self.connection.execute(query).fetchone()[0]
@@ -63,6 +67,17 @@ class SeededDatabaseTests(unittest.TestCase):
 
     def test_answer_key_matches_the_scenario_list(self):
         seed.verify_against_scenarios(self.answer_key, SCENARIOS)
+
+    def test_empty_observations_fail_every_scenario(self):
+        empty = {"boolean": False, "integer": 0, "number": 0, "string": "", "json": None}
+        for scenario in SCENARIOS["scenarios"]:
+            has_alternatives = any("anyOf" in assertion for assertion in scenario["assertions"])
+            for parameters in parameter_combinations(scenario):
+                for flag in (False, True) if has_alternatives else (False,):
+                    with self.subTest(scenario=scenario["id"], parameters=parameters, flag=flag):
+                        values = {**empty, "boolean": flag}
+                        observed = {name: values.get(item["type"], []) for name, item in scenario["observations"].items()}
+                        self.assertTrue(failures(scenario, parameters, observed, self.answer_key))
 
     def test_a_wrong_row_count_is_refused(self):
         broken = copy.deepcopy(self.answer_key)
@@ -76,14 +91,76 @@ class SeededDatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(seed.SeedError, "R15 refers to queries.combined"):
             seed.verify_against_scenarios(broken, SCENARIOS)
 
+    def test_a_mismatch_rolls_the_whole_seed_back(self):
+        self.connection.execute("UPDATE honua.features SET attributes = attributes || '{\"name\": \"kept\"}' WHERE objectid = 726000001")
+        self.addCleanup(seed.reset, self.connection)
+        before = self.layer_fingerprint(72006)
+        broken = copy.deepcopy(SCENARIOS)
+        broken["layers"][0]["rowCount"] += 1
+        with self.assertRaisesRegex(seed.SeedError, "points_50k has 50250 rows, expected 50251"):
+            seed.seed(self.connection, broken)
+        self.assertEqual(before, self.layer_fingerprint(72006))
+
+    def test_a_database_not_named_for_tests_is_refused(self):
+        class Connection:
+            class info:
+                dbname = "honua_latest"
+
+        with self.assertRaisesRegex(seed.SeedError, "honua_latest does not contain the word test"):
+            seed.require_test_database(Connection)
+
+    def test_only_metadata_a_test_seed_created_may_be_past_the_first_revision(self):
+        self.assertIn(f"'id', '{seed.SEEDED_GRAPH_ID}'", seed.metadata_function_sql())
+        with self.connection.transaction(force_rollback=True):
+            self.connection.execute(
+                "INSERT INTO honua.metadata_v2_snapshots (environment, revision, schema_version, api_version, document, etag, generated_at) "
+                "SELECT environment, 2, schema_version, api_version, document, etag, generated_at "
+                "FROM honua.metadata_v2_snapshots WHERE environment = 'Test' AND revision = 1")
+            self.connection.execute("UPDATE honua.metadata_v2_current SET revision = 2 WHERE environment = 'Test'")
+            seed.require_test_database(self.connection)
+            self.connection.execute(
+                "UPDATE honua.metadata_v2_snapshots SET document = jsonb_set(document, '{metadata,id}', '\"other\"') "
+                "WHERE environment = 'Test' AND revision = 2")
+            with self.assertRaisesRegex(seed.SeedError, "Test metadata is at revision 2"):
+                seed.require_test_database(self.connection)
+
+    def test_vertices_leave_out_the_closing_vertex(self):
+        for sample in self.answer_key["layers"]["zones_utm"]["samples"]:
+            for name in ("epsg4326", "epsg3857", "epsg26904"):
+                self.assertEqual(4, len({tuple(vertex) for vertex in sample[name]}))
+                self.assertEqual(4, len(sample[name]))
+
+    def test_an_empty_ordered_id_list_has_the_hash_of_empty_text(self):
+        with self.connection.transaction(force_rollback=True), self.connection.cursor() as cursor:
+            seed.run_script(cursor, "seed/expected.sql")
+            cursor.execute("SELECT pg_temp.ordered_ids_sha256(NULL), pg_temp.ids_sha256(ARRAY[]::bigint[])")
+            self.assertEqual((hashlib.sha256(b"").hexdigest(),) * 2, cursor.fetchone())
+
     def test_a_second_seed_gives_the_same_answer_key(self):
-        self.assertEqual(seed.render(self.answer_key), seed.render(seed.seed(self.connection)))
+        self.assertEqual(seed.render(self.answer_key), seed.render(seed.seed(self.connection, SCENARIOS)))
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
         self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id BETWEEN 72001 AND 72005"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
+
+    def auxiliary_row_counts(self):
+        return {table: self.fetch(f"SELECT count(*) FROM honua.{table}") for table in AUXILIARY_TABLES}
+
+    def test_reset_removes_attachments_replicas_and_conflicts(self):
+        self.connection.execute(
+            "INSERT INTO honua.attachments (feature_id, layer_id, filename, content_type, size, storage_path) "
+            "VALUES (726000003, 72006, 'payload.txt', 'text/plain', 1, 'payload.txt')")
+        self.connection.execute(
+            "INSERT INTO honua.replicas (replica_id, replica_name, service_id, layer_ids) "
+            "VALUES ('replica-1', 'replica-1', 'sdk_conformance', ARRAY[72007])")
+        self.connection.execute(
+            "INSERT INTO honua.replica_conflicts (conflict_id, replica_id, service_id, layer_id, objectid, conflict_type, server_generation) "
+            "VALUES ('conflict-1', 'replica-1', 'sdk_conformance', 72007, 727000001, 0, 1)")
+        self.assertEqual(dict.fromkeys(AUXILIARY_TABLES, 1), self.auxiliary_row_counts())
+        seed.reset(self.connection)
+        self.assertEqual(dict.fromkeys(AUXILIARY_TABLES, 0), self.auxiliary_row_counts())
 
     def test_reset_restores_rows_after_a_server_edit(self):
         before = {layer_id: self.layer_fingerprint(layer_id) for layer_id in (72006, 72007)}

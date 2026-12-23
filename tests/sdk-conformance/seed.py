@@ -23,6 +23,8 @@ import sys
 import time
 from typing import Any, Iterator
 
+from assertions import checks_in, resolve_key
+
 SUITE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SUITE_DIR.parents[1]
 SCENARIOS_PATH = SUITE_DIR / "scenarios.v1.json"
@@ -33,8 +35,26 @@ METADATA_FUNCTION = re.compile(
     r"CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot\(\).*?\n\$\$;", re.DOTALL)
 
 
+SEEDED_GRAPH_ID = "ci-compatibility-seed"
+TEST_DATABASE_NAME = re.compile(r"(^|[_-])test([_-]|$)")
+
+
 class SeedError(RuntimeError):
-    """The database does not hold what the scenario list declares."""
+    """The database is not one to seed, or does not hold what the scenario list declares."""
+
+
+def require_test_database(connection) -> None:
+    """Refuse a database whose services, layers or metadata someone may want to keep."""
+    name = connection.info.dbname
+    if not TEST_DATABASE_NAME.search(name):
+        raise SeedError(f"the database name {name} does not contain the word test")
+    # A running server saves later revisions of a seeded graph itself and keeps the graph's id.
+    edited = connection.execute(
+        "SELECT environment, revision FROM honua.metadata_v2_current JOIN honua.metadata_v2_snapshots "
+        "USING (environment, revision) WHERE revision > 1 AND document #>> '{metadata,id}' IS DISTINCT FROM %s",
+        (SEEDED_GRAPH_ID,)).fetchone()
+    if edited is not None:
+        raise SeedError(f"the {edited[0]} metadata is at revision {edited[1]} and no test seed created it")
 
 
 def metadata_function_sql() -> str:
@@ -48,14 +68,17 @@ def run_script(cursor, relative_path: str) -> None:
     cursor.execute((SUITE_DIR / relative_path).read_text(encoding="utf-8"))
 
 
-def seed(connection) -> dict[str, Any]:
+def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
+    """Seed in one transaction that a mismatch with the scenario list rolls back."""
     with connection.transaction(), connection.cursor() as cursor:
         for script in ("seed/catalog.sql", "seed/editable.sql", "seed/replica.sql", "seed/bulk.sql"):
             run_script(cursor, script)
         cursor.execute(metadata_function_sql())
         run_script(cursor, "seed/metadata.sql")
         cursor.execute("ANALYZE honua.features")
-        return compute_answer_key(connection, cursor)
+        answer_key = compute_answer_key(connection, cursor)
+        verify_against_scenarios(answer_key, scenarios)
+        return answer_key
 
 
 def compute_answer_key(connection, cursor) -> dict[str, Any]:
@@ -84,18 +107,6 @@ def reset(connection) -> None:
 def server_edit(connection) -> None:
     with connection.transaction(), connection.cursor() as cursor:
         run_script(cursor, "faults/server_edit.sql")
-
-
-def resolve_key(answer_key: dict[str, Any], dotted_key: str) -> Any:
-    value: Any = answer_key
-    for segment in dotted_key.split("."):
-        value = value[int(segment)] if isinstance(value, list) else value[segment]
-    return value
-
-
-def checks_in(assertion: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    for alternative in assertion.get("anyOf", [[assertion]]):
-        yield from alternative
 
 
 def expected_keys(scenarios: dict[str, Any]) -> Iterator[tuple[str, str]]:
@@ -136,25 +147,28 @@ def main() -> int:
     parser.add_argument("command", choices=("seed", "server-edit", "reset"))
     parser.add_argument("--dsn", required=True, help="libpq connection string for the migrated database")
     parser.add_argument("--expected-out", type=Path, default=DEFAULT_EXPECTED_PATH, help="where seed writes the answer key")
+    parser.add_argument("--allow-any-database", action="store_true",
+                        help="skip the check that the database holds test data only")
     args = parser.parse_args()
 
     import psycopg
 
     started = time.monotonic()
-    with psycopg.connect(args.dsn, autocommit=True) as connection:
-        if args.command == "seed":
-            answer_key = seed(connection)
-            try:
-                verify_against_scenarios(answer_key, json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")))
-            except SeedError as error:
-                print(f"seed refused: {error}", file=sys.stderr)
-                return 1
-            args.expected_out.parent.mkdir(parents=True, exist_ok=True)
-            args.expected_out.write_text(render(answer_key), encoding="utf-8")
-        elif args.command == "server-edit":
-            server_edit(connection)
-        else:
-            reset(connection)
+    try:
+        with psycopg.connect(args.dsn, autocommit=True) as connection:
+            if not args.allow_any_database:
+                require_test_database(connection)
+            if args.command == "seed":
+                answer_key = seed(connection, json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")))
+                args.expected_out.parent.mkdir(parents=True, exist_ok=True)
+                args.expected_out.write_text(render(answer_key), encoding="utf-8")
+            elif args.command == "server-edit":
+                server_edit(connection)
+            else:
+                reset(connection)
+    except SeedError as error:
+        print(f"{args.command} refused: {error}", file=sys.stderr)
+        return 1
     print(f"{args.command} finished in {time.monotonic() - started:.1f} s")
     return 0
 

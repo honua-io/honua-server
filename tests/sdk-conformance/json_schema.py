@@ -4,12 +4,12 @@
 """Validate a JSON document with the JSON Schema keywords scenarios.schema.json uses.
 
 A keyword this module does not implement is an error, so the schema cannot promise a check that
-never runs.
+never runs. The extension keyword x-uniqueBy lists members whose values must differ between the
+items of an array, which standard JSON Schema cannot express.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any, Iterator
 
@@ -22,17 +22,32 @@ TYPES = {
     "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
     "number": lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
 }
+
+
+def canonical(value: Any) -> Any:
+    """A hashable form in which two values are equal exactly when JSON Schema says they are."""
+    if isinstance(value, dict):
+        return "object", frozenset((name, canonical(member)) for name, member in value.items())
+    if isinstance(value, list):
+        return "array", tuple(canonical(item) for item in value)
+    return "boolean" if isinstance(value, bool) else "scalar", value
+
+
+def all_distinct(values: list[Any]) -> bool:
+    return len({canonical(value) for value in values}) == len(values)
+
+
 SIMPLE_KEYWORDS = {
-    "enum": lambda value, allowed: value in allowed,
-    "const": lambda value, constant: value == constant,
+    "enum": lambda value, allowed: canonical(value) in {canonical(item) for item in allowed},
     "pattern": lambda value, pattern: not isinstance(value, str) or re.search(pattern, value) is not None,
     "minLength": lambda value, length: not isinstance(value, str) or len(value) >= length,
     "minItems": lambda value, length: not isinstance(value, list) or len(value) >= length,
     "minProperties": lambda value, length: not isinstance(value, dict) or len(value) >= length,
     "minimum": lambda value, bound: not TYPES["number"](value) or value >= bound,
     "exclusiveMinimum": lambda value, bound: not TYPES["number"](value) or value > bound,
-    "uniqueItems": lambda value, unique: not unique or not isinstance(value, list)
-    or len({json.dumps(item, sort_keys=True) for item in value}) == len(value),
+    "uniqueItems": lambda value, unique: not unique or not isinstance(value, list) or all_distinct(value),
+    "x-uniqueBy": lambda value, members: not isinstance(value, list)
+    or all(all_distinct([item[member] for item in value if member in item]) for member in members),
 }
 
 

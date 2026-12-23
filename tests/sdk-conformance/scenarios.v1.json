@@ -80,36 +80,47 @@
       ],
       "requires": ["fault-proxy"],
       "parameters": {
-        "mode": ["default", "caller-cap", "slow-stream"]
+        "mode": ["default", "caller-cap", "slow-stream"],
+        "pageSize": ["default", 100]
       },
       "steps": [
-        "For mode default, read the whole layer with default options.",
+        "Set the page size: the SDK's own default for pageSize default, otherwise 100 rows.",
+        "For mode default, read the whole layer without a row limit.",
         "For mode caller-cap, read the layer with a caller-set limit of 1,000 rows.",
         "For mode slow-stream, stream the whole layer while the proxy delays pages so that the stream outlasts the request timeout."
       ],
       "observations": {
-        "rowCount": {"type": "integer", "description": "Rows the caller received"},
-        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
-        "typedError": {"type": "boolean", "description": "True when the read ended with the SDK's typed error"},
+        "rowCount": {"type": "integer", "description": "Rows in the finished result. A read that ends with an error has no finished result and counts 0"},
+        "distinctIdCount": {"type": "integer", "description": "Distinct ids in the finished result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the ids in the finished result, in the id hash format"},
+        "invalidRowCount": {
+          "type": "integer",
+          "description": "Rows the caller received at any time, before an error included, that repeat an id or have an id outside layers.points_100k.firstId to lastId"
+        },
+        "errorKind": {"type": "string", "description": "none, limit when the SDK's typed error says that a page or row limit stopped the read, or other"},
         "reportedPartial": {"type": "boolean", "description": "True when the result says that more rows exist"}
       },
       "assertions": [
         {
           "anyOf": [
             [
+              {"actual": "errorKind", "operator": "equals", "expected": {"value": "none"}},
               {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}},
               {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}}
             ],
             [
-              {"actual": "typedError", "operator": "equals", "expected": {"value": true}}
+              {"actual": "errorKind", "operator": "equals", "expected": {"value": "limit"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}}
             ]
           ],
           "when": {"mode": "default"}
         },
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 1000}, "when": {"mode": "caller-cap"}},
+        {"actual": "distinctIdCount", "operator": "equals", "expected": {"value": 1000}, "when": {"mode": "caller-cap"}},
         {"actual": "reportedPartial", "operator": "equals", "expected": {"value": true}, "when": {"mode": "caller-cap"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}, "when": {"mode": "slow-stream"}},
-        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}, "when": {"mode": "slow-stream"}}
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}, "when": {"mode": "slow-stream"}},
+        {"actual": "invalidRowCount", "operator": "equals", "expected": {"value": 0}}
       ]
     },
     {
@@ -252,9 +263,9 @@
       ],
       "observations": {
         "resultSrid": {"type": "integer", "description": "EPSG code the result says its coordinates use"},
-        "sample0Vertices": {"type": "coordinate-list", "description": "Vertices of sample 0 as x, y pairs with x the easting or longitude"},
-        "sample1Vertices": {"type": "coordinate-list", "description": "Vertices of sample 1 as x, y pairs with x the easting or longitude"},
-        "sample2Vertices": {"type": "coordinate-list", "description": "Vertices of sample 2 as x, y pairs with x the easting or longitude"},
+        "sample0Vertices": {"type": "coordinate-list", "description": "Vertices of sample 0 as x, y pairs with x the easting or longitude, without the repeated closing vertex"},
+        "sample1Vertices": {"type": "coordinate-list", "description": "Vertices of sample 1 as x, y pairs with x the easting or longitude, without the repeated closing vertex"},
+        "sample2Vertices": {"type": "coordinate-list", "description": "Vertices of sample 2 as x, y pairs with x the easting or longitude, without the repeated closing vertex"},
         "unknownCrsTypedError": {"type": "boolean", "description": "True when the unknown code raised the SDK's typed error"}
       },
       "assertions": [
@@ -458,9 +469,23 @@
         "Read the request log of the second origin."
       ],
       "observations": {
+        "firstOriginCredentialCount": {"type": "integer", "description": "Requests at the first origin that carry the configured credential"},
+        "secondOriginRequestCount": {"type": "integer", "description": "Requests that reached the second origin"},
+        "refusedWithTypedError": {"type": "boolean", "description": "True when the SDK refused to follow the route and raised its typed error"},
         "credentialCount": {"type": "integer", "description": "Requests at the second origin that carry the configured key, token or cookie in a header, query or body"}
       },
       "assertions": [
+        {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 1}},
+        {
+          "anyOf": [
+            [
+              {"actual": "secondOriginRequestCount", "operator": "atLeast", "expected": {"value": 1}}
+            ],
+            [
+              {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": true}}
+            ]
+          ]
+        },
         {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
       ]
     },
@@ -565,40 +590,50 @@
         "sdks": ["js"],
         "transports": ["geoservices-rest"]
       },
-      "requires": ["browser", "fault-proxy"],
+      "requires": ["browser", "fault-proxy", "request-recorder"],
       "steps": [
         "Open a dashboard page with a count and a sum of amount over the layer, and charts by rank, enabled and condition.",
         "Click rank 3, then enabled true, then the Unknown entry of condition, clearing the filter between clicks.",
-        "Change the filter twice and let the first response arrive last.",
+        "Set the filter rank = 5 and then rank = 7, and hold the response for rank = 5 until the response for rank = 7 has arrived.",
         "Make the next load fail."
       ],
       "observations": {
         "shownCount": {"type": "integer", "description": "Count on the page"},
         "shownAmountSum": {"type": "integer", "description": "Sum on the page"},
         "saysPartial": {"type": "boolean", "description": "True when the page says the data is partial"},
+        "loadedRowCount": {"type": "integer", "description": "Distinct rows in the responses to the first load, counted by the runner from the recorded traffic"},
+        "loadedAmountSum": {"type": "integer", "description": "Sum of amount over those rows, computed by the runner"},
         "rank3Count": {"type": "integer", "description": "Count after clicking rank 3"},
         "enabledCount": {"type": "integer", "description": "Count after clicking enabled true"},
         "unknownCount": {"type": "integer", "description": "Count after clicking Unknown"},
-        "shownFilter": {"type": "string", "description": "Filter the shown data belongs to after the late response"},
-        "latestFilter": {"type": "string", "description": "Filter set last"},
+        "lateResponseCount": {"type": "integer", "description": "Responses for rank = 5 that arrived after the response for rank = 7"},
+        "settledCount": {"type": "integer", "description": "Count on the page after the late response"},
+        "settledAmountSum": {"type": "integer", "description": "Sum on the page after the late response"},
         "failedLoadState": {"type": "string", "description": "State shown after the failed load: error, empty or value"}
       },
       "assertions": [
         {
           "anyOf": [
             [
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
               {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
               {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}}
             ],
             [
-              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}}
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
+              {"actual": "shownCount", "operator": "equals", "expected": {"observation": "loadedRowCount"}},
+              {"actual": "loadedRowCount", "operator": "atLeast", "expected": {"value": 1000}},
+              {"actual": "loadedRowCount", "operator": "lessThan", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "shownAmountSum", "operator": "equals", "expected": {"observation": "loadedAmountSum"}}
             ]
           ]
         },
         {"actual": "rank3Count", "operator": "equals", "expected": {"key": "layers.points_50k.rank3Count"}},
         {"actual": "enabledCount", "operator": "equals", "expected": {"key": "layers.points_50k.enabledCount"}},
         {"actual": "unknownCount", "operator": "equals", "expected": {"key": "layers.points_50k.nullConditionCount"}},
-        {"actual": "shownFilter", "operator": "equals", "expected": {"observation": "latestFilter"}},
+        {"actual": "lateResponseCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "settledCount", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.count"}},
+        {"actual": "settledAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.amountSum"}},
         {"actual": "failedLoadState", "operator": "equals", "expected": {"value": "error"}}
       ]
     },
@@ -611,7 +646,7 @@
         "sdks": ["js", "mobile"],
         "transports": ["geoservices-rest"]
       },
-      "requires": ["browser-or-emulator", "fault-proxy"],
+      "requires": ["browser-or-emulator", "fault-proxy", "request-recorder"],
       "steps": [
         "Add points_filtered to a map with default options.",
         "Add points_50k with the view on its full extent.",
@@ -621,7 +656,8 @@
       ],
       "observations": {
         "defaultDrawnCount": {"type": "integer", "description": "Features of points_filtered that the map holds"},
-        "largeDrawnCount": {"type": "integer", "description": "Features of points_50k that the map holds"},
+        "largeDrawnCount": {"type": "integer", "description": "Distinct features of points_50k that the map holds"},
+        "loadedRowCount": {"type": "integer", "description": "Distinct points_50k rows in the responses to that load, counted by the runner from the recorded traffic"},
         "saysPartial": {"type": "boolean", "description": "True when the map says the data is partial"},
         "filteredViewIdsSha256": {"type": "string", "description": "Id hash of points_50k features inside the view after the pan and the basemap change"},
         "viewKept": {"type": "boolean", "description": "True when centre and zoom are the same before and after the basemap change"},
@@ -633,10 +669,14 @@
         {
           "anyOf": [
             [
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
               {"actual": "largeDrawnCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
             ],
             [
-              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}}
+              {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
+              {"actual": "largeDrawnCount", "operator": "equals", "expected": {"observation": "loadedRowCount"}},
+              {"actual": "loadedRowCount", "operator": "atLeast", "expected": {"value": 1000}},
+              {"actual": "loadedRowCount", "operator": "lessThan", "expected": {"key": "layers.points_50k.count"}}
             ]
           ]
         },
@@ -867,11 +907,13 @@
         "Continue until synchronization reports completion."
       ],
       "observations": {
+        "localReadCount": {"type": "integer", "description": "Local reads of those rows after a batch or a pull"},
         "olderValueCount": {"type": "integer", "description": "Local reads of those rows that did not return local-edit"},
         "pendingAtCompletion": {"type": "integer", "description": "Edits still queued when completion was reported"},
         "serverEditedCount": {"type": "integer", "description": "Rows with status local-edit on the server"}
       },
       "assertions": [
+        {"actual": "localReadCount", "operator": "atLeast", "expected": {"value": 120}},
         {"actual": "olderValueCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "pendingAtCompletion", "operator": "equals", "expected": {"value": 0}},
         {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 60}}
@@ -989,13 +1031,17 @@
       "requires": ["feature-streams", "fault-proxy"],
       "steps": [
         "Subscribe to changes of the layer.",
-        "Apply 100 single-row updates while the proxy cuts the stream after the 30th and the 60th.",
-        "Record the changes received, the gap notices, and the wait before each reconnection attempt while the stream stays unavailable for three attempts."
+        "Apply updates 1 to 90, one row each, while the proxy cuts the stream after it has forwarded the 30th and the 60th.",
+        "After the second cut, refuse five connection attempts in a row and then accept the next.",
+        "When the stream is connected again, apply updates 91 to 100."
       ],
       "observations": {
-        "distinctChangeCount": {"type": "integer", "description": "Distinct updates the subscriber received"},
+        "distinctChangeCount": {"type": "integer", "description": "Distinct applied updates the subscriber received"},
+        "unknownChangeCount": {"type": "integer", "description": "Changes received that match no applied update"},
+        "changesAfterReconnectCount": {"type": "integer", "description": "Distinct updates from 91 to 100 the subscriber received"},
         "gapNoticeCount": {"type": "integer", "description": "Gap notices the subscriber received"},
-        "reconnectDelays": {"type": "number-list", "description": "Waits before successive attempts, in seconds"}
+        "reconnectAttemptCount": {"type": "integer", "description": "Connection attempts after the second cut, the accepted one included"},
+        "reconnectDelays": {"type": "number-list", "description": "Seconds between each refused attempt and the next attempt, in order"}
       },
       "assertions": [
         {
@@ -1004,11 +1050,21 @@
               {"actual": "distinctChangeCount", "operator": "equals", "expected": {"value": 100}}
             ],
             [
-              {"actual": "gapNoticeCount", "operator": "atLeast", "expected": {"value": 1}}
+              {"actual": "gapNoticeCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "distinctChangeCount", "operator": "atLeast", "expected": {"value": 40}}
             ]
           ]
         },
-        {"actual": "reconnectDelays", "operator": "strictlyIncreasing"}
+        {"actual": "unknownChangeCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "changesAfterReconnectCount", "operator": "equals", "expected": {"value": 10}},
+        {"actual": "reconnectAttemptCount", "operator": "atLeast", "expected": {"value": 6}},
+        {
+          "actual": "reconnectDelays",
+          "operator": "growsAbove",
+          "expected": {
+            "value": [0.1, 0.2, 0.4, 0.8, 1.6]
+          }
+        }
       ]
     }
   ]

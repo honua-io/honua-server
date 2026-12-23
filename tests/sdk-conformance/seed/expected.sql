@@ -12,15 +12,17 @@ $$;
 
 CREATE FUNCTION pg_temp.ordered_ids_sha256(ids bigint[]) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT encode(sha256(convert_to(array_to_string(ids, ','), 'UTF8')), 'hex')
+    SELECT encode(sha256(convert_to(COALESCE(array_to_string(ids, ','), ''), 'UTF8')), 'hex')
 $$;
 
+-- The vertices of one ring without the closing vertex that repeats the first.
 CREATE FUNCTION pg_temp.vertices(shape geometry, target_srid integer, digits integer) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
     SELECT jsonb_agg(jsonb_build_array(
         round(ST_X(vertex.geom)::numeric, digits),
         round(ST_Y(vertex.geom)::numeric, digits)) ORDER BY vertex.path)
     FROM ST_DumpPoints(ST_Transform(shape, target_srid)) AS vertex
+    WHERE vertex.path[2] < ST_NPoints(shape)
 $$;
 
 CREATE FUNCTION pg_temp.layer_totals(target_layer_id integer) RETURNS jsonb
@@ -83,7 +85,10 @@ SELECT jsonb_build_object(
                     SELECT category, count(*) AS group_count, sum(amount) AS amount_sum
                     FROM points GROUP BY category) AS grouped)),
         'points_100k', pg_temp.layer_totals(72002) || (
-            SELECT jsonb_build_object('amountSum', sum((attributes ->> 'amount')::bigint))
+            SELECT jsonb_build_object(
+                'firstId', min(objectid),
+                'lastId', max(objectid),
+                'amountSum', sum((attributes ->> 'amount')::bigint))
             FROM honua.features WHERE layer_id = 72002),
         'edge', pg_temp.layer_totals(72003) || (
             SELECT jsonb_build_object(

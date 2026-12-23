@@ -10,13 +10,15 @@ Honua API.
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
+| `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `test_*.py` | Checks on the list and the seed |
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
 
 ## Reading a scenario
 
-- `tier` says when it runs: `pr`, `nightly` or `candidate`. `tierOverrides` moves some combinations to another tier.
+- `tier` says when it runs: `pr`, `nightly` or `candidate`. `tierOverrides` moves some combinations to another tier; its
+  `when` can name a parameter, or `transport` with a value from `appliesTo`.
 - `appliesTo` names the SDKs and transports. Run the scenario on every listed transport the SDK supports.
 - `requires` names what the environment must provide, for example `fault-proxy` or `offline-sync`.
 - `parameters` lists values. Run the scenario once for every combination.
@@ -29,9 +31,13 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
 |---|---|
 | `equals` | The values are equal. Numbers compare by value, objects by member, lists by order |
 | `atLeast` | The observation is greater than or equal to the expected value |
+| `lessThan` | The observation is less than the expected value |
 | `within` | The absolute difference is at most `tolerance` |
-| `verticesWithin` | Both vertex sets match one to one, each x and y within `tolerance`. Start point and direction do not count |
-| `strictlyIncreasing` | Each number is greater than the one before, and there are at least two |
+| `verticesWithin` | The vertices match one to one, each x and y within `tolerance`. Start point and direction do not count, and a ring is given without the closing vertex that repeats its first |
+| `growsAbove` | The list has at least as many numbers as the expected list, each number is at or above the expected one at its position, and the last of them is greater than the first. Jitter above the lower bounds is allowed |
+
+An alternative that accepts partial data or a gap still bounds the result: what is shown must equal what the recorded
+traffic delivered, and it cannot be empty.
 
 Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
 
@@ -55,15 +61,16 @@ Values that can exceed 2^53, and decimal sums, are strings in `expected.json`.
 The server owns the schema, so start it against an empty PostGIS database first and wait for `/healthz/ready`. Then:
 
 ```bash
-pip install "psycopg[binary]"
+python3 -m pip install -r tests/sdk-conformance/requirements.txt
 python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua password=honua dbname=honua_test"
 ```
 
-`seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It writes nothing and
-exits with status 1 when a row count differs from the scenario list or a scenario refers to a key the answer key does
-not hold. It can run again at any time and gives the same bytes. A running server picks the service up without a
+`seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It exits
+with status 1, writes no file and rolls the database back when a row count differs from the scenario list or a
+scenario refers to a key the answer key does not hold. It can run again at any time and gives the same bytes. A running server picks the service up without a
 restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
-does, so use a database that holds test data only.
+does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
+`test`, or whose metadata is past its first revision and was not created by a test seed. `--allow-any-database` skips both checks.
 
 | Layer | Id | Rows | Contents |
 |---|---:|---:|---|
