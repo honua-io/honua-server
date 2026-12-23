@@ -108,7 +108,13 @@ class PullRequestLoadTests(unittest.TestCase):
                     # run; same-head events queue so the newest suite finishes.
                     self.assertEqual(cancellation, "${{ github.event.action == 'synchronize' }}")
                 else:
-                    self.assertIn(cancellation, ("true", "${{ github.event_name == 'pull_request' }}"))
+                    triggers = workflow(name)["on"]
+                    event_expr = (
+                        "${{ github.event_name == 'pull_request_target' }}"
+                        if "pull_request_target" in triggers and "pull_request" not in triggers
+                        else "${{ github.event_name == 'pull_request' }}"
+                    )
+                    self.assertIn(cancellation, ("true", event_expr))
 
     def test_non_generating_normalization_events_cannot_cancel_producer(self):
         producer = workflow("normalize-derived-artifacts.yml")
