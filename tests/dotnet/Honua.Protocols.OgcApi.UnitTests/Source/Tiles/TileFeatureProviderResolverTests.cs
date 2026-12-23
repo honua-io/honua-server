@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Tiles.Services;
+using Honua.Core.Features.Validation.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles;
@@ -140,7 +141,7 @@ public sealed class TileFeatureProviderResolverTests
         var (snapshot, service, resource, publication) = CreateSnapshot(connectionId.ToString());
 
         var resolution = await resolver.ResolveTileProviderAsync(
-            snapshot, service, resource, publication, 41, fallbackProvider, CancellationToken.None);
+            new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = 41 }, fallbackProvider, CancellationToken.None);
 
         resolution.Provider.Should().BeSameAs(boundTileProvider);
         resolution.UnsupportedProviderName.Should().BeNull();
@@ -165,7 +166,7 @@ public sealed class TileFeatureProviderResolverTests
         var (snapshot, service, resource, publication) = CreateSnapshot(connectionId.ToString());
 
         var resolution = await resolver.ResolveTileProviderAsync(
-            snapshot, service, resource, publication, 41, fallbackProvider, CancellationToken.None);
+            new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = 41 }, fallbackProvider, CancellationToken.None);
 
         resolution.Provider.Should().BeNull();
         resolution.UnsupportedProviderName.Should().Be(DataProviderNames.SqlServer);
@@ -214,11 +215,7 @@ public sealed class TileFeatureProviderResolverTests
             publicationUsesExplicitBinding: false);
 
         var resolution = await resolver.ResolveTileProviderAsync(
-            snapshot,
-            service,
-            resource,
-            publication,
-            41,
+            new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = 41 },
             fallbackProvider,
             CancellationToken.None);
 
@@ -237,7 +234,7 @@ public sealed class TileFeatureProviderResolverTests
         var (snapshot, service, resource, publication) = CreateSnapshot(connectionId.ToString());
 
         var act = () => resolver.ResolveTileProviderAsync(
-            snapshot, service, resource, publication, 41, Substitute.For<ITileProvider>(), CancellationToken.None);
+            new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = 41 }, Substitute.For<ITileProvider>(), CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*routing is not configured*");
     }

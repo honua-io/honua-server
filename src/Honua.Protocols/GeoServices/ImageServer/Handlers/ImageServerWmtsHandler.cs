@@ -591,37 +591,31 @@ internal sealed class ImageServerWmtsHandler(
                 "InvalidParameterValue", "TileMatrixSet", BuildUnsupportedMatrixSetMessage(), StatusCodes.Status400BadRequest);
         }
 
-        // Resolve participating rasters and read the pixel value at the computed point,
-        // adapting to the same shared raster-store primitives as the identify operation.
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        PixelValueResult? pixel = null;
-        var featureInfoLayer = publicationId is null
-            ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context)
-            : ImageServerV2Lookups.FindByPublicationId(snapshot, publicationId, context);
-        if (featureInfoLayer is { } resolved)
+        var (timestamp, timeStart, timeErrorResult) = ParseFeatureInfoTime(context, query);
+        if (timeErrorResult is not null)
         {
-            var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, GetQueryString(query, "mosaicRule"));
-            var selectionQuery = new RasterSelectionQuery
+            return timeErrorResult;
+        }
+
+        var (pixel, pixelError) = await ImageServerWmtsFeatureInfoSupport.ResolvePixelAsync(
+            context,
+            new WmtsFeatureInfoQuery
             {
-                Geometry = ImageServerMosaicHelpers.CreatePointGeometry(worldX, worldY),
-                GeometrySrid = locationSrid,
-            };
-            var selected = await rasterStore.QueryRastersAsync(layerId, selectionQuery, cancellationToken).ConfigureAwait(false);
-            if (selected.Length == 1)
-            {
-                pixel = await rasterStore.IdentifyAsync(layerId, selected[0].Id, worldX, worldY, locationSrid, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-            else if (selected.Length > 1)
-            {
-                pixel = await rasterStore.IdentifyMosaicAsync(
-                    layerId,
-                    selected.Select(r => r.Id).ToArray(),
-                    mergeStrategy,
-                    worldX,
-                    worldY,
-                    locationSrid,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+                GraphProvider = graphProvider,
+                RasterStore = rasterStore,
+                LayerId = layerId,
+                PublicationId = publicationId,
+                WorldX = worldX,
+                WorldY = worldY,
+                LocationSrid = locationSrid,
+                Timestamp = timestamp,
+                TimeStart = timeStart,
+                MosaicRule = GetQueryString(query, "mosaicRule"),
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (pixelError is not null)
+        {
+            return pixelError;
         }
 
         (double X, double Y)? geoJsonPoint = null;
@@ -632,6 +626,19 @@ internal sealed class ImageServerWmtsHandler(
         }
 
         return BuildFeatureInfoResult(infoFormat, advertisedLayerIdentifier, worldX, worldY, locationSrid, pixel, geoJsonPoint);
+    }
+
+    private static (DateTimeOffset? Timestamp, DateTimeOffset? TimeStart, IResult? Error) ParseFeatureInfoTime(
+        HttpContext context,
+        IQueryCollection query)
+    {
+        if (!ImageServerMosaicHelpers.TryParseTime(GetQueryString(query, "TIME"), out var timestamp, out var timeStart, out var timeError))
+        {
+            return (null, null, CreateExceptionReport(
+                "InvalidParameterValue", "time", timeError ?? "Invalid TIME parameter.", StatusCodes.Status400BadRequest));
+        }
+
+        return (timestamp, timeStart, ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart));
     }
 
     private static bool TryParseTilePixel(string raw, string locator, int tilePixels, out int value, out IResult? error)

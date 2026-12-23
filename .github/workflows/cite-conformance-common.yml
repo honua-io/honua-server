@@ -174,7 +174,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
           # buildx defaults to attaching provenance/SBOM attestations, which
           # produce an OCI image index (manifest list). The docker exporter
           # used by `load: true` cannot export a manifest list, so the build

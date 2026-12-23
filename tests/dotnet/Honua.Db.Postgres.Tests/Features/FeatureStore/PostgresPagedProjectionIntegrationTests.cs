@@ -265,6 +265,6 @@ public sealed class PostgresPagedProjectionIntegrationTests(PostgresFixture fixt
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
             resource, new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom",
                 AttributesColumn: attributesColumn, ProviderOptions: providerOptions),
-            connection: null, connectionEncryptionService: null);
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
     }
 }

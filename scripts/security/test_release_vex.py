@@ -93,6 +93,14 @@ class ReleaseVexHelpersTests(unittest.TestCase):
         second = rv.generate_openvex(SOURCE, [IMAGE_A, IMAGE_B], "2026-11-16T00:00:00Z", "release-1")
         self.assertEqual(first["@id"], second["@id"])
 
+    def test_generate_openvex_id_and_products_are_invariant_to_image_order(self):
+        forward = rv.generate_openvex(SOURCE, [IMAGE_A, IMAGE_B], "2026-11-15T00:00:00Z", "release-1")
+        reversed_order = rv.generate_openvex(SOURCE, [IMAGE_B, IMAGE_A], "2026-11-15T00:00:00Z", "release-1")
+        self.assertEqual(forward["@id"], reversed_order["@id"])
+        self.assertEqual(forward["statements"], reversed_order["statements"])
+        product_ids = [p["@id"] for p in forward["statements"][0]["products"]]
+        self.assertEqual(product_ids, [rv.oci_purl(IMAGE_A), rv.oci_purl(IMAGE_B)])
+
     def test_baseline_timestamp_and_document(self):
         empty = dict(SOURCE, statements=[])
         self.assertEqual(rv.baseline_timestamp(empty), rv.DEFAULT_BASELINE_TIMESTAMP)

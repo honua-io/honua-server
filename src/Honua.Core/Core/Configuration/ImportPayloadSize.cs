@@ -8,6 +8,8 @@ public static class ImportPayloadSize
 {
     public const long MaxSceneArchiveBytes = 256L * 1024 * 1024;
     public const long MaxSceneModelBytes = 128L * 1024 * 1024;
+    public const long MaxSceneCityGmlBytes = 64L * 1024 * 1024;
+    public const long MaxScenePointCloudBytes = 256L * 1024 * 1024;
     // Multipart framing and the other form fields around an uploaded file part.
     public const long MultipartOverheadBytes = 1024 * 1024;
 
@@ -69,6 +71,16 @@ public static class ImportPayloadSize
         if (route.EndsWith("/admin/scenes/ingest/model", StringComparison.OrdinalIgnoreCase))
         {
             return MaxSceneModelBytes + MultipartOverheadBytes;
+        }
+
+        if (route.EndsWith("/admin/scenes/ingest/citygml", StringComparison.OrdinalIgnoreCase))
+        {
+            return MaxSceneCityGmlBytes + MultipartOverheadBytes;
+        }
+
+        if (route.EndsWith("/admin/scenes/ingest/pointcloud", StringComparison.OrdinalIgnoreCase))
+        {
+            return MaxScenePointCloudBytes + MultipartOverheadBytes;
         }
 
         return null;

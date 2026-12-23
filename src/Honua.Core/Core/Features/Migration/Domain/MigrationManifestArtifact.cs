@@ -216,7 +216,7 @@ public sealed record MigrationManifestRelationshipRecord
 
     public string? Role { get; init; }
 
-    // For a simple GSR relationship this matches DestinationKeyField because both sides share one keyField.
+    // Origin and destination key fields can differ; populated from paired layer relationship metadata when available.
     public string? OriginKeyField { get; init; }
 
     public string? DestinationKeyField { get; init; }

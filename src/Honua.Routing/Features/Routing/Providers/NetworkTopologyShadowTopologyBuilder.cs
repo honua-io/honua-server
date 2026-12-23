@@ -85,6 +85,8 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             BaseNetwork = await ReadBaseNetworkAsync(transaction, draftParameters, cancellationToken).ConfigureAwait(false)
                 ?? throw new NetworkTopologyGenerationNotFoundException(datasetId, generation),
             DraftParameters = draftParameters,
+            HasGeographicCoordinates = await HasGeographicCoordinatesAsync(transaction, draftParameters, cancellationToken)
+                .ConfigureAwait(false),
         };
         var draftEdgesSql = await BuildDraftEdgesSqlAsync(build, cancellationToken).ConfigureAwait(false);
 
@@ -125,6 +127,23 @@ public sealed class NetworkTopologyShadowTopologyBuilder
                 draftParameters,
                 cancellationToken)
             .ConfigureAwait(false);
+
+    private static Task<bool> HasGeographicCoordinatesAsync(
+        IDatabaseSession transaction,
+        IReadOnlyDictionary<string, object?> draftParameters,
+        CancellationToken cancellationToken)
+        => transaction.QuerySingleOrDefaultAsync(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM honua.network_topology_generations topology
+                JOIN spatial_ref_sys reference_system ON reference_system.srid = topology.srid
+                WHERE topology.dataset_id = @dataset_id AND topology.generation = @generation
+                  AND reference_system.proj4text LIKE '%+proj=longlat%');
+            """,
+            static row => row.GetFieldValue<bool>(0),
+            draftParameters,
+            cancellationToken);
 
     private static async Task<string> BuildDraftEdgesSqlAsync(ShadowBuild build, CancellationToken cancellationToken)
     {
@@ -195,6 +214,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await transaction.ExecuteAsync(
                 $"CREATE INDEX ON {vertexTable} USING GIST (the_geom);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
+        await CreateGeographyIndexAsync(build, vertexTable, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task CreateEdgeTableAsync(ShadowBuild build, string draftEdgesSql, CancellationToken cancellationToken)
@@ -228,6 +248,20 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} (target);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
         await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} USING GIST (the_geom);", parameters: null, cancellationToken)
+            .ConfigureAwait(false);
+        await CreateGeographyIndexAsync(build, edgeTable, cancellationToken).ConfigureAwait(false);
+    }
+
+    // PostGIS refuses to cast projected coordinates to geography, so only longitude/latitude networks get this index.
+    private static async Task CreateGeographyIndexAsync(ShadowBuild build, string table, CancellationToken cancellationToken)
+    {
+        if (!build.HasGeographicCoordinates)
+        {
+            return;
+        }
+
+        await build.Transaction.ExecuteAsync(
+                $"CREATE INDEX ON {table} USING GIST ((the_geom::geography));", parameters: null, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -276,6 +310,8 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         public required NetworkTopologyBaseNetwork BaseNetwork { get; init; }
 
         public required IReadOnlyDictionary<string, object?> DraftParameters { get; init; }
+
+        public required bool HasGeographicCoordinates { get; init; }
     }
 }
 

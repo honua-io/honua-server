@@ -33,24 +33,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return columns.Where(column => !column.IsInternalImportColumn).ToList();
         }
 
-        var lookup = columns.ToDictionary(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        var (exactLookup, caseInsensitiveLookup) = BuildColumnLookups(columns);
         var result = new List<ColumnInfo>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var field in selected)
+        foreach (var field in selected.Where(static value => !string.IsNullOrWhiteSpace(value)))
         {
-            if (string.IsNullOrWhiteSpace(field))
+            var (column, ambiguousMatches) = ResolveColumnByName(field.Trim(), exactLookup, caseInsensitiveLookup);
+            if (ambiguousMatches is not null)
             {
+                checks.Add(Error("selected-field",
+                    $"Field '{field}' is ambiguous because multiple source columns match ignoring case: {string.Join(", ", ambiguousMatches)}.",
+                    field, null));
                 continue;
             }
 
-            if (!lookup.TryGetValue(field.Trim(), out var column))
+            if (column is null)
             {
-                checks.Add(Error(
-                    "selected-field",
-                    $"Field '{field}' was not found on the source table.",
-                    field,
-                    null));
+                checks.Add(Error("selected-field", $"Field '{field}' was not found on the source table.", field, null));
                 continue;
             }
 

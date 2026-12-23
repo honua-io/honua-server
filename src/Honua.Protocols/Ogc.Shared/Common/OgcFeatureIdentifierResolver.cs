@@ -566,16 +566,18 @@ internal static class OgcFeatureIdentifierResolver
             var literal = CreateLiteral(idField, token);
             if (literal == null)
             {
-                return null;
+                continue;
             }
 
             values.Add(literal);
         }
 
-        return new BinaryExpression(
-            new PropertyReference(idField.Name),
-            BinaryOperator.In,
-            new ValueList(values));
+        return values.Count == 0
+            ? null
+            : new BinaryExpression(
+                new PropertyReference(idField.Name),
+                BinaryOperator.In,
+                new ValueList(values));
     }
 
     private static Literal? CreateLiteral(PublicIdField idField, string token)

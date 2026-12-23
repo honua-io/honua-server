@@ -17,6 +17,10 @@ public sealed partial class AdminOperationRequestContractTests
     [InlineData("display", "set")]
     [InlineData("spatial", "get")]
     [InlineData("spatial", "set")]
+    [InlineData("extrusion", "get")]
+    [InlineData("extrusion", "set")]
+    [InlineData("status", "get")]
+    [InlineData("status", "set")]
     public async Task LayerConfiguration_DiscoveryAndRoute_UseCanonicalAdminOperation(string section, string action)
     {
         var id = $"admin.layer.{section}.{action}";
@@ -64,6 +68,10 @@ public sealed partial class AdminOperationRequestContractTests
     [InlineData("spatial", "clearStorageCrs", "true")]
     [InlineData("spatial", "spatialReference", "{\"wkid\":3857}")]
     [InlineData("spatial", "supportedCrs", "[{\"wkid\":4326}]")]
+    [InlineData("extrusion", "extrusion", "{\"heightField\":\"height\",\"unit\":\"feet\",\"defaultHeight\":3.5}")]
+    [InlineData("extrusion", "symbology3D", "{\"defaultColor\":null,\"rules\":[{\"attribute\":\"height\",\"comparison\":\"greaterThan\",\"value\":10,\"color\":{\"red\":255,\"green\":0,\"blue\":0},\"visible\":true}]}")]
+    [InlineData("extrusion", "clearExtrusion", "true")]
+    [InlineData("status", "lifecycle", "draft")]
     public async Task LayerConfiguration_SetBody_PreservesCanonicalTypes(string section, string field, string value)
     {
         using var capture = new CaptureHandler();
@@ -74,7 +82,7 @@ public sealed partial class AdminOperationRequestContractTests
             OperationId = executor.OperationId,
             Parameters = new Dictionary<string, string?> { ["storageLayerId"] = "741", [field] = value },
         }, new OperationPolicyContext());
-        using var expected = JsonDocument.Parse(field == "displayField" ? JsonSerializer.Serialize(value) : value);
+        using var expected = JsonDocument.Parse(field is "displayField" or "lifecycle" ? JsonSerializer.Serialize(value) : value);
         using var body = JsonDocument.Parse(capture.Body!);
         body.RootElement.GetProperty(field).GetRawText().Should().BeEquivalentTo(expected.RootElement.GetRawText());
         body.RootElement.TryGetProperty("storageLayerId", out _).Should().BeFalse();

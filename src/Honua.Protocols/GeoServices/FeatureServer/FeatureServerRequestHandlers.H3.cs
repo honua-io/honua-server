@@ -248,6 +248,7 @@ internal static partial class FeatureServerEndpoints
                 storageLayerId.Value,
                 fallbackReader,
                 cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         if (HasSpatialAggregationSummaries(values))
         {
@@ -287,12 +288,13 @@ internal static partial class FeatureServerEndpoints
                 contentType: "application/json");
         }
 
+        var maxCells = queryLimits.MaxH3CellsPerQuery;
         var h3Query = new H3AggregationQuery
         {
             Resolution = resolution,
             KRingDistance = kRingDistance,
             OutStatistics = outStatistics,
-            MaxCells = queryLimits.MaxH3CellsPerQuery
+            MaxCells = maxCells > 0 && maxCells < int.MaxValue ? maxCells + 1 : maxCells
         };
 
         IReadOnlyList<IReadOnlyDictionary<string, object?>> rows;
@@ -307,7 +309,9 @@ internal static partial class FeatureServerEndpoints
                 "H3 aggregation is not supported by the configured feature provider for this layer.");
         }
 
-        var responseFeatures = rows.Select(row =>
+        var exceededTransferLimit = maxCells > 0 && rows.Count > maxCells;
+        var boundedRows = exceededTransferLimit ? rows.Take(maxCells) : rows;
+        var responseFeatures = boundedRows.Select(row =>
         {
             var attributes = new Dictionary<string, object?>(row);
             GeoServicesGeometry? geometry = null;
@@ -334,7 +338,8 @@ internal static partial class FeatureServerEndpoints
 
         var response = new QueryResponse
         {
-            Features = responseFeatures
+            Features = responseFeatures,
+            ExceededTransferLimit = exceededTransferLimit
         };
 
         return Results.Json(response, FeatureServerJsonContext.Default.QueryResponse, contentType: "application/json");
@@ -468,11 +473,7 @@ internal static partial class FeatureServerEndpoints
         var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
         var providerResolution = await new TileFeatureProviderResolver(
             context.RequestServices.GetService<FeatureProviderQueryRouter>()).ResolveTileProviderAsync(
-                snapshot,
-                service,
-                resource,
-                publication,
-                storageLayerId.Value,
+                new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
                 fallbackProvider,
                 cancellationToken).ConfigureAwait(false);
         if (providerResolution.Provider is null)
@@ -486,6 +487,7 @@ internal static partial class FeatureServerEndpoints
                 "which does not support H3 vector tile generation.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         byte[]? tileData;
         try
         {

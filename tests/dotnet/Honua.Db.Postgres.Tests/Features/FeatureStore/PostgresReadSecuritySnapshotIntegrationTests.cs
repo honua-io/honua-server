@@ -198,6 +198,6 @@ public sealed class PostgresReadSecuritySnapshotIntegrationTests(PostgresFixture
         return new PostgresStorageMappedFeatureReader(provider,
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
             resource, new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: null),
-            connection: null, connectionEncryptionService: null, rlsFilterSource: _rows, fieldMaskSource: _masks);
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, _rows, _masks));
     }
 }

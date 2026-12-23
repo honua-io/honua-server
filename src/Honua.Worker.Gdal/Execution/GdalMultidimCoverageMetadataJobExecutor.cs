@@ -154,6 +154,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             var (yAxisAscending, zarrRootPath, vsiOut) = await ReadYAxisAndConvertAsync(
                 new ConvertStageRequest
                 {
+                    OperationId = job.OperationId,
                     Context = context,
                     Provider = provider,
                     Bucket = bucket,
@@ -758,5 +759,9 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         [LoggerMessage(9306, LogLevel.Warning,
             "GDAL multidim coverage executor rejected job {OperationId}: invalid coverage path ({ExceptionType})")]
         public static partial void InvalidCoveragePath(ILogger logger, string operationId, string exceptionType);
+
+        [LoggerMessage(9307, LogLevel.Warning,
+            "GDAL multidim coverage executor job {OperationId} failed to convert derived Zarr store: {Error}")]
+        public static partial void ZarrConvertFailed(ILogger logger, string operationId, string error);
     }
 }

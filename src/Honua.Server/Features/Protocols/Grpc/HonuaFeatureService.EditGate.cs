@@ -49,6 +49,7 @@ internal sealed partial class HonuaFeatureService
         {
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
             Rejections = prepared.Rejections,
+            HidesStoredValues = call.HidesStoredValues,
         };
         var rejections = await FeatureEditGate.CheckAsync(hooks, check, call.Context.CancellationToken)
             .ConfigureAwait(false);
@@ -87,6 +88,7 @@ internal sealed partial class HonuaFeatureService
         {
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, snapshots),
             UnsupportedExpressions = new AttributeRuleWarningSink(_logger),
+            HidesStoredValues = call.HidesStoredValues,
         });
     }
 

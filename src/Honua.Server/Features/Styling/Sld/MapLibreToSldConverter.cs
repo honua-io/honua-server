@@ -321,6 +321,7 @@ internal static class MapLibreToSldConverter
 
     private static XElement BuildFill(string? color, double? opacity)
     {
+        (color, opacity) = NormalizeSldColor(color, opacity);
         var fill = new XElement(Sld + "Fill");
         if (!string.IsNullOrEmpty(color))
         {
@@ -343,6 +344,7 @@ internal static class MapLibreToSldConverter
         string? lineJoin,
         double[]? dashArray)
     {
+        (color, opacity) = NormalizeSldColor(color, opacity);
         var stroke = new XElement(Sld + "Stroke");
         if (!string.IsNullOrEmpty(color))
         {
@@ -465,6 +467,33 @@ internal static class MapLibreToSldConverter
         }
 
         return new XElement(Sld + "Label", textField);
+    }
+
+    private static (string? Color, double? Opacity) NormalizeSldColor(string? color, double? opacity)
+    {
+        if (string.IsNullOrEmpty(color))
+        {
+            return (color, opacity);
+        }
+
+        var trimmed = color.Trim();
+        var needsConversion = trimmed.StartsWith("rgb", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("hsl", StringComparison.OrdinalIgnoreCase)
+            || (trimmed.StartsWith('#') && trimmed.Length is 5 or 9);
+        if (!needsConversion || !StyleJsonUtilities.TryParseMapLibreColor(trimmed, out var parsed))
+        {
+            return (color, opacity);
+        }
+
+        var hex = string.Create(CultureInfo.InvariantCulture, $"#{parsed.R:x2}{parsed.G:x2}{parsed.B:x2}");
+        if (parsed.A == 255)
+        {
+            return (hex, opacity);
+        }
+
+        var alpha = parsed.A / 255d;
+        var combined = opacity.HasValue ? opacity.Value * alpha : alpha;
+        return (hex, Math.Round(Math.Clamp(combined, 0d, 1d), 3, MidpointRounding.AwayFromZero));
     }
 
     private static XElement BuildCss(string name, string value) =>

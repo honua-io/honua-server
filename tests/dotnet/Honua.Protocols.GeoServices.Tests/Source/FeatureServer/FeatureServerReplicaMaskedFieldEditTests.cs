@@ -6,11 +6,13 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
@@ -95,6 +97,43 @@ public sealed class FeatureServerReplicaMaskedFieldEditTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/services/{serviceId}/replicas/{replicaId}/conflicts/{conflictId}/resolve")]
     public async Task ResolveConflict_AcceptClientOnRowWithMaskedField_Applies()
     {
+        await ResolveConflictWithAcceptClientAsync();
+
+        (await ReadStoredRowAsync()).Should().Be(("client", "secret"));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica, Operations.ResolveReplicaConflict)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    [Endpoint("POST /api/v1/admin/services/{serviceId}/replicas/{replicaId}/conflicts/{conflictId}/resolve")]
+    public async Task ResolveConflict_AcceptClientOnARowOnlyASiblingLayerHides_Applies()
+    {
+        _fixture.HideRowsThroughASiblingLayer();
+
+        await ResolveConflictWithAcceptClientAsync();
+
+        (await ReadStoredRowAsync()).Should().Be(("client", "secret"));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_ConflictOnARowOnlyASiblingLayerHides_RecordsTheServerVersion()
+    {
+        _fixture.HideRowsThroughASiblingLayer();
+        var replicaId = await CreateReplicaAsync();
+        await UpdateOnServerAsync(NameEdit("server"));
+
+        var root = await UploadAsync(replicaId, NameEdit("client"), "lastWriteWins");
+
+        var conflictId = root.GetProperty("conflicts")[0].GetProperty("conflictId").GetString();
+        var recorded = await _fixture.GetService<IReplicaConflictRepository>().GetAsync(conflictId!);
+        recorded!.Value.ServerStateJson.Should().Contain("\"server\"");
+        (await ReadStoredRowAsync()).Should().Be(("client", "secret"));
+    }
+
+    private async Task ResolveConflictWithAcceptClientAsync()
+    {
         var edit = NameEdit("client");
         var replicaId = await CreateReplicaAsync();
         await UpdateOnServerAsync(NameEdit("server"));
@@ -108,7 +147,6 @@ public sealed class FeatureServerReplicaMaskedFieldEditTests : IAsyncLifetime
             content);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        (await ReadStoredRowAsync()).Should().Be(("client", "secret"));
     }
 
     private object NameEdit(string name)

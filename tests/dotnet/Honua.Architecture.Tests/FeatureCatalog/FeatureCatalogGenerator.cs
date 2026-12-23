@@ -224,6 +224,11 @@ internal static class FeatureCatalogGenerator
             return "serve.geoservices-imageserver";
         }
 
+        if (route.StartsWith("/ogc/geovolumes", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.3d-geovolumes";
+        }
+
         if (route.StartsWith("/ogc/coverages", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.ogc-api-coverages";
@@ -263,31 +268,9 @@ internal static class FeatureCatalogGenerator
             return "sync.offline";
         }
 
-        // Scene ingest is built-experimental and registered only when its named flag is enabled.
-        if (route.StartsWith("/api/v1/admin/scenes/ingest/citygml", StringComparison.OrdinalIgnoreCase))
+        if (SceneDescriptorIdForRoute(route) is { } sceneDescriptorId)
         {
-            return "scene.bim-ingest";
-        }
-
-        if (route.StartsWith("/api/v1/admin/scenes/ingest/pointcloud", StringComparison.OrdinalIgnoreCase))
-        {
-            return "scene.pointcloud-ingest";
-        }
-
-        // Hosted 3D Tiles routes are built-experimental and share the serve.3d-tiles-scene flag.
-        if (route.StartsWith("/scenes/", StringComparison.OrdinalIgnoreCase)
-            && !route.Contains("/SceneServer", StringComparison.OrdinalIgnoreCase))
-        {
-            return "serve.3d-tiles-scene";
-        }
-
-        if (route.StartsWith("/api/v1/admin/scenes/generate", StringComparison.OrdinalIgnoreCase)
-            || route.StartsWith("/api/v1/admin/scenes/ingest/archive", StringComparison.OrdinalIgnoreCase)
-            || route.StartsWith("/api/v1/admin/scenes/ingest/model", StringComparison.OrdinalIgnoreCase)
-            || route.StartsWith("/api/v1/admin/scenes/jobs", StringComparison.OrdinalIgnoreCase)
-            || route.StartsWith("/api/v1/admin/scenes/assets", StringComparison.OrdinalIgnoreCase))
-        {
-            return "serve.3d-tiles-scene";
+            return sceneDescriptorId;
         }
 
         // Realtime feature streaming remains opt-in Preview until exact-candidate
@@ -317,6 +300,44 @@ internal static class FeatureCatalogGenerator
             route.Contains("/VersionManagementServer", StringComparison.OrdinalIgnoreCase))
         {
             return "versioning.branch";
+        }
+
+        return null;
+    }
+
+    private static string? SceneDescriptorIdForRoute(string route)
+    {
+        // Scene ingest is built-experimental and registered only when its named flag is enabled.
+        if (route.StartsWith("/api/v1/admin/scenes/ingest/citygml", StringComparison.OrdinalIgnoreCase))
+        {
+            return "scene.bim-ingest";
+        }
+
+        if (route.StartsWith("/api/v1/admin/scenes/ingest/pointcloud", StringComparison.OrdinalIgnoreCase))
+        {
+            return "scene.pointcloud-ingest";
+        }
+
+        // I3S SceneServer routes are built-experimental behind the serve.i3s-scene flag.
+        if (route.Contains("/SceneServer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.i3s-scene";
+        }
+
+        // Hosted 3D Tiles routes are built-experimental and share the serve.3d-tiles-scene flag.
+        if (route.StartsWith("/scenes/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.3d-tiles-scene";
+        }
+
+        if (route.StartsWith("/api/v1/admin/scenes/generate", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/ingest/archive", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/ingest/model", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/jobs", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/assets", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/usage", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.3d-tiles-scene";
         }
 
         return null;

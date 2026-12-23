@@ -311,35 +311,15 @@ internal sealed partial class FeatureDataAccess
             return await ApplyVersionedEditsWithFreshSnapshotAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
 
-        DbConnection dbConnection;
-        NpgsqlTransaction? transaction;
-
         // A keyed receipt has to share the edit's transaction even when the caller allows
-        // partial success. Autocommit would make the receipt a second, losable write.
-        if (editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null)
-        {
-            // Expected absence uses a key-level advisory reservation shared with INSERTs. Read
-            // Committed is intentional for that case: if the reservation waits for an inserting
-            // transaction, the following SELECT must observe the inserter's commit. Ordinary feature
-            // batches retain RepeatableRead to prevent phantom reads during batch operations.
-            // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
-            // lets its locked precondition read observe the latest committed row and report
-            // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
-            // a partial request without overwriting unrelated concurrent changes.
-            var (txConnection, dbTransaction) = await _connectionProvider
-                .OpenTransactionAsync(SelectEditIsolationLevel(editBatch), cancellationToken).ConfigureAwait(false);
-            dbConnection = txConnection;
-            transaction = (NpgsqlTransaction)dbTransaction;
-        }
-        else
-        {
-            dbConnection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            transaction = null;
-        }
-
-        await using var _ = dbConnection;
-        var connection = dbConnection.RequireNpgsqlConnection();
-        await using var __ = transaction;
+        // partial success. Autocommit would make the receipt a second, losable write. The lock behind an
+        // expected absence lasts only as long as a transaction.
+        IsolationLevel? isolationLevel = editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null || editBatch.ExpectsAbsence
+            ? SelectEditIsolationLevel(editBatch)
+            : null;
+        await using var session = await OpenEditSessionAsync((layerId, editBatch), isolationLevel, cancellationToken).ConfigureAwait(false);
+        var connection = session.Connection;
+        var transaction = session.Transaction;
 
         var preconditions = BuildPreconditionMap(editBatch);
 
@@ -353,6 +333,7 @@ internal sealed partial class FeatureDataAccess
 
         try
         {
+            await ReserveExpectedAbsencesAsync(session, (layerId, editBatch), cancellationToken).ConfigureAwait(false);
             if (!editBatch.Operations.IsDefaultOrEmpty)
             {
                 return await ApplyOrderedEditsAsync(
@@ -452,8 +433,15 @@ internal sealed partial class FeatureDataAccess
         // unexpected failure must still roll back the transaction (if any) and return a
         // FeatureEditResult describing which operations succeeded before the failure,
         // rather than letting the exception propagate past the batch boundary.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not ExpectedAbsenceException)
         {
+            if (ex is AdaptiveCreatePartialFailureException partialCreateFailure)
+            {
+                partialCreatedIds = partialCreateFailure.CreatedIds;
+                partialCreateResults = partialCreateFailure.Results;
+                ex = partialCreateFailure.InnerException!;
+            }
+
             if (ex is not OperationCanceledException)
             {
                 Log.ApplyEditsFailed(_logger, layerId, editBatch.TotalOperations, ex);
@@ -918,6 +906,12 @@ internal sealed partial class FeatureDataAccess
         if (editBatch.VersionContext is { IsDefault: false })
         {
             throw new NotSupportedException("Cross-layer transactions do not support branch-versioned edits.");
+        }
+
+        // The caller's transaction may already read from an older snapshot than the search needs.
+        if (editBatch.ExpectsAbsence)
+        {
+            throw new NotSupportedException("A caller's transaction cannot check for rows expected to be absent.");
         }
 
         // Ordered batches keep request sequence. Unordered creates, updates, and deletes use the
@@ -2031,12 +2025,16 @@ internal sealed partial class FeatureDataAccess
             // insert the same rows again if the statement had already committed.
             throw;
         }
-        // Intentionally broad: adaptive bisection on any batch-insert failure, recursively split in
-        // half and retry each half so a single bad row can't fail the whole batch. No logging here
-        // by design — the recursion bottoms out at singleCreateAsync's single-row path, which
-        // sanitizes and reports the actual failing row via GetSafeEditOperationError.
+        // Intentionally broad: adaptive bisection only on confirmed non-commit failures so a
+        // single bad row can't fail the whole batch. Unknown-outcome and connection errors are
+        // rethrown without splitting because retrying could duplicate committed rows.
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
+            if (!IsKnownNonCommitFailure(caughtException))
+            {
+                throw;
+            }
+
             var midpoint = features.Length / 2;
             var left = Slice(features, 0, midpoint);
             var right = Slice(features, midpoint, features.Length - midpoint);
@@ -2052,23 +2050,59 @@ internal sealed partial class FeatureDataAccess
                 return leftOutcome;
             }
 
-            try
-            {
-                var rightOutcome = await ExecuteAdaptiveNonTransactionalCreateBatchAsync(
+            return await AppendAdaptiveRightHalfAsync(
+                leftOutcome,
+                () => ExecuteAdaptiveNonTransactionalCreateBatchAsync(
                     right,
                     batchCreateAsync,
                     singleCreateAsync,
                     createSuccessResult,
-                    cancellationToken).ConfigureAwait(false);
-                return (
-                    leftOutcome.createdIds.AddRange(rightOutcome.createdIds),
-                    leftOutcome.results.AddRange(rightOutcome.results));
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return leftOutcome;
-            }
+                    cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<(ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results)> AppendAdaptiveRightHalfAsync(
+        (ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results) leftOutcome,
+        Func<Task<(ImmutableArray<long> createdIds, ImmutableArray<EditOperationResult> results)>> runRightAsync,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var rightOutcome = await runRightAsync().ConfigureAwait(false);
+            return (
+                leftOutcome.createdIds.AddRange(rightOutcome.createdIds),
+                leftOutcome.results.AddRange(rightOutcome.results));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return leftOutcome;
+        }
+        catch (AdaptiveCreatePartialFailureException partial)
+        {
+            throw new AdaptiveCreatePartialFailureException(
+                leftOutcome.createdIds.AddRange(partial.CreatedIds),
+                leftOutcome.results.AddRange(partial.Results),
+                partial.InnerException!);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !IsKnownNonCommitFailure(ex))
+        {
+            throw new AdaptiveCreatePartialFailureException(
+                leftOutcome.createdIds,
+                leftOutcome.results,
+                ex);
+        }
+    }
+
+    internal sealed class AdaptiveCreatePartialFailureException(
+        ImmutableArray<long> createdIds,
+        ImmutableArray<EditOperationResult> results,
+        Exception innerException)
+        : Exception("Adaptive create batch failed after committing earlier rows.", innerException)
+    {
+        public ImmutableArray<long> CreatedIds { get; } = createdIds;
+
+        public ImmutableArray<EditOperationResult> Results { get; } = results;
     }
 
     private static ImmutableArray<T> Slice<T>(ImmutableArray<T> source, int start, int length)
@@ -2449,8 +2483,17 @@ internal sealed partial class FeatureDataAccess
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // Expected absence uses a key-level advisory reservation shared with INSERTs. Read
+    // Committed is intentional for that case: if the reservation waits for an inserting
+    // transaction, the following SELECT must observe the inserter's commit. A search that found no row
+    // is repeated after the same kind of wait. Ordinary feature
+    // batches retain RepeatableRead to prevent phantom reads during batch operations.
+    // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
+    // lets its locked precondition read observe the latest committed row and report
+    // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
+    // a partial request without overwriting unrelated concurrent changes.
     internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
-        => IsSingleUpdate(editBatch) || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
 
@@ -2517,11 +2560,11 @@ internal sealed partial class FeatureDataAccess
     }
 
     private static bool IsKnownNonCommitFailure(Exception exception)
-        => exception is PostgresException
-            or ResourceNotFoundException
-            or FeatureEditPreconditionFailedException
-            or ResourceConflictException
-            or GeometryRequiredForCreateException
-            or ValidationException
-            or ArgumentException;
+        => (exception is PostgresException postgresException && IsConfirmedCommitRejection(postgresException))
+            || exception is ResourceNotFoundException
+            || exception is FeatureEditPreconditionFailedException
+            || exception is ResourceConflictException
+            || exception is GeometryRequiredForCreateException
+            || exception is ValidationException
+            || exception is ArgumentException;
 }

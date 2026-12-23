@@ -164,6 +164,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var layer = await ValidateGrpcLayerAsync(
             request.ServiceId, request.LayerId, context.CancellationToken).ConfigureAwait(false);
         await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryContext = await CreateQueryContextAsync(
             request, layer, context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
         var query = queryContext.Query;
@@ -255,6 +256,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var layer = await ValidateGrpcLayerAsync(
             request.ServiceId, request.LayerId, context.CancellationToken).ConfigureAwait(false);
         await EnsureReadAccessAsync(context, layer.Service, layer.Resource).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryContext = await CreateQueryContextAsync(
             request, layer, context.GetHttpContext().RequestServices, context.CancellationToken, streaming: true).ConfigureAwait(false);
         var query = queryContext.Query;
@@ -312,6 +314,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         var layer = await ValidateGrpcLayerAsync(
             request.ServiceId, request.LayerId, context.CancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
 
         // gRPC ApplyEdits is an open-protocol edit surface and remains Community.
         // Geometry and attributes go through FeatureMutationValidator before the write.
@@ -794,7 +797,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         var triple = validation.Resource;
         var service = triple.Service;
-        if (!IsGrpcEnabled(service))
+        if (!ServiceProtocols.IsProtocolEnabled(service, triple.Publication, GrpcProtocolName))
         {
             throw new RpcException(new Status(StatusCode.NotFound, "Grpc is not enabled for this service."));
         }

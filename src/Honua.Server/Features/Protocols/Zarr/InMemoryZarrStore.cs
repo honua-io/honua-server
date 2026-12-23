@@ -79,6 +79,28 @@ internal sealed class InMemoryZarrStore : IZarrStore
         return Task.CompletedTask;
     }
 
+    public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
+        long id,
+        string? rootVersion,
+        CancellationToken cancellationToken = default)
+    {
+        while (_registrations.TryGetValue(id, out var existing))
+        {
+            if (string.Equals(existing.RootVersion, rootVersion, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+
+            var invalidated = existing with { RootVersion = rootVersion, Metadata = null, MetadataScannedAt = null };
+            if (_registrations.TryUpdate(id, invalidated, existing))
+            {
+                return Task.FromResult(true);
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
     private static string BuildUniqueKey(int layerId, string provider, string bucket, string rootPath)
         => layerId + "|" + provider + "|" + bucket + "|" + rootPath;
 }

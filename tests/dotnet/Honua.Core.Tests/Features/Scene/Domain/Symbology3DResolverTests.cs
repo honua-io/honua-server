@@ -232,4 +232,30 @@ public sealed class Symbology3DResolverTests
         }
         return dict;
     }
+
+    [UnitTest]
+    public void Resolve_TextAttribute_ComparesOrdinallyNotNumerically()
+    {
+        var symbology = new Symbology3D
+        {
+            Rules = [new Symbology3DRule { Attribute = "code", Value = "7", Color = new Symbology3DColor(1, 2, 3) }]
+        };
+        var kinds = new Dictionary<string, Symbology3DOperandKind> { ["code"] = Symbology3DOperandKind.Text };
+
+        Symbology3DResolver.Resolve(symbology, Attributes(("code", "007")), kinds).Color.Should().Be(Symbology3DColor.White);
+        Symbology3DResolver.Resolve(symbology, Attributes(("code", "7")), kinds).Color.Should().Be(new Symbology3DColor(1, 2, 3));
+    }
+
+    [UnitTheory]
+    [InlineData(Symbology3DOperandKind.Number, "10", true)]
+    [InlineData(Symbology3DOperandKind.Number, "Infinity", false)]
+    [InlineData(Symbology3DOperandKind.Number, "NaN", false)]
+    [InlineData(Symbology3DOperandKind.Number, "tall", false)]
+    [InlineData(Symbology3DOperandKind.Text, "10", false)]
+    public void Applies_OrderedComparison_NeedsANumericFieldAndAFiniteValue(Symbology3DOperandKind kind, string value, bool expected)
+    {
+        var rule = new Symbology3DRule { Attribute = "height", Comparison = Symbology3DComparison.GreaterThan, Value = value };
+
+        Symbology3DRuleOperands.Applies(rule, kind).Should().Be(expected);
+    }
 }

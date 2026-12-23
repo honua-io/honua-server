@@ -147,7 +147,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionCapabilityT
         var pool = new DefaultObjectPoolProvider().Create(
             new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy());
         return (new PostgresStorageMappedFeatureReader(provider, pool, new MetadataV2Object(), mapping,
-            connection, encryption, managedFeatureSchema: "honua"), provider);
+            connection, encryption, readSecurity: new(null, null, null, null), managedFeatureSchema: "honua"), provider);
     }
 
     private static void AssertNoDatabaseOpened(IAdoNetDatabaseConnectionProvider provider)

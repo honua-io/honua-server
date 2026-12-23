@@ -216,8 +216,7 @@ public sealed class SourceBackedRelationshipStoreIntegrationTests(PostgresFixtur
                 return readerOverride;
             }
 
-            return new PostgresStorageMappedFeatureReader(connections, pool, binding.Resource, binding.StorageMapping, null, null,
-                fieldMaskSource: fieldMasks);
+            return new PostgresStorageMappedFeatureReader(connections, pool, binding.Resource, binding.StorageMapping, null, null, readSecurity: new(graph, null, null, fieldMasks));
         });
         var router = new FeatureProviderQueryRouter(Substitute.For<ISecureConnectionRegistry>(),
             new FeatureDataProviderRegistry([provider]), providerName);

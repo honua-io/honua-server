@@ -20,6 +20,17 @@ internal sealed record AwsRdsRestoreStart(string? ResourceId)
     public bool RefusedBeforeCreation { get; init; }
 }
 
+internal sealed class AwsRdsSourceInstanceSettings
+{
+    public bool? DeletionProtection { get; init; }
+
+    public bool? MultiAZ { get; init; }
+
+    public string? DBParameterGroupName { get; init; }
+
+    public IReadOnlyList<string> LogExports { get; init; } = [];
+}
+
 internal sealed record AwsRdsRestoreCommand(
     string SnapshotId,
     string NewInstanceId,
@@ -82,22 +93,8 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
         ArgumentNullException.ThrowIfNull(command);
         try
         {
-            await _client.Value.RestoreDBInstanceFromDBSnapshotAsync(
-                    new RestoreDBInstanceFromDBSnapshotRequest
-                    {
-                        DBInstanceIdentifier = command.NewInstanceId,
-                        DBSnapshotIdentifier = command.SnapshotId,
-                        DBSubnetGroupName = command.SubnetGroupName,
-                        VpcSecurityGroupIds = command.SecurityGroupIds.ToList(),
-                        PubliclyAccessible = false,
-                        CopyTagsToSnapshot = true,
-                        Tags =
-                        [
-                            new Amazon.RDS.Model.Tag { Key = "Environment", Value = command.EnvironmentTag },
-                            new Amazon.RDS.Model.Tag { Key = "Cell", Value = command.CellPrefix },
-                        ],
-                    },
-                    cancellationToken)
+            var restoreRequest = await BuildRestoreRequestAsync(command, cancellationToken).ConfigureAwait(false);
+            await _client.Value.RestoreDBInstanceFromDBSnapshotAsync(restoreRequest, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (AmazonRDSException ex) when (string.Equals(ex.ErrorCode, "DBInstanceAlreadyExists", StringComparison.Ordinal))
@@ -154,21 +151,9 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
     {
         try
         {
-            var result = await _client.Value.RestoreDBInstanceFromDBSnapshotAsync(
-                new RestoreDBInstanceFromDBSnapshotRequest
-                {
-                    DBInstanceIdentifier = command.NewInstanceId,
-                    DBSnapshotIdentifier = command.SnapshotId,
-                    DBSubnetGroupName = command.SubnetGroupName,
-                    VpcSecurityGroupIds = command.SecurityGroupIds.ToList(),
-                    PubliclyAccessible = false,
-                    CopyTagsToSnapshot = true,
-                    Tags =
-                    [
-                        new Amazon.RDS.Model.Tag { Key = "Environment", Value = command.EnvironmentTag },
-                        new Amazon.RDS.Model.Tag { Key = "Cell", Value = command.CellPrefix },
-                    ]
-                }, cancellationToken).ConfigureAwait(false);
+            var restoreRequest = await BuildRestoreRequestAsync(command, cancellationToken).ConfigureAwait(false);
+            var result = await _client.Value.RestoreDBInstanceFromDBSnapshotAsync(restoreRequest, cancellationToken)
+                .ConfigureAwait(false);
             return new AwsRdsRestoreStart(
                 string.IsNullOrWhiteSpace(result.DBInstance?.DbiResourceId) ? null : result.DBInstance.DbiResourceId);
         }
@@ -182,6 +167,166 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
             return new AwsRdsRestoreStart(null);
         }
     }
+
+    private async Task<RestoreDBInstanceFromDBSnapshotRequest> BuildRestoreRequestAsync(
+        AwsRdsRestoreCommand command,
+        CancellationToken cancellationToken)
+    {
+        var request = new RestoreDBInstanceFromDBSnapshotRequest
+        {
+            DBInstanceIdentifier = command.NewInstanceId,
+            DBSnapshotIdentifier = command.SnapshotId,
+            DBSubnetGroupName = command.SubnetGroupName,
+            VpcSecurityGroupIds = command.SecurityGroupIds.ToList(),
+            PubliclyAccessible = false,
+            CopyTagsToSnapshot = true,
+            Tags =
+            [
+                new Amazon.RDS.Model.Tag { Key = "Environment", Value = command.EnvironmentTag },
+                new Amazon.RDS.Model.Tag { Key = "Cell", Value = command.CellPrefix },
+            ],
+        };
+
+        var settings = await ReadSourceInstanceSettingsAsync(command.SnapshotId, cancellationToken)
+            .ConfigureAwait(false);
+        if (settings is not null)
+        {
+            ApplySourceInstanceSettings(request, settings);
+        }
+
+        return request;
+    }
+
+    private static void ApplySourceInstanceSettings(
+        RestoreDBInstanceFromDBSnapshotRequest request,
+        AwsRdsSourceInstanceSettings settings)
+    {
+        if (settings.DeletionProtection.HasValue)
+        {
+            request.DeletionProtection = settings.DeletionProtection.Value;
+        }
+
+        if (settings.MultiAZ.HasValue)
+        {
+            request.MultiAZ = settings.MultiAZ.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.DBParameterGroupName))
+        {
+            request.DBParameterGroupName = settings.DBParameterGroupName;
+        }
+
+        if (settings.LogExports.Count > 0)
+        {
+            request.EnableCloudwatchLogsExports = settings.LogExports.ToList();
+        }
+    }
+
+    private async Task<AwsRdsSourceInstanceSettings?> ReadSourceInstanceSettingsAsync(
+        string snapshotId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var snapshotResponse = await _client.Value.DescribeDBSnapshotsAsync(
+                    new DescribeDBSnapshotsRequest { DBSnapshotIdentifier = snapshotId }, cancellationToken)
+                .ConfigureAwait(false);
+            var snapshot = snapshotResponse?.DBSnapshots?.FirstOrDefault();
+            var sourceInstanceId = snapshot?.DBInstanceIdentifier;
+            if (string.IsNullOrWhiteSpace(sourceInstanceId))
+            {
+                return null;
+            }
+
+            var instanceResponse = await _client.Value.DescribeDBInstancesAsync(
+                    new DescribeDBInstancesRequest { DBInstanceIdentifier = sourceInstanceId }, cancellationToken)
+                .ConfigureAwait(false);
+            var source = instanceResponse?.DBInstances?.FirstOrDefault();
+            if (source is null)
+            {
+                return null;
+            }
+
+            var candidateGroupName = source.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupName;
+            var compatibleGroupName = await IsParameterGroupCompatibleWithSnapshotAsync(
+                    snapshot!, candidateGroupName, cancellationToken)
+                .ConfigureAwait(false)
+                ? candidateGroupName
+                : null;
+            return MapSourceInstanceSettings(source, compatibleGroupName);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<bool> IsParameterGroupCompatibleWithSnapshotAsync(
+        DBSnapshot snapshot,
+        string? parameterGroupName,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(parameterGroupName)
+            || string.IsNullOrWhiteSpace(snapshot.Engine)
+            || string.IsNullOrWhiteSpace(snapshot.EngineVersion))
+        {
+            return false;
+        }
+
+        try
+        {
+            var groupFamily = await DescribeParameterGroupFamilyAsync(parameterGroupName, cancellationToken)
+                .ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(groupFamily))
+            {
+                return false;
+            }
+
+            var snapshotFamily = await DescribeSnapshotParameterGroupFamilyAsync(snapshot, cancellationToken)
+                .ConfigureAwait(false);
+            return !string.IsNullOrWhiteSpace(snapshotFamily)
+                && string.Equals(groupFamily, snapshotFamily, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<string?> DescribeParameterGroupFamilyAsync(
+        string parameterGroupName,
+        CancellationToken cancellationToken)
+    {
+        var response = await _client.Value.DescribeDBParameterGroupsAsync(
+                new DescribeDBParameterGroupsRequest { DBParameterGroupName = parameterGroupName },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return response?.DBParameterGroups?.FirstOrDefault()?.DBParameterGroupFamily;
+    }
+
+    private async Task<string?> DescribeSnapshotParameterGroupFamilyAsync(
+        DBSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        var response = await _client.Value.DescribeDBEngineVersionsAsync(
+                new DescribeDBEngineVersionsRequest
+                {
+                    Engine = snapshot.Engine,
+                    EngineVersion = snapshot.EngineVersion,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return response?.DBEngineVersions?.FirstOrDefault()?.DBParameterGroupFamily;
+    }
+
+    private static AwsRdsSourceInstanceSettings MapSourceInstanceSettings(DBInstance source, string? parameterGroupName)
+        => new()
+        {
+            DeletionProtection = source.DeletionProtection,
+            MultiAZ = source.MultiAZ,
+            DBParameterGroupName = parameterGroupName,
+            LogExports = source.EnabledCloudwatchLogsExports ?? [],
+        };
 
     // RDS validates a restore request before creating anything, so a caller-side rejection proves no
     // instance exists. An existing instance with the same name may be an earlier attempt and stays unconfirmed.

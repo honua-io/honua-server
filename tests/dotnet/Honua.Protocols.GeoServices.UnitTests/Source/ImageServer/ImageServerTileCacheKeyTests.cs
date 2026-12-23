@@ -71,6 +71,25 @@ public class ImageServerTileCacheKeyTests
             col: col,
             window: window);
 
+    private static string BuildWithRenderSpec(RasterFormat format, string? renderSpecHash)
+        => ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
+        {
+            MetadataEtag = "etag-1",
+            PublicationId = "publication-7",
+            LayerId = 7,
+            TileMatrixSetId = "WebMercatorQuad",
+            StyleId = "default",
+            TenantAuthKey = string.Empty,
+            SelectedRasters = Rasters,
+            MergeStrategy = RasterMergeStrategy.Newest,
+            MosaicRule = string.Empty,
+            RasterFormat = format,
+            Level = 3,
+            Row = 2,
+            Col = 1,
+            RenderSpecHash = renderSpecHash,
+        });
+
     [UnitTest]
     public void Build_IsDeterministic_ForIdenticalInputs()
     {
@@ -169,6 +188,34 @@ public class ImageServerTileCacheKeyTests
 
         Build(tileMatrixSetId: "custom", window: original)
             .Should().NotBe(Build(tileMatrixSetId: "custom", window: reconfigured));
+    }
+
+    // Protects existing cached ImageServer tiles for default render specs.
+    // Fails when a null or blank renderSpecHash alters the cache key hash.
+    // Does not cover HTTP handler renderSpec forwarding.
+    [UnitTest]
+    public void Build_WithNullOrBlankRenderSpecHash_PreservesExistingKey()
+    {
+        var baseline = Build(format: RasterFormat.TIFF);
+        baseline.Should().Contain("/544a4e5a8d05f5b9/");
+        BuildWithRenderSpec(RasterFormat.TIFF, renderSpecHash: null).Should().Be(baseline);
+        BuildWithRenderSpec(RasterFormat.TIFF, renderSpecHash: "   ").Should().Be(baseline);
+    }
+
+    // Protects distinct RasterRenderSpec hashes from colliding in the ImageServer tile cache.
+    // Fails when distinct or present vs absent renderSpecHash produces the same cache key.
+    // Does not cover Zarr or OGC Tiles cache integration.
+    [UnitTest]
+    public void Build_WithDifferentRenderSpecHashes_ProducesDistinctKeys()
+    {
+        var defaultKey = Build(format: RasterFormat.PNG);
+        var viridisKey = BuildWithRenderSpec(RasterFormat.PNG, "abc123");
+        var magmaKey = BuildWithRenderSpec(RasterFormat.PNG, "def456");
+        var upperViridisKey = BuildWithRenderSpec(RasterFormat.PNG, " ABC123 ");
+
+        viridisKey.Should().NotBe(defaultKey);
+        viridisKey.Should().NotBe(magmaKey);
+        upperViridisKey.Should().Be(viridisKey);
     }
 
     [UnitTest]
