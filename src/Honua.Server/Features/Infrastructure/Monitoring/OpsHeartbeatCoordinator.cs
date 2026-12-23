@@ -19,7 +19,8 @@ internal sealed class OpsHeartbeatCoordinator(
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
 
-        if (!await IsHostReadyAsync(deadline.Token).ConfigureAwait(false))
+        var (isReady, sampler) = await InspectHostAsync(deadline.Token).ConfigureAwait(false);
+        if (!isReady && sampler is null)
         {
             return;
         }
@@ -34,7 +35,16 @@ internal sealed class OpsHeartbeatCoordinator(
         try
         {
             deadline.Token.ThrowIfCancellationRequested();
-            await publisher.PublishAsync(stackName, deadline.Token).ConfigureAwait(false);
+            if (sampler is null)
+            {
+                await publisher.PublishAsync(stackName, deadline.Token).ConfigureAwait(false);
+                return;
+            }
+
+            var metrics = isReady
+                ? await sampler.SampleReadyAsync(deadline.Token).ConfigureAwait(false)
+                : await sampler.SampleNotReadyAsync(deadline.Token).ConfigureAwait(false);
+            await publisher.PublishAsync(stackName, metrics, deadline.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -43,22 +53,24 @@ internal sealed class OpsHeartbeatCoordinator(
         }
     }
 
-    private async Task<bool> IsHostReadyAsync(CancellationToken cancellationToken)
+    private async Task<(bool IsReady, OpsHeartbeatHealthMetricsSampler? Sampler)> InspectHostAsync(
+        CancellationToken cancellationToken)
     {
         if (scopeFactory is null)
         {
-            return true;
+            return (true, null);
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
+        var sampler = scope.ServiceProvider.GetService<OpsHeartbeatHealthMetricsSampler>();
         var readiness = scope.ServiceProvider.GetService<IReadinessCheckService>();
         if (readiness is null)
         {
-            return true;
+            return (true, sampler);
         }
 
         var result = await readiness.CheckReadinessAsync(cancellationToken).ConfigureAwait(false);
-        return result.IsReady;
+        return (result.IsReady, sampler);
     }
 
     private async Task ReleaseLeaseBestEffortAsync(string leaseKey)

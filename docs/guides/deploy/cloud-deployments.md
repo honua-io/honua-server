@@ -133,6 +133,8 @@ Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
 
+An installation of 2026.1-rc.2 or earlier cannot be updated in place: install the new release as a new stack. See [Releases that cannot be upgraded](upgrade-and-rollback.md#releases-that-cannot-be-upgraded).
+
 The primary AWS runtime target for 2026.1 is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
 manifest (`platform-manifest.yaml` in honua-release) pins the generic multi-arch web image
 index — not an `*-ecs-aot` tag — which carries both `linux/arm64` and `linux/amd64` native-AOT

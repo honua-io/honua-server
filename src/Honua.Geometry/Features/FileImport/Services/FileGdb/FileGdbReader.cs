@@ -350,10 +350,14 @@ internal static class FileGdbReader
         private static FileGdbLayerInfo? ReadLayer(string tablePath, string tableName, int fileNumber)
         {
             using var tableReader = GdbTableReader.Open(tablePath);
-            return tableReader.GetGeometryDef() is { } geometryDef
-                ? new FileGdbLayerInfo(
-                    tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference)
-                : null;
+            if (tableReader.GetGeometryDef() is not { } geometryDef)
+            {
+                return null;
+            }
+
+            tableReader.EnsureRowIndexPresent();
+            return new FileGdbLayerInfo(
+                tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference);
         }
 
         public FileGdbDiscovery ToDiscovery() => new([.. _layers], [.. _unreadableTables]);

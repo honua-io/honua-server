@@ -57,20 +57,21 @@ internal sealed class PostgresMigrationAdvisoryLock : IAsyncDisposable
         }
     }
 
-    internal static string FormatTimeoutMessage(TimeSpan waitTimeout)
+    internal static string FormatTimeoutMessage(TimeSpan waitTimeout, string? holderSummary = null)
     {
-        if (waitTimeout >= TimeSpan.FromMinutes(1) && waitTimeout.TotalSeconds % 60 == 0)
-        {
-            return string.Format(
+        var baseMessage = waitTimeout >= TimeSpan.FromMinutes(1) && waitTimeout.TotalSeconds % 60 == 0
+            ? string.Format(
                 CultureInfo.InvariantCulture,
                 "Timed out waiting {0:F0} minute(s) for database migration lock.",
-                waitTimeout.TotalMinutes);
-        }
+                waitTimeout.TotalMinutes)
+            : string.Format(
+                CultureInfo.InvariantCulture,
+                "Timed out waiting {0:F1} second(s) for database migration lock.",
+                Math.Max(0.1, waitTimeout.TotalSeconds));
 
-        return string.Format(
-            CultureInfo.InvariantCulture,
-            "Timed out waiting {0:F1} second(s) for database migration lock.",
-            Math.Max(0.1, waitTimeout.TotalSeconds));
+        return string.IsNullOrWhiteSpace(holderSummary)
+            ? baseMessage
+            : $"{baseMessage} {holderSummary}";
     }
 
     public async ValueTask DisposeAsync()
@@ -117,26 +118,81 @@ internal sealed class PostgresMigrationAdvisoryLock : IAsyncDisposable
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && waitCts.IsCancellationRequested)
         {
-            throw new MigrationAdvisoryLockTimeoutException(FormatTimeoutMessage(request.WaitTimeout), ex);
+            var holderSummary = await TryDescribeLockHolderAsync(connection, request.LockKey, cancellationToken).ConfigureAwait(false);
+            throw new MigrationAdvisoryLockTimeoutException(FormatTimeoutMessage(request.WaitTimeout, holderSummary), ex);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.QueryCanceled)
         {
-            TranslateQueryCanceled(ex, waitContext);
+            await TranslateQueryCanceledAsync(connection, request.LockKey, ex, waitContext).ConfigureAwait(false);
             throw;
         }
         catch (NpgsqlException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled })
         {
-            TranslateQueryCanceled(ex, waitContext);
+            await TranslateQueryCanceledAsync(connection, request.LockKey, ex, waitContext).ConfigureAwait(false);
             throw;
         }
     }
 
-    private static void TranslateQueryCanceled(Exception ex, LockWaitContext context)
+    private static async Task TranslateQueryCanceledAsync(
+        NpgsqlConnection connection,
+        long lockKey,
+        Exception ex,
+        LockWaitContext context)
     {
         context.CallerToken.ThrowIfCancellationRequested();
         if (context.WaitCts.IsCancellationRequested)
         {
-            throw new MigrationAdvisoryLockTimeoutException(FormatTimeoutMessage(context.WaitTimeout), ex);
+            var holderSummary = await TryDescribeLockHolderAsync(connection, lockKey, context.CallerToken).ConfigureAwait(false);
+            throw new MigrationAdvisoryLockTimeoutException(FormatTimeoutMessage(context.WaitTimeout, holderSummary), ex);
+        }
+    }
+
+    // Best-effort diagnostic only: omits query text so credentials or SQL never surface in lock errors.
+    private static async Task<string?> TryDescribeLockHolderAsync(
+        NpgsqlConnection connection,
+        long lockKey,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            using var diagnosticCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
+            diagnosticCts.CancelAfter(TimeSpan.FromSeconds(2));
+            await using var command = new NpgsqlCommand(
+                """
+                SELECT a.pid,
+                       COALESCE(NULLIF(a.application_name, ''), 'unknown'),
+                       COALESCE(a.state, 'unknown'),
+                       GREATEST(0, EXTRACT(EPOCH FROM (now() - COALESCE(a.state_change, a.backend_start)))::bigint)
+                FROM pg_catalog.pg_locks l
+                JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid
+                WHERE l.locktype = 'advisory'
+                  AND l.granted
+                  AND l.objsubid = 1
+                  AND l.classid = ((@lock_key::bigint >> 32) & 4294967295)::oid
+                  AND l.objid = (@lock_key::bigint & 4294967295)::oid
+                ORDER BY a.backend_start ASC
+                LIMIT 1;
+                """,
+                connection);
+            _ = command.Parameters.AddWithValue("lock_key", lockKey);
+            await using var reader = await command.ExecuteReaderAsync(diagnosticCts.Token).ConfigureAwait(false);
+            if (!await reader.ReadAsync(diagnosticCts.Token).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var pid = reader.GetInt32(0);
+            var application = reader.GetString(1);
+            var state = reader.GetString(2);
+            var ageSeconds = reader.GetInt64(3);
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Lock holder: pid={pid}, application={application}, state={state}, age={ageSeconds}s.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine(ex);
+            return null;
         }
     }
 

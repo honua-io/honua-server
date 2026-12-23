@@ -142,6 +142,12 @@ public interface IAlertDispatchStore
         int batchLimit,
         CancellationToken cancellationToken = default);
 
+    Task<int> RedriveUnpausedDeadLettersAsync(
+        DateTimeOffset now,
+        int batchLimit,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Paused-channel-safe dead-letter redrive is not supported by this store.");
+
     Task SetChannelPausedAsync(
         AlertChannelType channel,
         bool paused,

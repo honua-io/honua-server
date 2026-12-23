@@ -29,6 +29,11 @@ internal static class OpsHeartbeatRegistration
         }
 
         AwsOpsHeartbeatPublisher.Register(services, configuration["Observability:Heartbeat:Region"]);
+        if (configuration.GetValue("Observability:Heartbeat:HealthMetricsEnabled", defaultValue: true))
+        {
+            services.AddSingleton<OpsHeartbeatHealthMetricsSampler>();
+        }
+
         services.AddSingleton<OpsHeartbeatCoordinator>();
         services.AddHostedService<OpsHeartbeatService>();
 #endif

@@ -89,6 +89,115 @@ public sealed class McpAgentTokenRegistryTests
         AgentPrincipal.EffectiveRoles(context).Should().Contain("agent");
     }
 
+    [UnitTest]
+    [SecurityTest]
+    public void RecordToken_AtCapacity_EvictsLeastRecentlySeenInsteadOfSoonestExpiring()
+    {
+        var baseTime = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(baseTime);
+        var registry = new McpAgentTokenRegistry(clock) { MaxEntries = 3 };
+
+        var idleLongLived = CreateJwtWithLifetime(baseTime, TimeSpan.FromHours(24), "idle-long");
+        var activeShortLived = CreateJwtWithLifetime(baseTime, TimeSpan.FromMinutes(5), "active-short");
+        var otherLongLived = CreateJwtWithLifetime(baseTime, TimeSpan.FromHours(20), "other-long");
+        var newestToken = CreateJwtWithLifetime(baseTime, TimeSpan.FromHours(12), "newest");
+
+        registry.RecordToken(idleLongLived);
+        registry.RecordToken(activeShortLived);
+        registry.RecordToken(otherLongLived);
+
+        registry.IsRecordedToken(activeShortLived).Should().BeTrue();
+        registry.RecordToken(newestToken);
+
+        registry.IsRecordedToken(idleLongLived).Should().BeFalse("least-recently-seen entry should be evicted first");
+        registry.IsRecordedToken(activeShortLived).Should().BeTrue("recently active short-lived token must remain tracked");
+        registry.IsRecordedToken(otherLongLived).Should().BeTrue();
+        registry.IsRecordedToken(newestToken).Should().BeTrue();
+
+        registry.RecordToken(activeShortLived);
+        registry.IsRecordedToken(activeShortLived).Should().BeTrue("re-recording an active entry refreshes it without eviction");
+
+        registry.Clear();
+        registry.IsRecordedToken(activeShortLived).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public void RecordToken_ExpiredSweepAndZeroCapacity_BehaveSafely()
+    {
+        var baseTime = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new MutableTimeProvider(baseTime);
+        var registry = new McpAgentTokenRegistry(clock) { MaxEntries = 2 };
+
+        var expired = CreateJwtWithLifetime(baseTime, TimeSpan.FromMinutes(1), "exp");
+        var live = CreateJwtWithLifetime(baseTime, TimeSpan.FromHours(1), "live");
+        var fresh = CreateJwtWithLifetime(baseTime, TimeSpan.FromHours(1), "fresh");
+
+        registry.RecordToken(expired);
+        registry.RecordToken(live);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        registry.RecordToken(fresh);
+
+        registry.IsRecordedToken(expired).Should().BeFalse();
+        registry.IsRecordedToken(live).Should().BeTrue("expired sweep frees capacity before evicting live entries");
+        registry.IsRecordedToken(fresh).Should().BeTrue();
+
+        var disabled = new McpAgentTokenRegistry(clock) { MaxEntries = 0 };
+        disabled.RecordToken(fresh);
+        disabled.IsRecordedToken(fresh).Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("Bearer\tmcp-tab-token", "mcp-tab-token")]
+    [InlineData("  Bearer mcp-leading-space-token", "mcp-leading-space-token")]
+    public void RecordAuthenticatedMcpRequest_NonCanonicalBearerWhitespace_RecordsAndDetectsReplay(
+        string rawAuthorization,
+        string expectedToken)
+    {
+        var registry = new McpAgentTokenRegistry();
+        using var services = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
+
+        var mcpContext = new DefaultHttpContext { RequestServices = services, User = Authenticated() };
+        mcpContext.Request.Path = "/mcp";
+        mcpContext.Request.Headers.TryAdd("Authorization", rawAuthorization);
+        registry.RecordAuthenticatedMcpRequest(mcpContext);
+
+        registry.IsRecordedToken(expectedToken).Should().BeTrue();
+
+        var replayContext = new DefaultHttpContext { RequestServices = services, User = Authenticated() };
+        replayContext.Request.Headers.TryAdd("Authorization", rawAuthorization);
+        registry.IsRecordedRequest(replayContext).Should().BeTrue();
+    }
+
+    private static string CreateJwtWithLifetime(DateTimeOffset issuedAt, TimeSpan lifetime, string jti)
+    {
+        var descriptor = new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+        {
+            Claims = new Dictionary<string, object> { ["jti"] = jti },
+            NotBefore = issuedAt.UtcDateTime,
+            Expires = (issuedAt + lifetime).UtcDateTime,
+            SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
+                new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(new byte[32]),
+                Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256),
+        };
+        return new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(descriptor);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+    }
+
     private static ClaimsPrincipal Authenticated()
         => new(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "ApiKey"));
 }

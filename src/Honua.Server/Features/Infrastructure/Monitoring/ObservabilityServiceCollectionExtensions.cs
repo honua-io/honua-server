@@ -12,6 +12,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Compression;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Jobs;
+using Honua.Server.Features.ControlPlane.Remediation;
 using Honua.Server.Features.Operations.Status;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -119,6 +120,7 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddScoped<IOpsAutonomyEvaluator, OpsAutonomyEvaluator>();
         services.AddScoped<IMcpOpsObservabilityReader, McpOpsObservabilityReader>();
         services.AddScoped<IMcpJobDiagnosticsReader, McpJobDiagnosticsReader>();
+        services.AddScoped<IMcpOperatorReadService, McpOperatorReadService>();
         services.AddScoped<IMcpPlatformOpsReader, McpPlatformOpsReader>();
         services.AddScoped<IOpsExternalEventConsumer>(sp => new OpsAlarmIncidentCollector(
             sp.GetRequiredService<IOpsIncidentObservationStore>(),
@@ -153,6 +155,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // one server-authoritative verdict, and binds the SLO/error-budget contract.
         services.AddOperateStatus(configuration);
         services.AddOpsHeartbeat(configuration);
+        services.AddAutoRemediationCandidates(configuration);
         services.AddSupportTelemetryPush(configuration);
 
         return services;

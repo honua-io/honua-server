@@ -748,24 +748,24 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         observation.Message.Should().Contain("PRIMARY");
     }
 
-    [Fact]
-    public async Task StartAsync_AmazonClientException_ReturnsFailedWithoutLeakingProviderDetail()
+    [UnitTest]
+    public async Task StartAsync_AmazonClientException_DefersWithoutLeakingProviderDetail()
     {
         // Credential resolution / profile lookup failures surface as
         // AmazonClientException, which in AWS SDK v4 is a sibling of
         // AmazonServiceException rather than a base. The unified catch must
-        // sanitise both branches before DeployWorkflowService persists them.
+        // sanitise both branches and defer transient failures to the reconciler.
         var ecsClient = new StubAwsEcsClient
         {
             DescribeException = new AmazonClientException("Unable to load credentials from profile [secret-profile-token=xyz]")
         };
         var backend = CreateBackend(ecsClient: ecsClient);
 
-        var submission = await backend.StartAsync(CreateOperation(parameters: CanaryParameters()));
+        var act = () => backend.StartAsync(CreateOperation(parameters: CanaryParameters()));
 
-        submission.Status.Should().Be(WorkflowOperationStatus.Failed);
-        submission.Message.Should().NotContain("secret-profile-token");
-        submission.Message.Should().NotContain("xyz");
+        var deferral = (await act.Should().ThrowAsync<DeployProviderTransientException>()).Which;
+        deferral.Message.Should().NotContain("secret-profile-token");
+        deferral.Message.Should().NotContain("xyz");
     }
 
     [UnitTest]

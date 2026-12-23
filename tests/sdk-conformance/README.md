@@ -13,6 +13,8 @@ Honua API.
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
 | `faults/second_origin.py` | A second origin that records what it receives |
+| `cases.py` | The combinations each SDK runs at each tier |
+| `nightly_gate.py`, `pin_drift.py` | Watch the nightly runs and the pins of the SDK repositories |
 | `check_results.py` | Decides whether an SDK's results are complete and green |
 | `results.schema.json` | The results file that every SDK runner writes |
 | `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
@@ -30,6 +32,8 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
 - `tier` says when it runs: `pr`, `nightly` or `candidate`. `tierOverrides` moves some combinations to another tier; its
   `when` can name a parameter, or `transport` with a value from `appliesTo`.
 - `appliesTo` names the SDKs and transports. Run the scenario on every listed transport the SDK supports.
+- `exceptions` lists combinations that cannot occur, with the reason. Its `when` works like the one in `tierOverrides`. No
+  SDK runs them.
 - `requires` names what the environment must provide, for example `fault-proxy` or `offline-sync`.
 - `parameters` lists values. Run the scenario once for every combination.
 - `observations` are the values the runner reports, by name and type.
@@ -66,12 +70,49 @@ Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
 
 Values that can exceed 2^53, and decimal sums, are strings in `expected.json`.
 
+## Tiers
+
+| Tier | When it runs | Scenarios | Server image | SDK |
+|---|---|---|---|---|
+| `pr` | Every pull request of an SDK repository | All but the slowest and those that need a live stream | `server.lock.json` | The commit |
+| `nightly` | Every night on the default branch | All that apply | `server.lock.json` | The commit |
+| `candidate` | On a release candidate | All that apply | The candidate digest, which is required | The published package |
+
+A nightly failure has to stop the next pull request. The required job of an SDK repository therefore has this step, and
+the permission `actions: read`:
+
+```yaml
+- uses: honua-io/honua-server/.github/actions/sdk-conformance/nightly-gate@<commit>
+  with:
+    workflow: conformance-nightly.yml
+```
+
+It fails when the last nightly run on the default branch is red, older than three days or missing. To repair a red
+nightly run, dispatch the nightly workflow on the branch of the pull request: when its last run on the head commit is a
+success, the gate opens.
+Add the step only after the nightly workflow has succeeded once.
+
+For a candidate, the SDK repository installs its published package, passes `tier: candidate` and the digest as
+`server-image`, and writes `packageVersion` in the results file. In this repository the workflow
+`sdk-conformance-candidate.yml` checks the environment itself on that digest.
+
+## Drift
+
+`sdks.v1.json` holds `requiredCases`, the number of combinations each SDK runs at each tier. The checker and the tests
+compare it with the scenario list, so a change that adds or drops combinations has to state the new numbers.
+
+Every Monday `sdk-conformance-drift.yml` reads the commit that each SDK repository pins. It fails, and so files an issue,
+when a pin lacks a change to the suite that landed more than 14 days ago, is not a full commit id of the default branch,
+or is missing.
+
 ## Versioning
 
 `version` is `major.minor.patch`.
 
 - A new scenario, or a new SDK or transport on an existing one, raises the minor version.
-- A changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
+- A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
+  minor version too.
+- Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
 - A wording change that does not alter what a runner does raises the patch version.
 
@@ -101,8 +142,9 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `points_filtered` | 72005 | 600 | A permanent layer filter hides 400 more stored rows |
 | `editable` | 72006 | 100 | Edits and attachments |
 | `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
+| `points_900` | 72008 | 900 | Few enough rows for one exported file. Categories, times and amounts that rows share |
 
-The first five layers refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
+All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.
 
 `reset` restores the `editable` and `replica` rows, deletes attachment records and removes every replica registered on
@@ -212,8 +254,15 @@ that is not in the scenario list. The tier `nightly` includes `pr`, and `candida
 
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
 combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
-provide on that transport. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
-whose combinations all pass: remove it.
+provide on that transport. It has a ticket and lasts at most 30 days from `added`.
+
+With `observations` a gap excuses only the values it names, and the rest of the scenario still has to be right. Use it
+whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
+visible. Several gaps can then share a combination, each with its own ticket. The cause `sdk` stands for a capability that the
+SDK does not have yet, as its ticket records. A wrong answer from a capability it does have is never a gap.
+
+An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
+right in all of them: remove it, or that name.
 
 ## In another repository
 
@@ -246,7 +295,8 @@ python3 tests/sdk-conformance/environment.py stop --state-dir artifacts/sdk-conf
 
 The environment covers these values of `requires`: `fault-proxy`, `request-recorder`, `second-origin`, `credential`,
 `path-prefix`, `offline-sync`, `server-edit`, `feature-streams`, and `layer-export` as a FeatureServer query with
-`f=parquet` or `f=fgb`. The SDK's own job provides `browser`, `browser-or-emulator` and `controlled-clock`.
+`f=parquet` or `f=fgb`. One such file holds at most 1,000 rows, and the server refuses a query that matches more, so file
+sources read `edge` and `points_900`. The SDK's own job provides `browser`, `browser-or-emulator` and `controlled-clock`.
 
 ## Tests
 

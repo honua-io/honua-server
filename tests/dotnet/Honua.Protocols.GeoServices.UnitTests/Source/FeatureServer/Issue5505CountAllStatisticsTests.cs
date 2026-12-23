@@ -185,7 +185,7 @@ public sealed class Issue5505CountAllStatisticsTests
     [InlineData(null, 1000, 1000)]
     [InlineData(5, 1000, 5)]
     [InlineData(5000, 1000, 1000)]
-    [InlineData(0, 1000, 1000)]
+    [InlineData(0, 1000, 0)]
     public void StatisticsPageSize_HonorsClientResultRecordCountCappedByMaxRecordCount(
         int? requestedRecordCount,
         int maxRecordCount,

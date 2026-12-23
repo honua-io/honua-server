@@ -252,8 +252,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, configuration);
-            return configuration;
+            return StoreRefreshedConfiguration(state, configuration) ? configuration : null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -316,7 +315,11 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, configuration);
+            if (!StoreRefreshedConfiguration(state, configuration))
+            {
+                return null;
+            }
+
             RebuildMergedFromCache();
             return configuration;
         }
@@ -393,8 +396,10 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var fetched = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, fetched);
-            return (fetched, null);
+            return StoreRefreshedConfiguration(state, fetched)
+                ? (fetched, null)
+                : (null, new InvalidOperationException(
+                    "OIDC discovery document issuer does not match the configured authority or its aliases."));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

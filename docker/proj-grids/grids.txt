@@ -1,14 +1,10 @@
 # PROJ grid manifest for the Honua datum-fidelity image (issue #1501).
 #
-# Each line is the canonical PROJ grid filename as it appears in the PROJ 9.x
-# coordinate-operation pipelines (resolved with `projinfo -o PROJ`), fetched from
-# the PROJ CDN (https://cdn.proj.org). The base postgis/postgis:* images ship only
-# the minimal Debian libproj-data subset (legacy NTv1 nad27/nad83 tables), so the
-# canonical NADCON/NTv2/GEOID `.tif` grids that the GSR-default datum
-# transformations depend on are absent — grid-gated pipelines fall back to a
-# lower-accuracy bundled operation or fail. This manifest provisions exactly the
-# grids the catalog's `requiredGrids` reference plus the realization-chain and
-# vertical (GEOID) grids needed for full parity.
+# Each line is `<filename> <sha256>` where `<filename>` is the canonical PROJ
+# grid filename as it appears in the PROJ 9.x coordinate-operation pipelines
+# (resolved with `projinfo -o PROJ`), fetched from the PROJ CDN
+# (https://cdn.proj.org), and `<sha256>` is the lowercase SHA-256 digest from
+# https://cdn.proj.org/files.geojson.
 #
 # Lines beginning with '#' and blank lines are ignored. Keep this list in sync with
 # the `requiredGrids` entries in
@@ -16,19 +12,19 @@
 # and the grid names documented in docs/reference/compatibility/datum-transformation-parity.md.
 
 # --- NADCON / NADCON5 horizontal (NAD27 <-> NAD83 and realization chain, CONUS + Alaska) ---
-us_noaa_conus.tif
-us_noaa_alaska.tif
-us_noaa_hawaii.tif
-us_noaa_prvi.tif
-us_noaa_nadcon5_nad27_nad83_1986_conus.tif
-us_noaa_nadcon5_nad83_1986_nad83_harn_conus.tif
-us_noaa_nadcon5_nad83_harn_nad83_fbn_conus.tif
-us_noaa_nadcon5_nad83_fbn_nad83_2007_conus.tif
-us_noaa_nadcon5_nad83_2007_nad83_2011_conus.tif
+us_noaa_conus.tif 44611d823c48e5347500ee6afe40ff33d2b88cf817bf59f705ed4a4c3bd687d7
+us_noaa_alaska.tif 9d29d595b66e2316411af73993fbb6cc298e2917ef3ca88ab2f80b22b147d653
+us_noaa_hawaii.tif 9b6ea84f0d1e8cbf619aec5eb361bb735b95bf42c5f5085c3342d2e53d2bbfe6
+us_noaa_prvi.tif b2d96872b2600324eb1df8edd2af61cac747f4732e10bbde0152bb0857a657e2
+us_noaa_nadcon5_nad27_nad83_1986_conus.tif c7d587e0d0b39b9f46c7de850b9a6a468c17b7139f82a313aa43aa4a64d94fa8
+us_noaa_nadcon5_nad83_1986_nad83_harn_conus.tif e12ac2e886edafe616e0994c610ad3daa01db17c00d0e9938145d956f249fc2f
+us_noaa_nadcon5_nad83_harn_nad83_fbn_conus.tif 703434db8e87dd5c35579151410a9e5892d5769f4f2f9c6b0e2b700ae537e2ff
+us_noaa_nadcon5_nad83_fbn_nad83_2007_conus.tif 73ea6609fcdbc971771dc0481be19f4d6aa5118ddbd3e0734ff1cf0facf0f40a
+us_noaa_nadcon5_nad83_2007_nad83_2011_conus.tif 560d65e871afdcfed3d736074f5b3b82cb2fd74d25f988cc556824eceeafce96
 
 # --- NTv2 horizontal (Canada NAD27 <-> NAD83) ---
-ca_nrc_ntv2_0.tif
+ca_nrc_ntv2_0.tif 1c71996385fc51b4bcfb0d9119ebf4f14d632987cb116127c2110840cdbc0897
 
 # --- GEOID vertical (NAD83 ellipsoidal <-> NAVD88 orthometric, CONUS) ---
-us_noaa_g2018u0.tif
-us_noaa_g2012ba0.tif
+us_noaa_g2018u0.tif fa9a407ac7ee3f5a3694008e4bcd09ce9cc250452f0c3b11700a4960340abce2
+us_noaa_g2012ba0.tif 3b854ebf5aac8442426665a033bea918249c570cd355d99b812e3ec59b4b9e41

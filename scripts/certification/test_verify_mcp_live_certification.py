@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from scripts.certification.verify_mcp_live_certification import verify
+from scripts.certification.verify_mcp_live_certification import McpVerificationTarget, verify
 
 
 class McpLiveCertificationTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class McpLiveCertificationTests(unittest.TestCase):
         }
 
     def check(self, report, transport="rest"):
-        verify(report, transport=transport, base_url=self.base_url, sdk_source=self.source)
+        verify(report, McpVerificationTarget(transport=transport, base_url=self.base_url, sdk_source=self.source))
 
     def test_accepts_both_live_transports(self):
         for transport in ("rest", "grpc-web"):
@@ -62,7 +62,7 @@ class McpLiveCertificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check({})
         with self.assertRaises(ValueError):
-            verify(self.report, transport="rest", base_url=self.base_url, sdk_source="trunk")
+            verify(self.report, McpVerificationTarget(transport="rest", base_url=self.base_url, sdk_source="trunk"))
 
 
 if __name__ == "__main__":

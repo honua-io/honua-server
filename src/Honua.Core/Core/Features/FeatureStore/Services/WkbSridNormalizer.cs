@@ -323,8 +323,8 @@ public static class WkbSridNormalizer
         }
 
         geometryType = type % 1000;
-        hasZ = (rawType & EwkbZFlag) != 0 || isoDimension is 1 or 3;
-        hasM = (rawType & EwkbMFlag) != 0 || isoDimension is 2 or 3;
+        hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
+        hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
         ordinateCount = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);
         return geometryType is >= 1 and <= 7;
     }

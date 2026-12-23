@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Stac.Models;
 
@@ -48,24 +49,9 @@ namespace Honua.Protocols.Stac;
 // Storage-bound item filters project feature attributes. Those values keep their
 // provider CLR types, and the shipped image has reflection JSON disabled.
 [JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(bool))]
-[JsonSerializable(typeof(byte))]
-[JsonSerializable(typeof(sbyte))]
-[JsonSerializable(typeof(short))]
-[JsonSerializable(typeof(ushort))]
-[JsonSerializable(typeof(int))]
-[JsonSerializable(typeof(uint))]
-[JsonSerializable(typeof(long))]
-[JsonSerializable(typeof(ulong))]
-[JsonSerializable(typeof(float))]
-[JsonSerializable(typeof(double))]
-[JsonSerializable(typeof(decimal))]
-[JsonSerializable(typeof(Guid))]
-[JsonSerializable(typeof(byte[]))]
-[JsonSerializable(typeof(DateOnly))]
-[JsonSerializable(typeof(DateTime))]
-[JsonSerializable(typeof(DateTimeOffset))]
-[JsonSerializable(typeof(TimeOnly))]
+[JsonSerializable(typeof(AotFeatureAttributeTypes))]
+[JsonSerializable(typeof(bool[]))]
+[JsonSerializable(typeof(TimeSpan))]
 internal sealed partial class StacJsonContext : JsonSerializerContext
 {
 }

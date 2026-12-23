@@ -701,15 +701,13 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             // whatever share the rule currently carries if the prior rollout left
             // the rule in a non-zero canary state, and ensures that if the ALB
             // call fails the ECS service has not yet been mutated.
-            var canaryShare = canaryWeight ?? 100;
-            var stableShare = 100 - canaryShare;
-            await AlbClient.UpdateListenerRuleWeightsAsync(
-                    target.ListenerRuleArn!,
-                    BuildWeights(target.CanaryTargetGroupArn!, canaryShare, target.StableTargetGroupArn!, stableShare),
-                    target.Region,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            albWeightsShifted = true;
+            var startingFromZeroTasks = IsStartingFromZeroTasks(spec, canaryServiceState);
+            var canaryShare = startingFromZeroTasks ? 0 : (canaryWeight ?? 100);
+            if (!startingFromZeroTasks || HasNonZeroCanaryWeight(originalRuleState, target))
+            {
+                await SetCanaryShareAsync(target, canaryShare, cancellationToken).ConfigureAwait(false);
+                albWeightsShifted = true;
+            }
 
             await EcsClient.UpdateServiceTaskDefinitionAsync(
                     target.Cluster!,
@@ -746,9 +744,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 Status = WorkflowOperationStatus.Submitted,
                 ProviderOperationId = $"{target.Cluster}:{target.CanaryService}",
                 ObservedRevision = observedTaskDefinition,
-                Message = canaryWeight.HasValue
-                    ? $"ECS canary service '{target.CanaryService}' is routing {canaryShare}% of traffic to task definition '{spec.DesiredRevision}'."
-                    : $"ECS canary service '{target.CanaryService}' is moving 100% of traffic to task definition '{spec.DesiredRevision}'."
+                Message = startingFromZeroTasks
+                    ? FormatZeroTaskSubmissionMessage(target, spec)
+                    : FormatRoutedSubmissionMessage(target, spec, canaryWeight)
             };
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex))
@@ -784,6 +782,11 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 {
                     Log.AlbWeightRestoreFailed(logger, operation.OperationId, spec.TargetId, restoreEx.Message);
                 }
+            }
+
+            if (EcsTaskDefinitionRevision.IsRevisionArn(spec.DesiredRevision) && IsTransientAwsException(ex))
+            {
+                throw new DeployProviderTransientException("ECS/ALB submission hit a transient AWS error.", ex);
             }
 
             return SanitizedSubmissionFailure(ex);
@@ -822,17 +825,12 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
     private static DeployObservation ObserveFailedLookup(WorkflowOperationRecord operation, Exception failure)
     {
-        // The reconciler limits how long these are retried. An interrupted manual promotion is settled by a single
-        // observation, so any failed read has to be repeated.
-        if (IsUnreachable(failure) || (operation.Deploy!.ManualPromotionPending && IsTransientAwsException(failure)))
+        if (IsTransientAwsException(failure))
         {
             throw new DeployProviderTransientException("ECS/ALB state lookup hit a transient AWS error.", failure);
         }
 
-        return IsTransientAwsException(failure)
-            ? TransientRetryObservation(
-                operation, "ECS/ALB state lookup encountered a transient AWS error. The reconciler will retry.")
-            : SanitizedFailure(operation, failure);
+        return SanitizedFailure(operation, failure);
     }
 
     private async Task<DeployObservation> ObserveCanaryRolloutAsync(
@@ -1017,15 +1015,24 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             };
         }
 
+        var context = new ZeroTrafficObservationContext
+        {
+            Operation = operation,
+            Target = target,
+            DesiredCanaryWeight = desiredCanaryWeight,
+            DesiredTaskDefinition = desiredTaskDefinition,
+            PrimaryRevision = primaryRevision,
+            DesiredCount = serviceState.DesiredCount,
+            Reason = convergence.Reason
+        };
         if (!convergence.IsConverged)
         {
-            return await ObserveUnsettledTargetsAsync(operation, new DeployObservation
-            {
-                Status = WorkflowOperationStatus.Reconciling,
-                ProviderOperationId = operation.ProviderOperationId,
-                ObservedRevision = primaryRevision,
-                Message = $"ECS canary service '{target.CanaryService}' is reconciling: {convergence.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
-            }, cancellationToken).ConfigureAwait(false);
+            return await ObserveUnsettledCanaryAsync(context, albWeights, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (ShouldObserveZeroTrafficTaskDefinition(operation, albWeights, serviceState))
+        {
+            return await ObserveZeroTrafficTaskDefinitionAsync(context, cancellationToken).ConfigureAwait(false);
         }
 
         return new DeployObservation

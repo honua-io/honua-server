@@ -17,6 +17,7 @@ using Honua.Core.Features.SpatialAnalytics.Domain;
 #if HONUA_EXCLUDE_GEOSERVICES
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 #else
 using Honua.Infrastructure.Analytics;
 #endif
@@ -808,22 +809,13 @@ internal static class DataEnrichmentRequestHandlers
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, where);
-        if (!parseResult.IsSuccess || parseResult.Expression is null)
+        var translation = GeoServicesWhereClause.Translate(filterService, resource, where);
+        if (!translation.IsSuccess || translation.SqlFilter is null)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context,
                 ErrorMessages.Validation.InvalidParameter,
-                [parseResult.ErrorMessage ?? "Invalid filter syntax."]));
-        }
-
-        var translation = filterService.Translate(parseResult.Expression, resource);
-        if (!translation.IsSuccess)
-        {
-            return (null, StandardErrorHelpers.CreateBadRequest(
-                context,
-                ErrorMessages.Validation.InvalidParameter,
-                [translation.ErrorMessage ?? "Invalid filter syntax."]));
+                [translation.Error ?? "Invalid filter syntax."]));
         }
 
         return (new FeatureQuery

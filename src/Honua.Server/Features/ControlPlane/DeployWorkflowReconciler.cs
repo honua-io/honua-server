@@ -537,7 +537,10 @@ internal sealed partial class DeployWorkflowReconciler(
                     promotionGate != DeployPromotionGateMode.Manual &&
                     current.Deploy?.Protection == null)
                 {
-                    current = await AdvanceOrPromoteAsync(current, backend, cancellationToken).ConfigureAwait(false);
+                    string? stepRollback;
+                    (current, stepRollback) = await AdvanceOrTriggerRollbackAsync(
+                        current, backend, cancellationToken).ConfigureAwait(false);
+                    rollbackReason ??= stepRollback;
                 }
             }
             else if (
@@ -556,7 +559,10 @@ internal sealed partial class DeployWorkflowReconciler(
                 // codeql[cs/constant-condition]: Protection is nullable; null means no observation window is open
                 current.Deploy?.Protection == null)
             {
-                current = await AdvanceOrPromoteAsync(current, backend, cancellationToken).ConfigureAwait(false);
+                string? stepRollback;
+                (current, stepRollback) = await AdvanceOrTriggerRollbackAsync(
+                    current, backend, cancellationToken).ConfigureAwait(false);
+                rollbackReason ??= stepRollback;
             }
 
             if (isBakingCanaryRamp && string.IsNullOrWhiteSpace(rollbackReason))

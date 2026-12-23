@@ -407,44 +407,80 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         return deleted;
     }
 
-    public async Task<int> RedriveDeadLettersAsync(
+    // Re-enqueue dead-lettered rows (status = 4) for redelivery: return them to
+    // Pending (0), reset the attempt counter and last error, and make them due now.
+    // Bounded by @limit so one redrive pass stays a short transaction; idempotent
+    // because a pass with no dead-letters updates nothing and returns 0.
+    private const string RedriveAllSql = $"""
+        WITH candidates AS (
+            SELECT dispatch_id
+            FROM honua.alert_dispatch d
+            WHERE status = 4
+              AND {HasDeliverableEvent}
+            ORDER BY dispatch_id
+            LIMIT @limit
+        )
+        UPDATE honua.alert_dispatch d
+        SET status = 0,
+            attempts = 0,
+            next_attempt_at = @now,
+            last_error = NULL,
+            claim_token = NULL,
+            updated_at = now()
+        FROM candidates c
+        WHERE d.dispatch_id = c.dispatch_id
+        """;
+
+    private const string RedriveUnpausedSql = $"""
+        WITH candidates AS (
+            SELECT dispatch_id
+            FROM honua.alert_dispatch d
+            WHERE status = 4
+              AND {HasDeliverableEvent}
+              AND channel_type NOT IN (
+                  SELECT channel_type FROM honua.alert_channel_state WHERE is_paused = true
+              )
+            ORDER BY dispatch_id
+            LIMIT @limit
+        )
+        UPDATE honua.alert_dispatch d
+        SET status = 0,
+            attempts = 0,
+            next_attempt_at = @now,
+            last_error = NULL,
+            claim_token = NULL,
+            updated_at = now()
+        FROM candidates c
+        WHERE d.dispatch_id = c.dispatch_id
+        """;
+
+    private readonly record struct RedriveCommand(string Sql, DateTimeOffset Now, int BatchLimit);
+
+    public Task<int> RedriveDeadLettersAsync(
         DateTimeOffset now,
         int batchLimit,
         CancellationToken cancellationToken = default)
+        => ExecuteRedriveSqlAsync(new RedriveCommand(RedriveAllSql, now, batchLimit), cancellationToken);
+
+    public Task<int> RedriveUnpausedDeadLettersAsync(
+        DateTimeOffset now,
+        int batchLimit,
+        CancellationToken cancellationToken = default)
+        => ExecuteRedriveSqlAsync(new RedriveCommand(RedriveUnpausedSql, now, batchLimit), cancellationToken);
+
+    private async Task<int> ExecuteRedriveSqlAsync(
+        RedriveCommand commandSpec,
+        CancellationToken cancellationToken)
     {
-        if (batchLimit <= 0)
+        if (commandSpec.BatchLimit <= 0)
         {
             return 0;
         }
 
-        // Re-enqueue dead-lettered rows (status = 4) for redelivery: return them to
-        // Pending (0), reset the attempt counter and last error, and make them due now.
-        // Bounded by @limit so one redrive pass stays a short transaction; idempotent
-        // because a pass with no dead-letters updates nothing and returns 0.
-        const string sql = $"""
-            WITH candidates AS (
-                SELECT dispatch_id
-                FROM honua.alert_dispatch d
-                WHERE status = 4
-                  AND {HasDeliverableEvent}
-                ORDER BY dispatch_id
-                LIMIT @limit
-            )
-            UPDATE honua.alert_dispatch d
-            SET status = 0,
-                attempts = 0,
-                next_attempt_at = @now,
-                last_error = NULL,
-                claim_token = NULL,
-                updated_at = now()
-            FROM candidates c
-            WHERE d.dispatch_id = c.dispatch_id
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("now", NpgsqlDbType.TimestampTz, now);
-        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, batchLimit);
+        await using var command = new NpgsqlCommand(commandSpec.Sql, connection);
+        command.Parameters.AddWithValue("now", NpgsqlDbType.TimestampTz, commandSpec.Now);
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, commandSpec.BatchLimit);
 
         var redriven = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (redriven > 0)

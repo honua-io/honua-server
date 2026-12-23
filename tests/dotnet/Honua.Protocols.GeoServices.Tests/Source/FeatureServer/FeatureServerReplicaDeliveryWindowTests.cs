@@ -266,6 +266,244 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         uploaded.GetProperty("serverGen").GetInt64().Should().Be(retriedWindow);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_PerLayerSyncLayersServerGenRetry_ReturnsTheSameChangesBothTimes()
+    {
+        const long firstObjectId = 7_450_000_000;
+        var (replicaId, layerGen) = await CreateDrainedPerLayerReplicaAsync();
+        await SeedMixedLayerChangesAsync(firstObjectId);
+
+        var syncLayers = FormatSyncLayers(layerGen);
+        var first = await DownloadPerLayerAsync(replicaId, syncLayers);
+        var second = await DownloadPerLayerAsync(replicaId, syncLayers);
+
+        var firstEdit = first.GetProperty("edits")[0];
+        var secondEdit = second.GetProperty("edits")[0];
+        firstEdit.GetProperty("adds").GetInt32().Should().Be(2);
+        secondEdit.GetProperty("adds").GetInt32().Should().Be(firstEdit.GetProperty("adds").GetInt32());
+        secondEdit.GetProperty("updates").GetInt32().Should().Be(firstEdit.GetProperty("updates").GetInt32());
+        secondEdit.GetProperty("deletes").GetInt32().Should().Be(firstEdit.GetProperty("deletes").GetInt32());
+    }
+
+    private async Task<(string ReplicaId, long LayerGen)> CreateDrainedPerLayerReplicaAsync()
+    {
+        var created = await PostJsonAsync("createReplica", new
+        {
+            replicaName = "per-layer-retry",
+            layers = "0",
+            syncModel = "perLayer",
+            geometry = "{\"xmin\":-80.1,\"ymin\":-60.1,\"xmax\":-79.1,\"ymax\":-59.1}",
+            geometryType = "esriGeometryEnvelope",
+            inSR = "4326",
+            f = "json"
+        });
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var layerGen = created.GetProperty("layerServerGens")[0].GetProperty("serverGen").GetInt64();
+        var exceeded = created.TryGetProperty("exceededTransferLimit", out var createdFlag) && createdFlag.GetBoolean();
+        while (exceeded)
+        {
+            var drained = await DownloadPerLayerAsync(replicaId, FormatSyncLayers(layerGen));
+            layerGen = drained.GetProperty("layerServerGens")[0].GetProperty("serverGen").GetInt64();
+            exceeded = drained.TryGetProperty("exceededTransferLimit", out var flag) && flag.GetBoolean();
+        }
+
+        return (replicaId, layerGen);
+    }
+
+    private async Task SeedMixedLayerChangesAsync(long firstObjectId)
+    {
+        await InsertFeaturesAsync(firstObjectId, count: 2, longitude: -80.0, latitude: -60.0);
+        await InsertFeaturesAsync(firstObjectId + 10, count: 1, longitude: -80.0, latitude: -60.0);
+        await ExecuteSqlAsync(
+            "UPDATE features SET attributes = jsonb_set(attributes, '{name}', '\"updated-per-layer\"') WHERE layer_id = 0 AND objectid = @first",
+            firstObjectId);
+        await ExecuteSqlAsync(
+            "DELETE FROM features WHERE layer_id = 0 AND objectid = @first + 10",
+            firstObjectId);
+    }
+
+    private static string FormatSyncLayers(long layerGen)
+        => JsonSerializer.Serialize(new[] { new { id = 0, serverGen = layerGen, syncDirection = "download" } });
+
+    private Task<JsonElement> DownloadPerLayerAsync(string replicaId, string syncLayers)
+        => PostJsonAsync("synchronizeReplica", new { replicaID = replicaId, syncDirection = "download", syncLayers, f = "json" });
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_FullResyncAfterCompactionLargerThanOneWindow_CompletesAndIncludesOwnEdits()
+    {
+        _fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create", "Sync"]);
+        _fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, capabilities: ["Query", "Create", "Sync"]);
+        const long firstObjectId = 7_480_000_000;
+        var (replicaId, held) = await CreateDrainedReplicaAsync("compacted-resync", "{\"xmin\":-90.1,\"ymin\":-60.1,\"xmax\":-89.1,\"ymax\":-59.1}");
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -90.0, latitude: -60.0);
+        var midGen = await ReadObjectGenerationAsync(firstObjectId + 350);
+        await UploadOwnFeatureAsync(replicaId, held);
+        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
+
+        await SetCompactedThroughAsync(midGen);
+        try
+        {
+            var received = await DrainFullResyncAsync(replicaId, held, midGen);
+            received.Values.Select(static row => row.Name).Should().Contain("own-upload");
+            foreach (var pair in expected)
+            {
+                received.Should().ContainKey(pair.Key);
+            }
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    private async Task<(string ReplicaId, long Held)> CreateDrainedReplicaAsync(string name, string geometry)
+    {
+        var created = await CreateReplicaAsync(name, geometry);
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+        return (replicaId, held);
+    }
+
+    private Task<JsonElement> UploadOwnFeatureAsync(string replicaId, long held)
+        => PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "upload",
+            replicaServerGen = held,
+            edits = "[{\"id\":0,\"adds\":[{\"attributes\":{\"name\":\"own-upload\"},\"geometry\":{\"x\":-89.5,\"y\":-59.5}}]}]",
+            f = "json"
+        });
+
+    private async Task<Dictionary<long, (string? Name, double X, double Y)>> DrainFullResyncAsync(
+        string replicaId,
+        long held,
+        long midGen)
+    {
+        var firstWindow = await DownloadAsync(replicaId, held);
+        firstWindow.GetProperty("fullResyncRequired").GetBoolean().Should().BeTrue();
+        firstWindow.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+        var cursor = firstWindow.GetProperty("serverGen").GetInt64();
+        cursor.Should().BeLessThan(midGen);
+
+        var received = new Dictionary<long, (string? Name, double X, double Y)>();
+        if (firstWindow.GetProperty("edits")[0].TryGetProperty("addFeatures", out var firstAdds))
+        {
+            ApplyAdds(received, firstAdds);
+        }
+
+        var exceeded = true;
+        for (var windows = 1; exceeded; windows++)
+        {
+            windows.Should().BeLessThan(40, "a full resync after compaction must not restart");
+            var page = await DownloadAsync(replicaId, cursor);
+            (page.TryGetProperty("fullResyncRequired", out var restartFlag) && restartFlag.GetBoolean())
+                .Should().BeFalse("continuation windows must not restart the full resync");
+            if (page.GetProperty("edits")[0].TryGetProperty("addFeatures", out var adds))
+            {
+                ApplyAdds(received, adds);
+            }
+
+            cursor = page.GetProperty("serverGen").GetInt64();
+            exceeded = page.TryGetProperty("exceededTransferLimit", out var flag) && flag.GetBoolean();
+        }
+
+        return received;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.ExtractChanges)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
+    public async Task ExtractChanges_WithReplicaIdAfterCompactionLargerThanOneWindow_CompletesWithoutRestarting()
+    {
+        const long firstObjectId = 7_490_000_000;
+        var (replicaId, held) = await CreateDrainedReplicaAsync("compacted-extract", "{\"xmin\":-100.1,\"ymin\":-60.1,\"xmax\":-99.1,\"ymax\":-59.1}");
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -100.0, latitude: -60.0);
+        var midGen = await ReadObjectGenerationAsync(firstObjectId + 350);
+
+        await SetCompactedThroughAsync(midGen);
+        try
+        {
+            var first = await ExtractIdsAsync(replicaId, held);
+            first.GetProperty("fullResyncRequired").GetBoolean().Should().BeTrue();
+            first.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+            var cursor = first.GetProperty("serverGen").GetInt64();
+            cursor.Should().BeLessThan(midGen);
+
+            var second = await ExtractIdsAsync(replicaId, cursor);
+            (second.TryGetProperty("fullResyncRequired", out var restartFlag) && restartFlag.GetBoolean())
+                .Should().BeFalse("extractChanges continuation must not restart the full resync");
+            second.GetProperty("serverGen").GetInt64().Should().BeGreaterThan(cursor);
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    private Task<JsonElement> ExtractIdsAsync(string replicaId, long serverGen)
+        => PostJsonAsync("extractChanges", new { replicaID = replicaId, layers = "0", serverGen, returnIdsOnly = true, f = "json" });
+
+    private Task<long> ReadObjectGenerationAsync(long objectId)
+        => ReadScalarInt64Async(
+            "SELECT generation FROM honua.feature_changes WHERE layer_id = 0 AND objectid = @oid ORDER BY generation DESC LIMIT 1",
+            objectId);
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task CreateReplica_AfterCompactionLargerThanOneWindow_CompletesWithoutRestarting()
+    {
+        const long firstObjectId = 7_500_000_000;
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -110.0, latitude: -60.0);
+        var midGen = await ReadScalarInt64Async(
+            "SELECT generation FROM honua.feature_changes WHERE layer_id = 0 AND objectid = @oid ORDER BY generation DESC LIMIT 1",
+            firstObjectId + 350);
+        await SetCompactedThroughAsync(midGen);
+        try
+        {
+            var created = await CreateReplicaAsync("post-compaction-create", "{\"xmin\":-110.1,\"ymin\":-60.1,\"xmax\":-109.1,\"ymax\":-59.1}");
+            var replicaId = created.GetProperty("replicaID").GetString()!;
+            created.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+            var cursor = created.GetProperty("serverGen").GetInt64();
+            cursor.Should().BeLessThan(midGen);
+
+            var next = await DownloadAsync(replicaId, cursor);
+            (next.TryGetProperty("fullResyncRequired", out var restartFlag) && restartFlag.GetBoolean())
+                .Should().BeFalse("a newly created replica must continue its initial download without restarting");
+            next.GetProperty("serverGen").GetInt64().Should().BeGreaterThan(cursor);
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    private async Task<long> ReadScalarInt64Async(string sql, long objectId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("oid", objectId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private async Task SetCompactedThroughAsync(long generation)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE honua.feature_change_prefix SET compacted_through = @gen WHERE singleton;";
+        command.Parameters.AddWithValue("gen", generation);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
         => PostJsonAsync("createReplica", new
         {

@@ -243,6 +243,7 @@
 - Operations & Runtime Reference
   - [2026.1 capacity evidence producer](CAPACITY-ENVELOPE-2026.1.md)
   - [Nightly image guide compatibility](ops/nightly-images.md)
+  - [Operations heartbeat health metrics](ops/heartbeat-health-metrics.md)
   - [Managed GP feature streams](reference/gp-managed-feature-streams.md)
   - [Managed GPU geoprocessing packs](okf/capabilities/gp.gpu-packs.md)
   - [GDAL/ETL worker image](../docker/worker-gdal/README.md)

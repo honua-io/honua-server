@@ -69,6 +69,8 @@ namespace Honua.Server.Features.Console.Models;
 [JsonSerializable(typeof(ConsoleSessionContext))]
 [JsonSerializable(typeof(ConsolePersistenceNotice))]
 [JsonSerializable(typeof(ConsoleContentListResponse))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, int>))]
+[JsonSerializable(typeof(Dictionary<string, int>))]
 [JsonSerializable(typeof(ConsoleActionCheckResponse))]
 [JsonSerializable(typeof(ConsoleProvenanceChainResponse))]
 [JsonSerializable(typeof(ConsoleRoleWriteRequest))]

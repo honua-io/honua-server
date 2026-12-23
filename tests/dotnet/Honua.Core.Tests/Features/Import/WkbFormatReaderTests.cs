@@ -103,4 +103,49 @@ public sealed class WkbFormatReaderTests
         await act.Should().ThrowAsync<InvalidDataException>()
             .WithMessage("*WKB geometry size*");
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExceedingMaxVertices_ThrowsInvalidDataException()
+    {
+        var line = new GeometryFactory().CreateLineString(
+            [new Coordinate(0, 0), new Coordinate(1, 0), new Coordinate(2, 0), new Coordinate(3, 0)]);
+        var bytes = new WKBWriter().Write(line);
+        var limits = new ImportLimits { MaxMemoryBytes = 4096, MaxWkbSize = 4096, MaxVertices = 3, MaxRings = 10 };
+
+        var act = async () =>
+        {
+            await using var stream = new MemoryStream(bytes);
+            await foreach (var feature in WkbFormatReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
+            {
+                _ = feature;
+            }
+        };
+
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage("*vertex count*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExceedingMaxRings_ThrowsInvalidDataException()
+    {
+        var factory = new GeometryFactory();
+        var outer = factory.CreateLinearRing([new(0, 0), new(10, 0), new(10, 10), new(0, 10), new(0, 0)]);
+        var hole = factory.CreateLinearRing([new(2, 2), new(4, 2), new(4, 4), new(2, 4), new(2, 2)]);
+        var bytes = new WKBWriter().Write(factory.CreatePolygon(outer, [hole]));
+        var limits = new ImportLimits { MaxMemoryBytes = 4096, MaxWkbSize = 4096, MaxVertices = 100, MaxRings = 1 };
+
+        var act = async () =>
+        {
+            await using var stream = new MemoryStream(bytes);
+            await foreach (var feature in WkbFormatReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
+            {
+                _ = feature;
+            }
+        };
+
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage("*ring count*");
+    }
 }

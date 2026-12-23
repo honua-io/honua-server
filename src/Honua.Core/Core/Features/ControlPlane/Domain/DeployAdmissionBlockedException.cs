@@ -3,4 +3,15 @@
 
 namespace Honua.Core.Features.ControlPlane.Domain;
 
-public sealed class DeployAdmissionBlockedException(string message) : InvalidOperationException(message);
+public enum DeployAdmissionHoldReason
+{
+    Other,
+    DeploymentAlarm
+}
+
+public sealed class DeployAdmissionBlockedException(
+    string message,
+    DeployAdmissionHoldReason reason = DeployAdmissionHoldReason.Other) : InvalidOperationException(message)
+{
+    public DeployAdmissionHoldReason Reason { get; } = reason;
+}

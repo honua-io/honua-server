@@ -49,6 +49,7 @@ internal static class CoreSchemaMigrationManifests
             "Honua.Server.Migrations.125_AddImportedAttachmentIdentity.sql",
             "Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template",
             "1695edc30a7aac84af47adb03b3d9a4028cdf811d57af9b91c6778ad0195f102"),
+        UpgradeFloor = PostgresSchemaUpgradeFloor.ReadDeclared(),
         KnownMigrationNames = applicationMigrationAssembly.GetManifestResourceNames()
             .Concat(typeof(PostgresDatabaseMigrationRunner).Assembly.GetManifestResourceNames())
             .Where(name => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))

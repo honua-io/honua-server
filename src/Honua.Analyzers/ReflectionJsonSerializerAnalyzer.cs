@@ -43,15 +43,15 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Reflection-based generic JsonSerializer overload called in AOT-eligible assembly",
-        messageFormat: "'{0}' uses reflection-based System.Text.Json serialization. Pass a source-generated JsonTypeInfo<T> from a JsonSerializerContext instead.",
+        title: "Reflection-based JsonSerializer overload called in AOT-eligible assembly",
+        messageFormat: "'{0}' uses reflection-based System.Text.Json serialization. Pass a source-generated JsonTypeInfo<T>, JsonTypeInfo, or JsonSerializerContext instead.",
         category: "Honua.Aot",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description:
-            "Generic System.Text.Json.JsonSerializer.(Serialize|Deserialize)*<T> overloads that do not " +
-            "accept JsonTypeInfo<T> or JsonSerializerContext rely on runtime reflection and fail under " +
-            "Native AOT trimming. Pass a source-generated JsonTypeInfo<T> instead.");
+            "Generic and System.Type System.Text.Json.JsonSerializer.(Serialize|Deserialize)* overloads that do not " +
+            "accept JsonTypeInfo<T>, JsonTypeInfo, or JsonSerializerContext rely on runtime reflection and fail under " +
+            "Native AOT trimming. Pass a source-generated JsonTypeInfo instead.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Rule);
@@ -116,7 +116,7 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
         }
 
         if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method
-            || !IsReflectionJsonSerializerMethod(method))
+            || !IsReflectionJsonSerializerMethod(method, context.Compilation))
         {
             return;
         }
@@ -133,13 +133,34 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
             _ => null,
         };
 
-    private static bool IsReflectionJsonSerializerMethod(IMethodSymbol method)
-        => method.IsGenericMethod
+    private static bool IsReflectionJsonSerializerMethod(IMethodSymbol method, Compilation compilation)
+        => (method.IsGenericMethod || HasTypeParameter(method, compilation))
             && string.Equals(
                 method.ContainingType?.ToDisplayString(),
                 "System.Text.Json.JsonSerializer",
                 StringComparison.Ordinal)
             && !HasAotMetadataParameter(method);
+
+    private static bool HasTypeParameter(IMethodSymbol method, Compilation compilation)
+    {
+        var systemType = compilation.GetTypeByMetadataName("System.Type");
+        if (systemType is null)
+        {
+            return false;
+        }
+
+        foreach (var parameter in method.Parameters)
+        {
+            if (SymbolEqualityComparer.Default.Equals(
+                parameter.Type.WithNullableAnnotation(NullableAnnotation.None),
+                systemType))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HasAotMetadataParameter(IMethodSymbol method)
     {

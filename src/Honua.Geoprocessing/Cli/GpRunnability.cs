@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -170,6 +171,103 @@ public sealed class GpEnvironmentProbe
         return false;
     }
 
+    internal static string? RunAndReadStdout(ProcessStartInfo startInfo, int timeoutMs)
+    {
+        try
+        {
+            using var process = new Process { StartInfo = startInfo };
+            var collector = new ProcessOutputDrain();
+            process.OutputDataReceived += collector.OnStdout;
+            process.ErrorDataReceived += collector.OnStderr;
+            if (!process.Start())
+            {
+                return null;
+            }
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            if (!process.WaitForExit(timeoutMs))
+            {
+                TryKillProcessTree(process);
+                return null;
+            }
+
+            return collector.WaitForStdout(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return null;
+        }
+    }
+
+    private sealed class ProcessOutputDrain
+    {
+        private readonly object _gate = new();
+        private readonly StringBuilder _stdout = new();
+        private bool _hasLine;
+        private int _openStreams = 2;
+
+        public void OnStdout(object sender, DataReceivedEventArgs e) => Record(e.Data, _stdout);
+
+        public void OnStderr(object sender, DataReceivedEventArgs e) => Record(e.Data, null);
+
+        public string? WaitForStdout(TimeSpan timeout)
+        {
+            var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+            lock (_gate)
+            {
+                while (_openStreams > 0)
+                {
+                    var remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0 || !Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining)))
+                    {
+                        return null;
+                    }
+                }
+
+                return _stdout.ToString();
+            }
+        }
+
+        private void Record(string? line, StringBuilder? buffer)
+        {
+            lock (_gate)
+            {
+                if (line is null)
+                {
+                    _openStreams--;
+                    Monitor.PulseAll(_gate);
+                    return;
+                }
+
+                if (buffer is null)
+                {
+                    return;
+                }
+
+                if (_hasLine)
+                {
+                    buffer.Append('\n');
+                }
+
+                buffer.Append(line);
+                _hasLine = true;
+            }
+        }
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process exited between the timeout and the kill.
+        }
+    }
+
     private static bool HasDotnet11Sdk()
     {
         if (!OnPath("dotnet"))
@@ -177,48 +275,16 @@ public sealed class GpEnvironmentProbe
             return false;
         }
 
-        try
+        var startInfo = new ProcessStartInfo
         {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "dotnet",
-                    Arguments = "--list-sdks",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                },
-            };
-            if (!process.Start())
-            {
-                return false;
-            }
-
-            // Drain both pipes before waiting so a chatty stderr cannot fill the buffer and stall.
-            var stdout = process.StandardOutput.ReadToEnd();
-            _ = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(10_000))
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (InvalidOperationException)
-                {
-                    // The process exited between the timeout and the kill.
-                }
-
-                return false;
-            }
-
-            return SdkListIncludesNet11(stdout);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
-        {
-            return false;
-        }
+            FileName = "dotnet",
+            Arguments = "--list-sdks",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        return RunAndReadStdout(startInfo, 10_000) is { } stdout && SdkListIncludesNet11(stdout);
     }
 }
 

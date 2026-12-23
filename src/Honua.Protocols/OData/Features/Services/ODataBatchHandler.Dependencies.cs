@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text.Json;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -192,7 +193,7 @@ internal sealed partial class ODataBatchHandler
         ImmutableArray<ODataBatchRequestItem> OrderedRequests,
         Dictionary<string, ODataBatchResponseItem> ErrorsById);
 
-    private static bool TryResolveContentIdReferences(
+    internal static bool TryResolveContentIdReferences(
         ODataBatchRequestItem request,
         IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById,
         out ODataBatchRequestItem resolvedRequest,
@@ -269,78 +270,248 @@ internal sealed partial class ODataBatchHandler
         resolvedBody = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in body)
         {
-            if (!TryResolveBodyValue(value, responsesById, out var resolvedValue, out errorMessage))
+            var resolution = IsODataContentIdReferenceProperty(key)
+                ? ResolveReferenceBodyValue(value, responsesById)
+                : ResolveNestedBodyValue(value, responsesById);
+            if (!resolution.Succeeded)
             {
+                errorMessage = resolution.ErrorMessage;
                 return false;
             }
 
-            resolvedBody[key] = resolvedValue;
+            resolvedBody[key] = resolution.Value;
         }
 
         return true;
     }
 
-    private static bool TryResolveBodyValue(
-        object? value,
-        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById,
-        out object? resolvedValue,
-        out string? errorMessage)
+    private enum BodyValueResolutionStatus
     {
-        errorMessage = null;
-        resolvedValue = value;
+        Unchanged,
+        Resolved,
+        Failed
+    }
 
-        if (value is string stringValue &&
-            stringValue.StartsWith('$') &&
-            !stringValue.Contains('/', StringComparison.Ordinal) &&
-            !stringValue.Contains('?', StringComparison.Ordinal))
+    private readonly record struct BodyValueResolution
+    {
+        public required BodyValueResolutionStatus Status { get; init; }
+        public object? Value { get; init; }
+        public string? ErrorMessage { get; init; }
+
+        public bool Succeeded => Status != BodyValueResolutionStatus.Failed;
+        public bool Changed => Status == BodyValueResolutionStatus.Resolved;
+
+        public static BodyValueResolution Unchanged(object? value)
+            => new() { Status = BodyValueResolutionStatus.Unchanged, Value = value };
+
+        public static BodyValueResolution Resolved(object? value)
+            => new() { Status = BodyValueResolutionStatus.Resolved, Value = value };
+
+        public static BodyValueResolution Failed(string error)
+            => new() { Status = BodyValueResolutionStatus.Failed, ErrorMessage = error };
+    }
+
+    private static bool IsODataContentIdReferenceProperty(string propertyName)
+        => propertyName.Equals("@odata.id", StringComparison.OrdinalIgnoreCase) ||
+           propertyName.EndsWith("@odata.bind", StringComparison.OrdinalIgnoreCase);
+
+    private static BodyValueResolution ResolveReferenceBodyValue(
+        object? value,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+        => value switch
         {
-            var referenceId = stringValue[1..];
-            if (!TryResolveContentIdTarget(referenceId, responsesById, out var targetUrl, out errorMessage))
+            JsonElement element => ResolveJsonReferenceValue(element, responsesById),
+            string stringValue => ResolveReferenceString(stringValue, responsesById),
+            IDictionary<string, object?> dictionary => ResolveDictionaryBodyValue(dictionary, responsesById),
+            IEnumerable<object?> list => ResolveReferenceListBodyValue(list, responsesById),
+            _ => BodyValueResolution.Unchanged(value)
+        };
+
+    private static BodyValueResolution ResolveNestedBodyValue(
+        object? value,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+        => value switch
+        {
+            JsonElement element => ResolveJsonContainerValue(element, responsesById),
+            IDictionary<string, object?> dictionary => ResolveDictionaryBodyValue(dictionary, responsesById),
+            IEnumerable<object?> list => ResolveNestedListBodyValue(list, responsesById),
+            _ => BodyValueResolution.Unchanged(value)
+        };
+
+    private static BodyValueResolution ResolveDictionaryBodyValue(
+        IDictionary<string, object?> dictionary,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, nestedValue) in dictionary)
+        {
+            var resolution = IsODataContentIdReferenceProperty(key)
+                ? ResolveReferenceBodyValue(nestedValue, responsesById)
+                : ResolveNestedBodyValue(nestedValue, responsesById);
+            if (!resolution.Succeeded)
             {
-                resolvedValue = null;
-                return false;
+                return resolution;
             }
 
-            resolvedValue = targetUrl;
-            return true;
+            result[key] = resolution.Value;
         }
 
-        if (value is IDictionary<string, object?> dictionary)
-        {
-            var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, nestedValue) in dictionary)
-            {
-                if (!TryResolveBodyValue(nestedValue, responsesById, out var resolvedNestedValue, out errorMessage))
-                {
-                    resolvedValue = null;
-                    return false;
-                }
+        return BodyValueResolution.Resolved(result);
+    }
 
-                result[key] = resolvedNestedValue;
+    private static BodyValueResolution ResolveReferenceListBodyValue(
+        IEnumerable<object?> list,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var resolvedItems = new List<object?>();
+        foreach (var item in list)
+        {
+            var resolution = ResolveReferenceBodyValue(item, responsesById);
+            if (!resolution.Succeeded)
+            {
+                return resolution;
             }
 
-            resolvedValue = result;
-            return true;
+            resolvedItems.Add(resolution.Value);
         }
 
-        if (value is IEnumerable<object?> listValue)
-        {
-            var resolvedItems = new List<object?>();
-            foreach (var item in listValue)
-            {
-                if (!TryResolveBodyValue(item, responsesById, out var resolvedItem, out errorMessage))
-                {
-                    resolvedValue = null;
-                    return false;
-                }
+        return BodyValueResolution.Resolved(resolvedItems.ToArray());
+    }
 
-                resolvedItems.Add(resolvedItem);
+    private static BodyValueResolution ResolveNestedListBodyValue(
+        IEnumerable<object?> list,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var resolvedItems = new List<object?>();
+        foreach (var item in list)
+        {
+            var resolution = ResolveNestedBodyValue(item, responsesById);
+            if (!resolution.Succeeded)
+            {
+                return resolution;
             }
 
-            resolvedValue = resolvedItems.ToArray();
+            resolvedItems.Add(resolution.Value);
         }
 
-        return true;
+        return BodyValueResolution.Resolved(resolvedItems.ToArray());
+    }
+
+    private static BodyValueResolution ResolveJsonReferenceValue(
+        JsonElement element,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+        => element.ValueKind switch
+        {
+            JsonValueKind.String when element.GetString() is { } text =>
+                ResolveJsonStringReference(element, text, responsesById),
+            JsonValueKind.Object => ResolveJsonObject(element, responsesById),
+            JsonValueKind.Array => ResolveJsonReferenceArray(element, responsesById),
+            _ => BodyValueResolution.Unchanged(element)
+        };
+
+    private static BodyValueResolution ResolveJsonContainerValue(
+        JsonElement element,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+        => element.ValueKind switch
+        {
+            JsonValueKind.Object => ResolveJsonObject(element, responsesById),
+            JsonValueKind.Array => ResolveJsonContainerArray(element, responsesById),
+            _ => BodyValueResolution.Unchanged(element)
+        };
+
+    private static BodyValueResolution ResolveJsonStringReference(
+        JsonElement originalElement,
+        string text,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var resolution = ResolveReferenceString(text, responsesById);
+        if (!resolution.Succeeded)
+        {
+            return resolution;
+        }
+
+        return resolution.Changed ? resolution : BodyValueResolution.Unchanged(originalElement);
+    }
+
+    private static BodyValueResolution ResolveJsonObject(
+        JsonElement element,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var changed = false;
+        var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in element.EnumerateObject())
+        {
+            var resolution = IsODataContentIdReferenceProperty(property.Name)
+                ? ResolveJsonReferenceValue(property.Value, responsesById)
+                : ResolveJsonContainerValue(property.Value, responsesById);
+            if (!resolution.Succeeded)
+            {
+                return resolution;
+            }
+
+            changed |= resolution.Changed;
+            result[property.Name] = resolution.Value;
+        }
+
+        return changed ? BodyValueResolution.Resolved(result) : BodyValueResolution.Unchanged(element);
+    }
+
+    private static BodyValueResolution ResolveJsonReferenceArray(
+        JsonElement element,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var changed = false;
+        var items = new List<object?>();
+        foreach (var item in element.EnumerateArray())
+        {
+            var resolution = ResolveJsonReferenceValue(item, responsesById);
+            if (!resolution.Succeeded)
+            {
+                return resolution;
+            }
+
+            changed |= resolution.Changed;
+            items.Add(resolution.Value);
+        }
+
+        return changed ? BodyValueResolution.Resolved(items.ToArray()) : BodyValueResolution.Unchanged(element);
+    }
+
+    private static BodyValueResolution ResolveJsonContainerArray(
+        JsonElement element,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        var changed = false;
+        var items = new List<object?>();
+        foreach (var item in element.EnumerateArray())
+        {
+            var resolution = ResolveJsonContainerValue(item, responsesById);
+            if (!resolution.Succeeded)
+            {
+                return resolution;
+            }
+
+            changed |= resolution.Changed;
+            items.Add(resolution.Value);
+        }
+
+        return changed ? BodyValueResolution.Resolved(items.ToArray()) : BodyValueResolution.Unchanged(element);
+    }
+
+    private static BodyValueResolution ResolveReferenceString(
+        string stringValue,
+        IReadOnlyDictionary<string, ODataBatchResponseItem> responsesById)
+    {
+        if (!stringValue.StartsWith('$') ||
+            stringValue.Contains('/', StringComparison.Ordinal) ||
+            stringValue.Contains('?', StringComparison.Ordinal))
+        {
+            return BodyValueResolution.Unchanged(stringValue);
+        }
+
+        return TryResolveContentIdTarget(stringValue[1..], responsesById, out var targetUrl, out var errorMessage)
+            ? BodyValueResolution.Resolved(targetUrl)
+            : BodyValueResolution.Failed(errorMessage ?? "Invalid Content-ID reference.");
     }
 
     private static bool TryResolveContentIdTarget(

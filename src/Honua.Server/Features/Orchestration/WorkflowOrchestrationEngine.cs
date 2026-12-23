@@ -948,13 +948,15 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                     new KeyValuePair<string, object?>(OrchestrationTelemetry.Tags.StepStatus, newStatus.ToString()));
             }
 
+            var (errorCode, errorMessage) = DescribeSubmissionFailure(ex);
             return (state with
             {
                 Status = newStatus,
                 AttemptCount = attemptNumber,
                 NextAttemptAt = scheduledAt,
                 CompletedAt = IsStepTerminal(newStatus) ? now : null,
-                ErrorMessage = "Workflow step submission failed.",
+                ErrorCode = errorCode,
+                ErrorMessage = errorMessage,
                 ResolvedInputs = bindingResolution.ResolvedValues,
                 StartedAt = newStatus == WorkflowStepStatus.Pending ? null : state.StartedAt,
                 JobId = newStatus == WorkflowStepStatus.Pending ? null : state.JobId
@@ -976,6 +978,7 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                 StartedAt = state.StartedAt ?? now,
                 NextAttemptAt = null,
                 ResolvedInputs = bindingResolution.ResolvedValues,
+                ErrorCode = null,
                 ErrorMessage = null
             };
             var projection = await ObserveStepAsync(run, definition, stepDefinition, replayState, warnings, cancellationToken).ConfigureAwait(false);
@@ -990,9 +993,36 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
             StartedAt = state.StartedAt ?? now,
             NextAttemptAt = null,
             ResolvedInputs = bindingResolution.ResolvedValues,
+            ErrorCode = null,
             ErrorMessage = null
         }, true);
     }
+
+    private static (string? Code, string Message) DescribeSubmissionFailure(Exception exception)
+    {
+        var (code, detail) = exception switch
+        {
+            GeoprocessingStoreUnavailableException unavailable => (CodeOrDefault(unavailable.ErrorCode, "store_unavailable"), unavailable.Message),
+            GeoprocessingValidationException validation => (CodeOrDefault(validation.ViolationCode, "validation_failed"), validation.Message),
+            GeoprocessingPreconditionFailedException precondition => ("precondition_failed", precondition.Message),
+            GeoprocessingAuthorizationException auth => (CodeOrDefault(auth.PolicyCode, "authorization_denied"), auth.Message),
+            GeoprocessingApprovalRequiredException approval => (CodeOrDefault(approval.PolicyRef, "approval_required"), approval.Message),
+            GeoprocessingNotFoundException notFound => ("not_found", notFound.Message),
+            GeoprocessingAdmissionException admission => (CodeOrDefault(admission.PolicyRef, "admission_denied"), admission.Message),
+            GeoprocessingIdempotencyConflictException => ("idempotency_conflict", exception.Message),
+            _ => (null, string.Empty),
+        };
+
+        if (code is null || string.IsNullOrWhiteSpace(detail))
+        {
+            return (null, "Workflow step submission failed.");
+        }
+
+        return (code, $"[{code}] {detail}");
+    }
+
+    private static string CodeOrDefault(string? value, string fallback)
+        => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
     private async Task<WorkflowStepState?> ObserveStepAsync(
         WorkflowRun run,
@@ -1109,13 +1139,14 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                         Status = WorkflowStepStatus.Succeeded,
                         CompletedAt = now,
                         OutputArtifacts = artifacts,
+                        ErrorCode = null,
                         ErrorMessage = null
                     };
                 }
 
             case ExecutionJobStatus.Failed:
                 {
-                    return ApplyObservedFailure(run, stepDefinition, state with { ErrorMessage = job.ErrorMessage ?? "job failed" });
+                    return ApplyObservedFailure(run, stepDefinition, state with { ErrorCode = null, ErrorMessage = job.ErrorMessage ?? "job failed" });
                 }
 
             case ExecutionJobStatus.Cancelled:
@@ -1128,6 +1159,7 @@ internal sealed partial class WorkflowOrchestrationEngine : IWorkflowCancellatio
                     {
                         Status = WorkflowStepStatus.Cancelled,
                         CompletedAt = now,
+                        ErrorCode = null,
                         ErrorMessage = job.ErrorMessage
                     };
                 }

@@ -51,11 +51,18 @@ public static class SubtypeDomainValidator
     }
 
     public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, IReadOnlyDictionary<string, object?> attributes)
+        => FieldsWithSubtypeDomain(resource, attributes, AttributeMutationOperation.Update);
+
+    public static IReadOnlySet<string> FieldsWithSubtypeDomain(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?> attributes,
+        AttributeMutationOperation operation)
     {
         if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
             ReadAttribute(attributes, subtypes.SubtypeField) is not { } code ||
             FindSubtype(subtypes, code) is not { } subtype ||
-            IsEditorTracked(resource, subtypes))
+            IsEditorTracked(resource, subtypes) ||
+            (operation == AttributeMutationOperation.Insert && IsReplacedOnInsert(resource, subtypes)))
         {
             return FrozenSet<string>.Empty;
         }
@@ -65,6 +72,12 @@ public static class SubtypeDomainValidator
             .Select(pair => pair.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    internal static bool IsReplacedOnInsert(MetadataV2Object resource, MetadataV2Subtypes subtypes)
+        => (OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy) &&
+            string.Equals(resource.OwnerEditPolicy!.OwnerField, subtypes.SubtypeField, StringComparison.OrdinalIgnoreCase)) ||
+           (resource.FindDeclaredIntegerPrimaryIdField() is { } key &&
+            key.Name.Equals(subtypes.SubtypeField, StringComparison.OrdinalIgnoreCase));
 
     // A partial update that omits the subtype field keeps the subtype of the row it updates.
     public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, AttributeUpdate update)

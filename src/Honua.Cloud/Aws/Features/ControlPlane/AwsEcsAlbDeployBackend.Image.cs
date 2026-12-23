@@ -439,6 +439,11 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
         if (!string.Equals(stable.TaskDefinitionArn, candidate, StringComparison.Ordinal))
         {
+            if (weights.MatchesExpectedShare(0))
+            {
+                return TrafficReturnedToStableObservation(operation, stable);
+            }
+
             if (!weights.MatchesExpectedShare(100))
             {
                 throw new InvalidOperationException("Candidate must serve traffic while stable is updated.");
@@ -478,6 +483,17 @@ internal sealed partial class AwsEcsAlbDeployBackend
             BuildWeights(target.CanaryTargetGroupArn!, 0, target.StableTargetGroupArn!, 100), target.Region, cancellationToken).ConfigureAwait(false);
         return new DeployObservation { Status = WorkflowOperationStatus.Succeeded, ProviderOperationId = operation.ProviderOperationId, Message = "Stable service is healthy on the candidate revision." };
     }
+
+    private static DeployObservation TrafficReturnedToStableObservation(
+        WorkflowOperationRecord operation, AwsEcsServiceState stable)
+        => new()
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = operation.ProviderOperationId,
+            ObservedRevision = stable.TaskDefinitionArn,
+            RollbackRecommended = true,
+            Message = "Traffic is already on the stable service; verifying rollback completion."
+        };
 
     private async Task<DeployObservation> CompleteSingleServiceProtectionAsync(
         WorkflowOperationRecord operation,

@@ -213,28 +213,25 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             var schemaDocument = schemaDocumentHandle?.RootElement;
             IReadOnlyList<OgcApiFeaturesSchemaMappingDiagnostic> mappingDiagnostics = [];
 
-            var scopeSignature = ComputeScopeSignature(normalizedFilter, normalizedBbox, normalizedDatetime);
-            var scopeDriftDetected = false;
-            string? manualReviewReason = null;
-            try
+            var scopeCheck = await CheckAndRecordScopeAsync(
+                    new ScopeCheckContext
+                    {
+                        Request = request,
+                        ServiceUri = serviceUri,
+                        Target = target,
+                        Filters = (normalizedFilter, normalizedBbox, normalizedDatetime),
+                        Elapsed = stopwatch.Elapsed,
+                        Warnings = warnings
+                    },
+                    timeout.Token)
+                .ConfigureAwait(false);
+            if (scopeCheck.ConflictResult is not null)
             {
-                var priorScope = await _sink.GetLastScopeSignatureAsync(target, timeout.Token).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(priorScope) &&
-                    !string.Equals(priorScope, scopeSignature, StringComparison.Ordinal))
-                {
-                    scopeDriftDetected = true;
-                    manualReviewReason =
-                        "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
-                    warnings.Add(manualReviewReason);
-                    Log.ScopeDriftDetected(_logger, request.CollectionId, $"{schema}.{table}", priorScope, scopeSignature);
-                }
+                return scopeCheck.ConflictResult;
+            }
 
-                await _sink.RecordScopeSignatureAsync(target, scopeSignature, timeout.Token).ConfigureAwait(false);
-            }
-            catch (NotSupportedException)
-            {
-                // Sink implementation explicitly opted out of scope tracking; treat as a first run.
-            }
+            var scopeDriftDetected = scopeCheck.ScopeDriftDetected;
+            var manualReviewReason = scopeCheck.ManualReviewReason;
 
             var maxFeatures = request.MaxFeatures < 0 ? 0 : request.MaxFeatures;
             var maxPages = request.MaxPages <= 0 ? DefaultMaxPages : request.MaxPages;
@@ -402,6 +399,11 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
         {
             return Failure(request, ImportTableOwnershipException.CreateSafeMessage($"{schema}.{table}"),
                 ImportTableOwnershipException.Code, stopwatch.Elapsed, target: $"{schema}.{table}", warnings: warnings);
+        }
+        catch (OgcApiFeaturesTargetSourceConflictException)
+        {
+            return Failure(request, OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage($"{schema}.{table}"),
+                OgcApiFeaturesImportErrorCodes.TargetSourceConflict, stopwatch.Elapsed, target: $"{schema}.{table}", warnings: warnings);
         }
         catch (Exception ex) when (IsSinkFailure(ex))
         {

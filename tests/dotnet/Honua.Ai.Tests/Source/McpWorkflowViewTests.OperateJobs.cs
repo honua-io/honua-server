@@ -27,7 +27,7 @@ public sealed partial class McpWorkflowViewTests
 
         var view = await ListToolsAsync(surface, McpWorkflowViewCatalog.OperateViewName);
 
-        view.Meta.GetProperty("revision").GetString().Should().Be("operate.v3");
+        view.Meta.GetProperty("revision").GetString().Should().Be("operate.v4");
         StageOf(view, "investigate").Should().BeEquivalentTo(OperateJobToolNames);
         view.Names.Length.Should().BeLessThanOrEqualTo(48);
         view.NextCursor.Should().BeNull();

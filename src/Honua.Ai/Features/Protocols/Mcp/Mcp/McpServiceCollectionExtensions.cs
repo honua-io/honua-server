@@ -190,6 +190,13 @@ internal static class McpServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, JobEvidenceTool>());
         }
 
+        if (services.Any(d => d.ServiceType == typeof(IMcpOperatorReadService)))
+        {
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListImportsTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetImportReportTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListProposalsTool>());
+        }
+
         // Platform-ops tools are thin MCP adapters over the deploy
         // control-plane read/proposal seams. Tool advertisement is gated on the
         // host providing the server-side reader, so minimal compositions stay truthful.

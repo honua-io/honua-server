@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using System.Globalization;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using Honua.Geoprocessing.Release;
 
 namespace Honua.Geoprocessing.Cli.Release;
@@ -255,22 +256,65 @@ internal static class GpReleaseBuilder
         var findings = new List<string>();
         foreach (var artifact in lockDocument.Artifacts)
         {
-            var path = Path.Join(artifactsDirectory, artifact.Name);
-            if (!File.Exists(path))
+            var finding = VerifyArtifact(artifact, artifactsDirectory);
+            if (finding is not null)
             {
-                findings.Add($"{artifact.Name}: missing");
-                continue;
-            }
-
-            var bytes = File.ReadAllBytes(path);
-            var actual = GpProcessReleaseLock.Sha256Of(bytes);
-            if (actual != artifact.Sha256 || bytes.LongLength != artifact.SizeBytes)
-            {
-                findings.Add($"{artifact.Name}: {actual} ({bytes.LongLength} bytes) does not match the lock");
+                findings.Add(finding);
             }
         }
 
         return findings;
+    }
+
+    private static string? VerifyArtifact(GpReleaseArtifact artifact, string artifactsDirectory)
+    {
+        var path = Path.Join(artifactsDirectory, artifact.Name);
+        if (!File.Exists(path))
+        {
+            return $"{artifact.Name}: missing";
+        }
+
+        using var stream = File.OpenRead(path);
+        var actualLength = stream.Length;
+        if (actualLength != artifact.SizeBytes)
+        {
+            return $"{artifact.Name}: {actualLength} bytes does not match the lock ({artifact.SizeBytes} bytes)";
+        }
+
+        var (actual, hashedLength, exceeded) = HashBounded(stream, artifact.SizeBytes);
+        if (exceeded || hashedLength != artifact.SizeBytes)
+        {
+            return $"{artifact.Name}: {hashedLength} bytes does not match the lock ({artifact.SizeBytes} bytes)";
+        }
+
+        return actual != artifact.Sha256
+            ? $"{artifact.Name}: {actual} ({hashedLength} bytes) does not match the lock"
+            : null;
+    }
+
+    private static (string Digest, long Length, bool Exceeded) HashBounded(Stream stream, long expectedBytes)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        long total = 0;
+        while (true)
+        {
+            var remaining = expectedBytes - total;
+            var toRead = remaining == 0 ? 1 : (int)Math.Min(buffer.Length, remaining);
+            var read = stream.Read(buffer, 0, toRead);
+            if (read == 0)
+            {
+                return ("sha256:" + Convert.ToHexStringLower(hasher.GetHashAndReset()), total, false);
+            }
+
+            if (remaining == 0)
+            {
+                return (string.Empty, total + read, true);
+            }
+
+            hasher.AppendData(buffer, 0, read);
+            total += read;
+        }
     }
 
     private static List<GpReleaseIncludeRoot> ResolveIncludes(GpProcessDescriptor descriptor, string projectDirectory, string outputDirectory, List<string> errors)

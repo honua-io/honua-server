@@ -32,7 +32,7 @@ internal sealed class OverlaySplitExecutor(
             var splitLayer = await OverlayExecutorSupport.ReadLayerAsync(
                 inputs, "split", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
             OverlayExecutorSupport.AlignToInputSrid(splitLayer, source);
-            return SplitByFeatures(source, splitLayer, splitField, cancellationToken);
+            return SplitByFeatures(new SplitRequest(source, splitLayer, splitField), budget: null, cancellationToken);
         }
 
         if (string.IsNullOrWhiteSpace(splitField))
@@ -44,46 +44,71 @@ internal sealed class OverlaySplitExecutor(
         return SplitByField(source, splitField, cancellationToken);
     }
 
-    private static List<IFeature> SplitByFeatures(
-        FeatureCollection source,
-        FeatureCollection splitLayer,
-        string splitField,
+    internal static List<IFeature> SplitByFeatures(
+        SplitRequest request,
+        SpatialCandidateBudget? budget,
         CancellationToken cancellationToken)
     {
+        budget ??= new SpatialCandidateBudget(HandledProcessId);
+        var sourceIndex = SpatialCandidateBudget.BuildIndexedOrdinals(request.Source, cancellationToken);
         var output = new List<IFeature>();
-        for (var zoneIndex = 0; zoneIndex < splitLayer.Count; zoneIndex++)
+        for (var zoneIndex = 0; zoneIndex < request.SplitLayer.Count; zoneIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var zone = splitLayer[zoneIndex];
-            var zoneGeometry = zone.Geometry;
-            if (zoneGeometry is null || zoneGeometry.IsEmpty)
+            var zone = request.SplitLayer[zoneIndex];
+            if (zone.Geometry is not { IsEmpty: false } zoneGeometry)
             {
                 continue;
             }
 
-            var zoneKey = ResolveZoneKey(zone, splitField, zoneIndex);
-            foreach (var feature in source)
-            {
-                var geometry = feature.Geometry;
-                if (geometry is null || geometry.IsEmpty || !geometry.Intersects(zoneGeometry))
-                {
-                    continue;
-                }
-
-                var clipped = OverlayExecutorSupport.OverlayIntersection(geometry, zoneGeometry);
-                if (clipped is null)
-                {
-                    continue;
-                }
-
-                var attributes = OverlayExecutorSupport.CopyAttributes(feature);
-                OverlayExecutorSupport.Upsert(attributes, SplitTargetAttribute, zoneKey);
-                output.Add(new Feature(clipped, attributes));
-            }
+            var zoneKey = ResolveZoneKey(zone, request.SplitField, zoneIndex);
+            var candidateIndices = sourceIndex.Query(zoneGeometry.EnvelopeInternal);
+            budget.ChargeCandidates(candidateIndices.Count);
+            var context = new ZoneSplitContext(zoneGeometry, zoneKey, new ZoneSplitTarget(request.Source, candidateIndices));
+            AppendZoneSplits(output, context, cancellationToken);
         }
 
         return output;
     }
+
+    private static void AppendZoneSplits(
+        List<IFeature> output,
+        ZoneSplitContext context,
+        CancellationToken cancellationToken)
+    {
+        foreach (var sourceIndexOrdinal in context.Target.CandidateIndices.Order())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var feature = context.Target.Source[sourceIndexOrdinal];
+            var geometry = feature.Geometry;
+            if (geometry is null || geometry.IsEmpty || !geometry.Intersects(context.ZoneGeometry))
+            {
+                continue;
+            }
+
+            var clipped = OverlayExecutorSupport.OverlayIntersection(geometry, context.ZoneGeometry);
+            if (clipped is null)
+            {
+                continue;
+            }
+
+            var attributes = OverlayExecutorSupport.CopyAttributes(feature);
+            OverlayExecutorSupport.Upsert(attributes, SplitTargetAttribute, context.ZoneKey);
+            output.Add(new Feature(clipped, attributes));
+        }
+    }
+
+    internal sealed record SplitRequest(
+        FeatureCollection Source,
+        FeatureCollection SplitLayer,
+        string SplitField);
+
+    private sealed record ZoneSplitTarget(FeatureCollection Source, IList<int> CandidateIndices);
+
+    private sealed record ZoneSplitContext(
+        NetTopologySuite.Geometries.Geometry ZoneGeometry,
+        string ZoneKey,
+        ZoneSplitTarget Target);
 
     private static List<IFeature> SplitByField(
         FeatureCollection source,

@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Filtering;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -22,22 +23,13 @@ internal static class StacFilterHelpers
 
     public static SpatialFilter? ParseBbox(string bbox)
     {
-        var parts = bbox.Split(',', StringSplitOptions.None | StringSplitOptions.TrimEntries);
-        if (parts.Length is not 4 and not 6)
+        var parsed = BoundingBoxOrdinates.Parse(bbox);
+        if (!parsed.Succeeded)
         {
             return null;
         }
 
-        var values = new double[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
-            {
-                return null;
-            }
-        }
-
-        if (!TryExtractBbox2D(values, out var west, out var south, out var east, out var north, out _))
+        if (!TryExtractBbox2D(parsed.Ordinates, out var west, out var south, out var east, out var north, out _))
         {
             return null;
         }
@@ -96,10 +88,7 @@ internal static class StacFilterHelpers
             return false;
         }
 
-        west = values[0];
-        south = values[1];
-        east = values.Count == 6 ? values[3] : values[2];
-        north = values.Count == 6 ? values[4] : values[3];
+        (west, south, east, north) = BoundingBoxOrdinates.Horizontal(values);
 
         if (!TryValidateBboxCoordinates(west, south, east, north, out error))
         {

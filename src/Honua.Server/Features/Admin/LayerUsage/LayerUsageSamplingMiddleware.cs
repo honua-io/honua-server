@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Middleware;
 using Microsoft.Extensions.Options;
 
@@ -10,25 +12,25 @@ namespace Honua.Server.Features.Admin.LayerUsage;
 internal sealed class LayerUsageSamplingMiddleware
 {
     private readonly RequestDelegate _next;
-    private readonly ILayerUsageStore _store;
+    private readonly LayerUsageRecorder _recorder;
     private readonly IOptionsMonitor<LayerUsageOptions> _options;
     private readonly TimeProvider _timeProvider;
 
     public LayerUsageSamplingMiddleware(
         RequestDelegate next,
-        ILayerUsageStore store,
+        LayerUsageRecorder recorder,
         IOptionsMonitor<LayerUsageOptions> options,
         TimeProvider timeProvider)
     {
         _next = next ?? throw new ArgumentNullException(nameof(next));
-        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!ShouldSample(_options.CurrentValue))
+        if (_options.ReadOrNull() is not { } options || !ShouldSample(options))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -78,23 +80,28 @@ internal sealed class LayerUsageSamplingMiddleware
 
     private void RecordSample(HttpContext context, LayerUsageTarget target, SampleMetrics metrics)
     {
-        _store.Record(new LayerUsageRecord
+        var layerIds = LayerUsageText.BoundLayerIds(target.LayerIds);
+        if (layerIds.Length == 0)
+        {
+            return;
+        }
+
+        var callerId = AuditContextResolver.ResolveActor(context, out AuditActorType callerType);
+        _recorder.Record(new LayerUsageRecord
         {
             Timestamp = _timeProvider.GetUtcNow(),
             Protocol = target.Protocol,
-            Operation = target.Operation,
-            Service = target.Service,
-            LayerIds = target.LayerIds,
-            CallerId = ResolveCallerId(context),
+            Operation = LayerUsageText.Bound(target.Operation),
+            Service = LayerUsageText.BoundOrNull(target.Service),
+            LayerIds = layerIds,
+            CallerId = LayerUsageText.Bound(callerId),
+            CallerType = callerType,
             StatusCode = metrics.StatusCode,
             Bytes = metrics.Bytes,
             DurationMs = metrics.DurationMs,
-            Bbox = target.Bbox
+            Bbox = LayerUsageText.BoundOrNull(target.Bbox)
         });
     }
-
-    private static string ResolveCallerId(HttpContext context) =>
-        AuditContextResolver.ResolveActor(context, out _);
 
     private static bool ShouldSample(LayerUsageOptions options)
     {

@@ -6,8 +6,10 @@ using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Events;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Events;
 
@@ -65,6 +67,91 @@ public sealed class FeatureChangeEventEnrichmentTests
         Assert.Equal(JsonValueKind.String, root.GetProperty("duration").ValueKind);
         Assert.Equal(Convert.ToBase64String(payload), root.GetProperty("payload").GetString());
     }
+
+    [UnitTest]
+    public void FromFeature_WithShortUnsignedAndTypedArrayAttributes_SerializesPropertiesJson()
+    {
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("shortVal", (short)-12)
+            .Add("byteVal", (byte)200)
+            .Add("sbyteVal", (sbyte)-5)
+            .Add("ushortVal", (ushort)50000)
+            .Add("uintVal", 3_000_000_000u)
+            .Add("ulongVal", 9_000_000_000_000ul)
+            .Add("strings", new[] { "a", "b" })
+            .Add("ints", new[] { 1, 2 })
+            .Add("longs", new[] { 10L, 20L })
+            .Add("doubles", new[] { 1.5, 2.5 })
+            .Add("bools", new[] { true, false });
+
+        var feature = Feature.Create(100, geometry: null, attributes);
+
+        var (_, propertiesJson) = FeatureChangeEventEnrichment.FromFeature(feature);
+
+        Assert.NotNull(propertiesJson);
+
+        using var document = JsonDocument.Parse(propertiesJson!);
+        var root = document.RootElement;
+
+        Assert.Equal(-12, root.GetProperty("shortVal").GetInt16());
+        Assert.Equal(200, root.GetProperty("byteVal").GetByte());
+        Assert.Equal(-5, root.GetProperty("sbyteVal").GetSByte());
+        Assert.Equal(50000, root.GetProperty("ushortVal").GetUInt16());
+        Assert.Equal(3_000_000_000u, root.GetProperty("uintVal").GetUInt32());
+        Assert.Equal(9_000_000_000_000ul, root.GetProperty("ulongVal").GetUInt64());
+        Assert.Equal("""["a","b"]""", root.GetProperty("strings").GetRawText());
+        Assert.Equal("[1,2]", root.GetProperty("ints").GetRawText());
+        Assert.Equal("[10,20]", root.GetProperty("longs").GetRawText());
+        Assert.Equal("[1.5,2.5]", root.GetProperty("doubles").GetRawText());
+        Assert.Equal("[true,false]", root.GetProperty("bools").GetRawText());
+    }
+
+    [UnitTest]
+    public void FromFeatureSnapshot_WithUnsupportedRuntimeAttribute_LogsWarningAndReturnsNullProperties()
+    {
+        var logger = CreateEnabledLogger();
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("unsupported", new UnsupportedAttributeValue("x"));
+        var feature = Feature.Create(101, geometry: null, attributes);
+
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, fallbackSrid: null, logger);
+
+        Assert.Null(enrichment.PropertiesJson);
+        var (level, exception) = Assert.Single(GetLogEntries(logger));
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.IsType<NotSupportedException>(exception);
+    }
+
+    [UnitTest]
+    public void FromFeatureSnapshot_WithUndefinedJsonElement_LogsWarningAndReturnsNullProperties()
+    {
+        var logger = CreateEnabledLogger();
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("undefined", default(JsonElement));
+        var feature = Feature.Create(102, geometry: null, attributes);
+
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, fallbackSrid: null, logger);
+
+        Assert.Null(enrichment.PropertiesJson);
+        var (level, exception) = Assert.Single(GetLogEntries(logger));
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    private sealed record UnsupportedAttributeValue(string Value);
+
+    private static ILogger CreateEnabledLogger()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
+    }
+
+    private static List<(LogLevel Level, Exception? Exception)> GetLogEntries(ILogger logger)
+        => logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => ((LogLevel)call.GetArguments()[0]!, (Exception?)call.GetArguments()[3]))
+            .ToList();
 
     [UnitTest]
     public void FromFeatureSnapshot_WhenWkbHasSrid_EmitsGeometryJsonAndSrid()

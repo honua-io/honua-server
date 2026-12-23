@@ -9,9 +9,13 @@ fi
 project="$1"
 shift
 
-nuget_config="/tmp/honua-nuget.config"
+original_umask="$(umask)"
+umask 077
+nuget_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/honua-nuget.XXXXXX")"
+trap 'rm -rf "$nuget_tmp_dir"' EXIT
+nuget_config="$nuget_tmp_dir/NuGet.config"
 cp NuGet.config "$nuget_config"
-trap 'rm -f "$nuget_config"' EXIT
+chmod 600 "$nuget_config"
 
 # Make restore resilient to transient GitHub Packages / nuget.org blips. These
 # only affect network fetches; on a warm cache they are no-ops. Tune via env.
@@ -32,6 +36,11 @@ if [ -s /run/secrets/github_token ]; then
     --password "$github_token" \
     --store-password-in-clear-text >/dev/null
 fi
+
+# Restore the caller's umask before `dotnet restore` so generated restore and
+# publish outputs (such as *.runtimeconfig.json) remain readable by non-root
+# runtime users in container images.
+umask "$original_umask"
 
 # --disable-parallel serializes per-project restore so the project graph's
 # obj/project.assets.json files are written deterministically. Parallel restore

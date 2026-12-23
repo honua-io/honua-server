@@ -820,8 +820,10 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         snapshots.Should().Contain(snapshot => snapshot.Json.Contains("Caf\u00e9", StringComparison.Ordinal),
             "the receipt must exercise non-ASCII customer text");
 
-        var guard = new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest);
-        var planner = new PostgresDatabaseMigrationRunner(guard, ServerCoreSchemaMigrations.Manifest);
+        // The initial schema predates the upgrade floor; without the floor every shipped script still runs over rows.
+        var migrations = ServerCoreSchemaMigrations.Manifest with { UpgradeFloor = null };
+        var guard = new PostgresCoreSchemaGuard(migrations);
+        var planner = new PostgresDatabaseMigrationRunner(guard, migrations);
         var plan = await planner.PlanMigrationsAsync(_connectionString, assembly);
         plan.Successful.Should().BeTrue($"populated baseline must plan successfully: {plan.Error}");
         plan.JournalIsNonEmpty.Should().BeTrue();
@@ -832,7 +834,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
             [MigrationSafetyOptions.ApproveContractMigrationsKey] =
                 MigrationSafetyClassifier.ComputeContractApprovalNonce(plan.ContractScriptNames)
         }).Build();
-        var runner = new PostgresDatabaseMigrationRunner(guard, ServerCoreSchemaMigrations.Manifest,
+        var runner = new PostgresDatabaseMigrationRunner(guard, migrations,
             configuration: configuration);
 
         for (var attempt = 0; attempt < 2; attempt++)

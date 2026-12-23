@@ -74,6 +74,9 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_propose_metadata_release",
         "honua_propose_platform_release_convergence",
         "honua_list_jobs",
+        "honua_list_imports",
+        "honua_get_import_report",
+        "honua_list_proposals",
         "honua_get_job_results",
         "honua_diagnose_job",
         "honua_job_evidence",
@@ -156,6 +159,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         services.AddSingleton(Substitute.For<IMcpOpsObservabilityReader>());
         services.AddSingleton(Substitute.For<IMcpPlatformOpsReader>());
         services.AddSingleton(Substitute.For<IMcpJobDiagnosticsReader>());
+        services.AddSingleton(Substitute.For<IMcpOperatorReadService>());
         services.AddSingleton(Substitute.For<Honua.Geocoding.Features.Geocoding.Abstractions.IGeocodeCoordinatorService>());
         services.AddSingleton(Substitute.For<Honua.Core.Features.FileImport.Abstractions.IFileImportService>());
         services.AddSingleton(Substitute.For<Honua.Routing.Features.Routing.Abstractions.IRoutingProvider>());
@@ -364,6 +368,9 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_list_layers",
         "honua_describe_layer",
         "honua_list_jobs",
+        "honua_list_imports",
+        "honua_get_import_report",
+        "honua_list_proposals",
         "honua_get_job_results",
         "honua_diagnose_job",
         "honua_job_evidence",

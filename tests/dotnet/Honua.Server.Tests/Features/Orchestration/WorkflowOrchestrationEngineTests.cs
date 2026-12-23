@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Orchestration;
 
-public sealed class WorkflowOrchestrationEngineTests
+public sealed partial class WorkflowOrchestrationEngineTests
 {
     private static readonly ClaimsPrincipal Operator = new(
         new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "tester") }, "TestAuth"));

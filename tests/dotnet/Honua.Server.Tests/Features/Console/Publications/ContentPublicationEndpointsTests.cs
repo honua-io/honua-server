@@ -254,6 +254,53 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/console/publications/{publicationId}/versions/{versionSelector}/document")]
+    public async Task GetVersionDocument_ReturnsStoredPayloadHashAndConcurrencyToken_ForAnyVersion()
+    {
+        const string payloadV1 = """{"format":"honua.report-document.v1","bindings":[],"panels":[]}""";
+        const string payloadV2 = """{"format":"honua.report-document.v1","title":"Updated","bindings":[],"panels":[]}""";
+        var published = await PublishAsync("Private Report", ContentPublicationKind.Report, payload: payloadV1);
+        var publicationId = published.Route.PublicationId;
+        var republished = await RepublishPayloadAsync(publicationId, payloadV2);
+        var currentEtag = republished.Route.Etag;
+
+        using var docV1Response = await _client.GetAsync($"/api/v1/console/publications/{publicationId}/versions/1/document");
+        docV1Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        docV1Response.Headers.ETag?.Tag.Should().Be($"\"{currentEtag}\"");
+        using var docV1 = JsonDocument.Parse(await docV1Response.Content.ReadAsStringAsync());
+        docV1.RootElement.GetProperty("contentPayload").GetString().Should().Be(payloadV1);
+        docV1.RootElement.GetProperty("contentHash").GetString().Should().Be(ContentPublicationCrypto.Sha256Hex(payloadV1));
+        docV1.RootElement.GetProperty("etag").GetString().Should().Be(currentEtag);
+        docV1.RootElement.GetProperty("generation").GetInt64().Should().Be(republished.Route.Generation);
+        docV1.RootElement.GetProperty("versionId").GetString().Should().Be(published.Route.ActiveVersionId);
+        docV1.RootElement.GetProperty("revision").GetInt64().Should().Be(1);
+
+        using var docV2Response = await _client.GetAsync($"/api/v1/console/publications/{publicationId}/versions/v2/document");
+        docV2Response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var docV2 = JsonDocument.Parse(await docV2Response.Content.ReadAsStringAsync());
+        docV2.RootElement.GetProperty("contentPayload").GetString().Should().Be(payloadV2);
+        docV2.RootElement.GetProperty("revision").GetInt64().Should().Be(2);
+
+        using var missing = await _client.GetAsync($"/api/v1/console/publications/{publicationId}/versions/99/document");
+        missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var unauthenticated = _fixture.CreateClient();
+        using var denied = await unauthenticated.GetAsync($"/api/v1/console/publications/{publicationId}/versions/1/document");
+        denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private async Task<ContentPublicationDetail> RepublishPayloadAsync(string publicationId, string payload)
+    {
+        var body = JsonSerializer.Serialize(
+            new RepublishContentRequest { ContentPayload = payload },
+            ContentPublicationJsonContext.Default.RepublishContentRequest);
+        using var content = JsonContent(body);
+        var response = await _client.PostAsync($"/api/v1/console/publications/{publicationId}/republish", content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await DeserializeAsync(response, ContentPublicationJsonContext.Default.ContentPublicationDetail))!;
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/console/publications/{publicationId}/republish")]
     [Endpoint("POST /api/v1/console/publications/{publicationId}/rollback")]
     public async Task RepublishThenRollback_MovesRoutePointerAndKeepsHistory()

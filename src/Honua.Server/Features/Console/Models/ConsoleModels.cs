@@ -149,6 +149,9 @@ public sealed class ConsoleContentListResponse
 
     [JsonPropertyName("nextCursor")]
     public string? NextCursor { get; init; }
+
+    [JsonPropertyName("typeCounts")]
+    public IReadOnlyDictionary<string, int>? TypeCounts { get; init; }
 }
 
 public sealed class ConsoleActionCheckTarget

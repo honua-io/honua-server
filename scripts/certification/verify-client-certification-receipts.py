@@ -467,9 +467,16 @@ def _receipt_result_defects(
                 f"{contract['resultStatusVocabulary']}; the governed consumer rejects the whole "
                 "receipt rather than reinterpreting it")
             continue
-        if result["status"] == "not_applicable":
-            continue
         claimed = [row for row in rows if result.get("test_case_id") in (row.get("test_ids") or ())]
+        if result["status"] == "not_applicable":
+            if len(claimed) > 1:
+                defects.append(
+                    f"ambiguous-resolution: result {result['test_case_id']!r} resolves to "
+                    f"{len(claimed)} governed requirements "
+                    f"({sorted(row['operation'] for row in claimed)}); the consumer requires exactly one")
+            elif len(claimed) == 1:
+                defects += _revision_defects(envelope, claimed[0], candidate)
+            continue
         if not claimed:
             # Absence from this mirror is not proof that some other governed row
             # admits the observation. The consumer rejects unresolved executable
