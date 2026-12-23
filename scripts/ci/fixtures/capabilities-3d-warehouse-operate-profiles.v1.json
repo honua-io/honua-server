@@ -154,7 +154,7 @@
     {
       "profileId": "warehouse.snowflake.experimental-disabled",
       "domain": "warehouse",
-      "scenario": "Default host profile with the Snowflake experimental feature gate left off.",
+      "scenario": "Host built with additional data stores, with the Snowflake experimental feature gate left off.",
       "definition": {
         "capabilityKey": "provider.snowflake",
         "manifestId": "provider.snowflake",
@@ -175,7 +175,7 @@
     {
       "profileId": "warehouse.databricks.configuration-disabled",
       "domain": "warehouse",
-      "scenario": "Databricks experimental gate enabled while Databricks:Enabled is explicitly set to false.",
+      "scenario": "Host built with additional data stores, with the Databricks experimental gate enabled while Databricks:Enabled is explicitly set to false.",
       "definition": {
         "capabilityKey": "provider.databricks",
         "manifestId": "provider.databricks",
@@ -196,7 +196,7 @@
     {
       "profileId": "warehouse.redshift.experimental-disabled",
       "domain": "warehouse",
-      "scenario": "Default host profile with the Amazon Redshift experimental feature gate left off.",
+      "scenario": "Host built with additional data stores, with the Amazon Redshift experimental feature gate left off.",
       "definition": {
         "capabilityKey": "provider.redshift",
         "manifestId": "provider.redshift",
