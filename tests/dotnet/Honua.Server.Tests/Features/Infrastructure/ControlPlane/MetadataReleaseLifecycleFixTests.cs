@@ -211,58 +211,89 @@ public sealed class MetadataReleaseLifecycleFixTests
             .WithMessage($"*'{idempotencyKey}'*");
     }
 
-    [UnitTest]
-    public async Task CreateAsync_LegacyUnhashedMetadataReleaseExists_ReusesOnMatchAndConflictsOnMismatch()
+    public static TheoryData<string> MetadataReleaseIds => new()
     {
+        MetadataReleaseControlService.CreateLegacyOperationId("metadata-release", EarlierReleaseRecords.MetadataKey)!,
+        MetadataReleaseControlService.CreateOperationId("pkg-legacy", EarlierReleaseRecords.MetadataKey)
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(MetadataReleaseIds))]
+    public async Task CreateAsync_MetadataReleaseStoredByAnEarlierBuild_ReusesOnMatchAndConflictsOnMismatch(string storedId)
+    {
+        const string key = EarlierReleaseRecords.MetadataKey;
         var store = new InMemoryWorkflowOperationStore();
+        await store.SetAsync(EarlierReleaseRecords.Metadata(storedId));
         var service = new MetadataReleaseControlService([(IWorkflowOperationStore)store]);
-        const string key = "legacy-meta-key";
-        var plan = CreatePlan(packageId: "pkg-legacy", resourceSemanticId: "parcels", newFieldName: "owner_email");
-        var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("metadata-release", key)!;
-        var current = await service.CreateAsync(plan, "tester", null, key, null);
-        await store.SetAsync(current with { OperationId = legacyId });
+        var plan = CreatePlan(packageId: "pkg-legacy");
 
-        var isolatedStore = new InMemoryWorkflowOperationStore();
-        await isolatedStore.SetAsync(current with { OperationId = legacyId });
-        var isolatedService = new MetadataReleaseControlService([(IWorkflowOperationStore)isolatedStore]);
+        var reused = await service.CreateAsync(plan, "tester", null, key, null);
 
-        var reused = await isolatedService.CreateAsync(plan, "tester", null, key, null);
-        reused.OperationId.Should().Be(legacyId);
+        reused.OperationId.Should().Be(storedId);
+        var otherField = async () => await service.CreateAsync(
+            CreatePlan(packageId: "pkg-legacy", newFieldName: "owner_phone"), "tester", null, key, null);
+        await otherField.Should().ThrowAsync<ResourceConflictException>();
+        var otherWorkload = async () => await service.CreateAsync(
+            CreatePlan(packageId: "pkg-legacy", dataPopulateWorkloadId: "populate-other"), "tester", null, key, null);
+        await otherWorkload.Should().ThrowAsync<ResourceConflictException>();
+    }
 
-        var mismatched = CreatePlan(packageId: "pkg-legacy", resourceSemanticId: "parcels", newFieldName: "owner_phone");
-        var act = async () => await isolatedService.CreateAsync(mismatched, "tester", null, key, null);
-        await act.Should().ThrowAsync<ResourceConflictException>();
+    public static TheoryData<string> CoordinatedReleaseIds => new()
+    {
+        MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", "pkg-coord-legacy")!,
+        CoordinatedReleaseControlService.CreateOperationId("pkg-coord-legacy", "pkg-coord-legacy")
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(CoordinatedReleaseIds))]
+    public async Task CoordinatedRelease_StoredByAnEarlierBuild_ReusesOnMatchAndConflictsOnMismatch(string storedId)
+    {
+        const string packageId = "pkg-coord-legacy";
+        var store = new InMemoryWorkflowOperationStore();
+        await store.SetAsync(EarlierReleaseRecords.Coordinated(storedId));
+        var service = new CoordinatedReleaseControlService([(IWorkflowOperationStore)store]);
+        var plan = CreatePlan(packageId: packageId);
+
+        (await service.GetByPackageIdAsync(packageId))!.OperationId.Should().Be(storedId);
+        var reused = await service.CreateAsync(EarlierContainer, plan, "production", "tester", null, null, null);
+
+        reused.OperationId.Should().Be(storedId);
+        var otherField = async () => await service.CreateAsync(
+            EarlierContainer, CreatePlan(packageId: packageId, newFieldName: "owner_phone"), "production", "tester", null, null, null);
+        await otherField.Should().ThrowAsync<ResourceConflictException>();
+        // The earlier fingerprint did not cover the populate workload.
+        var otherWorkload = async () => await service.CreateAsync(
+            EarlierContainer, CreatePlan(packageId: packageId, dataPopulateWorkloadId: "populate-other"), "production", "tester", null, null, null);
+        await otherWorkload.Should().ThrowAsync<ResourceConflictException>();
     }
 
     [UnitTest]
-    public async Task CoordinatedRelease_LegacyUnhashedOperationId_FoundByPackageIdAndReusedOnCreate()
+    public async Task CoordinatedRelease_StoredByAnEarlierBuildWithRolloutStarted_IgnoresTheObservedCurrentImage()
     {
+        const string packageId = "pkg-coord-legacy";
+        var stored = EarlierReleaseRecords.Coordinated(CoordinatedReleaseControlService.CreateOperationId(packageId, packageId));
         var store = new InMemoryWorkflowOperationStore();
-        var service = new CoordinatedReleaseControlService([(IWorkflowOperationStore)store]);
-        var container = new CoordinatedReleaseContainerSpec
+        await store.SetAsync(stored with
         {
-            TargetId = "ecs-prod",
-            DesiredImage = "ghcr.io/honua/server:2026.12.0"
-        };
-        var plan = CreatePlan(packageId: "pkg-coord-legacy", resourceSemanticId: "parcels", newFieldName: "owner_email");
-        var current = await service.CreateAsync(container, plan, "production", "tester", null, null, null);
-        var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", plan.PackageId)!;
+            CoordinatedRelease = stored.CoordinatedRelease! with
+            {
+                ContainerOperationId = "deploy-1",
+                Container = stored.CoordinatedRelease.Container with { CurrentImage = "ghcr.io/honua/server:2026.11.0" }
+            }
+        });
+        var service = new CoordinatedReleaseControlService([(IWorkflowOperationStore)store]);
 
-        var legacyStore = new InMemoryWorkflowOperationStore();
-        await legacyStore.SetAsync(current with { OperationId = legacyId });
-        var legacyService = new CoordinatedReleaseControlService([(IWorkflowOperationStore)legacyStore]);
+        var reused = await service.CreateAsync(
+            EarlierContainer, CreatePlan(packageId: packageId), "production", "tester", null, null, null);
 
-        var found = await legacyService.GetByPackageIdAsync(plan.PackageId);
-        found.Should().NotBeNull();
-        found!.OperationId.Should().Be(legacyId);
-
-        var reused = await legacyService.CreateAsync(container, plan, "production", "tester", null, null, null);
-        reused.OperationId.Should().Be(legacyId);
-
-        var mismatched = CreatePlan(packageId: "pkg-coord-legacy", resourceSemanticId: "parcels", newFieldName: "owner_phone");
-        var act = async () => await legacyService.CreateAsync(container, mismatched, "production", "tester", null, null, null);
-        await act.Should().ThrowAsync<ResourceConflictException>();
+        reused.OperationId.Should().Be(stored.OperationId);
     }
+
+    private static CoordinatedReleaseContainerSpec EarlierContainer { get; } = new()
+    {
+        TargetId = "ecs-prod",
+        DesiredImage = "ghcr.io/honua/server:2026.12.0"
+    };
 
     [UnitTest]
     public async Task CoordinatedRelease_LegacyUnhashedOperationId_DifferentPackageWithSameNormalizedKey_ReturnsNull()

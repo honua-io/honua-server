@@ -147,9 +147,8 @@ internal sealed partial class MetadataReleaseControlService(
         string? idempotencyKey,
         string requestFingerprint)
     {
-        var existingFingerprint = existing.Audit.RequestFingerprint;
-        if (!string.IsNullOrWhiteSpace(existingFingerprint) &&
-            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal) &&
+        if ((string.Equals(existing.Audit.RequestFingerprint, requestFingerprint, StringComparison.Ordinal) ||
+             StoresTheSameRequest(existing, requestFingerprint)) &&
             string.Equals(existing.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal))
         {
             return;
@@ -158,6 +157,12 @@ internal sealed partial class MetadataReleaseControlService(
         throw new ResourceConflictException(
             $"Idempotency key '{existing.Audit.IdempotencyKey}' is already associated with a different metadata-release request.");
     }
+
+    // Builds can hash a request differently, so the stored request decides when the fingerprints differ.
+    private static bool StoresTheSameRequest(WorkflowOperationRecord existing, string requestFingerprint)
+        => existing.MetadataRelease?.ExecutionPlan is { } storedPlan &&
+            string.Equals(
+                CreateRequestFingerprint(storedPlan, existing.RootProvisioningOperationId), requestFingerprint, StringComparison.Ordinal);
 
     private static string CreateRequestFingerprint(MetadataReleaseExecutionPlan plan, string? rootProvisioningOperationId)
     {
