@@ -227,10 +227,11 @@ The second origin answers every request with an empty result, or a gRPC call wit
 control requests except `/faults`.
 
 Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
-byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
-`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged, and a path or
-a name that holds a secret is `[redacted]`. A response of the proxy has `status`, `upstreamStatus`, `outcome` and the
-`fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
+byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, `headerSha256` and `credentialIn`: which
+of path, query, header and body hold a configured secret. Values are never logged, and a path or a name that holds a
+secret is `[redacted]`. `headerSha256` has the SHA-256 of an `Idempotency-Key` as `idempotency-key`. A gRPC edit carries
+its key in the message, and that key is there in the same way, over HTTP/2 and over gRPC-Web. A response of the proxy
+has `status`, `upstreamStatus`, `outcome` and the `fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
 
 Not covered:
 

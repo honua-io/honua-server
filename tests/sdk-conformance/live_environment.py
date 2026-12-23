@@ -10,6 +10,7 @@ checks out of the normal test discovery, so they fail and never skip when nothin
 from __future__ import annotations
 
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -146,7 +147,8 @@ class LiveEnvironmentTests(unittest.TestCase):
 
     def test_a_grpc_edit_whose_reply_is_lost_is_applied_once_when_repeated(self):
         first_id = EXPECTED["layers"]["editable"]["firstRow"]["id"]
-        edit = [(2, EDITABLE_LAYER), (5, first_id), (8, f"live check {time.time()}")]
+        key = f"live check {time.time()}"
+        edit = [(2, EDITABLE_LAYER), (5, first_id), (8, key)]
         arm(kind="drop-response", match={"path": "/ApplyEdits$"})
         with self.assertRaises(grpc.RpcError) as raised:
             call("ApplyEdits", *edit)
@@ -155,6 +157,9 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(count(EDITABLE_LAYER), EXPECTED["layers"]["editable"]["count"] - 1)
         call("ApplyEdits", *edit)
         self.assertEqual(count(EDITABLE_LAYER), EXPECTED["layers"]["editable"]["count"] - 1)
+        hashes = [entry["headerSha256"] for entry in control("GET", "/log")
+                  if entry["event"] == "request" and entry["path"].endswith("/ApplyEdits")]
+        self.assertEqual(hashes, [{"idempotency-key": hashlib.sha256(key.encode()).hexdigest()}] * 2)
 
     def test_grpc_reads_pass_through_the_proxy_and_its_prefix(self):
         query_of_one_group = [(2, POINTS_LAYER), (3, "category = 'group-3'")]
