@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,7 @@ DATABASE = {"POSTGRES_USER": "honua", "POSTGRES_PASSWORD": "honua", "POSTGRES_DB
 SERVER_READY_SECONDS = 120
 HELPER_READY_SECONDS = 20
 LOCAL_ADDRESS = "127.0.0.1"
+SEEDED_LAYER = "/rest/services/sdk_conformance/FeatureServer/72001"
 
 
 class StartError(RuntimeError):
@@ -84,6 +86,10 @@ def run(*command: Any, **options: Any) -> str:
     return result.stdout.strip()
 
 
+def immutable_reference(image: str) -> str:
+    return run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
+
+
 def wait_until(ready: Callable[[], bool], seconds: float, what: str) -> None:
     deadline = time.monotonic() + seconds
     while not ready():
@@ -104,12 +110,34 @@ def docker_flags(name: str, values: dict[str, str]) -> list[str]:
     return [flag for key, value in values.items() for flag in (name, f"{key}={value}")]
 
 
+@dataclass(frozen=True)
+class Addresses:
+    """A free local port for every listener."""
+
+    ports: dict[str, int]
+
+    @classmethod
+    def choose(cls, server_port: int) -> Addresses:
+        free = ("grpc", "database", "proxy", "proxy-control", "second-origin", "second-origin-control")
+        return cls({"server": resolve_port(server_port), **{name: resolve_port(0) for name in free}})
+
+    def url(self, name: str) -> str:
+        return f"http://{LOCAL_ADDRESS}:{self.ports[name]}"
+
+    @property
+    def dsn(self) -> str:
+        return (f"host={LOCAL_ADDRESS} port={self.ports['database']} user={DATABASE['POSTGRES_USER']} "
+                f"password={DATABASE['POSTGRES_PASSWORD']} dbname={DATABASE['POSTGRES_DB']}")
+
+
 class ConformanceEnvironment:
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir
         self.resources_path = state_dir / "resources.json"
         self.name = f"sdk-conformance-{secrets.token_hex(4)}"
         self.resources: dict[str, Any] = {"containers": [], "network": None, "processes": {}}
+        self.api_key = secrets.token_urlsafe(24)
+        self.started = time.monotonic()
 
     def remember(self) -> None:
         self.resources_path.write_text(json.dumps(self.resources), encoding="utf-8")
@@ -144,28 +172,30 @@ class ConformanceEnvironment:
             raise StartError(f"PostGIS refused its extensions: {created.stderr.strip()}")
         return container
 
-    def start_server(self, image: str, settings: dict[str, str], port: int, grpc_port: int) -> None:
+    def start_server(self, image: str, settings: dict[str, str], addresses: Addresses) -> None:
         container = f"{self.name}-server"
         self.resources["containers"].append(container)
         self.remember()
         run("docker", "run", "--detach", "--name", container, "--network", self.name,
-            "--publish", f"{LOCAL_ADDRESS}:{port}:8080", "--publish", f"{LOCAL_ADDRESS}:{grpc_port}:8081",
+            "--publish", f"{LOCAL_ADDRESS}:{addresses.ports['server']}:8080",
+            "--publish", f"{LOCAL_ADDRESS}:{addresses.ports['grpc']}:8081",
             "--volume", f"{DEVELOPMENT_SETTINGS}:/app/{DEVELOPMENT_SETTINGS.name}:ro",
             *docker_flags("--env", settings), image)
         try:
             run(sys.executable, OWNED_SERVER, "wait", "--container", container, "--container-port", 8080,
-                "--url", f"http://{LOCAL_ADDRESS}:{port}/healthz/ready", "--body", "Ready", "--timeout", SERVER_READY_SECONDS)
+                "--url", f"{addresses.url('server')}/healthz/ready", "--body", "Ready", "--timeout", SERVER_READY_SECONDS)
         except StartError as error:
             logs = subprocess.run(["docker", "logs", "--tail", "40", container], text=True, capture_output=True)
             raise StartError(f"{error}\n{logs.stdout}{logs.stderr}") from None
 
-    def start_helper(self, script: str, credentials: list[str], control_url: str, *arguments: Any) -> None:
+    def start_helper(self, script: str, control_url: str, options: dict[str, Any]) -> None:
         """Start a process that outlives this one and this workflow step."""
         with (self.state_dir / f"{Path(script).stem}.out").open("w", encoding="utf-8") as output:
             process = subprocess.Popen(
-                [sys.executable, str(SUITE_DIR / "faults" / script), *map(str, arguments)],
+                [sys.executable, str(SUITE_DIR / "faults" / script),
+                 *(str(part) for option in options.items() for part in option)],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-                env={**os.environ, "CONFORMANCE_CREDENTIALS": json.dumps(credentials)})
+                env={**os.environ, "CONFORMANCE_CREDENTIALS": json.dumps([self.api_key])})
         self.resources["processes"][script] = process.pid
         self.remember()
 
@@ -185,72 +215,66 @@ class ConformanceEnvironment:
         path.chmod(0o755)
         return path
 
-    def start(self, tier: str, candidate_image: str, server_port: int) -> dict[str, Any]:
-        started = time.monotonic()
-        locked = locked_images()
-        image = candidate_reference(candidate_image) if candidate_image else locked["serverImage"]
-        database_image = locked["databaseImage"]
-        names = ("server", "grpc", "database", "proxy", "proxy-control", "second-origin", "second-origin-control")
-        ports = {name: resolve_port(server_port if name == "server" else 0) for name in names}
-        url = {name: f"http://{LOCAL_ADDRESS}:{port}" for name, port in ports.items()}
-        api_key = secrets.token_urlsafe(24)
-        dsn = (f"host={LOCAL_ADDRESS} port={ports['database']} user={DATABASE['POSTGRES_USER']} "
-               f"password={DATABASE['POSTGRES_PASSWORD']} dbname={DATABASE['POSTGRES_DB']}")
-        expected_path = self.state_dir / "expected.json"
-        proxy_log, second_origin_log = (self.state_dir / name for name in ("proxy.jsonl", "second-origin.jsonl"))
+    def start(self, tier: str, candidate_image: str, server_port: int) -> None:
+        image = candidate_reference(candidate_image) if candidate_image else locked_images()["serverImage"]
+        addresses = Addresses.choose(server_port)
         if os.environ.get("GITHUB_ACTIONS") == "true":
-            print(f"::add-mask::{api_key}")
+            print(f"::add-mask::{self.api_key}")
+        data_command = self.data_command(self.start_containers(image, addresses), addresses.dsn)
+        run(data_command, "seed", "--expected-out", self.state_dir / "expected.json")
+        self.report("seed")
+        self.start_helpers(addresses)
+        self.report("ready")
+        self.publish({"tier": tier, "serverImage": immutable_reference(image), **self.describe(addresses),
+                      "dataCommand": str(data_command), "readySeconds": round(time.monotonic() - self.started)})
 
+    def start_containers(self, image: str, addresses: Addresses) -> Path:
+        """Start the database and the server, and return the interpreter that can seed them."""
+        database_image = locked_images()["databaseImage"]
         with ThreadPoolExecutor() as pool:
-            pulls = [pool.submit(run, "docker", "pull", "--quiet", name) for name in (image, database_image)]
+            server_pull, database_pull = (
+                pool.submit(run, "docker", "pull", "--quiet", name) for name in (image, database_image))
             interpreter = pool.submit(self.install_seed_dependencies)
-            pulls[1].result()
-            database = self.start_database(database_image, ports["database"])
-            pulls[0].result()
-            self.report("images and database", started)
-            self.start_server(image, server_settings(url["proxy"], api_key, database), ports["server"], ports["grpc"])
-            self.report("server", started)
-            data_command = self.data_command(interpreter.result(), dsn)
-        run(data_command, "seed", "--expected-out", expected_path)
-        self.report("seed", started)
-        self.start_helper(
-            "second_origin.py", [api_key], url["second-origin-control"], "--port", ports["second-origin"],
-            "--control-port", ports["second-origin-control"], "--log", second_origin_log)
-        self.start_helper(
-            "proxy.py", [api_key], url["proxy-control"], "--port", ports["proxy"],
-            "--control-port", ports["proxy-control"], "--log", proxy_log, "--upstream", url["server"],
-            "--public-origin", url["proxy"], "--second-origin", url["second-origin"], "--path-prefix", PATH_PREFIX)
-        service_url = "/rest/services/sdk_conformance/FeatureServer"
-        wait_until(lambda: answers(f"{url['proxy']}{service_url}/72001/query?where=1%3D1&returnCountOnly=true&f=json"),
-                   HELPER_READY_SECONDS, "the seeded service behind the proxy")
-        with urlopen(Request(f"{url['proxy-control']}/log", method="DELETE"), timeout=5):
+            database_pull.result()
+            database = self.start_database(database_image, addresses.ports["database"])
+            server_pull.result()
+            self.report("images and database")
+            self.start_server(image, server_settings(addresses.url("proxy"), self.api_key, database), addresses)
+            self.report("server")
+            return interpreter.result()
+
+    def start_helpers(self, addresses: Addresses) -> None:
+        self.start_helper("second_origin.py", addresses.url("second-origin-control"), {
+            "--port": addresses.ports["second-origin"], "--control-port": addresses.ports["second-origin-control"],
+            "--log": self.state_dir / "second-origin.jsonl"})
+        self.start_helper("proxy.py", addresses.url("proxy-control"), {
+            "--port": addresses.ports["proxy"], "--control-port": addresses.ports["proxy-control"],
+            "--log": self.state_dir / "proxy.jsonl", "--upstream": addresses.url("server"),
+            "--public-origin": addresses.url("proxy"), "--second-origin": addresses.url("second-origin"),
+            "--path-prefix": PATH_PREFIX})
+        seeded = f"{addresses.url('proxy')}{SEEDED_LAYER}/query?where=1%3D1&returnCountOnly=true&f=json"
+        wait_until(lambda: answers(seeded), HELPER_READY_SECONDS, "the seeded service behind the proxy")
+        with urlopen(Request(f"{addresses.url('proxy-control')}/log", method="DELETE"), timeout=5):
             pass
-        self.report("ready", started)
 
-        environment = {
-            "tier": tier,
-            "serverImage": run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image),
-            "serverUrl": url["server"],
-            "grpcUrl": url["grpc"],
-            "proxyUrl": url["proxy"],
-            "prefixedUrl": url["proxy"] + PATH_PREFIX,
-            "proxyControlUrl": url["proxy-control"],
-            "secondOriginUrl": url["second-origin"],
-            "secondOriginControlUrl": url["second-origin-control"],
-            "apiKey": api_key,
-            "expectedPath": str(expected_path),
+    def describe(self, addresses: Addresses) -> dict[str, Any]:
+        return {
+            "serverUrl": addresses.url("server"),
+            "grpcUrl": addresses.url("grpc"),
+            "proxyUrl": addresses.url("proxy"),
+            "prefixedUrl": addresses.url("proxy") + PATH_PREFIX,
+            "proxyControlUrl": addresses.url("proxy-control"),
+            "secondOriginUrl": addresses.url("second-origin"),
+            "secondOriginControlUrl": addresses.url("second-origin-control"),
+            "apiKey": self.api_key,
+            "expectedPath": str(self.state_dir / "expected.json"),
             "scenariosPath": str(SUITE_DIR / "scenarios.v1.json"),
-            "proxyLogPath": str(proxy_log),
-            "secondOriginLogPath": str(second_origin_log),
-            "dataCommand": str(data_command),
-            "readySeconds": round(time.monotonic() - started),
+            "proxyLogPath": str(self.state_dir / "proxy.jsonl"),
+            "secondOriginLogPath": str(self.state_dir / "second-origin.jsonl"),
         }
-        self.publish(environment)
-        return environment
 
-    @staticmethod
-    def report(stage: str, started: float) -> None:
-        print(f"{stage}: {time.monotonic() - started:.1f} s", flush=True)
+    def report(self, stage: str) -> None:
+        print(f"{stage}: {time.monotonic() - self.started:.1f} s", flush=True)
 
     def publish(self, environment: dict[str, Any]) -> None:
         path = self.state_dir / "environment.json"

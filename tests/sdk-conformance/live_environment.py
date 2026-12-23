@@ -31,8 +31,8 @@ def setUpModule() -> None:
     EXPECTED = json.loads(Path(ENVIRONMENT["expectedPath"]).read_text(encoding="utf-8"))
 
 
-def fetch(url, form=None, method=None, body=None):
-    request = Request(url, data=urlencode(form).encode() if form else body, method=method,
+def fetch(url, body=None, method=None):
+    request = Request(url, data=body, method=method,
                       headers={"X-API-Key": ENVIRONMENT["apiKey"]})
     with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         return response.read()
@@ -48,15 +48,18 @@ def count(layer, base="proxyUrl", where="1=1"):
 
 
 def operation(path, **form):
-    document = json.loads(fetch(f"{ENVIRONMENT['proxyUrl']}{SERVICE}/{path}", {"f": "json", **form}))
+    document = json.loads(fetch(f"{ENVIRONMENT['proxyUrl']}{SERVICE}/{path}", urlencode({"f": "json", **form}).encode()))
     if "error" in document:
         raise AssertionError(f"{path}: {document['error']}")
     return document
 
 
-def control(method, path, document=None, base="proxyControlUrl"):
-    body = None if document is None else json.dumps(document).encode()
-    return json.loads(fetch(ENVIRONMENT[base] + path, method=method, body=body))
+def control(method, path, base="proxyControlUrl"):
+    return json.loads(fetch(ENVIRONMENT[base] + path, method=method))
+
+
+def arm(**fault):
+    fetch(ENVIRONMENT["proxyControlUrl"] + "/faults", json.dumps(fault).encode())
 
 
 def change_data(command):
@@ -96,7 +99,7 @@ class LiveEnvironmentTests(unittest.TestCase):
         replica = operation("createReplica", replicaName="live-check", layers=REPLICA_LAYER, syncModel="perLayer")
         self.assertEqual(len(replica["layers"][0]["features"]), EXPECTED["layers"]["replica"]["count"])
         change_data("server-edit")
-        control("POST", "/faults", {"kind": "drop-response", "match": {"path": "/synchronizeReplica$"}})
+        arm(kind="drop-response", match={"path": "/synchronizeReplica$"})
 
         def synchronize():
             return operation("synchronizeReplica", replicaID=replica["replicaID"], syncDirection="download",
@@ -112,7 +115,7 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(len(self.fired("response-dropped")), 1)
 
     def test_an_edit_whose_reply_is_lost_leaves_exactly_one_row(self):
-        control("POST", "/faults", {"kind": "drop-response", "match": {"path": "/applyEdits$"}})
+        arm(kind="drop-response", match={"path": "/applyEdits$"})
         with self.assertRaises((ConnectionError, http.client.HTTPException, OSError)):
             add_row("lost reply")
         self.assertEqual(count(EDITABLE_LAYER, where="name = 'lost reply'"), 1)
@@ -128,7 +131,7 @@ class LiveEnvironmentTests(unittest.TestCase):
         following = next_link("prefixedUrl")
         self.assertTrue(following.startswith(ENVIRONMENT["prefixedUrl"] + "/"), following)
         self.assertEqual(len(json.loads(fetch(following))["features"]), 5)
-        control("POST", "/faults", {"kind": "next-link"})
+        arm(kind="next-link")
         away = next_link("proxyUrl")
         self.assertTrue(away.startswith(ENVIRONMENT["secondOriginUrl"] + "/"), away)
         fetch(away)
@@ -136,8 +139,7 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual([entry["credentialIn"] for entry in requests], [["header"]])
 
     def test_a_feature_stream_is_cut_after_the_set_number_of_changes(self):
-        control("POST", "/faults", {"kind": "cut", "afterEvents": 2, "eventText": "event: feature-change",
-                                    "match": {"path": "/streaming/features$"}})
+        arm(kind="cut", afterEvents=2, eventText="event: feature-change", match={"path": "/streaming/features$"})
         url = f"{ENVIRONMENT['proxyUrl']}/api/v1/streaming/features?serviceId=sdk_conformance&layers={EDITABLE_LAYER}"
         request = Request(url, headers={"Accept": "text/event-stream", "X-API-Key": ENVIRONMENT["apiKey"]})
         with urlopen(request, timeout=TIMEOUT_SECONDS) as stream:
