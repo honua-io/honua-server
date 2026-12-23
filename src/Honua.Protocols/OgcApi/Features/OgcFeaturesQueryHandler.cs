@@ -1381,6 +1381,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             httpContext.Response.ContentType = _outputFormat;
             httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(_crsUri);
+            SignalOffsetCap(httpContext.Response, new ItemsPagingState { Limit = _effectiveLimit, Offset = _effectiveOffset, MaxOffset = _maxOffset, HasMoreResults = _numberMatched is long total && (long)_effectiveOffset + _effectiveLimit < total, NextCursor = CanUseKeysetCursor ? 0 : null, AfterCursor = AfterCursor });
             // OGC-NumberMatched is a non-standard header; numberMatched is written
             // into the FeatureCollection JSON body by StreamFeatureCollectionAsync,
             // which is the spec-compliant location (OGC 17-069r4 §7.14.4).
@@ -1530,7 +1531,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             await OgcResponseFormatter.StreamGmlFeatureCollectionAsync(
                 buffered,
                 httpContext.Response.BodyWriter,
-                _numberMatched ?? 0,
+                _numberMatched,
                 DateTimeOffset.UtcNow,
                 _gmlApplicationSchemaUrl,
                 _crsUri,

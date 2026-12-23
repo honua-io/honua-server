@@ -169,6 +169,54 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
         parameters.Keys.Should().Contain(["ids", "properties", "sortby"]);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_StreamingGmlCursorAndSortedJsonCap_PreserveHeaderAndOmitNumberMatched()
+    {
+        var insertedIds = new List<long>();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        try
+        {
+            await using (var insert = connection.CreateCommand())
+            {
+                insert.CommandText = """
+                    INSERT INTO features (layer_id, geometry, attributes)
+                    SELECT 0, NULL, jsonb_build_object('name', 'stream-row-' || g)
+                    FROM generate_series(1, 205) AS g
+                    RETURNING objectid;
+                    """;
+                await using var reader = await insert.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    insertedIds.Add(reader.GetInt64(0));
+                }
+            }
+
+            var gmlResponse = await _fixture.Client.GetAsync(
+                $"/ogc/features/collections/{TestLayerId}/items?f=gml&limit=201&cursor=1");
+            var gmlBody = await gmlResponse.Content.ReadAsStringAsync();
+            gmlResponse.StatusCode.Should().Be(HttpStatusCode.OK, gmlBody);
+            gmlBody.Should().NotContain("numberMatched=");
+
+            var jsonResponse = await _fixture.Client.GetAsync(
+                $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1&sortby=name");
+            jsonResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            jsonResponse.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();
+            values!.Single().Should().Contain("Limits:Query:MaxOffset=1");
+        }
+        finally
+        {
+            if (insertedIds.Count > 0)
+            {
+                await using var delete = connection.CreateCommand();
+                delete.CommandText = "DELETE FROM features WHERE layer_id = 0 AND objectid = ANY(@ids);";
+                delete.Parameters.AddWithValue("ids", insertedIds.ToArray());
+                await delete.ExecuteNonQueryAsync();
+            }
+        }
+    }
+
     private async Task<string[]> GetReturnedFeatureIdsAsync(string requestUri)
     {
         var response = await _fixture.Client.GetAsync(requestUri);
