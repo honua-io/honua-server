@@ -3,6 +3,11 @@ name: OGC API Maps Conformance Tests
 on:
   workflow_dispatch:
     inputs:
+      server_image:
+        description: Optional immutable GHCR server image digest to test
+        required: false
+        type: string
+        default: ''
       source_sha:
         description: Optional 40-character lowercase commit SHA to test
         required: false
@@ -11,6 +16,10 @@ on:
 
   workflow_call:
     inputs:
+      server_image:
+        required: false
+        type: string
+        default: ''
       source_sha:
         required: false
         type: string
@@ -55,16 +64,55 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$REQUESTED_SOURCE_SHA"
 
+      - name: Pull and verify exact candidate image
+        if: inputs.server_image != ''
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/conformance/cite/pull-candidate-image.sh
+
+      - name: Set up Node.js
+        if: inputs.server_image != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.x'
+          cache: npm
+          cache-dependency-path: scripts/conformance/ogcapi/package-lock.json
+
+      - name: Install OGC validator dependencies
+        if: inputs.server_image != ''
+        run: npm ci --prefix scripts/conformance/ogcapi
+
+      - name: Run OGC API - Maps candidate image gate
+        id: run-candidate-maps
+        if: inputs.server_image != ''
+        env:
+          HONUA_CONFORMANCE_SOURCE_SHA: ${{ inputs.source_sha }}
+          HONUA_CONFORMANCE_SERVER_IMAGE: honua-server:latest
+          HONUA_CONFORMANCE_RESULTS_DIR: ogc-maps-results/candidate-image
+          HONUA_CITE_TESTED_GIT_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+        run: |
+          set +e
+          timeout 1800 bash scripts/conformance/ogcapi/run-building-block-conformance.sh --validator maps
+          test_exit_code=$?
+          set -e
+          echo "exit_code=$test_exit_code" >> "$GITHUB_OUTPUT"
+        continue-on-error: true
+
       - name: Setup .NET
+        if: inputs.server_image == ''
         uses: ./.github/actions/setup-dotnet-ci
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore dependencies
+        if: inputs.server_image == ''
         run: dotnet restore tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj
 
       - name: Run OGC API - Maps conformance tests
         id: run-tests
+        if: inputs.server_image == ''
         run: |
           set +e
           timeout 1800 ./scripts/conformance/ogc/run-ogc-maps-conformance-tests.sh --configuration Release --verbose
@@ -75,7 +123,7 @@ jobs:
 
       - name: Parse results
         id: parse-results
-        if: always()
+        if: always() && inputs.server_image == ''
         run: |
           if [[ ! -f ogc-maps-results/ogc-maps-summary.md ]]; then
             echo "results_available=false" >> "$GITHUB_OUTPUT"
@@ -137,6 +185,9 @@ jobs:
       - name: Fail on conformance issues
         if: always()
         env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          CANDIDATE_IMAGE_EXIT_CODE: ${{ steps.run-candidate-maps.outputs.exit_code }}
+          CANDIDATE_STATUS_FILE: ogc-maps-results/candidate-image/validator-status.tsv
           RUN_EXIT_CODE: ${{ steps.run-tests.outputs.exit_code }}
           RESULTS_AVAILABLE: ${{ steps.parse-results.outputs.results_available }}
           TOTAL_TESTS: ${{ steps.parse-results.outputs.total_tests }}
@@ -145,6 +196,26 @@ jobs:
           SKIPPED_TESTS: ${{ steps.parse-results.outputs.skipped_tests }}
         run: |
           set -euo pipefail
+          if [[ -n "${SERVER_IMAGE:-}" ]]; then
+            if [[ "${CANDIDATE_IMAGE_EXIT_CODE:-}" == "124" ]]; then
+              echo "OGC API - Maps candidate image gate timed out after 30 minutes" >&2
+              exit 1
+            elif [[ ! "${CANDIDATE_IMAGE_EXIT_CODE:-}" =~ ^[0-9]+$ || "${CANDIDATE_IMAGE_EXIT_CODE:-}" != "0" ]]; then
+              echo "OGC API - Maps candidate image gate failed with exit code: ${CANDIDATE_IMAGE_EXIT_CODE:-missing}" >&2
+              exit 1
+            fi
+            if [[ ! -f "${CANDIDATE_STATUS_FILE:-}" ]]; then
+              echo "OGC API - Maps candidate image validator status file is missing" >&2
+              exit 1
+            fi
+            if ! awk -F '\t' '$1 == "maps" && $2 == "0" { found = 1 } END { exit !found }' "${CANDIDATE_STATUS_FILE}"; then
+              echo "OGC API - Maps candidate image validator did not record a passing status" >&2
+              exit 1
+            fi
+            echo "OGC API - Maps candidate image gate passed"
+            exit 0
+          fi
+
           if [[ "$RUN_EXIT_CODE" == "124" ]]; then
             echo "OGC API - Maps conformance tests timed out after 30 minutes" >&2
             exit 1
