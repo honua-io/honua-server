@@ -105,7 +105,7 @@ public sealed class GdalNoDataTests
     }
 
     [UnitTest]
-    public async Task MapAlgebra_SourceWithStringNaNNoData_PropagatesNaNWithoutFallbackProbe()
+    public async Task MapAlgebra_SourceWithStringNaNNoData_UsesFiniteFallbackProbe()
     {
         var runner = BuildNaNCalcRunner();
         var scratch = GdalCli.NewScratch(ScratchSuite);
@@ -121,16 +121,121 @@ public sealed class GdalNoDataTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Should().NotContain(i => i.Tool == "python3");
+            runner.Invocations.Should().Contain(i => i.Tool == "python3");
             var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
-            calcArgs.Should().Contain("--NoDataValue=NaN");
-            calcArgs.Should().Contain(a => a.Contains("nan=nan,posinf=nan,neginf=nan", StringComparison.Ordinal));
+            calcArgs.Should().Contain("--NoDataValue=-3.4028234663852886e+38");
+            calcArgs.Should().NotContain("--NoDataValue=NaN");
+            calcArgs.Should().Contain(a => a.Contains("nan=-3.4028234663852886e+38", StringComparison.Ordinal));
         }
         finally
         {
             GdalCli.CleanupScratch(scratch);
         }
     }
+
+    [UnitTest]
+    public async Task Reclassify_SourceWithStringNaNNoData_UsesFiniteFallbackAndPreservesNaNMask()
+    {
+        var runner = BuildNaNCalcRunner();
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var executor = new GdalRasterReclassifyJobExecutor(
+                runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterReclassifyJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                GdalRasterReclassifyJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("float-dem")),
+                ("remap", "0..10:1"),
+                ("defaultValue", "0"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Should().Contain(i => i.Tool == "python3");
+            var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
+            calcArgs.Should().Contain("--NoDataValue=-3.4028234663852886e+38");
+            calcArgs.Should().NotContain("--NoDataValue=NaN");
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-3.4028234663852886e+38,", StringComparison.Ordinal));
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Reclassify_SourceWithStringNaNNoDataAndExplicitNoData_PreservesNaNMask()
+    {
+        var runner = BuildNaNCalcRunner();
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var executor = new GdalRasterReclassifyJobExecutor(
+                runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterReclassifyJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                GdalRasterReclassifyJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("float-dem")),
+                ("remap", "0..10:1"),
+                ("defaultValue", "0"),
+                ("noData", "-9999"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
+            calcArgs.Should().Contain("--NoDataValue=-9999");
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-9999,", StringComparison.Ordinal));
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task SpectralIndex_SourceWithNaNOrSecondaryBandNoData_UsesFiniteNoDataValue()
+    {
+        var runner = BuildSecondaryBandNoDataRunner();
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var executor = new GdalRasterSpectralIndexJobExecutor(
+                runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterSpectralIndexJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                GdalRasterSpectralIndexJobExecutor.HandledProcessId,
+                ("index", "NDVI"),
+                ("nir", GdalCli.RasterBase64("nir")),
+                ("red", GdalCli.RasterBase64("red")));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
+            calcArgs.Should().NotContain("--NoDataValue=NaN");
+            calcArgs.Should().Contain(a => a.StartsWith("--NoDataValue=", StringComparison.Ordinal));
+            calcArgs.Should().NotContain(a => a.Contains("nan=numpy.nan", StringComparison.Ordinal));
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    private static FakeGdalCommandRunner BuildSecondaryBandNoDataRunner() => new((tool, args, _) =>
+    {
+        if (tool == "gdalinfo")
+        {
+            var noData = args[^1].EndsWith("nir.tif", StringComparison.Ordinal) ? "null" : "-9999";
+            return new GdalCommandResult
+            {
+                ExitCode = 0,
+                StandardOutput = $$"""{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":{{noData}}}]}""",
+            };
+        }
+
+        File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("ndvi-tif"));
+        return new GdalCommandResult { ExitCode = 0 };
+    });
 
     private static FakeGdalCommandRunner BuildNaNCalcRunner() => new((tool, args, _) =>
     {
@@ -140,6 +245,15 @@ public sealed class GdalNoDataTests
             {
                 ExitCode = 0,
                 StandardOutput = """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":"NaN"}]}""",
+            };
+        }
+
+        if (tool == "python3")
+        {
+            return new GdalCommandResult
+            {
+                ExitCode = 0,
+                StandardOutput = "-3.4028234663852886e+38\n",
             };
         }
 

@@ -48,7 +48,9 @@ internal static class AwsAlertDeliveryServiceCollectionExtensions
                 new AwsSnsTopicSubscriptionReader(
                     provider.GetRequiredService<IAmazonSimpleNotificationService>().GetTopicAttributesAsync,
                     topicArn));
-            services.AddSingleton<IAlertDeliverySink, AwsSnsAlertDeliverySink>();
+            services.AddSingleton<AwsSnsAlertDeliverySink>();
+            services.AddSingleton<IAlertDeliverySink>(static sp => sp.GetRequiredService<AwsSnsAlertDeliverySink>());
+            services.AddSingleton<IAlertDeliverySelfCheck>(static sp => sp.GetRequiredService<AwsSnsAlertDeliverySink>());
         }
         else
         {
@@ -74,7 +76,9 @@ internal static class AwsAlertDeliveryServiceCollectionExtensions
 
                 return new AwsSqsPublisher(new AmazonSQSClient(config));
             });
-            services.AddSingleton<IAlertDeliverySink, AwsSqsAlertDeliverySink>();
+            services.AddSingleton<AwsSqsAlertDeliverySink>();
+            services.AddSingleton<IAlertDeliverySink>(static sp => sp.GetRequiredService<AwsSqsAlertDeliverySink>());
+            services.AddSingleton<IAlertDeliverySelfCheck>(static sp => sp.GetRequiredService<AwsSqsAlertDeliverySink>());
         }
         else
         {

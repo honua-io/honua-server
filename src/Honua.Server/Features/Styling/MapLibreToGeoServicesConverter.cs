@@ -28,26 +28,21 @@ internal static partial class MapLibreToGeoServicesConverter
             var root = document.RootElement;
 
             if (!root.TryGetProperty("layers", out var layersElement)
-                || layersElement.ValueKind != JsonValueKind.Array
-                || !TrySelectLayers(layersElement, layer, out var primaryLayer, out var outlineLayer))
+                || layersElement.ValueKind != JsonValueKind.Array)
             {
                 return DrawingInfoConversion.Default(layer);
             }
 
-            JsonElement? metadata = root.TryGetProperty("metadata", out var metadataElement)
-                ? metadataElement
-                : null;
+            var downgrades = CollectInitialDowngrades(layersElement);
+            if (!TrySelectLayers(layersElement, layer, out var primaryLayer, out var outlineLayer))
+            {
+                return new DrawingInfoConversion(StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultDrawingInfo(layer)), downgrades);
+            }
 
-            var downgrades = new List<UnsupportedSymbolizerInfo>();
+            JsonElement? metadata = root.TryGetProperty("metadata", out var metadataElement) ? metadataElement : null;
             var foldedLayer = FoldFilteredLayers(new FilteredLayerScan(layersElement, primaryLayer, layer), downgrades);
             RecordUnrepresentableColor(foldedLayer.Layer, layer, downgrades);
-            var target = new DrawingInfoBuildTarget
-            {
-                FoldedLayer = foldedLayer,
-                OutlineLayer = outlineLayer,
-                Layer = layer,
-                Metadata = metadata
-            };
+            var target = new DrawingInfoBuildTarget { FoldedLayer = foldedLayer, OutlineLayer = outlineLayer, Layer = layer, Metadata = metadata };
             return new DrawingInfoConversion(BuildDrawingInfoWithClassSymbology(target, downgrades), downgrades);
         }
         catch (JsonException)
@@ -1331,7 +1326,10 @@ internal static partial class MapLibreToGeoServicesConverter
                 continue;
             }
 
-            stops.Add(new MatchStop(ConvertValue(items[i]), color));
+            if (!TryAppendMatchStops(items[i], color, stops))
+            {
+                return false;
+            }
         }
 
         if (StyleJsonUtilities.TryParseMapLibreColor(items[^1], out var fallback))

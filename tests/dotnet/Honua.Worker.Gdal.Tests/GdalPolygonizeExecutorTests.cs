@@ -8,6 +8,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -180,6 +181,42 @@ public sealed class GdalPolygonizeExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Failed);
             result.ErrorMessage.Should().Contain("connectedness");
             runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [InlineData("Float32")]
+    [InlineData("Float64")]
+    [InlineData("CInt16")]
+    public async Task Polygonize_NonIntegerBand_RejectsBeforePolygonize(string bandType)
+    {
+        var runner = new FakeGdalCommandRunner((tool, _, _) =>
+            tool == "gdalinfo"
+                ? new GdalCommandResult
+                {
+                    ExitCode = 0,
+                    StandardOutput = $$"""{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"{{bandType}}","block":[16,16]}]}""",
+                }
+                : throw new InvalidOperationException("gdal_polygonize.py must not run for non-integer bands"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalPolygonizeJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("fake-raster")),
+                ("band", "1"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.ErrorMessage.Should().Contain(bandType).And.Contain("integer");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdal_polygonize.py");
         }
         finally
         {

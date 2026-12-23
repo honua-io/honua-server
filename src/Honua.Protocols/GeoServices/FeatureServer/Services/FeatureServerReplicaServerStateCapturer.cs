@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
@@ -13,17 +14,17 @@ internal sealed class FeatureServerReplicaServerStateCapturer : IReplicaServerSt
 {
     private readonly IFeatureReader _featureReader;
     private readonly IFilterExpressionService _filterExpressionService;
-    private readonly IReadOnlyDictionary<int, MetadataV2Object> _resourcesByPublicLayerId;
+    private readonly IReadOnlyDictionary<int, (MetadataV2Object Resource, MetadataV2Layer? Publication)> _layersByPublicLayerId;
 
     public FeatureServerReplicaServerStateCapturer(
         IFeatureReader featureReader,
         IFilterExpressionService filterExpressionService,
-        IReadOnlyDictionary<int, MetadataV2Object> resourcesByPublicLayerId)
+        IReadOnlyDictionary<int, (MetadataV2Object Resource, MetadataV2Layer? Publication)> layersByPublicLayerId)
     {
         _featureReader = featureReader ?? throw new ArgumentNullException(nameof(featureReader));
         _filterExpressionService = filterExpressionService ?? throw new ArgumentNullException(nameof(filterExpressionService));
-        _resourcesByPublicLayerId = resourcesByPublicLayerId
-            ?? throw new ArgumentNullException(nameof(resourcesByPublicLayerId));
+        _layersByPublicLayerId = layersByPublicLayerId
+            ?? throw new ArgumentNullException(nameof(layersByPublicLayerId));
     }
 
     public async Task<IReadOnlyDictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture>> CaptureAsync(
@@ -85,21 +86,22 @@ internal sealed class FeatureServerReplicaServerStateCapturer : IReplicaServerSt
         return tokens;
     }
 
-    private Task<Feature?> ResolveAsync(
+    private async Task<Feature?> ResolveAsync(
         ReplicaConflictCaptureTarget target,
         CancellationToken cancellationToken)
     {
-        if (!_resourcesByPublicLayerId.TryGetValue(target.PublicLayerId, out var resource))
+        if (!_layersByPublicLayerId.TryGetValue(target.PublicLayerId, out var layer))
         {
-            return Task.FromResult<Feature?>(null);
+            return null;
         }
 
-        return GeoServicesFeatureObjectIdResolver.ResolveAsync(
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
+        return await GeoServicesFeatureObjectIdResolver.ResolveAsync(
             _featureReader,
             _filterExpressionService,
-            resource,
+            layer.Resource,
             target.StorageLayerId,
             target.ObjectId,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 }

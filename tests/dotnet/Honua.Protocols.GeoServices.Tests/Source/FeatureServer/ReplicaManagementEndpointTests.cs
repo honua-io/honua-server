@@ -14,7 +14,10 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
@@ -39,27 +42,9 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
     private static string DetailPath(string serviceId, string replicaId) =>
         $"/api/v1/admin/services/{serviceId}/replicas/{replicaId}";
 
-    private async Task<string> CreateReplicaAsync(string replicaName)
-    {
-        var payload = JsonSerializer.Serialize(new
-        {
-            replicaName,
-            layers = "0",
-            syncModel = "perReplica",
-            f = "json"
-        });
+    private Task<string> CreateReplicaAsync(string replicaName)
+        => CreateReplicaAsync(_fixture, replicaName);
 
-        using var requestContent = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/createReplica",
-            requestContent);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-        return document.RootElement.GetProperty("replicaID").GetString()!;
-    }
 
     private static async Task<ApiResponse<ReplicaManagementListResponse>?> ReadListAsync(HttpResponseMessage response)
     {
@@ -108,6 +93,44 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
         match.ServiceId.Should().Be(WebAppFixture.TestServiceId);
         match.SyncModel.Should().Be("perReplica");
         match.LayerIds.Should().Contain(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ListReplicas)]
+    [Operation(Operations.ReplicaInfo)]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/replicas")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas")]
+    [Endpoint("GET /api/v1/admin/services/{serviceId}/replicas/{replicaId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas/{replicaId}")]
+    public async Task Replica_CreatedThroughTheServicesNameOrId_IsFoundThroughEither()
+    {
+        var resolved = await _fixture.GetService<IResourceValidator>()
+            .ValidateServiceV2Async(WebAppFixture.TestServiceId, MetadataV2ServiceProtocols.FeatureServer);
+        string[] addresses = [resolved.Resource!.Metadata.Id, resolved.Resource.Metadata.Name];
+        addresses.Should().OnlyHaveUniqueItems();
+        var replicaIds = new List<string>();
+        foreach (var address in addresses)
+        {
+            replicaIds.Add(await CreateReplicaAsync(_fixture, $"through-{address}", address));
+        }
+
+        foreach (var address in addresses)
+        {
+            (await ReadAsync(ListPath(address))).Should().ContainAll(replicaIds);
+            (await ReadAsync($"/rest/services/{address}/FeatureServer/replicas?f=json")).Should().ContainAll(replicaIds);
+            foreach (var replicaId in replicaIds)
+            {
+                (await ReadAsync(DetailPath(address, replicaId))).Should().Contain("through-");
+                (await ReadAsync($"/rest/services/{address}/FeatureServer/replicas/{replicaId}?f=json")).Should().Contain("through-");
+            }
+        }
+    }
+
+    private async Task<string> ReadAsync(string path)
+    {
+        using var response = await _fixture.Client.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await response.Content.ReadAsStringAsync();
     }
 
     [IntegrationTest]
@@ -272,7 +295,8 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
         return fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
     }
 
-    private static async Task<string> CreateReplicaAsync(WebAppFixture fixture, string replicaName)
+    private static async Task<string> CreateReplicaAsync(
+        WebAppFixture fixture, string replicaName, string serviceId = WebAppFixture.TestServiceId)
     {
         var payload = JsonSerializer.Serialize(new
         {
@@ -284,7 +308,7 @@ public sealed class ReplicaManagementEndpointTests : IAsyncLifetime
 
         using var requestContent = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await fixture.CreateAdminClient().PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/createReplica",
+            $"/rest/services/{serviceId}/FeatureServer/createReplica",
             requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

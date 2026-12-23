@@ -98,6 +98,12 @@ internal sealed partial class StreamingFileImportService
             var result = await command.ExecuteScalarAsync(cancellationToken);
             return result is bool transformed && transformed;
         }
+        catch (PostgresException ex) when (
+            ex.SqlState == PostgresErrorCodes.InternalError
+            && ex.MessageText.Contains("Point outside of projection domain", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
         catch (PostgresException)
         {
             return false;

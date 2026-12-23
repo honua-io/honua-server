@@ -27,6 +27,8 @@ public static class I3sAttributeBufferBuilder
 
     public const int HeaderBytes = 8;
 
+    public const int Oid32HeaderBytes = 4;
+
     public const int Oid32ValueBytes = 4;
 
     public static byte[]? Build(I3sTranscodedGeometry geometry, I3sAttributeStorageInfo field)
@@ -129,13 +131,12 @@ public static class I3sAttributeBufferBuilder
 
     private static byte[] PackOid32(int[] ids)
     {
-        var buffer = new byte[HeaderBytes + (ids.Length * Oid32ValueBytes)];
+        var buffer = new byte[Oid32HeaderBytes + (ids.Length * Oid32ValueBytes)];
         var span = buffer.AsSpan();
 
         BinaryPrimitives.WriteUInt32LittleEndian(span[..4], (uint)ids.Length);
-        // span[4..8] reserved (zero) for 8-byte value-array alignment.
 
-        var offset = HeaderBytes;
+        var offset = Oid32HeaderBytes;
         foreach (var id in ids)
         {
             BinaryPrimitives.WriteInt32LittleEndian(span.Slice(offset, Oid32ValueBytes), id);

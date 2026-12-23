@@ -171,6 +171,35 @@ public sealed class GeometryExecutorSupportTests
     }
 
     [UnitTest]
+    public void SinkFeatureEncoder_WriteAttribute_SerializesNestedObjectsArraysAndBytes()
+    {
+        var nested = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tags"] = new object?[] { "a", 2L, double.NaN },
+            ["meta"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["active"] = true },
+        };
+
+        SerializeAttribute(nested, NonFiniteMode.AsNull)
+            .Should().Be("{\"v\":{\"tags\":[\"a\",2,null],\"meta\":{\"active\":true}}}");
+        SerializeAttribute(nested, NonFiniteMode.AsString)
+            .Should().Be("{\"v\":{\"tags\":[\"a\",2,\"NaN\"],\"meta\":{\"active\":true}}}");
+        SerializeAttribute(new[] { 0.1f }, NonFiniteMode.AsNull).Should().Be("{\"v\":[0.1]}");
+        SerializeAttribute(new byte[] { 1, 2, 3 }, NonFiniteMode.AsNull)
+            .Should().Be("{\"v\":\"AQID\"}");
+    }
+
+    [UnitTheory]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId)]
+    [InlineData("source.ogc-features")]
+    [InlineData("source.wfs")]
+    public void BuiltInProcessCatalog_RemoteSources_DeclareMaxPages(string processId)
+    {
+        var definition = new Honua.Geoprocessing.BuiltInProcessCatalog().GetProcess(processId);
+        definition.Should().NotBeNull();
+        definition!.Parameters.Should().Contain(p => p.Name == "maxPages" && p.DefaultValue == "1000");
+    }
+
+    [UnitTest]
     public void SinkFeatureEncoder_Identifier_AcceptsValidAndRejectsInvalid()
     {
         SinkFeatureEncoder.Identifier("valid_table_1").Should().Be("valid_table_1");

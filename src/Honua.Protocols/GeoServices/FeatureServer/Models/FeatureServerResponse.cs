@@ -58,7 +58,7 @@ public sealed class FeatureServerResponse
 
     public GeoServicesFieldInfo[] Fields { get; init; } = [];
 
-    public ServiceRelationshipSummary[] Relationships { get; init; } = [];
+    public ServiceRelationshipSummary[]? Relationships { get; init; } = [];
 
     public bool SupportsRelationshipsResource { get; init; }
 

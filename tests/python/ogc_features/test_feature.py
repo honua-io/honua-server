@@ -12,6 +12,19 @@ import httpx
 from shapely.geometry import shape
 
 
+def _first_feature_id(http_client: httpx.Client, collection_id: str):
+    items_response = http_client.get(
+        f"/ogc/features/collections/{collection_id}/items",
+        params={"limit": 1},
+    )
+    assert items_response.status_code == 200, items_response.text
+    features = items_response.json().get("features", [])
+    assert features, f"No features available in collection {collection_id}"
+    feature_id = features[0].get("id")
+    assert feature_id is not None, f"First feature has no ID: {features[0]}"
+    return feature_id
+
+
 class TestSingleFeature:
     """Tests for single feature retrieval."""
 
@@ -21,29 +34,11 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature retrieval should return 200 for valid ID."""
-        # First get an item to find a valid feature ID
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available to test")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -51,33 +46,15 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature should return a GeoJSON Feature (not FeatureCollection)."""
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert data.get("type") == "Feature"
-            assert "geometry" in data
-            assert "properties" in data
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data.get("type") == "Feature"
+        assert "geometry" in data
+        assert "properties" in data
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -85,32 +62,14 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature should contain its ID."""
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-
-        if response.status_code == 200:
-            data = response.json()
-            assert "id" in data
-            assert str(data["id"]) == str(feature_id)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert "id" in data
+        assert str(data["id"]) == str(feature_id)
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -118,33 +77,15 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature should contain navigation links."""
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-
-        if response.status_code == 200:
-            data = response.json()
-            # Links may be in the feature or in a wrapper
-            # OGC spec allows links in feature properties or at root
-            assert isinstance(data, dict)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        links = data.get("links")
+        assert isinstance(links, list) and links, data
+        assert all(isinstance(link, dict) and link.get("href") and link.get("rel") for link in links), links
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -175,34 +116,16 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature geometry should be valid."""
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-
-        if response.status_code == 200:
-            data = response.json()
-            geometry = data.get("geometry")
-            if geometry is not None:
-                geom = shape(geometry)
-                assert geom.is_valid
+        assert response.status_code == 200, response.text
+        data = response.json()
+        geometry = data.get("geometry")
+        assert geometry is not None, data
+        geom = shape(geometry)
+        assert geom.is_valid
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -210,28 +133,10 @@ class TestSingleFeature:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Single feature should return correct content type."""
-        items_response = http_client.get(
-            f"/ogc/features/collections/{test_collection_id}/items",
-            params={"limit": 1},
-        )
-
-        if items_response.status_code != 200:
-            pytest.skip("Items endpoint not available")
-
-        items_data = items_response.json()
-        features = items_data.get("features", [])
-
-        if not features:
-            pytest.skip("No features available")
-
-        feature_id = features[0].get("id")
-        if feature_id is None:
-            pytest.skip("Feature has no ID")
-
+        feature_id = _first_feature_id(http_client, test_collection_id)
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items/{feature_id}"
         )
-
-        if response.status_code == 200:
-            content_type = response.headers.get("content-type", "")
-            assert "json" in content_type.lower()
+        assert response.status_code == 200, response.text
+        content_type = response.headers.get("content-type", "")
+        assert "json" in content_type.lower(), content_type

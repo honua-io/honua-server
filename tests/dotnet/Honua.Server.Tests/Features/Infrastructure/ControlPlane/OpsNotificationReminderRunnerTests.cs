@@ -9,12 +9,14 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Server.Tests.Features.Alerts;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Tests.Features.Infrastructure.Monitoring;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Server.Tests.Infrastructure.Telemetry;
 using Honua.TestKit.Attributes;
@@ -114,11 +116,13 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         };
         await harness.CreateProposalStore().TryCreateAsync(proposal);
         var outbox = Substitute.For<IAlertOutboxWriter>();
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        await channelState.RecordDeadLetterAsync(new(AlertChannelType.Email, 1, DateTimeOffset.UtcNow.AddHours(1)));
         var notifications = CreateNotifications(outbox, new AlertOptions
         {
             Enabled = true,
-            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] }
-        });
+            Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook", "email"] }
+        }, channelState);
         var runner = new OpsNotificationReminderRunner(harness.CreateNotificationStore(), findings,
             harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
         await runner.RunAsync(CancellationToken.None);
@@ -126,7 +130,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         (await harness.CreateProposalStore().GetAsync(proposal.ProposalId))!.Status.Should().Be(OperationProposalStatus.Expired);
         await outbox.Received(1).CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 &&
-                entries[0].AlertEvent.ProposalId == proposal.ProposalId), Arg.Any<CancellationToken>());
+                entries[0].AlertEvent.ProposalId == proposal.ProposalId &&
+                entries[0].Channels.SequenceEqual(new[] { AlertChannelType.Webhook, AlertChannelType.Email })), Arg.Any<CancellationToken>());
         var tomorrow = await harness.CreateNotificationStore().ListDueAsync(clock.GetUtcNow().AddDays(1), 100);
         tomorrow.Should().ContainSingle(schedule => schedule.Source == "finding" && schedule.SubjectId == "finding-1");
         tomorrow.Should().NotContain(schedule => schedule.Source == "proposal");
@@ -376,10 +381,20 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         (await store.ListDueAsync(clock.Now, 100)).Should().ContainSingle().Which.Should().BeEquivalentTo(pending);
     }
 
+    public enum IncompleteEvidence
+    {
+        WorkflowOperations,
+        ManagedCompose,
+        SelfCheck,
+        FailedJobs,
+    }
+
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(bool failedSelfCheck)
+    [InlineData(IncompleteEvidence.WorkflowOperations)]
+    [InlineData(IncompleteEvidence.ManagedCompose)]
+    [InlineData(IncompleteEvidence.SelfCheck)]
+    [InlineData(IncompleteEvidence.FailedJobs)]
+    public async Task IncompleteCollection_PreservesEpisodeUntilCompleteRecovery(IncompleteEvidence evidence)
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(OpsNotificationReminderRunnerTests));
         var clock = new ReminderClock(DateTimeOffset.UtcNow);
@@ -388,10 +403,15 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var original = (await store.ListDueAsync(clock.Now, 100)).Single();
         var findings = CreateFindings();
         findings.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<OpsFinding>());
-        var posture = failedSelfCheck ? await FailedSelfCheckPostureAsync(clock) : EvidencePostureFactory.Build(clock.Now, [EvidencePostureFactory.Unavailable(
-            EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-            EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-store",
-            EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+        var posture = evidence switch
+        {
+            IncompleteEvidence.SelfCheck => await FailedSelfCheckPostureAsync(clock),
+            IncompleteEvidence.FailedJobs => await UnreadFailedJobsPostureAsync(clock),
+            IncompleteEvidence.ManagedCompose => UnreadableSourcePosture(clock,
+                ManagedComposeObserver.SourceId, EvidencePostureVocabulary.BackendKinds.Composite),
+            _ => UnreadableSourcePosture(clock,
+                EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations, EvidencePostureVocabulary.BackendKinds.DurableStore),
+        };
         findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
         {
             EvaluatedAt = clock.Now,
@@ -401,6 +421,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var notifications = CreateNotifications(Substitute.For<IAlertOutboxWriter>(), new AlertOptions());
         OpsNotificationReminderRunner Runner(IOpsFindingsEvidenceSource source) => new(store, source,
             harness.CreateProposalStore(), notifications, clock, Substitute.For<IAlertDispatchHealth>());
+        await Runner(findings).RunAsync(CancellationToken.None);
+        clock.Now += PostgresOpsNotificationStore.FindingAbsenceGrace;
         await Runner(findings).RunAsync(CancellationToken.None);
         (await store.ListDueAsync(clock.Now.AddMinutes(1), 100)).Should().ContainSingle()
             .Which.EpisodeId.Should().Be(original.EpisodeId);
@@ -464,6 +486,13 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         Revision = 1,
     };
 
+    private static EvidencePosture UnreadableSourcePosture(TimeProvider clock, string sourceId, string backendKind)
+        => EvidencePostureFactory.Build(clock.GetUtcNow(), [
+            EvidencePostureFactory.Complete(EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "job-store", clock.GetUtcNow(), TimeSpan.FromDays(1)),
+            EvidencePostureFactory.Unavailable(sourceId, backendKind, "unreadable",
+                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+
     private static async Task<EvidencePosture> FailedSelfCheckPostureAsync(TimeProvider clock)
     {
         var source = Substitute.For<IOpsSelfCheckSource>();
@@ -474,6 +503,21 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         using var checks = new OpsSelfChecks(clock, source);
         var sample = await checks.EvaluateWithEvidenceAsync();
         return EvidencePostureFactory.Build(clock.GetUtcNow(), [.. sample.Sources]);
+    }
+
+    // Only the failed-job source, so no other source can be what keeps the episode open.
+    private static async Task<EvidencePosture> UnreadFailedJobsPostureAsync(TimeProvider clock)
+    {
+        var jobs = Substitute.For<IExecutionJobStore>();
+        jobs.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>()).Returns([]);
+        jobs.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [], NextCursor = "next" });
+        var service = WorkflowSourceFixture.CreateService(Substitute.For<IWorkflowOperationStore>(), new ControlPlaneOptions(),
+            new OpsFindingsCollectionLedger(), clock, new() { JobStore = jobs });
+        var evaluation = await service.EvaluateWithEvidenceAsync();
+        var requiredSourceIds = OpsFindingEvidenceMap.RequiredSourceIds(OpsFindingsService.RuleBackgroundJobFailed);
+        return EvidencePostureFactory.Build(clock.GetUtcNow(),
+            [evaluation.Posture.Sources.Single(source => requiredSourceIds.Contains(source.SourceId))]);
     }
 
     [IntegrationTest]
@@ -606,7 +650,8 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         EvidenceRefs = []
     };
 
-    private static OpsNotificationService CreateNotifications(IAlertOutboxWriter outbox, AlertOptions options)
+    private static OpsNotificationService CreateNotifications(IAlertOutboxWriter outbox, AlertOptions options,
+        IAlertChannelDeliveryStateStore? channelState = null)
     {
         outbox.CommitEvaluationAsync(Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
             Arg.Any<IReadOnlyList<AlertOutboxEntry>>(), Arg.Any<CancellationToken>())
@@ -614,7 +659,7 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var configured = Options.Create(options);
         var metrics = TestTelemetry.CreateAlertPipelineMetrics();
         return new OpsNotificationService(new AlertDispatchWriter(outbox, metrics, NullLogger<AlertDispatchWriter>.Instance),
-            AlertChannelGateTestServices.CreateBreaker(configured), configured, metrics, NullLogger<OpsNotificationService>.Instance);
+            AlertChannelGateTestServices.CreateBreaker(configured, channelState), configured, metrics, NullLogger<OpsNotificationService>.Instance);
     }
 
     private sealed class ReminderClock(DateTimeOffset now) : TimeProvider

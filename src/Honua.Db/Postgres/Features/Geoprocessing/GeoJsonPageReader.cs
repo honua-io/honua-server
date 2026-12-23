@@ -9,6 +9,7 @@ using System.Threading;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Security;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
@@ -47,6 +48,7 @@ internal static class GeoJsonPageReader
         string? firstFeatureRaw = null;
         string? nextLink = null;
         long? numberMatched = null;
+        var responseSrid = ParseCrsSrid(root);
 
         if (root.TryGetProperty("features", out var featureArray)
             && featureArray.ValueKind == JsonValueKind.Array)
@@ -54,7 +56,7 @@ internal static class GeoJsonPageReader
             foreach (var feature in featureArray.EnumerateArray())
             {
                 firstFeatureRaw ??= feature.GetRawText();
-                features.Add(ProjectFeature(feature));
+                features.Add(ProjectFeature(feature, responseSrid));
             }
         }
 
@@ -82,7 +84,23 @@ internal static class GeoJsonPageReader
         return new GeoJsonPage(features, firstFeatureRaw, nextLink, numberMatched);
     }
 
-    private static DagSourceFeature ProjectFeature(JsonElement feature)
+    internal static int? ParseCrsSrid(JsonElement root)
+    {
+        if (root.TryGetProperty("crs", out var crs)
+            && crs.ValueKind == JsonValueKind.Object
+            && crs.TryGetProperty("properties", out var properties)
+            && properties.ValueKind == JsonValueKind.Object
+            && properties.TryGetProperty("name", out var name)
+            && name.ValueKind == JsonValueKind.String
+            && CrsIdentifier.TryParseEpsgCode(name.GetString(), out var srid))
+        {
+            return srid;
+        }
+
+        return null;
+    }
+
+    private static DagSourceFeature ProjectFeature(JsonElement feature, int? responseSrid)
     {
         string? geometryGeoJson = null;
         if (feature.TryGetProperty("geometry", out var geometry)
@@ -104,6 +122,7 @@ internal static class GeoJsonPageReader
         return new DagSourceFeature
         {
             GeometryGeoJson = geometryGeoJson,
+            Srid = responseSrid,
             Attributes = attributes
         };
     }

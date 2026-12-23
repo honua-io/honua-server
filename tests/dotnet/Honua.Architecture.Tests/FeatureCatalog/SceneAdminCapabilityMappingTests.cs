@@ -19,6 +19,7 @@ public sealed class SceneAdminCapabilityMappingTests
         AdminScenesPrefix + "/ingest/model",
         AdminScenesPrefix + "/jobs",
         AdminScenesPrefix + "/assets",
+        AdminScenesPrefix + "/usage",
     ];
 
     [ArchitectureTest]

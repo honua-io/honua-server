@@ -1,19 +1,19 @@
 ---
 type: guide
 title: "Upgrade and roll back"
-description: "You'll roll a new Honua version forward safely — preflight first, forward-only migrations and verified recovery."
+description: "You'll roll a new Honua version forward safely — preflight first, two-step migrations and a previous image that still works."
 ---
 # Upgrade and roll back
 
-You'll roll a new Honua version forward safely — preflight first, forward-only migrations and verified recovery.
+You'll roll a new Honua version forward safely — preflight first, two-step migrations and a previous image that still works.
 
 **Prerequisites:** Admin access (`X-API-Key` header), a current database backup ([Back up and restore](backup-and-restore.md)), and the target image tag.
 
 ## Policy
 
-Schema migrations are forward-only. They must be idempotent and tested on an installed stack. There is no rolling-rollback or N-1 reader compatibility contract, before or after rc.2. Apply upgrades with the matching application, verify migrated data and readiness, and fix failures forward.
+Schema changes ship in two steps. An additive step comes first, and the previous release keeps working on the changed database. The old shape is removed at least one release later. Between two releases later than 2026.1-rc.2 you can therefore return to the previous release's image without restoring the database.
 
-Image rollback does not undo schema changes. Recovery to an older image requires its matching database backup unless that specific recovery has been qualified. Existing migration safety approval settings and schema-reader startup refusals remain runtime safeguards; they do not impose a release-wide compatibility promise.
+That covers one release back. It does not cover 2026.1-rc.2 or earlier, or going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
 
 ### Managed key custody
 
@@ -61,7 +61,7 @@ and cancellation retain the last durable status for the replacement controller.
 It does not prove that the Batch job failed or stopped. Keep the durable job
 store and worker definitions available across both directions of a switch.
 
-Migration SQL and its hashes in `eng/schema/migration-hashes/` remain immutable. Historical exact-byte classifier review records live in `eng/schema/reviewed-migration-hashes.v1.json`; they are not a supported-reader baseline or an exception process for new migrations. Existing contract-apply approval remains separate from recovery qualification.
+Migration SQL and its hashes in `eng/schema/migration-hashes/` remain immutable. Historical exact-byte classifier review records live in `eng/schema/reviewed-migration-hashes.v1.json`; they do not exempt new migrations from the two-step rule. Contract-apply approval is a separate safeguard.
 
 ### Historical pre-rc.2 import replacement boundary
 
@@ -262,7 +262,9 @@ Single-instance Docker is not zero-downtime: pull the new tag, stop the old cont
 
 ## Run migrations out of band
 
-Run the target image once with `HONUA_MIGRATE_ONLY=true` before the serving replicas start, then serve with `HONUA_SKIP_MIGRATIONS=true`. The serving replicas verify the journal against their binary at startup and never migrate themselves, so a rolling update cannot race migrations. There is no mixed-version contract: unless that rollout has been qualified, drain and stop older servers and workers before running migrate-only, because startup checks cannot protect processes that are already running. Migrate-only records compatibility declarations for the runtime checks. Recovery to a previous image requires qualification of that specific image against the installed database; otherwise restore its matching backup before starting it. The same switch is accepted on the command line as `--HONUA_MIGRATE_ONLY=true`.
+Run the target image once with `HONUA_MIGRATE_ONLY=true` before the serving replicas start, then serve with `HONUA_SKIP_MIGRATIONS=true`. The serving replicas verify the journal against their binary at startup and never migrate themselves, so a rolling update cannot race migrations. Servers of the previous release may keep running while the migrations apply. Drain and stop anything older first, because startup checks cannot protect processes that are already running. Migrate-only records the compatibility declarations that let the previous image start again after a rollback. The same switch is accepted on the command line as `--HONUA_MIGRATE_ONLY=true`.
+
+If audit-chain verification is enabled, configure `AuditLog__ChainVerification__Key` before starting a rolling update. With a chain key set, correctly linked unnumbered rows written by the previous release during rollout overlap verify cleanly. Without a key, such a row after numbered rows is reported as a break, retention pruning stops, and gap attestation refuses because verification and attestation require a configured key. See [Verify the audit trail](../secure/compliance.md#verify-the-audit-trail).
 
 Give the migration workload the deployment's PostgreSQL connection, both managed
 wrapping-key identifiers and a workload identity authorized to use both keys.
@@ -384,7 +386,13 @@ An MCP agent follows the same path with a human approval in the middle; it never
 
 5. `honua_propose_rollback` — if the observation window regresses, propose rolling the target back to its prior succeeded revision (again approved by a human). That rollback is a new deploy of the prior digest through the same executor, or a typed refusal when no prior revision exists. On ECS and other non-Compose targets, approval goes through the restore gate and is refused unless `ControlPlane:Restore:Revisions` maps the prior revision's maximum supported schema number — see [Agent rollback and restore-gate configuration](#agent-rollback-and-restore-gate-configuration).
 
-For an ECS image convergence target, configure `aws.ecs.stable_service` as a distinct service. Before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
+For an ECS target, configure `aws.ecs.stable_service` as a distinct service, whether deploys name an image digest or a task definition revision. After the observation window the executor moves the stable service to the new revision and returns traffic to it. A task definition deploy is refused before any change when all traffic is on the canary service and the stable service has not settled on the same revision: update the stable service to the serving revision, wait until it is steady, then submit the deploy again.
+
+Promotion to full traffic, automatic or manual, is held until the canary service runs only the new revision and every task has a healthy load balancer target. A canary that serves traffic with unhealthy targets is rolled back. While at least one other task is healthy, a task that ECS is replacing has three minutes to become healthy first; a canary with a single task whose service has settled is rolled back at once.
+
+An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks.
+
+For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
 ### Governed restart and config
 
@@ -445,10 +453,10 @@ The substitution never applies to `telemetry.error_rate.query`, because an empty
 | `telemetry.max_staleness_seconds` | `300` | Freshness bound for Prometheus samples, in (0, 3600]. CloudWatch and Azure Monitor read only the last 300 seconds and reject this key at plan time. |
 | `telemetry.error_count.query` | — (none) | CloudWatch metric-math or Azure Monitor KQL query for the error *count* over the window, used in place of `telemetry.error_rate.query`. Divided by the sample count; an empty result with the sample floor met reads as 0 errors. Needs `telemetry.error_rate.threshold` and the sample floor. |
 | `telemetry.warmup_seconds` | preset (`120` for `honua-http`) | Bake time after the candidate first receives traffic, in (0, 21600]. |
-| `telemetry.evidence_grace_seconds` | `900` | How long missing or invalid evidence (provider outage, unconfigured connection, stale or ambiguous data, unreachable probe) is tolerated after warmup before the rollout is rolled back, in (0, 3600]. |
+| `telemetry.evidence_grace_seconds` | `900` | How long missing or invalid evidence (provider outage, unconfigured connection, stale or ambiguous data, unreachable probe) is tolerated before the rollout is rolled back, in (0, 3600]. Counted from the end of warmup, or from the last time the telemetry gate passed if that is later. |
 | `telemetry.exposure_deadline_seconds` | `1800` | How long a submitted rollout may wait for the candidate to receive traffic. Past it, the rollout is rolled back without the candidate ever being activated. In (0, 7200]. |
 
-Warmup and bake windows start when the backend first reports the candidate serving traffic, not when the operation was created. That exposure time is stored on the operation, so a control-plane restart or lease hand-off resumes the same window rather than restarting it. There is no path on which missing data promotes a rollout: before exposure it holds until the exposure deadline, and after exposure it holds until warmup plus the evidence grace, then rolls back.
+Warmup and bake windows start when the backend first reports the candidate serving traffic, not when the operation was created. That exposure time is stored on the operation, so a control-plane restart or lease hand-off resumes the same window rather than restarting it. There is no path on which missing data promotes a rollout: before exposure it holds until the exposure deadline, and after exposure it holds until evidence has been missing for the evidence grace, then rolls back.
 
 ## Promotion requirements
 
@@ -486,8 +494,9 @@ reports the window as a `protection` object on the operation:
 
 The window never commits on missing evidence. If the telemetry gate is still waiting for evidence when
 the window's deadline arrives, `protection.reasonCode` reads `telemetry-evidence-pending` and the
-operation stays in `observing`. It commits once the gate passes, and it rolls back once warmup plus
-`telemetry.evidence_grace_seconds` has elapsed without usable evidence.
+operation stays in `observing`. It commits once the gate passes, and it rolls back once
+`telemetry.evidence_grace_seconds` has elapsed without usable evidence, counted from the end of warmup
+or from the last time the gate passed.
 
 `protection.policyDigest` is a hash of the promotion/telemetry/rollback parameters in effect when the
 candidate was activated, so drifting that configuration mid-window is detectable; `protection.reasonCode`
@@ -495,7 +504,7 @@ carries a bounded, operator-safe code for the current phase.
 
 ## Rollback
 
-For a specifically qualified image rollback where readiness fails or errors or latency regress:
+To return to the previous release when readiness fails, or errors or latency regress:
 
 ```bash
 helm rollback honua --namespace honua
@@ -578,14 +587,17 @@ procedure covers the historical rc.1 and rc.2 images.
 Before you roll back the image, check that the target image can protect itself
 against the schema it will find. Image rollback never reverses migrations.
 
-- **Restore the matching backup unless the target image is qualified.** There
-  is no rollback contract across migrations, additive or not. An image rollback
-  without a restore is safe only when that specific image has been qualified
-  against the installed database.
-- **Never roll back across a contract-phase migration without a restore.** This
-  applies to scripts marked `-- honua:reader-incompatible` too. Restore the
-  backup that matches the target revision instead
-  ([Back up and restore](backup-and-restore.md)).
+- **The previous release is eligible without a restore** when both releases are
+  later than 2026.1-rc.2.
+- **Anything older needs its matching backup first**
+  ([Back up and restore](backup-and-restore.md)). That includes 2026.1-rc.2 and
+  earlier, and any target more than one release back.
+- **A removal does not block the previous release.** A server accepts a
+  contract migration it does not ship when it ships the additive migration that
+  the contract completes. It refuses every other contract migration, and any
+  script marked `-- honua:reader-incompatible`. The Compose executor and the
+  approved-rollback restore gate are stricter: they treat every contract
+  migration as needing a restore.
 - **`honua-2026.1` is not a safe rollback target across any migration.** Its
   server image (honua-server `f897700`, schema 106) predates the schema-reader
   guard. On a newer database it starts and serves without refusing, even
@@ -605,6 +617,9 @@ To roll back across one, restore the backup you took before the upgrade
 | --- | --- | --- |
 | `142_CreateAiFinancialAccounting.sql` | 2026.1-rc.1 and earlier | Financial-mode writer fences need the matching financial admission contract. |
 | `144_RenameGeoServicesRestSourceKind.sql` | 2026.1-rc.1 and every earlier build | Stored migration source kinds become `geoservices-rest`, and older servers read only `arcgis-geoservices-rest`. |
+| `260_DropRasterDataPayload.sql` | 2026.1-rc.2 and earlier | Raster pixels move out of the column those servers read. |
+
+The upgrade from 2026.1-rc.2 therefore has no image rollback. Test restoring its pre-upgrade snapshot before you start.
 
 After migration 144, servers older than the release that ships it (2026.1-rc.1 and every
 earlier build) refuse to start against the database; restore from the pre-upgrade backup to
@@ -627,7 +642,7 @@ The functional query is not inferred. Configure it on the deploy operation's par
 
 An expectation the correct answer cannot meet, such as the same text as both expected and forbidden, makes every rollback fail. The rollback window is `deployment.rollback.observation_timeout_seconds` (default 300, at most 1800). If proof does not arrive in time, the operation does not report a restore. It becomes `Failed` with `rollback.functional_query_failed` when the functional query got a wrong answer, an error envelope or no answer from the restored target. It becomes `ManualInterventionRequired` with `rollback.functional_query_unproven` when no functional query was configured or attempted, or with `rollback.readiness_unproven` when no restored endpoint was healthy. A serving revision that is not the prior one is `ManualInterventionRequired` with `rollback.identity_mismatch` at once.
 
-Before recovery to an older image, stop all database writers and restore its matching verified backup unless that exact image has been qualified against the installed schema. If restoring, complete the restore before starting the selected image. Validate schema/version alignment and retained data, then readmit traffic — see [Back up and restore](backup-and-restore.md).
+To return to an image that is not [eligible](#rollback-target-eligibility), stop all database writers and restore its matching verified backup before starting it. Validate schema/version alignment and retained data, then readmit traffic — see [Back up and restore](backup-and-restore.md).
 
 ### Catalog activations
 

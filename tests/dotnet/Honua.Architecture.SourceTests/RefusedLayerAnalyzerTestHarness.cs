@@ -23,36 +23,74 @@ internal static class RefusedLayerAnalyzerTestHarness
         [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
         public sealed class ChecksFieldMaskAtCallerAttribute : Attribute { }
 
-        public interface IResult { }
-        public sealed class FakeResult : IResult { }
+        public sealed class FakeResult : Microsoft.AspNetCore.Http.IResult { public Task ExecuteAsync(HttpContext ctx) => Task.CompletedTask; }
         public sealed class ODataBatchResponseItem { }
-        public sealed class RpcException : Exception { public RpcException(string msg) : base(msg) { } }
-        public class ResourceAccessDeniedException : Exception { }
-        public sealed class DerivedRefusalException : ResourceAccessDeniedException { }
         public sealed class HttpResponse { public int StatusCode { get; set; } }
         public sealed class HttpContext { public HttpResponse Response { get; } = new(); }
 
+        namespace Microsoft.AspNetCore.Http
+        {
+            public interface IResult { Task ExecuteAsync(HttpContext ctx); }
+        }
+
+        namespace Grpc.Core
+        {
+            public enum StatusCode { Internal = 13, PermissionDenied = 7 }
+            public readonly struct Status
+            {
+                public Status(StatusCode statusCode, string detail) { StatusCode = statusCode; Detail = detail; }
+                public StatusCode StatusCode { get; }
+                public string Detail { get; }
+            }
+            public sealed class RpcException : System.Exception
+            {
+                public RpcException(Status status) : base(status.Detail) { }
+                public RpcException(string msg) : base(msg) { }
+            }
+        }
+
         public static class Results
         {
-            public static IResult StatusCode(int code) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult StatusCode(int code) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult Json(object body, int statusCode) => new FakeResult();
+            public static Microsoft.AspNetCore.Http.IResult Ok(object body) => new FakeResult();
         }
 
-        public static class StandardErrorHelpers
+        public static class FakeResultExtensions
         {
-            public static IResult CreateFromException(HttpContext ctx, Exception ex) => new FakeResult();
-            public static IResult CreateQueryFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
-            public static IResult CreateReadFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+            public static Task ExecuteAsync(this Microsoft.AspNetCore.Http.IResult result, HttpContext ctx, int unused) => Task.CompletedTask;
         }
 
-        public static class ODataUtilityService
+        namespace Honua.Infrastructure.Models
         {
-            public static IResult CreateODataFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+            public static class StandardErrorHelpers
+            {
+                public static Microsoft.AspNetCore.Http.IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateQueryFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+                public static Microsoft.AspNetCore.Http.IResult CreateReadFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+            }
+
+            public static class ExceptionMapper
+            {
+                public static (int StatusCode, string Detail) Map(System.Exception ex) => (500, "err");
+                public static bool IsLayerSourceRefusal(System.Exception ex) => false;
+            }
         }
 
-        public static class ExceptionMapper
+        namespace Honua.Protocols.OData.Services
         {
-            public static (int StatusCode, string Detail) Map(Exception ex) => (500, "err");
-            public static bool IsLayerSourceRefusal(Exception ex) => false;
+            public static class ODataUtilityService
+            {
+                public static Microsoft.AspNetCore.Http.IResult CreateODataFailure(HttpContext ctx, System.Exception ex, string msg) => new FakeResult();
+            }
+        }
+
+        namespace WrongMappers
+        {
+            public static class StandardErrorHelpers
+            {
+                public static Microsoft.AspNetCore.Http.IResult CreateFromException(HttpContext ctx, System.Exception ex) => new FakeResult();
+            }
         }
 
         public interface IFieldMaskSource { Task ResolveAsync(); }
@@ -77,6 +115,17 @@ internal static class RefusedLayerAnalyzerTestHarness
         public static class GeoServicesWithheldFields
         {
             public static Task HideMaskedFieldsAsync() => Task.CompletedTask;
+        }
+
+        namespace Honua.Core.Exceptions
+        {
+            public class ResourceAccessDeniedException : System.Exception { }
+            public sealed class DerivedRefusalException : ResourceAccessDeniedException { }
+        }
+
+        namespace OtherExceptions
+        {
+            public class ResourceAccessDeniedException : System.Exception { }
         }
         """;
 

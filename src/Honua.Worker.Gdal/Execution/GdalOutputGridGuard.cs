@@ -177,6 +177,8 @@ internal static class GdalOutputGridGuard
         public string? GdalInfoJson { get; init; }
 
         public required GdalWorkerOptions Options { get; init; }
+
+        public int ExtraOutputBands { get; init; }
     }
 
     internal static GridAdmissionDecision EvaluateCutlineExtent(CutlineGridCheck check)
@@ -636,7 +638,7 @@ internal static class GdalOutputGridGuard
         };
     }
 
-    internal sealed class ReprojectGridCheck
+    internal sealed record ReprojectGridCheck
     {
         public GdalRasterInput Source { get; init; }
 
@@ -645,6 +647,8 @@ internal static class GdalOutputGridGuard
         public required string TargetSrs { get; init; }
 
         public required GdalWorkerOptions Options { get; init; }
+
+        public int ExtraOutputBands { get; init; }
     }
 
     private sealed class ResolvedReprojectSource
@@ -906,7 +910,7 @@ internal static class GdalOutputGridGuard
                     "referenced raster dimensions and bounds require VRT output-grid verification");
         }
 
-        var bytesPerPixel = ComputeBytesPerPixel(source.Dimensions);
+        var bytesPerPixel = ComputeOutputBytesPerPixel(source.Dimensions, check.ExtraOutputBands);
         var baseDecision = EvaluateResolution(GridResolutionRequest.ForPixels(source.Dimensions, bytesPerPixel), check.Options);
         if (!baseDecision.IsAdmitted)
         {
@@ -1056,10 +1060,11 @@ internal static class GdalOutputGridGuard
     private static ProjectedBoundsOutcome TransformGeographicToWebMercator(CrsTransformRequest request)
     {
         var bounds = request.SourceBounds;
+        // Exact poles are unbounded in Web Mercator and cannot be assumed clipped
+        // without constraining gdalwarp; require a VRT output-grid probe instead.
         if (bounds.MinY <= -90d || bounds.MaxY >= 90d)
         {
-            return ProjectedBoundsOutcome.Failed(
-                "derived output grid for polar-to-WebMercator reprojection is unbounded at latitude +/-90 degrees");
+            return ProjectedBoundsOutcome.Unsupported;
         }
 
         var minX = MercatorX(bounds.MinX);
@@ -1178,6 +1183,12 @@ internal static class GdalOutputGridGuard
         => dims.Bands > 0 && dims.BitsPerSample > 0
             ? checked((long)dims.Bands * ((dims.BitsPerSample + 7L) / 8L))
             : 8L;
+
+    private static long ComputeOutputBytesPerPixel(GdalRasterDimensionGuard.RasterDimensions dims, int extraBands)
+    {
+        var bytesPerSample = dims.BitsPerSample > 0 ? (dims.BitsPerSample + 7L) / 8L : 8L;
+        return ComputeBytesPerPixel(dims) + checked((long)Math.Max(0, extraBands) * bytesPerSample);
+    }
 
     private static int? NormalizeEpsg(int? epsg)
         => epsg.HasValue ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(epsg.Value) : null;

@@ -24,7 +24,7 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
 
-        var units = TemplateBuildHelpers.FirstArtifactMetadata(package, "units") ?? "degrees";
+        var units = TemplateBuildHelpers.FirstArtifactMetadata(package, "units") ?? "Not recorded";
         var zFactor = TemplateBuildHelpers.TryGetMetadataDouble(package, "zFactor");
         var minSlope = TemplateBuildHelpers.TryGetMetadataDouble(package, "minSlope");
         var meanSlope = TemplateBuildHelpers.TryGetMetadataDouble(package, "meanSlope");
@@ -78,8 +78,7 @@ internal sealed class SurfaceSlopeReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope),
-            LlmHint = "Describe the slope analysis: units, z-factor, and what the mean / max slope values imply for the surface."
+            DeterministicText = BuildDeterministicSummary(units, zFactor, meanSlope, maxSlope)
         };
 
         return new AnalysisReportDraft

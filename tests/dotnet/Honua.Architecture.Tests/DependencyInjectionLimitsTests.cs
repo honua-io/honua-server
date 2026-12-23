@@ -32,7 +32,9 @@ public sealed class DependencyInjectionLimitsTests
 
         var endpointMethods = ProductionTypes()
             .SelectMany(type => type.GetMethods(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public))
-            .Where(IsEndpointHandlerMethod);
+            .Where(IsEndpointHandlerMethod)
+            .ToArray();
+        endpointMethods.Should().NotBeEmpty("endpoint parameter-limit scan must match at least one handler method");
 
         foreach (var method in endpointMethods)
         {
@@ -60,7 +62,9 @@ public sealed class DependencyInjectionLimitsTests
         var violatingHandlers = new List<string>();
 
         var handlerTypes = ProductionTypes()
-            .Where(type => IsCandidateType(type) && HasHandlerSuffix(type.Name));
+            .Where(type => IsCandidateType(type) && HasHandlerSuffix(type.Name))
+            .ToArray();
+        handlerTypes.Should().NotBeEmpty("handler constructor-limit scan must match at least one handler type");
 
         foreach (var handlerType in handlerTypes)
         {
@@ -94,7 +98,9 @@ public sealed class DependencyInjectionLimitsTests
             .Where(type => IsCandidateType(type)
                 && !IsRecordType(type)
                 && !HasHandlerSuffix(type.Name)
-                && HasServiceLikeName(type.Name));
+                && HasServiceLikeName(type.Name))
+            .ToArray();
+        serviceTypes.Should().NotBeEmpty("service collaborator-limit scan must match at least one service type");
 
         foreach (var serviceType in serviceTypes)
         {
