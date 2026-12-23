@@ -132,10 +132,10 @@ that work and add request restrictions when you create them:
 - A restricted key cannot be exchanged for a portal token (`generateToken` or the
   OAuth2 `client_credentials` fallback), because the token would not carry the key's
   restrictions.
-- Refusals answer like an invalid key. A key sent in `X-API-Key` or `Authorization: ApiKey`
-  is treated as no credential: a route that requires authentication answers `401` (on
-  GeoServices routes, error `499` token required in an HTTP 200 body), and an anonymously
-  readable route serves the request anonymously. A key sent as a token (the `token` field or
+- Refusals answer like an invalid key, on every route: an anonymously readable route
+  refuses the request too instead of serving it anonymously. A key sent
+  in `X-API-Key` or `Authorization: ApiKey` answers `401` (on GeoServices routes, error
+  `499` token required in an HTTP 200 body). A key sent as a token (the `token` field or
   parameter, or a `Bearer` header) gets GeoServices error `498` invalid token on GeoServices routes. Refusals are logged at Warning with event id `4118`, naming the key
   id and the failed restriction but never the key.
 

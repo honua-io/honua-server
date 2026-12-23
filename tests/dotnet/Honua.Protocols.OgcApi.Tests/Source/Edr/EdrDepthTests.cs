@@ -40,6 +40,7 @@ public sealed class EdrDepthTests : IClassFixture<EdrDepthTestsFixture>
             .Select(value => value.GetString())
             .ToArray();
 
+        conformsTo.Should().Contain("http://www.opengis.net/spec/ogcapi-edr-1/1.0/conf/core");
         conformsTo.Should().Contain("http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/core");
         conformsTo.Should().Contain("http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/position");
         conformsTo.Should().Contain("http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/cube");

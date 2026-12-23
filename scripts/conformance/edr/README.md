@@ -25,12 +25,15 @@ The diagnostic parser (`parse_edr_results.py`) requires complete execution of:
 - `Collections` and `CollectionsResponse` (`/edr/collections`)
 - `PositionCollections` (`/edr/collections/{collectionId}/position`)
 - `CubeCollections` (`/edr/collections/{collectionId}/cube`)
+- `QueryCollections` no-parameter, `coords` and position checks, which must return a pass or fail verdict rather than a skip
 
-Optional ETS classes (`ApiDefinition`, `AreaCollections`, `TrajectoryCollections`, `CorridorCollections`, `LocationsCollections`, `QueryCollections`, JSON/GeoJSON/EDRGeoJSON encodings) are mapped when emitted and fail closed if an unknown class or method appears.
+Optional ETS classes (`ApiDefinition`, `AreaCollections`, `TrajectoryCollections`, `CorridorCollections`, `LocationsCollections`, the other `QueryCollections` checks, JSON/GeoJSON/EDRGeoJSON encodings) are mapped when emitted and fail closed if an unknown class or method appears.
 
-### Known Conformance URI Delta
+The suite reads the API definition from the `apiDefinition` entry of `docker/cite/ogc-api-edr/config/test-run-props.xml` (`/edr/openapi.json`) and aborts without it.
 
-`EdrHandler` currently advertises `ogcapi-edr-1/1.1/conf/*` URIs while pinned `ets-ogcapi-edr10` checks `ogcapi-edr-1/1.0/conf/core`, `geojson`, and `req/edr-geojson`. The lane runs in **nightly diagnostic mode** (never PR CI) so those findings are preserved verbatim until promotion.
+### Conformance Classes
+
+The server declares `ogcapi-edr-1/1.0/conf/core`, which the pinned `ets-ogcapi-edr10` requires, beside its `ogcapi-edr-1/1.1/conf/*` classes. It does not declare the 1.0 `geojson` and `edr-geojson` classes, so the suite skips those encodings. The lane runs in **nightly diagnostic mode** (never PR CI) and preserves any finding verbatim until promotion.
 
 ## Evidence & Fail-Closed Contract
 

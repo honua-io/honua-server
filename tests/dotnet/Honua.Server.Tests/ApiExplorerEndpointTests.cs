@@ -7,6 +7,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 
 namespace Honua.Server.Tests;
 
@@ -14,8 +15,7 @@ namespace Honua.Server.Tests;
 [Collection("Database.CoreEndpoints")]
 public sealed class ApiExplorerEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture()
-        .ConfigureWebHost(builder => builder.UseSetting("HONUA_SERVE_API_DOCS", "true"));
+    private readonly WebAppFixture _fixture = CreateFixture([]);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -36,5 +36,32 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("Honua API Explorer");
+        content.Should().NotContain("edr/openapi.json", "the EDR surface is off by default and its definition returns 404");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /docs")]
+    public async Task Docs_WhenEdrIsEnabled_ListsEdrApiDefinition()
+    {
+        var fixture = CreateFixture(["serve.ogc-api-edr"]);
+        try
+        {
+            await fixture.InitializeAsync();
+            (await fixture.Client.GetStringAsync("/docs")).Should().Contain("edr/openapi.json");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    // appsettings.Test.json enables every Preview capability; production enables none.
+    private static WebAppFixture CreateFixture(IEnumerable<string> enabledCapabilities) => new WebAppFixture()
+        .ConfigureWebHost(builder => builder
+            .UseSetting("HONUA_SERVE_API_DOCS", "true")
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                enabledCapabilities
+                    .Select(id => KeyValuePair.Create<string, string?>($"Capabilities:Experimental:{id}:Enabled", "true"))
+                    .Append(KeyValuePair.Create<string, string?>("Capabilities:Experimental:Enabled", "false")))));
 }

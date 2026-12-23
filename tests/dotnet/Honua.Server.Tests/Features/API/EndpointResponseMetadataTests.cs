@@ -273,6 +273,7 @@ public sealed class EndpointResponseMetadataTests : IDisposable
                      "/ogc/coverages/collections/{collectionId}/coverage",
                      "/edr",
                      "/edr/conformance",
+                     "/edr/openapi.json",
                      "/edr/collections",
                      "/edr/collections/{collectionId}",
                      "/edr/collections/{collectionId}/position",
