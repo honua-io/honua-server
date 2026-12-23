@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 from typing import Any, Iterator
 
-from assertions import ScenarioRun, failures
+from assertions import ScenarioRun, checks_in, failures
 from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_problems, is_required, label
 from json_schema import load_json, schema_errors
 
@@ -34,7 +34,22 @@ class InvalidInput(ValueError):
     """A file does not have the shape its schema describes."""
 
 
-Outcomes = list[tuple[Case, str | None]]
+@dataclass(frozen=True)
+class Problem:
+    """Why a combination is not green. Only a run that observed something wrong names observations."""
+
+    text: str
+    observations: frozenset[str] = frozenset()
+
+    def is_excused_by(self, gaps: list[dict[str, Any]]) -> bool:
+        """A gap without observations excuses everything, the others together only the observations they name."""
+        if any("observations" not in gap for gap in gaps):
+            return True
+        excused = {name for gap in gaps for name in gap["observations"]}
+        return bool(self.observations) and self.observations <= excused
+
+
+Outcomes = list[tuple[Case, Problem | None]]
 
 
 def not_provided(suite: Suite, sdk: str, case: Case) -> list[str]:
@@ -44,21 +59,25 @@ def not_provided(suite: Suite, sdk: str, case: Case) -> list[str]:
     return sorted(NOT_PROVIDED_OVER_HTTP2.intersection(case.scenario.get("requires", [])))
 
 
-def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str, Any]) -> str | None:
+def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str, Any]) -> Problem | None:
     if result is None:
-        return "has no result"
+        return Problem("has no result")
     if result["status"] == "skipped":
-        return f"was skipped: {result.get('message', 'no reason given')}"
+        return Problem(f"was skipped: {result.get('message', 'no reason given')}")
     broken = failures(case.scenario, ScenarioRun(case.parameters, result["observations"], answer_key))
     if broken:
-        return "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken)
+        return Problem(
+            "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken),
+            frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)))
     if result["status"] == "failed":
-        return f"reports a failure: {result.get('message', 'no reason given')}"
+        return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None
 
 
 def gap_label(gap: dict[str, Any]) -> str:
-    return f"the {gap['sdk']} gap for {label(gap['scenario'], gap['transport'], gap.get('parameters', {}))} ({gap['ticket']})"
+    place = label(gap["scenario"], gap["transport"], gap.get("parameters", {}))
+    scope = f"{', '.join(gap['observations'])} of {place}" if "observations" in gap else place
+    return f"the {gap['sdk']} gap for {scope} ({gap['ticket']})"
 
 
 def date_problem(gap: dict[str, Any], today: date) -> str | None:
@@ -77,16 +96,35 @@ def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"
+    unknown = set(gap.get("observations", [])) - covered[0].scenario["observations"].keys()
+    if unknown:
+        return f"names observations the scenario does not have: {', '.join(sorted(unknown))}"
     if gap["cause"] == "harness" and not not_provided(suite, gap["sdk"], covered[0]):
         return "blames the harness, which provides everything the scenario requires"
     return None
 
 
+def scope_of(gap: dict[str, Any]) -> tuple[str, Combination, frozenset[str]]:
+    return gap["sdk"], Combination.of(gap), frozenset(gap.get("observations", []))
+
+
+def stale_part(gap: dict[str, Any], outcomes: Outcomes) -> str | None:
+    """What the gap excuses although no combination it covers fails there."""
+    covered = [problem for case, problem in outcomes if case.is_covered_by(gap)]
+    problems = [problem for problem in covered if problem]
+    if covered and not problems:
+        return "everything it covers"
+    if all(problem.observations for problem in problems):
+        failing = {name for problem in problems for name in problem.observations}
+        return ", ".join(name for name in gap.get("observations", []) if covered and name not in failing) or None
+    return None
+
+
 def gap_list_problems(suite: Suite, today: date) -> Iterator[str]:
     """What is wrong with the list itself, whatever a run reports and whether or not a gap has expired."""
-    keys = Counter((gap["sdk"], Combination.of(gap)) for gap in suite.gaps)
+    scopes = Counter(map(scope_of, suite.gaps))
     for gap in suite.gaps:
-        is_repeated = keys[gap["sdk"], Combination.of(gap)] > 1
+        is_repeated = scopes[scope_of(gap)] > 1
         problems = (date_problem(gap, today), coverage_problem(gap, suite), "is listed more than once" if is_repeated else None)
         yield from (f"{gap_label(gap)} {problem}" for problem in problems if problem)
 
@@ -142,19 +180,20 @@ class Exam:
     def _uncovered_problems(self, outcomes: Outcomes, gaps: list[dict[str, Any]]) -> Iterator[str]:
         current = [gap for gap in gaps if not self._is_expired(gap)]
         for case, problem in outcomes:
-            if problem is None or any(case.is_covered_by(gap) for gap in current):
+            covering = [gap for gap in current if case.is_covered_by(gap)]
+            if problem is None or problem.is_excused_by(covering):
                 continue
             missing = ", ".join(not_provided(self.suite, self.sdk, case))
             hint = f" (the harness does not provide {missing} there, which needs a harness gap)" if missing else ""
-            yield f"{label(case.scenario['id'], case.transport, case.parameters)} {problem}{hint}"
+            yield f"{label(case.scenario['id'], case.transport, case.parameters)} {problem.text}{hint}"
 
     def _outdated_gaps(self, outcomes: Outcomes, gaps: list[dict[str, Any]]) -> Iterator[str]:
         for gap in gaps:
             if self._is_expired(gap):
                 yield f"{gap_label(gap)} expired on {gap['expires']}"
-            covered = [problem for case, problem in outcomes if case.is_covered_by(gap)]
-            if covered and not any(covered):
-                yield f"{gap_label(gap)} is stale: everything it covers passes, so remove it"
+            passing = stale_part(gap, outcomes)
+            if passing:
+                yield f"{gap_label(gap)} is stale: {passing} passes, so remove it"
 
 
 def read(path: Path, schema_name: str | None = None) -> Any:

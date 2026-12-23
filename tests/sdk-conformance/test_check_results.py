@@ -239,6 +239,66 @@ class CheckResultsTests(unittest.TestCase):
         self.assert_one_problem(check_python({**harness_gap, "transport": "rest"}), "blames the harness")
 
 
+class ObservationGapTests(unittest.TestCase):
+    """Gaps that excuse some observations of a scenario, on W01 with three of them in two combinations."""
+
+    CASES = ({"size": 5}, {"size": 100})
+    RIGHT = {"rowCount": 7, "deleted": 1, "moved": 2}
+
+    @classmethod
+    def setUpClass(cls):
+        integer = {"type": "integer", "description": "A number"}
+        cls.scenario = {
+            "id": "W01", "tier": "pr", "appliesTo": {"sdks": ["js"], "transports": ["rest"]}, "parameters": {"size": [5, 100]},
+            "observations": dict.fromkeys(cls.RIGHT, integer),
+            "assertions": [{"actual": name, "operator": "equals", "expected": {"value": value}} for name, value in cls.RIGHT.items()]}
+
+    def check(self, observed, *gaps, **changes):
+        """The problems of a run with these observations for each size."""
+        results = [{"scenario": "W01", "transport": "rest", "parameters": parameters, "status": "failed", "message": "refused",
+                    "observations": {**self.RIGHT, **wrong}, "durationSeconds": 0, **changes}
+                   for parameters, wrong in zip(self.CASES, observed)]
+        suite = suite_of({"version": "1.0.0", "scenarios": [self.scenario]}, {"js": SUPPORT["js"]}, gaps)
+        return Exam(suite, "js", "pr", ANSWER_KEY, TODAY).problems_in({"sdk": "js", "suiteVersion": "1.0.0", "results": results})
+
+    def test_a_gap_excuses_only_the_observations_it_names(self):
+        deleted, moved = gap(observations=["deleted"]), gap(observations=["moved"], ticket=gap()["ticket"] + "2")
+        both_wrong = [{"deleted": 0, "moved": 0}] * 2
+        self.assertEqual(len(self.check(both_wrong, deleted)), 2)
+        self.assertEqual(self.check(both_wrong, deleted, moved), [])
+        self.assertEqual(self.check(both_wrong, gap(observations=["deleted", "moved"])), [])
+        self.assertEqual(self.check(both_wrong, gap()), [])
+        self.assertEqual(self.check([{"deleted": 0}] * 2, deleted), [])
+        self.assertEqual(len(self.check([{"deleted": 0, "rowCount": 6}, {"deleted": 0}], deleted)), 1)
+
+    def test_a_gap_for_observations_never_excuses_a_run_that_did_not_happen(self):
+        everything = gap(observations=list(self.RIGHT))
+        self.assertEqual(self.check([{}] * 2, everything, status="skipped"), self.check([{}] * 2, status="skipped"))
+        self.assertEqual(len(self.check([{}] * 2, everything, status="skipped")), 2)
+        self.assertEqual(len(self.check([], everything)), 2)
+        self.assertEqual(self.check([{}] * 2, everything, observations={}), [])
+
+    def test_each_observation_that_passes_everywhere_makes_its_gap_stale(self):
+        problems = self.check([{"deleted": 0}, {}], gap(observations=["deleted", "moved"]), status="passed")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(problems[0], r"gap for deleted, moved of W01 on rest .* is stale: moved passes")
+        self.assertEqual(self.check([{"deleted": 0}, {"moved": 0}], gap(observations=["deleted", "moved"])), [])
+        problems = self.check([{}] * 2, gap(observations=["deleted"]), status="passed")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("stale: everything it covers passes", problems[0])
+
+    def test_an_expired_gap_for_observations_fails_and_excuses_nothing(self):
+        problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], added="2030-02-12", expires="2030-03-14"))
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("expired on 2030-03-14", problems[0])
+
+    def test_a_gap_names_observations_of_its_scenario(self):
+        problems = self.check([{}] * 2, gap(observations=["deleted", "colour"]))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("names observations the scenario does not have: colour", problems[0])
+        self.assertEqual(len(self.check([{"deleted": 0}] * 2, *[gap(observations=["deleted"])] * 2)), 2)
+
+
 class RepositoryFilesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -257,6 +317,21 @@ class RepositoryFilesTests(unittest.TestCase):
         listed = {(gap["sdk"], gap["scenario"], gap["transport"]) for gap in self.suite.gaps if gap["cause"] == "harness"}
         self.assertEqual(listed, limits)
 
+    def test_the_command_fails_on_an_expired_and_on_a_stale_gap(self):
+        today = datetime.now(timezone.utc).date()
+        shapes = next(entry for entry in self.scenarios["scenarios"] if entry["id"] == "R07")
+        answer_key = {"layers": {"edge": dict.fromkeys(
+            (check["expected"]["key"].removeprefix("layers.edge.") for check in shapes["assertions"]), 1)}}
+        run = {"sdk": "js", "suiteVersion": self.scenarios["version"], "results": [
+            {"scenario": "R07", "transport": "odata", "status": "passed", "durationSeconds": 0,
+             "observations": dict.fromkeys(shapes["observations"], 1)}]}
+        added = today - timedelta(days=10)
+        for expires, text in ((today, "is stale: everything it covers passes"), (today - timedelta(days=1), "expired on")):
+            listed = gap(scenario="R07", transport="odata", added=added.isoformat(), expires=expires.isoformat())
+            result = self.run_checker(run, [listed], answer_key)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertRegex(result.stdout, f"the js gap for R07 on odata .* {text}")
+
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS
                   for value in scenario.get("parameters", {}).get(name, [])}
@@ -274,12 +349,12 @@ class RepositoryFilesTests(unittest.TestCase):
         for sdk in SDKS:
             self.assertTrue(any(is_required(case, "pr") for case in cases_for(self.suite, sdk)), sdk)
 
-    def run_checker(self, document, gaps=None):
+    def run_checker(self, document, gaps=(), answer_key=None):
         with tempfile.TemporaryDirectory() as directory:
             paths = {name: Path(directory) / f"{name}.json" for name in ("results", "expected", "gaps")}
             paths["results"].write_text(json.dumps(document), encoding="utf-8")
-            paths["expected"].write_text("{}", encoding="utf-8")
-            paths["gaps"].write_text(json.dumps({"gaps": gaps or []}), encoding="utf-8")
+            paths["expected"].write_text(json.dumps(answer_key or {}), encoding="utf-8")
+            paths["gaps"].write_text(json.dumps({"gaps": list(gaps)}), encoding="utf-8")
             return subprocess.run(
                 [sys.executable, SUITE_DIR / "check_results.py", paths["results"], "--sdk", "js", "--tier", "pr",
                  "--expected", paths["expected"], "--gaps", paths["gaps"]], text=True, capture_output=True)

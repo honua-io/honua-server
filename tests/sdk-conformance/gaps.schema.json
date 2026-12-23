@@ -17,6 +17,13 @@
             "type": "object",
             "minProperties": 1
           },
+          "observations": {
+            "description": "Limits the gap to these observations of the scenario. The others still have to be right, so one missing capability does not hide a defect next to it.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          },
           "cause": {
             "description": "What has to change: the SDK, the server, or this suite when it cannot provide what the scenario requires.",
             "enum": ["sdk", "server", "harness"]

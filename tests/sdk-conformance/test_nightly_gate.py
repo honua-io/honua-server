@@ -21,12 +21,12 @@ sys.path.insert(0, str(SUITE_DIR))
 
 from nightly_gate import nightly_problem  # noqa: E402
 
-NOW = datetime(2030, 3, 15, 12, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 REPOSITORY, BRANCH, HEAD = "org/sdk", "trunk", "a" * 40
 
 
-def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY, now=NOW):
-    return {"conclusion": conclusion, "created_at": (now - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
+def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY):
+    return {"conclusion": conclusion, "created_at": (NOW - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
             "head_repository": {"full_name": repository}}
 
 
@@ -64,9 +64,7 @@ class NightlyGateCommandTests(unittest.TestCase):
         self.addCleanup(self.api.shutdown)
 
     def gate(self, on_branch=(), on_head=()):
-        now = datetime.now(timezone.utc)
-        self.api.runs.update(
-            branch=[nightly(*run, now=now) for run in on_branch], head=[nightly(*run, now=now) for run in on_head])
+        self.api.runs.update(branch=[nightly(*run) for run in on_branch], head=[nightly(*run) for run in on_head])
         return subprocess.run(
             [sys.executable, SUITE_DIR / "nightly_gate.py", "--repository", REPOSITORY, "--workflow", "nightly.yml",
              "--branch", BRANCH, "--head-sha", HEAD], capture_output=True, text=True,

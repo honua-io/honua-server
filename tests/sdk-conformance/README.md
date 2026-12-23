@@ -253,8 +253,14 @@ that is not in the scenario list. The tier `nightly` includes `pr`, and `candida
 
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
 combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
-provide on that transport. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
-whose combinations all pass: remove it.
+provide on that transport. It has a ticket and lasts at most 30 days from `added`.
+
+With `observations` a gap excuses only the values it names, and the rest of the scenario still has to be right. Use it
+whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
+visible. Several gaps can then share a combination, each with its own ticket. A defect in an SDK is never a gap.
+
+An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
+right in all of them: remove it, or that name.
 
 ## In another repository
 
