@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,7 +46,7 @@ class RouteSpec:
 
     name: str
     path: str
-    expect_png: bool = False
+    check_body: Callable[[str, bytes], tuple[bool, str]]
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class RequestSample:
     status_code: int
     latency_ms: float
     ok: bool
+    failure: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,10 +182,11 @@ def _summarize_routes(samples: list[RequestSample]) -> dict[str, dict[str, objec
     summary: dict[str, dict[str, object]] = {}
     for name, items in sorted(grouped.items()):
         lats = sorted(item.latency_ms for item in items)
-        errors = sum(1 for item in items if not item.ok)
+        failures = [item.failure for item in items if not item.ok]
         summary[name] = {
             "requests": len(items),
-            "errors": errors,
+            "errors": len(failures),
+            "first_error": failures[0] if failures else None,
             "p95_ms": percentile(lats, 95.0),
         }
     return summary
@@ -191,6 +194,7 @@ def _summarize_routes(samples: list[RequestSample]) -> dict[str, dict[str, objec
 
 HTTP_5XX_MIN = 500
 HTTP_5XX_MAX = 600
+MIN_RSS_COVERAGE = 0.8
 
 
 def _build_summary(
@@ -238,6 +242,11 @@ def _serialize_config(cfg: SoakConfig) -> dict[str, object]:
     }
 
 
+def _rss_sampling_covers_run(outcome: SoakOutcome) -> bool:
+    last_sample_s = outcome.rss_samples[-1].elapsed_s
+    return len(outcome.rss_samples) > 1 and last_sample_s >= outcome.elapsed_s * MIN_RSS_COVERAGE
+
+
 def _evaluate_container_gates(
     cfg: SoakConfig, outcome: SoakOutcome, rss: RssAnalysis
 ) -> tuple[bool, bool]:
@@ -245,7 +254,11 @@ def _evaluate_container_gates(
         rss_ok = rss.drift_pct is None or rss.drift_pct <= cfg.max_rss_drift_pct
         restarts_ok = outcome.restart_count in (None, 0)
         return rss_ok, restarts_ok
-    rss_ok = rss.drift_pct is not None and rss.drift_pct <= cfg.max_rss_drift_pct
+    rss_ok = (
+        rss.drift_pct is not None
+        and rss.drift_pct <= cfg.max_rss_drift_pct
+        and _rss_sampling_covers_run(outcome)
+    )
     restarts_ok = outcome.restart_count is not None and outcome.restart_count == 0
     return rss_ok, restarts_ok
 

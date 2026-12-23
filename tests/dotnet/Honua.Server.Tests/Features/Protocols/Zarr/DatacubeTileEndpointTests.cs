@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Protocols.Zarr;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Tile)]
-public sealed class DatacubeTileEndpointTests : IAsyncLifetime
+public sealed partial class DatacubeTileEndpointTests : IAsyncLifetime
 {
     private const int Grid = 9;
 
@@ -171,6 +171,22 @@ public sealed class DatacubeTileEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [IntegrationTheory]
+    [InlineData("tiles/WebMercatorQuad/0/0/0/plan")]
+    [InlineData("plan?bbox=-10,-10,10,10&crs=EPSG:4326")]
+    [Endpoint("GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}/plan")]
+    [Endpoint("GET /api/v1/datacubes/{layerId}/plan")]
+    [SecurityTest]
+    public async Task DatacubePlan_WithoutAuthentication_Returns401InsteadOfAPlan(string planRoute)
+    {
+        var client = await StartAsync(_anonymousFixture);
+
+        var response = await client.GetAsync($"/api/v1/datacubes/{WebAppFixture.TestLayerId}/{planRoute}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("store_selection");
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}")]
     public async Task DatacubeTile_RegisteredCoverage_RendersEveryCubeCellAtZoomZero()
@@ -304,15 +320,21 @@ public sealed class DatacubeTileEndpointTests : IAsyncLifetime
     private async Task<HttpClient> StartCubeAsync(WebAppFixture? fixture = null)
     {
         var client = await StartAsync(fixture ?? _cubeFixture);
+        await RegisterScannedStoreAsync(client, "datacube-tile-cube", CubeRoot);
+        return client;
+    }
+
+    private static async Task<long> RegisterScannedStoreAsync(HttpClient client, string name, string rootPath)
+    {
         var register = await client.PostAsJsonAsync(
             "/api/v1/admin/zarr-stores",
             new
             {
                 layerId = CubeLayerId,
-                name = "datacube-tile-cube",
+                name,
                 provider = "AwsS3",
                 bucket = "bucket",
-                rootPath = CubeRoot,
+                rootPath,
             });
         register.StatusCode.Should().Be(HttpStatusCode.Created, await register.Content.ReadAsStringAsync());
 
@@ -328,7 +350,7 @@ public sealed class DatacubeTileEndpointTests : IAsyncLifetime
         scanned.RootElement.GetProperty("srid").GetInt32().Should().Be(3857);
         scanned.RootElement.GetProperty("primaryVariable").GetString().Should().Be("temperature");
         scanned.RootElement.GetProperty("variableCount").GetInt32().Should().Be(1);
-        return client;
+        return id;
     }
 
     private static async Task<byte[]> ReadTilePngAsync(HttpResponseMessage response)
