@@ -9,7 +9,7 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 internal static class StacPublicationFixtureExtensions
 {
     // Publishing a spatial table stores a feature-layer and a STAC publication under one layer index.
-    internal static void AddStacPublicationsToTestService(this WebAppFixture fixture, bool stacFirst)
+    internal static void AddStacPublicationsToTestService(this WebAppFixture fixture, int stacPosition)
     {
         var serviceId = fixture.GetCurrentV2GraphSnapshot().Graph.Services.Single(service =>
             service.Metadata.Name == WebAppFixture.TestServiceId &&
@@ -29,7 +29,9 @@ internal static class StacPublicationFixtureExtensions
                     PublicationType = MetadataV2LayerType.StacCollection,
                     IsPrimary = false
                 };
-                return stacFirst ? new[] { stac, publication } : new[] { publication, stac };
+                var pair = new List<MetadataV2Layer> { publication };
+                pair.Insert(stacPosition, stac);
+                return pair.ToArray();
             }).ToArray()
         });
     }

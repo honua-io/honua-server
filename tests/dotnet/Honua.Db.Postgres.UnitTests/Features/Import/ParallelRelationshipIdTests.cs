@@ -12,14 +12,14 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 public sealed class ParallelRelationshipIdTests
 {
     [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void PlanCompositeRelationships_TwoRelationshipsOnTheSameKeys_KeepTheirOwnIdsOnBothLayers(bool destinationsReversed)
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public void PlanCompositeRelationships_TwoRelationshipsOnTheSameKeys_KeepTheirOwnIdsOnBothLayers(
+        int firstDestination, int secondDestination)
     {
-        MigrationRelationshipApplyRequest[] destinations = [Destination(0), Destination(1)];
         var plan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
             Graph(),
-            [Origin(0), Origin(1), .. destinationsReversed ? destinations.Reverse() : destinations]);
+            [Origin(0), Origin(1), Destination(firstDestination), Destination(secondDestination)]);
 
         plan.Rejected.Should().BeEmpty();
         AssignedIds(plan.Candidate, "res-layer-10").Should().Equal(("rel-10-0", 0), ("rel-10-1", 1));

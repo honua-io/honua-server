@@ -14,12 +14,12 @@ namespace Honua.Server.Tests.Admin;
 public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [InlineData("layers/{layerId}/enabled")]
+    [InlineData("layers/enabled")]
     [Operation(Operations.Update)]
     [Endpoint("PUT /api/v1/admin/connections/{id}/layers/{storageLayerId}/enabled")]
     [Endpoint("PUT /api/v1/admin/connections/{id}/layers/enabled")]
-    public async Task EnableLayer_RelationshipIdUsedTwiceInTheService_IsRefusedUntilTheIdsDiffer(bool wholeService)
+    public async Task EnableLayer_RelationshipIdUsedTwiceInTheService_IsRefusedUntilTheIdsDiffer(string path)
     {
         TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
         {
@@ -34,7 +34,7 @@ public sealed partial class LayerPublishingIntegrationTests
             Fields = _idNamePopulationFields,
             Enabled = false
         }));
-        var route = $"/api/v1/admin/connections/{_connectionId}/layers{(wholeService ? "" : $"/{_layerId}")}/enabled?serviceName={_serviceName}";
+        var route = $"/api/v1/admin/connections/{_connectionId}/{path.Replace("{layerId}", $"{_layerId}", StringComparison.Ordinal)}?serviceName={_serviceName}";
 
         await StoreSelfRelationshipsAsync(0, 0);
         using (var refused = await EnableAsync(route))

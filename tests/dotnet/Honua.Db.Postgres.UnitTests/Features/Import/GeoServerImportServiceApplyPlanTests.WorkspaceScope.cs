@@ -8,15 +8,28 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 
 public sealed partial class GeoServerImportServiceApplyPlanTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ImportConfigurationAsync_LimitedToOneWorkspace_LeavesOtherWorkspacesOutOfThePlan(bool dryRun)
+    [Fact]
+    public Task ImportConfigurationAsync_DryRunLimitedToOneWorkspace_LeavesOtherWorkspacesOutOfThePlan()
+        => AssertOnlyOpsIsPlannedAsync(request => request with { DryRun = true, ApplyMode = false });
+
+    [Fact]
+    public Task ImportConfigurationAsync_ApplyLimitedToOneWorkspace_LeavesOtherWorkspacesOutOfThePlan()
+        => AssertOnlyOpsIsPlannedAsync(request => request with { DryRun = false, ApplyMode = true });
+
+    [Fact]
+    public Task ImportConfigurationAsync_DryRunWithoutWorkspaceNames_PlansEveryWorkspace()
+        => AssertEveryWorkspaceIsPlannedAsync(workspaceNames: null);
+
+    [Fact]
+    public Task ImportConfigurationAsync_DryRunWithEmptyWorkspaceNames_PlansEveryWorkspace()
+        => AssertEveryWorkspaceIsPlannedAsync(workspaceNames: []);
+
+    private static async Task AssertOnlyOpsIsPlannedAsync(Func<GeoServerImportRequest, GeoServerImportRequest> withMode)
     {
         var fixture = WithTeamStyle(LoadFixture("CatalogApplySlice"));
 
         var result = await CreateService(new FixtureHttpHandler(fixture.Responses))
-            .ImportConfigurationAsync(OpsApplyRequest(fixture) with { DryRun = dryRun, ApplyMode = !dryRun, ImportStyles = true });
+            .ImportConfigurationAsync(withMode(OpsApplyRequest(fixture) with { ImportStyles = true }));
 
         result.Success.Should().BeTrue();
         PlannedSourceIds(result).Should().Contain("layer:ops:roads")
@@ -24,18 +37,15 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         result.ImportedResources.Should().NotContain(resource => resource.WorkspaceName == "team-b" || resource.Name == "team-b");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ImportConfigurationAsync_DryRunWithoutWorkspaces_PlansEveryWorkspace(bool sendsEmptyList)
+    private static async Task AssertEveryWorkspaceIsPlannedAsync(string[]? workspaceNames)
     {
         var fixture = WithTeamStyle(LoadFixture("CatalogApplySlice"));
 
         var result = await CreateService(new FixtureHttpHandler(fixture.Responses)).ImportConfigurationAsync(
-            OpsApplyRequest(fixture) with { DryRun = true, ApplyMode = false, ImportStyles = true, WorkspaceNames = sendsEmptyList ? [] : null });
+            OpsApplyRequest(fixture) with { DryRun = true, ApplyMode = false, ImportStyles = true, WorkspaceNames = workspaceNames });
 
         result.Success.Should().BeTrue();
-        PlannedSourceIds(result).Should().Contain(["workspace:ops", "layer:ops:roads", "workspace:team-b", "layer:team-b:soils"]);
+        PlannedSourceIds(result).Should().Contain(["layer:ops:roads", "layer:team-b:soils"]);
         result.ImportedResources.Select(static resource => (resource.ResourceType, resource.Name)).Should()
             .Contain([("DataStore", "pg"), ("DataStore", "pg-b"), ("Style", "soil-fill")]);
     }

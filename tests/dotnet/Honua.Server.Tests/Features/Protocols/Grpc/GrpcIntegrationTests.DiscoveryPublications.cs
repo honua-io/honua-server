@@ -13,19 +13,19 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 public sealed partial class GrpcIntegrationTests
 {
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(1)]
+    [InlineData(0)]
     [Operation(Operations.Query)]
     [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeService")]
-    public async Task DescribeService_PairedPublications_ReturnsEachNativeLayerOnce(bool stacFirst)
+    public async Task DescribeService_PairedPublications_ReturnsEachNativeLayerOnce(int stacPosition)
     {
         var baseline = await _client!.DescribeServiceAsync(new Proto.DescribeServiceRequest
         {
             ServiceId = WebAppFixture.TestServiceId
         }, _headers);
         baseline.Layers.Should().NotBeEmpty();
-        _fixture.AddStacPublicationsToTestService(stacFirst);
+        _fixture.AddStacPublicationsToTestService(stacPosition);
 
         var response = await _client.DescribeServiceAsync(new Proto.DescribeServiceRequest
         {
