@@ -231,12 +231,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         await store.DeleteAsync(PointsLayerId, deletedBoth.Id, CancellationToken.None);
         await store.UpdateAsync(PointsLayerId, BuildFeature("DefaultDiverged", (6.9, 6.9), diverged.Id), CancellationToken.None);
 
-        var lookup = new VersionIdentityLookup(
-            version.VersionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
-        var beforeRestore = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
-        beforeRestore.Should().NotBeNull();
-        var beforeMaxChangeGen = await ReadMaxChangeGenerationAsync(version.VersionId);
-
+        var (beforeGen, beforeMaxChangeGen) = await CaptureRestoreBaselineAsync(manager, version.VersionId);
         var result = await manager.RestoreRowsAsync(new VersionRestoreRowsRequest
         {
             VersionId = version.VersionId,
@@ -244,15 +239,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         }, CancellationToken.None);
 
         result.RestoredCount.Should().Be(2);
-        var afterVersion = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
-        afterVersion.Should().NotBeNull();
-        afterVersion!.Value.BranchGeneration.Should().BeGreaterThan(beforeRestore!.Value.BranchGeneration);
-        afterVersion.Value.BranchGeneration.Should().BeGreaterThan(beforeMaxChangeGen);
-
-        var recorded = await ReadChangeOperationsAfterAsync(version.VersionId, beforeMaxChangeGen);
-        // trigger_track_version_edits records one feature_changes row per UPDATE on honua.version_edits:
-        // deletedBoth rewritten as op 1 (insert), diverged rewritten as op 2 (update).
-        recorded.Should().BeEquivalentTo(new (long, short)[] { (deletedBoth.Id, 1), (diverged.Id, 2) });
+        await VerifyRestoreAdvancedChangesAsync(manager, (version.VersionId, beforeGen, beforeMaxChangeGen), (deletedBoth.Id, diverged.Id));
 
         var branchRows = await store.QueryAsync(PointsLayerId, new FeatureQuery { VersionContext = ctx }, CancellationToken.None);
         branchRows.Items.Select(NameOf).Should().BeEquivalentTo(["BaseDeleted", "BaseDiverged"]);
@@ -263,6 +250,31 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
             Rows = [new VersionRowTarget(PointsLayerId, diverged.Id)],
             Moment = version.CommonAncestorGeneration + 12345,
         })).Should().ThrowAsync<NotSupportedException>();
+    }
+
+    private async Task<(long BranchGen, long MaxChangeGen)> CaptureRestoreBaselineAsync(IVersionManager manager, Guid versionId)
+    {
+        var lookup = new VersionIdentityLookup(versionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
+        var beforeRestore = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        beforeRestore.Should().NotBeNull();
+        return (beforeRestore!.Value.BranchGeneration, await ReadMaxChangeGenerationAsync(versionId));
+    }
+
+    private async Task VerifyRestoreAdvancedChangesAsync(
+        IVersionManager manager,
+        (Guid VersionId, long BranchGen, long MaxChangeGen) baseline,
+        (long DeletedId, long DivergedId) objectIds)
+    {
+        var lookup = new VersionIdentityLookup(baseline.VersionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
+        var afterVersion = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        afterVersion.Should().NotBeNull();
+        afterVersion!.Value.BranchGeneration.Should().BeGreaterThan(baseline.BranchGen);
+        afterVersion.Value.BranchGeneration.Should().BeGreaterThan(baseline.MaxChangeGen);
+
+        var recorded = await ReadChangeOperationsAfterAsync(baseline.VersionId, baseline.MaxChangeGen);
+        // trigger_track_version_edits records one feature_changes row per UPDATE on honua.version_edits:
+        // deletedBoth rewritten as op 1 (insert), diverged rewritten as op 2 (update).
+        recorded.Should().BeEquivalentTo(new (long, short)[] { (objectIds.DeletedId, 1), (objectIds.DivergedId, 2) });
     }
 
     private async Task<long> ReadMaxChangeGenerationAsync(Guid versionId)

@@ -236,8 +236,8 @@ def _resolve_stream_mode(
     raise WeightsFetchError(f"Weights download returned HTTP {status} for {artifact_id!r}.")
 
 
-def _is_retryable_download_status(status: int, has_refresh: bool) -> bool:
-    return status in _RETRYABLE_STATUSES or (status == HTTPStatus.FORBIDDEN and has_refresh)
+def _is_retryable_download_status(status: int, req: _StreamTransferRequest) -> bool:
+    return status in _RETRYABLE_STATUSES or (status == HTTPStatus.FORBIDDEN and req.refresh_url is not None)
 
 
 def _download_stream_once(
@@ -259,7 +259,7 @@ def _download_stream_once(
         if status not in (HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT) or (
             status == HTTPStatus.PARTIAL_CONTENT and existing_size == 0
         ):
-            if _is_retryable_download_status(status, req.refresh_url is not None):
+            if _is_retryable_download_status(status, req):
                 return False
             raise WeightsFetchError(f"Weights download returned HTTP {status} for {req.artifact_id!r}.")
         mode, start_total, complete_length = _resolve_stream_mode((status, existing_size), resp_headers, req.artifact_id)
@@ -315,7 +315,7 @@ def _handle_download_http_error(
     retry_state: tuple[int, bool],
 ) -> bool:
     existing_size, has_retry = retry_state
-    if _is_retryable_download_status(status_code, req.refresh_url is not None) and has_retry:
+    if _is_retryable_download_status(status_code, req) and has_retry:
         return True
     if status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE and existing_size > 0:
         req.tmp_dest.unlink(missing_ok=True)

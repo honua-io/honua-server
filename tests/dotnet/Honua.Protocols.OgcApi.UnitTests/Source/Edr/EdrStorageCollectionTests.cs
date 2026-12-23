@@ -430,29 +430,10 @@ public sealed class EdrStorageCollectionTests
     {
         var rasterStore = Substitute.For<IRasterStore>();
         rasterStore.GetPrimaryRasterInfoAsync(SharedStorageId, Arg.Any<CancellationToken>())
-            .Returns(new RasterInfo
-            {
-                Id = RasterId,
-                LayerId = SharedStorageId,
-                Name = "dem",
-                Width = 8,
-                Height = 8,
-                BandCount = 1,
-                PixelType = "F32",
-            });
-        var graph = new TestMetadataV2GraphBuilder()
-            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages])
-            .AddResource("dem", "dem", MetadataV2ObjectType.RasterDataset, accessPolicy: Anonymous())
-            .AddStorageBinding("dem-binding", "dem", "dem", storageLayerId: SharedStorageId)
-            .AddPublication("pub-dem", "svc", "dem", storageBindingId: "dem-binding", serviceLocalId: "dem",
-                isPrimary: true, publicationType: MetadataV2LayerType.OgcCollection)
-            .BuildProvider();
+            .Returns(new RasterInfo { Id = RasterId, LayerId = SharedStorageId, Name = "dem", Width = 8, Height = 8, BandCount = 1, PixelType = "F32" });
+        var graph = BuildDemMetadataProvider();
         var gate = new Honua.Infrastructure.Rendering.HeavyWorkAdmissionGate(
-            new Honua.Core.Configuration.HeavyWorkAdmissionOptions
-            {
-                MaxConcurrentOperations = 1,
-                AcquireTimeoutMs = 0,
-            });
+            new Honua.Core.Configuration.HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 0 });
         var held = await gate.TryAcquireAsync(new Honua.Infrastructure.Rendering.HeavyWorkOperation("busy"), CancellationToken.None);
         held.IsAdmitted.Should().BeTrue();
         var services = new ServiceCollection()
@@ -462,12 +443,17 @@ public sealed class EdrStorageCollectionTests
             .AddSingleton(gate)
             .AddLogging()
             .BuildServiceProvider();
-        var handler = new EdrHandler(new EdrDependencies(
-            graph,
-            rasterStore,
-            Substitute.For<ICoordinateTransformService>()));
-        return (services, handler, rasterStore, held.Lease);
+        return (services, new EdrHandler(new EdrDependencies(graph, rasterStore, Substitute.For<ICoordinateTransformService>())), rasterStore, held.Lease);
     }
+
+    private static IMetadataV2GraphProvider BuildDemMetadataProvider() =>
+        new TestMetadataV2GraphBuilder()
+            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages])
+            .AddResource("dem", "dem", MetadataV2ObjectType.RasterDataset, accessPolicy: Anonymous())
+            .AddStorageBinding("dem-binding", "dem", "dem", storageLayerId: SharedStorageId)
+            .AddPublication("pub-dem", "svc", "dem", storageBindingId: "dem-binding", serviceLocalId: "dem",
+                isPrimary: true, publicationType: MetadataV2LayerType.OgcCollection)
+            .BuildProvider();
 
     private static (IServiceProvider Services, EdrHandler Handler) BuildTestHandler()
         => EdrTestHarness.CreateHandler();
