@@ -61,6 +61,46 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
+    // protects=a layer published over a database view is read and filtered through WFS; fails_when=a row, an attribute or a coordinate of the view is missing or wrong, or a filter is ignored; no_claim=edits through a view
+    [IntegrationTheory]
+    [InlineData("VIEW", "id")]
+    [InlineData("MATERIALIZED VIEW", null)]
+    [Protocol(TestProtocols.Wfs20)]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_LayerPublishedOverAView_ReturnsTheViewsRows(string relationKind, string? namedKey)
+    {
+        var relation = $"relation_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(SourceRelationDdl(relationKind, relation));
+            TrackPublishedLayer(await PublishLayerAsync(SourceRelationRequest(relation, namedKey)));
+
+            using var everything = JsonDocument.Parse(await ReadWfsGeoJsonAsync(relation, string.Empty));
+            var feature = everything.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+            feature.GetProperty("properties").GetProperty("name").GetString().Should().Be("first");
+            feature.GetProperty("geometry").GetProperty("coordinates").EnumerateArray()
+                .Select(static ordinate => ordinate.GetDouble()).Should().Equal(1, 1);
+
+            using var elsewhere = JsonDocument.Parse(await ReadWfsGeoJsonAsync(relation, "&CQL_FILTER=name='absent'"));
+            elsewhere.RootElement.GetProperty("features").GetArrayLength().Should().Be(0);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(DropSourceRelationDdl(relationKind, relation));
+        }
+    }
+
+    private async Task<string> ReadWfsGeoJsonAsync(string relation, string filter)
+    {
+        using var response = await _client.GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={_serviceName}:Relation_{relation}&OUTPUTFORMAT=application/json{filter}");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        return payload;
+    }
+
     [IntegrationTest]
     [Protocol(TestProtocols.Admin)]
     [Operation(Operations.Create)]

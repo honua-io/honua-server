@@ -19,10 +19,8 @@ import re
 import sys
 from typing import Any
 
-if __package__:
-    from .rc2_candidate_image import verify_candidate_image_identity
-else:
-    from rc2_candidate_image import verify_candidate_image_identity
+from aot_parity_probes import ParityConfig, build_probes
+from rc2_candidate_image import verify_candidate_image_identity
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -41,6 +39,8 @@ AOT_PROBE_FLAG_MAP: dict[str, tuple[str, ...]] = {
     "wmsGetMap": ("wms_get_map",),
     "oidcOauthCallback": ("oidc_oauth_callback",),
 }
+
+EXPECTED_AOT_PROBES = tuple(probe.name for probe in build_probes(ParityConfig()))
 
 SOAK_ROUTE_TO_WORKLOAD: dict[str, str] = {
     "featureserver_pbf": "featureserver-pbf",
@@ -131,19 +131,20 @@ def _arch_entry(scorecard: dict[str, Any], platform_digest: str) -> dict[str, An
     if not DIGEST_RE.fullmatch(platform_digest):
         raise ValueError("platform_digest must be a sha256:<64 hex> digest")
     passed = _probe_pass_map(scorecard)
-    flags = {
-        flag: all(passed.get(name) is True for name in required)
-        for flag, required in AOT_PROBE_FLAG_MAP.items()
-    }
-    missing = [flag for flag, ok in flags.items() if not ok]
-    if missing:
-        raise ValueError(f"AOT parity scorecard failed required flags: {', '.join(missing)}")
+    failed = [name for name in EXPECTED_AOT_PROBES if passed.get(name) is not True]
+    if failed:
+        raise ValueError(f"AOT parity scorecard has missing or failed probes: {', '.join(failed)}")
+    if not str((scorecard.get("target") or {}).get("image")).endswith(f"@{platform_digest}"):
+        raise ValueError("AOT parity scorecard is for another image")
     summary = scorecard.get("summary") or {}
-    reflection_errors = int(summary.get("reflection_error_count", 1))
-    unhandled = int(summary.get("unhandled_exceptions", reflection_errors))
-    if unhandled != 0:
-        raise ValueError(f"AOT parity observed {unhandled} unhandled/reflection errors")
-    return {**flags, "platformDigest": platform_digest, "unhandledExceptions": unhandled}
+    if summary.get("passed") is not True:
+        raise ValueError("AOT parity scorecard did not pass all gates")
+    for counter in ("reflection_error_count", "unhandled_exceptions"):
+        count = summary.get(counter)
+        if type(count) is not int or count != 0:
+            raise ValueError(f"AOT parity {counter} must be a recorded zero, got {count!r}")
+    flags = {flag: all(passed[name] for name in required) for flag, required in AOT_PROBE_FLAG_MAP.items()}
+    return {**flags, "platformDigest": platform_digest, "unhandledExceptions": summary["unhandled_exceptions"]}
 
 
 def build_aot_multiarch_proof(
@@ -187,7 +188,7 @@ def _covered_workloads(per_route: dict[str, Any]) -> list[str]:
     covered: list[str] = []
     for route_name, workload in SOAK_ROUTE_TO_WORKLOAD.items():
         stats = per_route.get(route_name)
-        if isinstance(stats, dict) and int(stats.get("requests", 0)) > 0:
+        if isinstance(stats, dict) and int(stats.get("requests", 0)) > 0 and stats.get("errors") == 0:
             covered.append(workload)
     return sorted(covered)
 
@@ -224,7 +225,7 @@ def build_aot_soak_proof(
         **rss_fields,
         "swapDisabled": run.swap_disabled,
         "oomKillCount": run.oom_kill_count,
-        "http5xxCount": int(summary.get("http_5xx_count", summary.get("error_count", 0))),
+        "http5xxCount": int(summary["http_5xx_count"]),
         "totalRequests": int(summary["total_requests"]),
         "workloadsCovered": workloads,
         "p50LatencyMs": float(lat["p50"]),
