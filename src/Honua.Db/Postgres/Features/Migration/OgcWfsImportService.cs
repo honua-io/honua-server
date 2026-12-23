@@ -654,7 +654,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 inserted++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException && connection.State == ConnectionState.Open)
             {
                 firstError ??= ex.Message;
                 failed++;
