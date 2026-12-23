@@ -49,6 +49,11 @@ internal static class ContentPublicationEndpoints
             .WithSummary("Returns one immutable version by revision number, 'v{n}', or version id.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
+        group.MapGet("/{publicationId}/versions/{versionSelector}/document", HandleGetVersionDocument)
+            .WithDisplayName("Get Content Publication Version Document")
+            .WithSummary("Returns the stored document, content hash, and publication concurrency token for one immutable version.")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+
         group.MapPost("/{publicationId}/republish", HandleRepublish)
             .WithDisplayName("Republish Content Artifact")
             .WithSummary("Creates a new immutable version and moves the active route pointer to it.")
@@ -239,6 +244,65 @@ internal static class ContentPublicationEndpoints
         {
             ContentPublicationEndpointsLog.EndpointFailed(logger, "publications.version", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version.");
+        }
+    }
+
+    private static async Task<IResult> HandleGetVersionDocument(
+        string publicationId,
+        string versionSelector,
+        [FromServices] IContentPublicationService service,
+        [FromServices] ILogger<ContentPublicationManagementLog> logger,
+        HttpContext context)
+    {
+        using var activity = HonuaTelemetry.StartActivity(ContentPublicationTelemetry.RevisionPreview);
+        try
+        {
+            var resolved = await service.GetVersionAsync(publicationId, versionSelector, context.RequestAborted).ConfigureAwait(false);
+            if (resolved is null)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Content publication version not found.");
+            }
+
+            var detail = await service.GetAsync(publicationId, context.RequestAborted).ConfigureAwait(false);
+            if (detail is null)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Content publication not found.");
+            }
+
+            activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, publicationId);
+            activity?.SetTag(ContentPublicationTelemetry.TagRevision, resolved.Revision);
+            context.Response.Headers.ETag = $"\"{detail.Route.Etag}\"";
+            var document = new ContentPublicationVersionDocument
+            {
+                PublicationId = resolved.PublicationId,
+                VersionId = resolved.VersionId,
+                Revision = resolved.Revision,
+                Kind = resolved.Kind,
+                RouteSlug = resolved.RouteSlug,
+                Title = resolved.Title,
+                ContentHash = resolved.ContentHash,
+                ContentPayload = resolved.ContentPayload,
+                Etag = detail.Route.Etag,
+                Generation = detail.Route.Generation,
+                DefaultViewBbox = resolved.DefaultViewBbox,
+                Dependencies = resolved.Dependencies,
+                CreatedBy = resolved.CreatedBy,
+                CreatedAt = resolved.CreatedAt,
+            };
+            return Results.Json(document, ContentPublicationJsonContext.Default.ContentPublicationVersionDocument);
+        }
+        catch (ContentPublicationException ex)
+        {
+            return ToProblem(context, ex);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ContentPublicationEndpointsLog.EndpointFailed(logger, "publications.version.document", ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version document.");
         }
     }
 
