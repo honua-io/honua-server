@@ -282,15 +282,15 @@ public sealed class I3sGeometryTranscoderTests
         long id,
         IReadOnlyList<SceneVertex> vertices,
         IReadOnlyList<IReadOnlyList<SceneVertex>>? parts = null) => new()
-    {
-        Id = id,
-        Geometry = new SceneFeatureGeometry
         {
-            Kind = SceneGeometryKind.Polygon,
-            Vertices = vertices,
-            Parts = parts
-        }
-    };
+            Id = id,
+            Geometry = new SceneFeatureGeometry
+            {
+                Kind = SceneGeometryKind.Polygon,
+                Vertices = vertices,
+                Parts = parts
+            }
+        };
 
     [UnitTest]
     public void Transcode_BothInputWindings_ProduceOutwardRoofNormals()

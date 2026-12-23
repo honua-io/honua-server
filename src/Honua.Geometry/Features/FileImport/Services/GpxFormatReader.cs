@@ -209,62 +209,6 @@ internal static class GpxFormatReader
         return elevation;
     }
 
-    private static async Task ReadLeafAttributesAsync(
-        XmlReader reader,
-        AttributesTable attributes,
-        CancellationToken cancellationToken)
-    {
-        string? pendingName = null;
-        StringBuilder? pendingText = null;
-
-        while (await reader.ReadAsync())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            switch (reader.NodeType)
-            {
-                case XmlNodeType.Element:
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    if (reader.IsEmptyElement)
-                    {
-                        // A self-closing leaf (e.g. <name/>). The <extensions> wrapper carries no
-                        // value of its own, so it is never recorded as an attribute.
-                        if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
-                        {
-                            attributes.Add(reader.LocalName, string.Empty);
-                        }
-                    }
-                    else
-                    {
-                        // Candidate leaf. If this turns out to be a container, the next Element
-                        // read overwrites pendingName before any Text arrives, so container
-                        // wrappers never produce a spurious attribute.
-                        pendingName = reader.LocalName;
-                    }
-
-                    break;
-
-                case XmlNodeType.Text:
-                case XmlNodeType.CDATA:
-                    if (pendingName != null && !attributes.Exists(pendingName))
-                    {
-                        pendingText ??= new StringBuilder();
-                        pendingText.Append(reader.Value);
-                    }
-
-                    break;
-
-                case XmlNodeType.EndElement:
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    break;
-            }
-        }
-    }
-
     private static void AddPendingAttribute(
         AttributesTable attributes,
         string? pendingName,
