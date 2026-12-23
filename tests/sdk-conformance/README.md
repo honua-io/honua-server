@@ -206,7 +206,8 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 
 - `times` is a number, 1 by default, or `until-cleared`.
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
-  after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
+  after percent-decoding. The path is without the prefix. A preflight takes a fault,
+  or releases a held reply, only when `method` is `OPTIONS`.
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
   end, does not count. Neither does a fault other than `delay` on a reply that the server breaks off. A response that
   was cut does not release a held one.

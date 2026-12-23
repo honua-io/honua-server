@@ -78,13 +78,13 @@ class FaultRuleTests(unittest.TestCase):
             self.assertEqual(waiting.result(5), "cleared")
 
     def test_only_a_later_request_that_matches_releases_a_held_one(self):
-        for sequence, path in ((1, "/later"), (2, "/later"), (3, "/other")):
-            with self.subTest(sequence=sequence, path=path):
+        for sequence, path, method in ((1, "/later", "GET"), (2, "/later", "GET"), (3, "/other", "GET"), (3, "/later", "OPTIONS")):
+            with self.subTest(sequence=sequence, path=path, method=method):
                 faults = Faults()
                 faults.arm({**HOLD, "timeoutSeconds": 0.01})
                 held = request(2, "/first")
                 faults.take(held)
-                faults.delivered(request(sequence, path))
+                faults.delivered(request(sequence, path, method))
                 self.assertEqual(faults.hold(held), "timeout")
 
     def test_the_first_reason_for_a_release_counts(self):
@@ -121,6 +121,7 @@ class FaultRuleTests(unittest.TestCase):
         smallest = [
             {"kind": "refuse", "id": "a"}, {"kind": "refuse", "times": 1}, {"kind": "respond", "status": 200},
             {"kind": "cut", "afterBytes": 0}, {"kind": "cut", "afterEvents": 1}, {"kind": "delay", "milliseconds": 0},
+            {**HOLD, "timeoutSeconds": 0.001},
             *({"kind": "redirect", "status": status} for status in (301, 302, 303, 307, 308))]
         for fault in smallest:
             with self.subTest(fault):
@@ -128,7 +129,7 @@ class FaultRuleTests(unittest.TestCase):
         too_small = [
             {"kind": "refuse", "id": ""}, {"kind": "refuse", "times": 0}, {"kind": "respond", "status": 199},
             {"kind": "cut", "afterBytes": -1}, {"kind": "cut", "afterEvents": 0}, {"kind": "delay", "milliseconds": -1},
-            {"kind": "redirect", "status": 304}]
+            {"kind": "redirect", "status": 304}, {**HOLD, "timeoutSeconds": 0}]
         for fault in too_small:
             with self.subTest(fault), self.assertRaises(ValueError):
                 Faults().arm(fault)
@@ -178,6 +179,17 @@ class NextLinkTests(unittest.TestCase):
             with self.subTest(relation):
                 self.assertFalse(self.leads_away(f"<http://first.test/page?after=1>; rel={relation}"))
 
+    def test_only_these_members_hold_a_next_link(self):
+        address = "http://first.test/page?after=1"
+        documents = {True: [{name: address} for name in ("next", "nextLink", "@odata.nextLink")] + [{"rel": "next", "href": address}],
+                     False: [{name: address} for name in ("previous", "nextPage", "href")] + [{"rel": "nextpage", "href": address}]}
+        for is_link, examples in documents.items():
+            for document in examples:
+                with self.subTest(document):
+                    content = Content([], json.dumps({"links": [document]}).encode())
+                    changed = lead_to_origin(content, "http://second.test", "http://first.test/")
+                    self.assertIs(changed is not None and b"http://second.test/page?after=1" in changed.body, is_link)
+
     def test_only_a_text_is_a_next_link(self):
         document = {"next": None, "nextLink": {"next": "/page?after=1"}, "links": [{"rel": "next"}, {"rel": "next", "href": 5}]}
         changed = lead_to_origin(Content([], json.dumps(document).encode()), "http://second.test", "http://first.test/page")
@@ -185,8 +197,10 @@ class NextLinkTests(unittest.TestCase):
 
     def test_only_the_link_header_holds_a_next_link(self):
         link = '<http://first.test/page?after=1>; rel="next"'
-        changed = lead_to_origin(Content([("Link", link), ("X-Note", link)], b""), "http://second.test", "http://first.test/")
-        self.assertEqual(changed.headers, [("Link", link.replace("first", "second")), ("X-Note", link)])
+        moved = link.replace("first", "second")
+        headers = [("Link", link), ("link", link), ("X-Note", link), ("X-Link", link)]
+        changed = lead_to_origin(Content(headers, b""), "http://second.test", "http://first.test/")
+        self.assertEqual(changed.headers, [("Link", moved), ("link", moved), ("X-Note", link), ("X-Link", link)])
 
 
 class PathPrefixTests(unittest.TestCase):
@@ -205,8 +219,11 @@ class PathPrefixTests(unittest.TestCase):
 class BodyTextTests(unittest.TestCase):
     def test_a_body_is_read_the_way_its_headers_say(self):
         grpc, packed = framed(b"words"), gzip.compress(b"words")
+        cut_short = packed[:-4]
         for name, value, body, text in (
                 ("Content-Encoding", "deflate", zlib.compress(b"words"), "words"), ("Content-Encoding", "gzip", packed, "words"),
+                ("Content-Encoding", " GZIP ", packed, "words"),
+                ("Content-Encoding", "gzip", cut_short, cut_short.decode(errors="replace")),
                 ("Content-Encoding", "identity", zlib.compress(b"words"), zlib.compress(b"words").decode(errors="replace")),
                 ("Content-Encoding", "identity", packed, packed.decode(errors="replace")),
                 ("Content-Type", "application/grpc", grpc, "words"), ("Content-Type", "application/grpc", b"", ""),

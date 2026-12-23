@@ -101,7 +101,12 @@ class Request:
         return self.path + (f"?{self.query}" if self.query else "")
 
     def matches(self, rule: dict[str, str]) -> bool:
-        """Whether every pattern of the rule is found. The method is compared as a whole."""
+        """Whether every pattern of the rule is found. The method is compared as a whole.
+
+        A browser sends OPTIONS requests on its own, so those only match a rule that names the method.
+        """
+        if self.method == "OPTIONS" and "method" not in rule:
+            return False
         texts = {
             "path": lambda: self.path,
             "query": lambda: unquote_plus(self.query),
@@ -130,9 +135,7 @@ class Fault:
         return self.document.get(name, default)
 
     def acts_on(self, request: Request) -> bool:
-        rule = self.parameter("match", {})
-        is_unasked_preflight = request.method == "OPTIONS" and "method" not in rule
-        return self.remaining > 0 and not is_unasked_preflight and request.matches(rule)
+        return self.remaining > 0 and request.matches(self.parameter("match", {}))
 
     def describe(self) -> dict[str, Any]:
         remaining = UNTIL_CLEARED if self.remaining == float("inf") else self.remaining
@@ -155,10 +158,7 @@ class HeldRequest:
 
 
 class Faults:
-    """The armed faults. A request takes the first one that matches, and one that could not act goes back.
-
-    A browser sends OPTIONS requests on its own, so those only take a fault whose rule names that method.
-    """
+    """The armed faults. A request takes the first one that matches, and one that could not act goes back."""
 
     def __init__(self) -> None:
         self._faults: list[Fault] = []
