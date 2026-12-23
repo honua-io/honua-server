@@ -63,7 +63,7 @@ export interface EditResult {
   };
 }
 
-/** Error object of a GeoServices HTTP 200 error body */
+/** Error object of a GeoServices error body */
 export interface GeoServicesError {
   code: number;
   message: string;
