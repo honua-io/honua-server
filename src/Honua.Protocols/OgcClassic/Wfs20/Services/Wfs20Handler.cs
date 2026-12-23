@@ -24,6 +24,7 @@ using Honua.Core.Queries.Filters.Fes20;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.GeoJson;
+using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -831,9 +832,13 @@ internal sealed partial class Wfs20Handler
         var pages = new List<GmlPage>(planSet.Plans.Length);
         foreach (var plan in planSet.Plans)
         {
-            pages.Add(ReaderFor(plan) is IGmlFeatureStore
+            var encodesInDatabase = ReaderFor(plan) is IGmlFeatureStore;
+            pages.Add(encodesInDatabase && !NeedsStoredRowForETag(plan.Descriptor.Resource, plan.RequestedQuery)
                 ? new GmlPage(plan, await QueryGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false), [])
-                : new GmlPage(plan, [], await QuerySourceRowsAsync(plan, plan.GmlQuery, cancellationToken).ConfigureAwait(false)));
+                : new GmlPage(
+                    plan with { WritesLinesAsCurves = encodesInDatabase },
+                    [],
+                    await QuerySourceRowsAsync(plan, plan.GmlQuery, cancellationToken).ConfigureAwait(false)));
         }
 
         var returnedCount = pages.Sum(static page => page.Features.Length + page.SourceRows.Length);
@@ -965,7 +970,9 @@ internal sealed partial class Wfs20Handler
         GeoJsonFeature[] features;
         long? totalCount;
         Feature? singleFeature = null;
-        if (reader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore)
+        var readsStoredRow = reader is IPagedFeatureReader && NeedsStoredRowForETag(
+            descriptor.Resource, query with { OutFields = input.RequestedOutFields ?? query.OutFields });
+        if (reader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore && !readsStoredRow)
         {
             var result = await pagedGeoJsonFeatureStore.QueryGeoJsonPageAsync(descriptor.StorageLayerId, query, cancellationToken);
             totalCount = result.TotalCount;
@@ -1181,7 +1188,7 @@ internal sealed partial class Wfs20Handler
             foreach (var row in page.SourceRows)
             {
                 var geometry = projection.GeometryName is not null && row.Geometry is { Length: > 0 } bytes
-                    ? reader.Read(bytes)
+                    ? RingWindingNormalizer.NormalizeToRightHandRule(reader.Read(bytes))
                     : null;
                 var feature = GmlFeature.Create(row.Id, null, row.Attributes);
                 WriteFeature(writer, projection, projection.CreateMember(feature, geometry));
@@ -1978,6 +1985,12 @@ internal sealed partial class Wfs20Handler
         public ImmutableArray<string>? RequestedOutFields { get; init; }
 
         public FeatureQuery GmlQuery => IncludeGeometry ? Query : Query with { ExcludeGeometry = true };
+
+        // The database encodes a line as a curve of one segment; a row written beside its pages does the same.
+        public bool WritesLinesAsCurves { get; init; }
+
+        // Query reads every field when a computed one is requested; this names what the response shows.
+        public FeatureQuery RequestedQuery => GmlQuery with { OutFields = RequestedOutFields ?? Query.OutFields };
     }
 
     private IFeatureReader ReaderFor(LayerQueryPlan plan) => plan.Reader ?? _featureReader;

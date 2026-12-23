@@ -34,7 +34,8 @@ outputs:
     description: Address of the gRPC endpoint, HTTP/2 without TLS and without the proxy
     value: ${{ steps.start.outputs.grpc-url }}
   proxy-url:
-    description: Address of the fault proxy. Point the SDK here; links in responses lead here too.
+    description: >
+      Address of the fault proxy. Point the SDK here, for native gRPC too; links in responses lead here.
     value: ${{ steps.start.outputs.proxy-url }}
   prefixed-url:
     description: The same API under a path prefix, through the proxy

@@ -138,6 +138,12 @@ SELECT jsonb_build_object(
                     'epsg3857', pg_temp.vertices(geometry, 3857, 4),
                     'epsg26904', pg_temp.vertices(geometry, 26904, 4)) ORDER BY objectid)
                 FROM honua.features WHERE objectid IN (724000001, 724000250, 724000500))),
+        'zones_north_first', pg_temp.layer_totals(72009) || jsonb_build_object(
+            'samples', (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'id', objectid,
+                    'epsg3851', pg_temp.vertices(geometry, 3851, 4)) ORDER BY objectid)
+                FROM honua.features WHERE layer_id = 72009)),
         'points_900', pg_temp.layer_totals(72008),
         'points_filtered', (
             SELECT jsonb_build_object(
