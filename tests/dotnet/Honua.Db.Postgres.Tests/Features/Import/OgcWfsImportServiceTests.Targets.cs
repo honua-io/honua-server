@@ -86,8 +86,8 @@ public sealed partial class OgcWfsImportServiceTests
     }
 
     [Theory]
-    [InlineData("https://example.com/geoserver/wfs?map=first", "https://example.com/geoserver/wfs?map=second")]
-    [InlineData("https://example.com/geoserver/wfs", "https://other.example/geoserver/wfs")]
+    [InlineData("https://example.com/services/wfs?map=first", "https://example.com/services/wfs?map=second")]
+    [InlineData("https://example.com/services/wfs", "https://other.example/services/wfs")]
     public async Task ImportFeaturesAsync_TwoServicesWithTheSameTypeName_EachKeepTheirOwnTable(string firstUrl, string secondUrl)
     {
         await using var schema = await CreateTemporarySchemaAsync("wfs_services");
@@ -112,8 +112,8 @@ public sealed partial class OgcWfsImportServiceTests
         var first = await ImportAsync(inventory, NamedPoint("first"), RequestInto(schema.Name));
         var moved = RequestInto(schema.Name) with
         {
-            ServiceUrl = "https://new.example/geoserver/wfs",
-            MovedFromServiceUrl = "https://example.com/geoserver/wfs",
+            ServiceUrl = "https://new.example/services/wfs",
+            MovedFromServiceUrl = "https://example.com/services/wfs",
             OverwriteExisting = true,
         };
 
@@ -132,7 +132,7 @@ public sealed partial class OgcWfsImportServiceTests
         await using var schema = await CreateTemporarySchemaAsync("wfs_late");
         var inventory = WithFeatureTypes("demo:roads");
         var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
-        var moved = overwrite with { ServiceUrl = "https://new.example/geoserver/wfs" };
+        var moved = overwrite with { ServiceUrl = "https://new.example/services/wfs" };
         var first = await ImportAsync(inventory, NamedPoint("first"), overwrite);
         var separate = await ImportAsync(inventory, NamedPoint("separate"), moved);
 
@@ -157,7 +157,7 @@ public sealed partial class OgcWfsImportServiceTests
             overwrite with { ServiceUrl = "https://unrelated.example/wfs" });
 
         var moved = await ImportAsync(WithFeatureTypes("demo:roads", "demo:parcels"), NamedPoint("moved"),
-            overwrite with { ServiceUrl = "https://new.example/geoserver/wfs", MovedFromServiceUrl = overwrite.ServiceUrl });
+            overwrite with { ServiceUrl = "https://new.example/services/wfs", MovedFromServiceUrl = overwrite.ServiceUrl });
 
         moved.Success.Should().BeTrue(moved.ErrorMessage);
         TableOf(moved, "demo:parcels").Should().NotBe(TableOf(unrelated, "demo:parcels"));
