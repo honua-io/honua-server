@@ -9,6 +9,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Events;
 
@@ -108,7 +109,7 @@ public sealed class FeatureChangeEventEnrichmentTests
     [UnitTest]
     public void FromFeatureSnapshot_WithUnsupportedRuntimeAttribute_LogsWarningAndReturnsNullProperties()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateEnabledLogger();
         var attributes = ImmutableDictionary<string, object?>.Empty
             .Add("unsupported", new UnsupportedAttributeValue("x"));
         var feature = Feature.Create(101, geometry: null, attributes);
@@ -116,15 +117,15 @@ public sealed class FeatureChangeEventEnrichmentTests
         var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, fallbackSrid: null, logger);
 
         Assert.Null(enrichment.PropertiesJson);
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(LogLevel.Warning, entry.Level);
-        Assert.IsType<NotSupportedException>(entry.Exception);
+        var (level, exception) = Assert.Single(GetLogEntries(logger));
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.IsType<NotSupportedException>(exception);
     }
 
     [UnitTest]
     public void FromFeatureSnapshot_WithUndefinedJsonElement_LogsWarningAndReturnsNullProperties()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateEnabledLogger();
         var attributes = ImmutableDictionary<string, object?>.Empty
             .Add("undefined", default(JsonElement));
         var feature = Feature.Create(102, geometry: null, attributes);
@@ -132,29 +133,25 @@ public sealed class FeatureChangeEventEnrichmentTests
         var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, fallbackSrid: null, logger);
 
         Assert.Null(enrichment.PropertiesJson);
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(LogLevel.Warning, entry.Level);
-        Assert.IsType<InvalidOperationException>(entry.Exception);
+        var (level, exception) = Assert.Single(GetLogEntries(logger));
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.IsType<InvalidOperationException>(exception);
     }
 
     private sealed record UnsupportedAttributeValue(string Value);
 
-    private sealed class RecordingLogger : ILogger
+    private static ILogger CreateEnabledLogger()
     {
-        public List<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, exception));
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
     }
+
+    private static List<(LogLevel Level, Exception? Exception)> GetLogEntries(ILogger logger)
+        => logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => ((LogLevel)call.GetArguments()[0]!, (Exception?)call.GetArguments()[3]))
+            .ToList();
 
     [UnitTest]
     public void FromFeatureSnapshot_WhenWkbHasSrid_EmitsGeometryJsonAndSrid()

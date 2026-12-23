@@ -176,22 +176,24 @@ internal sealed class FeatureMutationEventService(
                         ? geometryChangedQueue.Dequeue()
                         : resolvedGeometryChanged;
             },
-            EntryFactory = (objectId, operation, snapshot) => BuildEntry(
-                resolvedServiceId,
-                layerId,
-                objectId,
-                operation,
-                protocol,
-                resolvedSourceId,
-                boundRequestId,
-                snapshot,
-                layerSrid,
-                boundGeometryChanged,
-                operationInstanceId,
-                correlationId,
-                auditId,
-                proposalId,
-                _logger)
+            EntryFactory = (objectId, operation, snapshot) => BuildEntry(new OutboxEntryContext
+            {
+                ServiceId = resolvedServiceId,
+                LayerId = layerId,
+                ObjectId = objectId,
+                Operation = operation,
+                Protocol = protocol,
+                SourceId = resolvedSourceId,
+                RequestId = boundRequestId,
+                Snapshot = snapshot,
+                LayerSrid = layerSrid,
+                GeometryChanged = boundGeometryChanged,
+                OperationInstanceId = operationInstanceId,
+                CorrelationId = correlationId,
+                AuditId = auditId,
+                ProposalId = proposalId,
+                Logger = _logger,
+            })
         };
     }
 
@@ -313,24 +315,28 @@ internal sealed class FeatureMutationEventService(
         }
     }
 
-    private static FeatureChangeOutboxEntry BuildEntry(
-        string serviceId,
-        int layerId,
-        long objectId,
-        string operation,
-        string protocol,
-        string sourceId,
-        string requestId,
-        Feature? snapshot,
-        int? layerSrid,
-        bool geometryChanged,
-        string? operationInstanceId,
-        string? correlationId,
-        string? auditId,
-        string? proposalId,
-        ILogger logger)
+    private sealed class OutboxEntryContext
     {
-        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(snapshot, layerSrid, logger);
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public required long ObjectId { get; init; }
+        public required string Operation { get; init; }
+        public required string Protocol { get; init; }
+        public required string SourceId { get; init; }
+        public required string RequestId { get; init; }
+        public Feature? Snapshot { get; init; }
+        public int? LayerSrid { get; init; }
+        public bool GeometryChanged { get; init; }
+        public string? OperationInstanceId { get; init; }
+        public string? CorrelationId { get; init; }
+        public string? AuditId { get; init; }
+        public string? ProposalId { get; init; }
+        public required ILogger Logger { get; init; }
+    }
+
+    private static FeatureChangeOutboxEntry BuildEntry(OutboxEntryContext entry)
+    {
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(entry.Snapshot, entry.LayerSrid, entry.Logger);
         var geometryJson = enrichment.GeometryJson;
         var geometrySrid = enrichment.GeometrySrid;
         if (geometryJson is null || geometrySrid is null)
@@ -350,19 +356,19 @@ internal sealed class FeatureMutationEventService(
         var request = new FeatureChangeEventRequest
         {
             EventId = eventId,
-            SourceId = sourceId,
-            ServiceId = serviceId,
-            LayerId = layerId,
-            ObjectId = objectId,
-            Operation = operation,
-            Protocol = protocol,
-            RequestId = requestId,
-            OperationInstanceId = operationInstanceId,
-            CorrelationId = correlationId,
-            AuditId = auditId,
-            ProposalId = proposalId,
+            SourceId = entry.SourceId,
+            ServiceId = entry.ServiceId,
+            LayerId = entry.LayerId,
+            ObjectId = entry.ObjectId,
+            Operation = entry.Operation,
+            Protocol = entry.Protocol,
+            RequestId = entry.RequestId,
+            OperationInstanceId = entry.OperationInstanceId,
+            CorrelationId = entry.CorrelationId,
+            AuditId = entry.AuditId,
+            ProposalId = entry.ProposalId,
             Timestamp = mutationTimestamp,
-            GeometryChanged = geometryChanged,
+            GeometryChanged = entry.GeometryChanged,
             GeometryEnvelope = enrichment.GeometryEnvelope,
             PropertiesJson = enrichment.PropertiesJson,
             GeometryJson = geometryJson,
@@ -376,18 +382,18 @@ internal sealed class FeatureMutationEventService(
         return new FeatureChangeOutboxEntry
         {
             OutboxId = Guid.NewGuid(),
-            ServiceId = serviceId,
-            LayerId = layerId,
-            ObjectId = objectId,
-            Operation = operation,
-            Protocol = protocol,
-            SourceId = sourceId,
-            RequestId = requestId,
+            ServiceId = entry.ServiceId,
+            LayerId = entry.LayerId,
+            ObjectId = entry.ObjectId,
+            Operation = entry.Operation,
+            Protocol = entry.Protocol,
+            SourceId = entry.SourceId,
+            RequestId = entry.RequestId,
             EventId = eventId,
-            OperationInstanceId = operationInstanceId,
-            CorrelationId = correlationId,
-            AuditId = auditId,
-            ProposalId = proposalId,
+            OperationInstanceId = entry.OperationInstanceId,
+            CorrelationId = entry.CorrelationId,
+            AuditId = entry.AuditId,
+            ProposalId = entry.ProposalId,
             EventPayload = payload,
             Status = OutboxStatuses.Pending,
             RetryCount = 0,
