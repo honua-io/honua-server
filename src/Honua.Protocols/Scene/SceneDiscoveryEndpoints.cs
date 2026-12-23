@@ -119,7 +119,6 @@ internal static partial class SceneDiscoveryEndpoints
     private static async Task<IResult> HandleGetScene(
         string sceneId,
         HttpContext context,
-        [FromServices] ISceneDatasetRegistry registry,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -127,7 +126,7 @@ internal static partial class SceneDiscoveryEndpoints
 
         try
         {
-            var (scene, denied) = await ResolveReadableSceneAsync(sceneId, context, registry, cancellationToken)
+            var (scene, denied) = await ReadableSceneCatalog.FindAsync(sceneId, context, cancellationToken)
                 .ConfigureAwait(false);
             if (denied is not null)
             {
@@ -149,7 +148,6 @@ internal static partial class SceneDiscoveryEndpoints
     private static async Task<IResult> HandleResolveScene(
         string sceneId,
         HttpContext context,
-        [FromServices] ISceneDatasetRegistry registry,
         [FromServices] ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -157,7 +155,7 @@ internal static partial class SceneDiscoveryEndpoints
 
         try
         {
-            var (scene, denied) = await ResolveReadableSceneAsync(sceneId, context, registry, cancellationToken)
+            var (scene, denied) = await ReadableSceneCatalog.FindAsync(sceneId, context, cancellationToken)
                 .ConfigureAwait(false);
             if (denied is not null)
             {
@@ -215,36 +213,10 @@ internal static partial class SceneDiscoveryEndpoints
             return entries;
         }
 
-        var catalog = await SceneCatalog
-            .ListActiveAsync(registration, registry, options, cancellationToken)
-            .ConfigureAwait(false);
-
-        foreach (var resolved in catalog.Where(scene => SceneReadAccess.IsReadable(context, scene.AccessPolicy)))
-        {
-            entries.Add(SceneCatalog.ToEntry(resolved));
-        }
-
+        var readable = await ReadableSceneCatalog.ListAsync(context, cancellationToken).ConfigureAwait(false);
+        entries.AddRange(readable.Select(static scene => SceneCatalog.ToEntry(scene)));
         return entries;
     }
-
-    private static async Task<(ResolvedScene? Scene, IResult? Denied)> ResolveReadableSceneAsync(
-        string sceneId,
-        HttpContext context,
-        ISceneDatasetRegistry registry,
-        CancellationToken cancellationToken)
-    {
-        var registration = context.RequestServices.GetService<ISceneRegistrationService>();
-        var scene = await SceneCatalog.FindActiveAsync(sceneId, registration, registry, cancellationToken)
-            .ConfigureAwait(false);
-        return scene is { } resolved
-            ? (resolved, RequireReadAccess(context, resolved))
-            : (null, StandardErrorHelpers.CreateNotFound(context, "Scene was not found."));
-    }
-
-    private static IResult? RequireReadAccess(HttpContext context, ResolvedScene scene)
-        => scene.AccessPolicy is { } accessPolicy
-            ? AccessPolicyHelpers.CreateAccessDeniedResult(context, SceneReadAccess.Evaluate(context, accessPolicy))
-            : null;
 
     private static async Task<IResult?> RequireAdministratorAsync(HttpContext context)
     {

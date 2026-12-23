@@ -247,6 +247,7 @@ A worked example that runs one buffer through OGC API Processes, MCP, and the Ja
 - `honua://jobs/{jobId}/results` — the result package for a terminal job.
 - `honua://jobs/{jobId}/report` — a structured analysis report for the same job.
 - `honua://workspaces/{workspaceId}` — workspace lifecycle for job outputs.
+- `honua://styles/{styleId}` — one style with every available stylesheet encoding inline, the document `honua_get_style` refers to. It needs the same access as that tool and leaves out the same withheld fields.
 - The exact rendered-artifact URI returned by `honua_render_map` — normally `/temp/{fileId}`, or the configured temporary-file base URL. The stable discovery alias `honua://temporary-files/{fileId}` addresses the same artifact. Reads preserve the temporary store's owner and expiry checks and return the original bytes as a base64 `blob` with their MIME type.
 
 Postgres-backed deployments also advertise the durable promotion catalog: `honua://published-services`, `honua://deployments`, `honua://map-packages`, and `honua://app-packages` (plus their item resources). Storeless or non-Postgres hosts omit these resources unless they register canonical durable stores. The published-services resource also reads ordinary table publications from the persisted metadata catalog. Use the exact URI returned by the publishing tool or completed operation status. A service can remain readable as metadata while stopped; check `serving` before treating it as available for requests. Catalog reads retain tenant and service/layer access checks.
@@ -424,9 +425,11 @@ Replace the example pair and extent with the selected layer and the requested ar
 Layer display and spatial configuration tools are discoverable through the authenticated `full` catalog as
 `honua_admin_layer_display_get`, `honua_admin_layer_display_set`,
 `honua_admin_layer_spatial_get`, and `honua_admin_layer_spatial_set`.
+3D extrusion and symbology use `honua_admin_layer_extrusion_get` and `honua_admin_layer_extrusion_set`;
+lifecycle and operational state use `honua_admin_layer_status_get` and `honua_admin_layer_status_set`.
 Use the storage layer ID from connection-layer discovery. Read the current configuration
 before proposing a change. Set calls preserve omitted fields and require human approval;
-spatial clear flags explicitly remove stored CRS metadata. These tools use the canonical
+clear flags explicitly remove stored CRS, extrusion or symbology metadata. These tools use the canonical
 Admin API validation. They do not yet offer revision-bound dry-run previews or guarded undo.
 
 A view is **discovery, not authority**:

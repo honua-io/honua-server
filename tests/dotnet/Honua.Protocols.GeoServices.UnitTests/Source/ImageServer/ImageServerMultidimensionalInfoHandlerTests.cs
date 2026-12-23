@@ -393,6 +393,49 @@ public class ImageServerSlicesBuilderTests
             s.MultidimensionalDefinition[0].Values.Length == 1);
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task GetSlicesAsync_ExcessiveDimensionProduct_ReturnsBadRequest()
+    {
+        var infoBuilder = Substitute.For<IImageServerMultidimensionalInfoBuilder>();
+        infoBuilder.BuildAsync(1, Arg.Any<CancellationToken>())
+            .Returns(new ImageServerMultidimensionalInfo
+            {
+                Variables =
+                [
+                    new ImageServerMultidimensionalVariable
+                    {
+                        Name = "temperature",
+                        Dimensions =
+                        [
+                            new ImageServerMultidimensionalDimension
+                            {
+                                Name = "StdTime",
+                                Values = Enumerable.Range(0, 200).Select(i => (double)i).ToArray(),
+                                DimensionSize = 200,
+                            },
+                            new ImageServerMultidimensionalDimension
+                            {
+                                Name = "StdZ",
+                                Values = Enumerable.Range(0, 200).Select(i => (double)i).ToArray(),
+                                DimensionSize = 200,
+                            },
+                        ],
+                    },
+                ],
+            });
+
+        var handler = new ImageServerSlicesHandler(
+            ImageServerTestFixtures.BuildGraphWithLayer(1),
+            infoBuilder,
+            NullLogger<ImageServerSlicesHandler>.Instance);
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/slices");
+
+        var result = await handler.GetSlicesAsync(context, 1, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+    }
+
     private static MultidimensionalCoverageMetadata CreateFourStepTemporalMetadata() => new()
     {
         Format = MultidimensionalCoverageFormat.NetCdf4,

@@ -15,6 +15,29 @@ public interface IRoleStore
 
     Task<RoleDefinition?> UpdateRoleAsync(RoleDefinition role, CancellationToken cancellationToken = default);
 
+    async Task<RoleDefinition?> UpdateRoleDescriptionAsync(
+        Guid roleId,
+        string? description,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = await GetRoleAsync(roleId, cancellationToken).ConfigureAwait(false);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        return await UpdateRoleAsync(new RoleDefinition
+        {
+            RoleId = existing.RoleId,
+            Name = existing.Name,
+            Description = description ?? existing.Description,
+            IsBuiltIn = existing.IsBuiltIn,
+            Permissions = existing.Permissions,
+            CreatedAt = existing.CreatedAt,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     Task<bool> DeleteRoleAsync(Guid roleId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<PermissionGrant>> GetPermissionsAsync(Guid roleId, CancellationToken cancellationToken = default);

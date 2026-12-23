@@ -68,6 +68,10 @@ internal sealed class ImageServerSlicesHandler
             var response = new SlicesResponse { Slices = slices };
             return Results.Json(response, ImageServerJsonContext.Default.SlicesResponse);
         }
+        catch (ImageServerSliceLimitException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;

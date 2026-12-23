@@ -85,6 +85,19 @@ internal static class ZarrEndpoints
         tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}", HandleDatacubeTile)
             .WithDisplayName("Datacube Tile")
             .WithSummary("Render a registered Zarr coverage slice as a PNG map tile");
+
+        tiles.MapGet("/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}/plan", HandleDatacubeTilePlan)
+            .WithDisplayName("Datacube Tile Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr tile request");
+
+        var datacubes = endpoints.MapGroup("/api/v{version:apiVersion}/datacubes/{layerId:int}")
+            .WithApiVersionSet()
+            .HasApiVersion(1, 0)
+            .WithTags("Datacubes", "Tiles");
+
+        datacubes.MapGet("/plan", HandleDatacubeWindowPlan)
+            .WithDisplayName("Datacube Window Plan")
+            .WithSummary("Explain store selection, chunk ranges, and byte estimates for a Zarr window request");
     }
 
     private static Task<IResult> HandleDatacubeTile(
@@ -97,6 +110,32 @@ internal static class ZarrEndpoints
         [FromServices] IZarrTileService tileService,
         CancellationToken cancellationToken)
         => tileService.HandleAsync(context, layerId, tileMatrixSetId, z, x, y, cancellationToken);
+
+    private static Task<IResult> HandleDatacubeTilePlan(
+        HttpContext context,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+    {
+        var routeValues = context.Request.RouteValues;
+        var target = new ZarrTileRouteTarget
+        {
+            LayerId = Convert.ToInt32(routeValues["layerId"], System.Globalization.CultureInfo.InvariantCulture),
+            TileMatrixSetId = routeValues["tileMatrixSetId"]?.ToString() ?? string.Empty,
+            Z = Convert.ToInt32(routeValues["z"], System.Globalization.CultureInfo.InvariantCulture),
+            X = Convert.ToInt32(routeValues["x"], System.Globalization.CultureInfo.InvariantCulture),
+            Y = Convert.ToInt32(routeValues["y"], System.Globalization.CultureInfo.InvariantCulture),
+        };
+        return tileService.HandleTilePlanAsync(context, target, cancellationToken);
+    }
+
+    private static Task<IResult> HandleDatacubeWindowPlan(
+        HttpContext context,
+        [FromServices] IZarrTileService tileService,
+        CancellationToken cancellationToken)
+    {
+        var layerId = Convert.ToInt32(context.Request.RouteValues["layerId"], System.Globalization.CultureInfo.InvariantCulture);
+        return tileService.HandleWindowPlanAsync(context, layerId, cancellationToken);
+    }
 
     private static async Task<IResult> HandleRegister(
         RegisterZarrRequest request,
@@ -224,17 +263,27 @@ internal static class ZarrEndpoints
             registration.Bucket,
             registration.RootPath);
 
+        var scan = new ZarrRefreshScan
+        {
+            Registration = registration,
+            Reader = reader,
+            Store = store,
+            Extractor = metadataReader,
+            Logger = logger,
+        };
+        return await RescanWithErrorMappingAsync(scan, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> RescanWithErrorMappingAsync(
+        ZarrRefreshScan scan,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        var (id, logger) = (scan.Registration.Id, scan.Logger);
         try
         {
-            var metadata = await metadataReader
-                .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
-                .ConfigureAwait(false);
-            await store.UpdateMetadataAsync(id, metadata, cancellationToken).ConfigureAwait(false);
-
-            ZarrLog.MetadataScanCompleted(logger, id, metadata.Arrays.Length, metadata.Srid);
-
-            var updated = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
-            return Results.Json(ToResponse(updated!), ZarrJsonContext.Default.ZarrRegistrationResponse);
+            var updated = await RescanAsync(scan, cancellationToken).ConfigureAwait(false);
+            return Results.Json(ToResponse(updated), ZarrJsonContext.Default.ZarrRegistrationResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -257,6 +306,36 @@ internal static class ZarrEndpoints
             ZarrLog.MetadataScanFailed(logger, ex, id);
             return StandardErrorHelpers.CreateInternalServerError(context, "Metadata scan failed for the specified Zarr store.");
         }
+    }
+
+    // Cached metadata from an older root version is dropped before scanning, so a failed rescan of a
+    // rewritten root leaves the store unservable rather than serving the previous root's layout.
+    private static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
+    {
+        var (registration, reader, store, extractor) = (scan.Registration, scan.Reader, scan.Store, scan.Extractor);
+        var rootVersion = await ZarrRootVersion
+            .ResolveAsync(reader, new ZarrStoreRoot(registration.Bucket, registration.RootPath), cancellationToken)
+            .ConfigureAwait(false);
+        await store.InvalidateMetadataIfRootVersionChangedAsync(registration.Id, rootVersion, cancellationToken)
+            .ConfigureAwait(false);
+
+        var metadata = await extractor
+            .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
+            .ConfigureAwait(false);
+        await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
+        ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+
+        return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
+    }
+
+    private sealed record ZarrRefreshScan
+    {
+        public required ZarrRegistration Registration { get; init; }
+        public required ICloudRangeReader Reader { get; init; }
+        public required IZarrStore Store { get; init; }
+        public required ZarrMetadataExtractor Extractor { get; init; }
+        public required ILogger Logger { get; init; }
     }
 
     private static async Task<bool> LayerPublicationExistsAsync(

@@ -27,6 +27,12 @@ internal static class GatedBootShutdown
         return exception is DatabaseSchemaFloorException;
     }
 
+    internal static bool IsSchemaCompatibilityRefusal(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return exception is DatabaseSchemaCompatibilityException;
+    }
+
     // Letting this provider exception escape aborts native AOT instead of returning a refusal.
     internal const string AttachmentBindingRefusalTypeName =
         "Honua.Db.Postgres.Features.Attachments.AttachmentSchemaBindingException";

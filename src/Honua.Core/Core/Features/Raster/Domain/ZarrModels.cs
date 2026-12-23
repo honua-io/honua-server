@@ -101,6 +101,8 @@ public sealed record ZarrRegistration
 
     public required string RootPath { get; init; }
 
+    public string? RootVersion { get; init; }
+
     public ZarrStoreMetadata? Metadata { get; init; }
 
     public DateTimeOffset? MetadataScannedAt { get; init; }

@@ -127,7 +127,6 @@ internal sealed partial class DurableRestoreWorker(
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private readonly IdlePollPacer _pacer = new(wake);
     private const string CellOwnerId = RestoreDeployAdmission.CellOwnerId;
-    private static readonly TimeSpan OwnerRetention = TimeSpan.FromDays(365);
     private readonly string _owner = $"restore:{Environment.MachineName}:{Guid.NewGuid():N}";
 
     public async Task ReconcileAsync(string id, CancellationToken cancellationToken)
@@ -135,6 +134,7 @@ internal sealed partial class DurableRestoreWorker(
         if (!await store.TryAcquireLeaseAsync(id, _owner, Lease, cancellationToken).ConfigureAwait(false)) return;
         using var lostLease = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var renewal = RenewAsync(id, lostLease);
+        var passInterrupted = false;
         try
         {
             var record = await store.GetAsync(id, lostLease.Token).ConfigureAwait(false);
@@ -262,18 +262,25 @@ internal sealed partial class DurableRestoreWorker(
         }
         catch (OperationCanceledException) when (lostLease.IsCancellationRequested)
         {
+            passInterrupted = true;
             Log.ReconcileCancelled(logger, id);
             return;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.ReconcileFailed(logger, ex.GetType().Name);
-            var record = await store.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
-            if (record is not null) await FailAsync(record, PreMigrationRestoreCodes.ProviderFailed, CancellationToken.None).ConfigureAwait(false);
+            passInterrupted = true;
+            await HandleReconcileExceptionAsync(id, ex).ConfigureAwait(false);
         }
         finally
         {
-            await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
+            try
+            {
+                if (!passInterrupted) await ClearTransientFailureAsync(id).ConfigureAwait(false);
+            }
+            finally
+            {
+                await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
+            }
         }
     }
 
@@ -442,7 +449,7 @@ internal sealed partial class DurableRestoreWorker(
                     CreatedAt = now,
                     UpdatedAt = now,
                     CurrentPhase = id
-                }, OwnerRetention, cancellationToken).ConfigureAwait(false);
+                }, RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false);
             }
             if (string.Equals(owner.CurrentPhase, id, StringComparison.Ordinal)) return true;
             WorkflowOperationRecord? previous = null;
@@ -452,7 +459,7 @@ internal sealed partial class DurableRestoreWorker(
                 if (!await RestoreDeployAdmission.CanReleaseOwnerAsync(store, previous, cancellationToken).ConfigureAwait(false)) return false;
             }
             var claimed = await store.TrySetAsync(owner with { CurrentPhase = id, UpdatedAt = DateTimeOffset.UtcNow },
-                OwnerRetention, cancellationToken).ConfigureAwait(false);
+                RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false);
             if (claimed && previous?.Status == WorkflowOperationStatus.Failed)
                 RestoreDeployAdmission.LogFailedOwnerReleased(logger, previous.OperationId);
             return claimed;
@@ -541,7 +548,7 @@ internal sealed partial class DurableRestoreWorker(
         {
             UpdatedAt = DateTimeOffset.UtcNow,
             CompletedAt = DateTimeOffset.UtcNow
-        }, OwnerRetention, cancellationToken).ConfigureAwait(false);
+        }, RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false);
         if (written)
             await ReleaseCellAsync(finished.OperationId, cancellationToken).ConfigureAwait(false);
     }
@@ -555,7 +562,7 @@ internal sealed partial class DurableRestoreWorker(
             var operation = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
             if (owner is not null && string.Equals(owner.CurrentPhase, id, StringComparison.Ordinal) &&
                 await RestoreDeployAdmission.CanReleaseOwnerAsync(store, operation, cancellationToken).ConfigureAwait(false) &&
-                await store.TrySetAsync(owner with { CurrentPhase = null, UpdatedAt = DateTimeOffset.UtcNow }, OwnerRetention, cancellationToken).ConfigureAwait(false) &&
+                await store.TrySetAsync(owner with { CurrentPhase = null, UpdatedAt = DateTimeOffset.UtcNow }, RestoreDeployAdmission.OwnerRetention, cancellationToken).ConfigureAwait(false) &&
                 operation?.Status == WorkflowOperationStatus.Failed)
                 RestoreDeployAdmission.LogFailedOwnerReleased(logger, id);
         }

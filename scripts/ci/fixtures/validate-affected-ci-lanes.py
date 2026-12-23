@@ -45,8 +45,29 @@ class AffectedLaneTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(MODULE.select_pr_gate([path])['aot'])
 
+    def test_pr_gate_protocol_profiles_lane_runs_for_server_protocols_and_profile_props(self):
+        for path in ['src/Honua.Server/Features/Admin/ReplicaManagementEndpoints.cs',
+                     'src/Honua.Protocols/GeoServices/FeatureServer/Handler.cs',
+                     'src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.cs',
+                     'eng/Honua.ProtocolProfiles.props',
+                     'eng/protocol-profiles.v1.json',
+                     'scripts/ci/protocol-profile-selection.py',
+                     'scripts/ci/build-selected-protocol-profiles.py']:
+            with self.subTest(path=path):
+                self.assertTrue(MODULE.select_pr_gate([path])['protocol_profiles'])
+        workflow = yaml.load((ROOT / '.github/workflows/pr-gate.yml').read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow['jobs']
+        job = jobs['protocol-profiles']
+        self.assertIn("needs.affected-shards-select.outputs.protocol_profiles == 'true'", job['if'])
+        self.assertIn('protocol-profiles', jobs['required']['needs'])
+        scripts = '\n'.join(step.get('run', '') for step in job['steps'])
+        self.assertIn('protocol-profile-selection.py', scripts)
+        self.assertIn('build-selected-protocol-profiles.py', scripts)
+        self.assertIn('"gsr"', scripts)
+        self.assertIn('"ogc-api"', scripts)
+
     def test_pr_gate_lanes_cost_ordinary_pull_requests_nothing(self):
-        for paths in [['src/Honua.Protocols/Stac/SearchEndpoints.cs'], ['docs/guides/publish/README.md'],
+        for paths in [['docs/guides/publish/README.md'],
                       ['tests/dotnet/Honua.Server.Tests/Features/Admin/LayerTests.cs'],
                       ['tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj'],
                       ['samples/Quickstart/Program.cs'], ['Directory.Build.props'],
@@ -55,13 +76,17 @@ class AffectedLaneTests(unittest.TestCase):
                       ['eng/nuget-locks/honua-server.serving-postgis.linux-x64.lock.json']]:
             with self.subTest(paths=paths):
                 self.assertFalse(any(MODULE.select_pr_gate(paths).values()))
+        stac = MODULE.select_pr_gate(['src/Honua.Protocols/Stac/SearchEndpoints.cs'])
+        self.assertFalse(stac['postgres'])
+        self.assertFalse(stac['aot'])
+        self.assertTrue(stac['protocol_profiles'])
 
     def test_pr_gate_lanes_run_when_the_diff_is_unavailable(self):
         with tempfile.TemporaryDirectory() as directory:
             completed = subprocess.run([sys.executable, str(ROOT / 'scripts/ci/affected-ci-lanes.py'),
                                         '--range', 'no-such-base..HEAD', '--pr-gate'],
                                        cwd=directory, capture_output=True, text=True, check=True)
-        self.assertEqual(completed.stdout.strip(), 'pr_gate_lanes={"postgres":true,"aot":true}')
+        self.assertEqual(completed.stdout.strip(), 'pr_gate_lanes={"postgres":true,"aot":true,"protocol_profiles":true}')
 
     def test_pr_gate_lanes_gate_their_jobs_and_the_required_context(self):
         workflow = yaml.load((ROOT / '.github/workflows/pr-gate.yml').read_text(), Loader=yaml.BaseLoader)

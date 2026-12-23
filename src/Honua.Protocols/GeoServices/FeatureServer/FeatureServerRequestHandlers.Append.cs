@@ -6,9 +6,12 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -124,10 +127,10 @@ internal static partial class FeatureServerEndpoints
             return (null, $"Field '{matchingField}' does not exist on the layer.");
         }
 
-        var (keys, repeated) = CollectAppendMatchKeys(features, field);
-        if (repeated is not null)
+        var (keys, refusal) = CollectAppendMatchKeys(features, field);
+        if (refusal is not null)
         {
-            return (null, $"upsertMatchingField '{field.Name}' repeats the value '{repeated}' more than once in this batch. Send each key once.");
+            return (null, $"upsertMatchingField '{field.Name}' {refusal}");
         }
 
         var matches = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -137,14 +140,130 @@ internal static partial class FeatureServerEndpoints
         }
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        const int batchSize = 500;
-        for (var offset = 0; offset < keys.Count; offset += batchSize)
+        var lookup = new AppendKeyLookup(featureReader, filterService, field)
         {
-            var count = Math.Min(batchSize, keys.Count - offset);
-            var literals = new List<FilterExpression>(count);
-            for (var index = 0; index < count; index++)
+            Resource = resource,
+            StorageLayerId = storageLayerId,
+            VersionContext = versionContext is { IsDefault: false } ? versionContext : null,
+        };
+        foreach (var batch in keys.Chunk(AppendKeyLookup.BatchSize))
+        {
+            var (keyQuery, translationError) = lookup.QueryFor(batch);
+            if (translationError is not null)
             {
-                if (TryCreateAppendMatchLiteral(field.Type, keys[offset + index], out var literal))
+                return (null, translationError);
+            }
+
+            if (keyQuery is not { } query)
+            {
+                continue;
+            }
+
+            List<(string Key, Feature Row)> storedRows;
+            try
+            {
+                storedRows = await lookup.ReadRowsAsync(query, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Honua.Core.Exceptions.MaskedFieldReferenceException)
+            {
+                return (null, $"Field '{matchingField}' does not exist on the layer.");
+            }
+
+            foreach (var (storedKey, stored) in storedRows)
+            {
+                var objectId = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(stored, objectIdFieldName);
+                if (matches.TryGetValue(storedKey, out var existing) && existing != objectId)
+                {
+                    return (null, $"upsertMatchingField '{field.Name}' matches more than one feature for the value '{storedKey}'. Remove the duplicate features or choose a unique field.");
+                }
+
+                matches[storedKey] = objectId;
+            }
+        }
+
+        return (matches, null);
+    }
+
+    private static AppendMatchField MatchFieldOf(MetadataV2Object resource, string name)
+        => new(name, resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Type ?? MetadataV2FieldType.String)
+        {
+            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+        };
+
+    internal sealed record AppendUpsertTarget(MetadataV2Object Resource, int StorageLayerId, VersionContext? VersionContext)
+    {
+        internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
+
+        internal required string MatchingField { get; init; }
+
+        internal required MetadataV2Object UnmaskedResource { get; init; }
+    }
+
+    // A row added between the two lookups looks like a row outside the layer. Looking again tells them apart.
+    internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
+        HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
+    {
+        var (found, _) = await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false);
+        return found is null
+            ? await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false)
+            : (found, null);
+    }
+
+    private static async Task<(AppendUpsertMatches? Found, string? Error)> LookUpAppendKeysAsync(
+        HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
+    {
+        var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
+        var filters = context.RequestServices.GetRequiredService<IFilterExpressionService>();
+        var (matches, error) = await LoadAppendUpsertMatchesAsync(
+            reader,
+            filters,
+            target.Resource,
+            target.StorageLayerId,
+            target.Features,
+            target.MatchingField,
+            target.VersionContext,
+            cancellationToken).ConfigureAwait(false);
+        if (matches is null)
+        {
+            return (null, error);
+        }
+
+        var field = target.Resource.SchemaFields.First(candidate =>
+            !candidate.Hidden && candidate.Name.Equals(target.MatchingField, StringComparison.OrdinalIgnoreCase));
+        var lookup = new AppendKeyLookup(reader, filters, field)
+        {
+            Resource = target.Resource,
+            StorageLayerId = target.StorageLayerId,
+            VersionContext = target.VersionContext is { IsDefault: false } version ? version : null,
+        };
+        var unmatched = CollectAppendMatchKeys(target.Features, field).Keys.Where(key => !matches.ContainsKey(key)).ToArray();
+        var resourceFilter = unmatched.Length > 0
+            ? await LayerReadSecurityResolver.FromServices(context.RequestServices)
+                .ResolveResourceFilterAsync(target.UnmaskedResource, cancellationToken).ConfigureAwait(false)
+            : null;
+        return await lookup.FindAbsencesAsync(unmatched, resourceFilter, cancellationToken).ConfigureAwait(false) is { } absences
+            ? (new AppendUpsertMatches(matches) { ExpectedAbsences = absences }, null)
+            : (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.");
+    }
+
+    private sealed record AppendKeyLookup(IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Field Field)
+    {
+        internal const int BatchSize = 500;
+        private static readonly SqlFragment EveryRow = new("1 = 1", []);
+
+        internal required MetadataV2Object Resource { get; init; }
+
+        internal required int StorageLayerId { get; init; }
+
+        internal required VersionContext? VersionContext { get; init; }
+
+        internal (FeatureQuery? Query, string? Error) QueryFor(string[] keys)
+        {
+            var literals = new List<FilterExpression>(keys.Length);
+            foreach (var key in keys)
+            {
+                if (TryCreateAppendMatchLiteral(Field.Type, key, out var literal))
                 {
                     literals.Add(literal);
                 }
@@ -152,87 +271,73 @@ internal static partial class FeatureServerEndpoints
 
             if (literals.Count == 0)
             {
-                continue;
+                return (null, null);
             }
 
-            var translation = filterService.Translate(
-                new BinaryExpression(
-                    new PropertyReference(field.Name),
-                    BinaryOperator.In,
-                    new ValueList(literals)),
-                resource.WithoutHiddenSchemaFields());
-            if (!translation.IsSuccess || translation.SqlFilter is null)
-            {
-                return (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
-            }
-
-            var query = new FeatureQuery
-            {
-                SqlFilter = translation.SqlFilter,
-                VersionContext = versionContext is { IsDefault: false } ? versionContext : null
-            };
-            var pageOffset = 0;
-            while (true)
-            {
-                QueryResult<Feature> page;
-                try
-                {
-                    page = await featureReader.QueryAsync(
-                        storageLayerId,
-                        pageOffset == 0 ? query : query with { Offset = pageOffset },
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (Honua.Core.Exceptions.MaskedFieldReferenceException)
-                {
-                    return (null, $"Field '{matchingField}' does not exist on the layer.");
-                }
-                if (page.Items.IsDefaultOrEmpty)
-                {
-                    break;
-                }
-
-                foreach (var stored in page.Items)
-                {
-                    if (!TryGetAppendAttribute(stored.Attributes, field.Name, out var storedRaw))
-                    {
-                        continue;
-                    }
-
-                    var storedKey = NormalizeAppendMatchKey(storedRaw, field.Type);
-                    if (storedKey is null)
-                    {
-                        continue;
-                    }
-
-                    var objectId = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(stored, objectIdFieldName);
-                    if (matches.TryGetValue(storedKey, out var existing) && existing != objectId)
-                    {
-                        return (null, $"upsertMatchingField '{field.Name}' matches more than one feature for the value '{storedKey}'. Remove the duplicate features or choose a unique field.");
-                    }
-
-                    matches[storedKey] = objectId;
-                }
-
-                if (!page.HasMoreResults)
-                {
-                    break;
-                }
-
-                var nextOffset = pageOffset + page.Items.Length;
-                if (nextOffset <= pageOffset)
-                {
-                    break;
-                }
-
-                pageOffset = nextOffset;
-            }
+            var translation = Filters.Translate(
+                new BinaryExpression(new PropertyReference(Field.Name), BinaryOperator.In, new ValueList(literals)),
+                Resource.WithoutHiddenSchemaFields());
+            return translation.IsSuccess && translation.SqlFilter is { } filter
+                ? (new FeatureQuery { SqlFilter = filter, VersionContext = VersionContext }, null)
+                : (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
         }
 
-        return (matches, null);
+        internal async Task<List<(string Key, Feature Row)>> ReadRowsAsync(FeatureQuery query, CancellationToken cancellationToken)
+        {
+            var rows = new List<(string Key, Feature Row)>();
+            var offset = 0;
+            QueryResult<Feature> page;
+            do
+            {
+                page = await Reader.QueryAsync(StorageLayerId, offset == 0 ? query : query with { Offset = offset }, cancellationToken)
+                    .ConfigureAwait(false);
+                foreach (var row in page.Items.IsDefault ? [] : page.Items)
+                {
+                    if (TryGetAppendAttribute(row.Attributes, Field.Name, out var raw) &&
+                        NormalizeAppendMatchKey(raw, Field.Type) is { } key)
+                    {
+                        rows.Add((key, row));
+                    }
+                }
+
+                offset += page.Items.IsDefault ? 0 : page.Items.Length;
+            }
+            while (page.HasMoreResults && !page.Items.IsDefaultOrEmpty);
+
+            return rows;
+        }
+
+        // A published layer's filter decides which rows can be updated through it, but a key is unique across the
+        // resource. The resource's own filter and row security still apply, so a row they hide is never disclosed.
+        // Null when a row outside the layer already holds one of the keys.
+        internal async Task<ImmutableArray<ExpectedAbsence>?> FindAbsencesAsync(
+            string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
+        {
+            var absences = ImmutableArray.CreateBuilder<ExpectedAbsence>();
+            foreach (var batch in unmatchedKeys.Chunk(BatchSize))
+            {
+                if (QueryFor(batch).Query is not { } query)
+                {
+                    continue;
+                }
+
+                var exposed = query with { EnforcedSqlFilter = resourceFilter ?? EveryRow };
+                var stored = await ReadRowsAsync(exposed, cancellationToken).ConfigureAwait(false);
+                if (stored.Exists(row => batch.Contains(row.Key)))
+                {
+                    return null;
+                }
+
+                absences.Add(new ExpectedAbsence(exposed) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
+            }
+
+            return absences.ToImmutable();
+        }
     }
 
     // A key sent twice would be inserted twice when it is new, or applied twice when it exists.
-    private static (List<string> Keys, string? Repeated) CollectAppendMatchKeys(
+    // A rounded key would miss its row here and then be stored as that row's key.
+    private static (List<string> Keys, string? Refusal) CollectAppendMatchKeys(
         IReadOnlyList<GeoServicesFeature> features, MetadataV2Field field)
     {
         var keys = new List<string>();
@@ -244,7 +349,12 @@ internal static partial class FeatureServerEndpoints
             {
                 if (!seen.Add(key))
                 {
-                    return (keys, key);
+                    return (keys, $"repeats the value '{key}' more than once in this batch. Send each key once.");
+                }
+
+                if (IsRoundedIntegerKey(key, field.Type))
+                {
+                    return (keys, $"has the value '{key}', which is not a whole number. Send whole numbers.");
                 }
 
                 keys.Add(key);
@@ -265,9 +375,15 @@ internal static partial class FeatureServerEndpoints
         for (var position = 0; position < features.Count; position++)
         {
             var feature = features[position];
-            if (TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
-                && NormalizeAppendMatchKey(raw, matchingField.Type) is { } key
-                && existingObjectIdByKey.TryGetValue(key, out var objectId))
+            var key = TryGetAppendAttribute(feature.Attributes, matchingField.Name, out var raw)
+                ? NormalizeAppendMatchKey(raw, matchingField.Type)
+                : null;
+            if (key is not null)
+            {
+                KeepExactIntegerKey(feature.Attributes, matchingField, key);
+            }
+
+            if (key is not null && existingObjectIdByKey.TryGetValue(key, out var objectId))
             {
                 updatePositions.Add(position);
                 updates.Add(StampAppendObjectId(feature, matchingField.ObjectIdFieldName, objectId));
@@ -361,10 +477,11 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
-    private static bool TryGetAppendAttribute(
-        IReadOnlyDictionary<string, object?> attributes,
+    private static bool TryGetAppendAttribute<TAttributes>(
+        TAttributes attributes,
         string fieldName,
         out object? value)
+        where TAttributes : IReadOnlyDictionary<string, object?>
     {
         if (attributes.TryGetValue(fieldName, out value))
         {
@@ -414,6 +531,16 @@ internal static partial class FeatureServerEndpoints
             return NormalizeDecimalMatchKey(value);
         }
 
+        if (fieldType is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            return NormalizeIntegerMatchKey(value);
+        }
+
+        if (fieldType is MetadataV2FieldType.Float or MetadataV2FieldType.Double)
+        {
+            return NormalizeFloatingMatchKey(value);
+        }
+
         if (fieldType == MetadataV2FieldType.Boolean)
         {
             return NormalizeBooleanMatchKey(value);
@@ -427,6 +554,11 @@ internal static partial class FeatureServerEndpoints
                 : null;
         }
 
+        return NormalizeUntypedAppendMatchKey(value);
+    }
+
+    private static string? NormalizeUntypedAppendMatchKey(object value)
+    {
         if (value is JsonElement element)
         {
             return element.ValueKind switch

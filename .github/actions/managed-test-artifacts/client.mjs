@@ -12,9 +12,49 @@ const maxBytes = 335544320;
 const maxProjects = 100;
 const stagingSuffixBytes = 6;
 const transportOverheadBytes = 1048576;
+const maxFetchAttempts = 3;
+const fetchRetryBaseMs = 2000;
+const maxDetailChars = 240;
 const sha256Pattern = /^[a-f0-9]{64}$/;
 const projectPattern = /^tests\/dotnet\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.csproj$/;
+const tokenPattern = /\b(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)/g;
 const identityErrorPattern = /exact source\/project\/toolchain contract|Strict artifacts require|Strict artifacts require a valid SDK|supports Linux/;
+
+function sanitizeDetail(error) {
+  const raw = String(error?.message ?? error ?? '').replace(/\s+/g, ' ').trim();
+  return raw.replace(tokenPattern, '[redacted]').slice(0, maxDetailChars);
+}
+
+function retryDelayMs(ctx, attempt) {
+  return Math.min(fetchRetryBaseMs * attempt, Math.max(0, ctx.deadline - ctx.now()));
+}
+
+function recordConsumeFailure({record, error, ctx}) {
+  if (Number.isInteger(error.attempts)) {
+    record.attempts = (record.attempts ?? 0) + error.attempts;
+  }
+  record.detail = sanitizeDetail(error);
+  if (error.identityFailure) return;
+  if (ctx.requireRestore) ctx.fetchFailures.push(record);
+  ctx.log(`::warning title=Managed artifact fetch failed::${record.project} (${record.reason}, attempts=${record.attempts ?? 1}): ${record.detail}`);
+}
+
+async function retryTransfer(ctx, request) {
+  let lastError;
+  for (let attempt = 1; attempt <= maxFetchAttempts; attempt++) {
+    try {
+      return {value: await ctx.transfer(request.method, ...request.args), attempts: attempt};
+    } catch (error) {
+      lastError = error;
+      lastError.attempts = attempt;
+      if (error.code === 'TRANSPORT_BUDGET' || attempt >= maxFetchAttempts) break;
+      const delay = retryDelayMs(ctx, attempt);
+      if (delay <= 0) break;
+      await ctx.sleep(delay);
+    }
+  }
+  throw lastError;
+}
 
 async function resolveLocalStore(env) {
   const configured = (env.HONUA_MANAGED_ARTIFACT_LOCAL_STORE ?? '').trim();
@@ -153,13 +193,16 @@ async function tryLocalConsume(ctx, item) {
 
 async function consumeProject(ctx, item) {
   if (await tryLocalConsume(ctx, item)) return;
-  const {root, sourceSha, identity, runner, transfer, restored, restoredFile} = ctx;
+  const {root, sourceSha, identity, runner, restored, restoredFile} = ctx;
   const {project, temp, manifest, record} = item;
-  const {artifact: found} = await transfer('getArtifact', record.name);
+  const artifactLookup = await retryTransfer(ctx, {method: 'getArtifact', args: [record.name]});
+  record.attempts = (record.attempts ?? 0) + artifactLookup.attempts;
+  const {artifact: found} = artifactLookup.value;
   if (!found?.id) throw Error('Artifact missing');
   // Transport zip includes the tar and a small manifest; reject before download.
   if (!Number.isFinite(found.size) || found.size > maxBytes + transportOverheadBytes) throw Error('Artifact transport size exceeds limit');
-  await transfer('downloadArtifact', found.id, {path: temp});
+  const download = await retryTransfer(ctx, {method: 'downloadArtifact', args: [found.id, {path: temp}]});
+  record.attempts = (record.attempts ?? 0) + download.attempts;
   // Truncated/missing JSON is transport corruption, not a valid but
   // incompatible identity. Keep that distinction before the shell gate.
   const metadata = JSON.parse(await readFile(manifest, 'utf8'));
@@ -244,6 +287,7 @@ export async function run(options, deps = {}) {
   const root = options.root ?? process.env.GITHUB_WORKSPACE;
   const env = {...process.env, ...deps.env};
   const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const deadline = now() + 600000;
   const remaining = cap => Math.max(1, Math.min(cap, deadline - now()));
   const actualRunner = deps.runner ?? ((file, args, extra = {}, timeout) => boundedRunner(file, args, {
@@ -255,6 +299,7 @@ export async function run(options, deps = {}) {
   };
   if (!['publish', 'consume'].includes(options.mode)) throw Error('Invalid mode');
   if (!['true', 'false'].includes(options.enabled ?? 'true')) throw Error('Invalid enabled boolean');
+  if (!['true', 'false'].includes(options.requireRestore ?? 'false')) throw Error('Invalid requireRestore boolean');
   if ((options.configuration ?? 'Release') !== 'Release') throw Error('Only Release artifacts are supported');
   if ((options.buildProperties ?? properties) !== properties) throw Error('Unexpected build property identity');
   const projects = JSON.parse(await readFile(options.projectsFile, 'utf8'));
@@ -267,13 +312,15 @@ export async function run(options, deps = {}) {
   const resultDir = await mkdtemp(path.join(env.RUNNER_TEMP ?? tmpdir(), 'managed-test-receipt-'));
   const restoredFile = path.join(resultDir, 'restored-projects.json');
   const receiptFile = path.join(resultDir, 'receipt.json');
-  const restored = [], receipts = [];
-  const reportFields = ['reason', 'budget', 'observed', 'limit', 'artifactId', 'archiveSha256', 'transport', 'localStoreFallback'];
+  const restored = [], receipts = [], fetchFailures = [];
+  const requireRestore = (options.requireRestore ?? 'false') === 'true';
+  const log = deps.log ?? console.log;
+  const reportFields = ['reason', 'budget', 'observed', 'limit', 'artifactId', 'archiveSha256', 'transport', 'localStoreFallback', 'attempts', 'detail'];
   const report = record => {
     const payload = {kind: 'managed-test-artifact', project: record.project, status: record.status,
       sourceSha: record.sourceSha ?? sourceSha};
     for (const key of reportFields) payload[key] = record[key] ?? null;
-    (deps.log ?? console.log)(JSON.stringify(payload));
+    log(JSON.stringify(payload));
   };
   await writeFile(restoredFile, '[]\n');
   const save = () => writeFile(receiptFile, JSON.stringify({sourceSha, workflowRunId: env.GITHUB_RUN_ID,
@@ -284,7 +331,7 @@ export async function run(options, deps = {}) {
     receipts.push(...projects.map(project => ({project, status: 'disabled'})));
     receipts.forEach(report);
     await save();
-    return {restoredProjectsFile: restoredFile, receiptFile, producerAttempt: attempt};
+    return {restoredProjectsFile: restoredFile, receiptFile, producerAttempt: attempt, fetchFailures};
   }
   if (!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9][0-9]*$/.test(attempt ?? '')) throw Error('Invalid run/attempt identity');
   if (options.mode === 'publish' && attempt !== env.GITHUB_RUN_ATTEMPT) throw Error('Publish must use the current workflow attempt');
@@ -329,7 +376,7 @@ export async function run(options, deps = {}) {
         archive: path.join(temp, `server-test-binaries-${suffix}.tar.gz`)
       };
       let packaging = options.mode === 'publish';
-      const ctx = {root, env, attempt, sourceSha, identity, runner, transfer, localStore, localOnlyProjects, restored, restoredFile};
+      const ctx = {root, env, attempt, sourceSha, identity, runner, transfer, localStore, localOnlyProjects, restored, restoredFile, sleep, now, deadline, requireRestore, fetchFailures, log};
       try {
         if (options.mode === 'publish') {
           const packaged = await packageProject(ctx, item);
@@ -352,6 +399,7 @@ export async function run(options, deps = {}) {
             `${error.stderr ?? ''} ${error.message ?? ''}`));
         record.reason = error.code === 'TRANSPORT_BUDGET' ? 'transport-budget-exhausted' : error.identityFailure ? 'identity-mismatch' : packageBudget ? 'package-budget-exceeded' :
           timedOut ? 'timeout' : 'artifact-unavailable-or-invalid';
+        if (options.mode === 'consume') recordConsumeFailure({record, error, ctx});
         if (error.groupNotQuiescent) { record.reason = 'owned-process-group-not-quiescent'; record.preservedPayloadDirectory = temp; throw error; }
         if (error.identityFailure || (packaging && !packageBudget && error.code !== 'TRANSPORT_BUDGET')) throw error;
       } finally {
@@ -362,7 +410,7 @@ export async function run(options, deps = {}) {
       }
     }
   } finally { await save(); }
-  return {restoredProjectsFile: restoredFile, receiptFile, producerAttempt: attempt};
+  return {restoredProjectsFile: restoredFile, receiptFile, producerAttempt: attempt, fetchFailures};
 }
 
 // SDK calls run in killable children so a timed-out request cannot continue

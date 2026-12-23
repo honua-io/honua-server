@@ -86,9 +86,14 @@ public sealed class PostgresWorkflowPackageStoreTests(PostgresFixture fixture)
             disabled!.Status.Should().Be(WorkflowPublicationStatus.Disabled);
             (await peer.GetPublicationAsync(publication.PublicationId))!.Status.Should().Be(WorkflowPublicationStatus.Disabled);
 
+            (await restarted.TryUndoSavePublicationAsync(publication with { CreatedAt = publication.CreatedAt.AddSeconds(1) }))
+                .Should().BeFalse("a later publication with the same id is not the saved one");
             (await restarted.DeletePublicationAsync(publication.PublicationId))!.PublicationId.Should().Be(publication.PublicationId);
             (await peer.GetPublicationAsync(publication.PublicationId)).Should().BeNull();
             (await restarted.GetVersionAsync(package.PackageId, 1)).Should().NotBeNull();
+            var resaved = await restarted.SavePublicationAsync(publication);
+            (await peer.TryUndoSavePublicationAsync(resaved)).Should().BeTrue();
+            (await peer.GetPublicationAsync(publication.PublicationId)).Should().BeNull();
         }
         finally
         {

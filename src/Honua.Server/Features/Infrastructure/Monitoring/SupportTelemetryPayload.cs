@@ -126,6 +126,10 @@ internal sealed record SupportTelemetrySnapshotPayload
 
     [JsonPropertyName("opsFindings")]
     public IReadOnlyList<SupportTelemetryOpsFindingPayload>? OpsFindings { get; init; }
+
+    // Whether the findings list can be trusted: an empty list means a clean server only when this is complete.
+    [JsonPropertyName("opsFindingsStatus")]
+    public required string OpsFindingsStatus { get; init; }
 }
 
 [JsonSerializable(typeof(SupportTelemetrySnapshotPayload))]

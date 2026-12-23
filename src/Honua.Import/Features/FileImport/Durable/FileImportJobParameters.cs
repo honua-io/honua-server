@@ -88,6 +88,10 @@ internal static class FileImportJobParameters
             parameters[ObjectStoreETag] = request.ObjectStoreETag!;
         }
 
+        if (request.LoadMode == ImportLoadMode.Replace)
+        {
+            parameters[EarlierOverwriteExisting] = "true";
+        }
         AddIfPresent(parameters, ObjectStoreConnectionId, request.ObjectStoreConnectionId);
         AddIfPresent(parameters, ObjectStoreContentType, request.ObjectStoreContentType);
         AddIfPresent(parameters, TargetSchema, request.TargetSchema);

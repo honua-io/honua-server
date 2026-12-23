@@ -1,0 +1,52 @@
+{
+  "source": "morecantile",
+  "sourceVersion": "7.1.0",
+  "generator": "python3 -m venv venv && venv/bin/pip install morecantile==7.1.0; for each id: morecantile.tms.get(id).xy_bounds(morecantile.Tile(x=col, y=row, z=z))",
+  "tile": {
+    "z": 3,
+    "row": 2,
+    "col": 1
+  },
+  "grids": [
+    {
+      "id": "WGS1984Quad",
+      "crs": "http://www.opengis.net/def/crs/EPSG/0/4326",
+      "left": -157.5,
+      "bottom": 22.5,
+      "right": -135.0,
+      "top": 45.0
+    },
+    {
+      "id": "EuropeanETRS89_LAEAQuad",
+      "crs": "http://www.opengis.net/def/crs/EPSG/0/3035",
+      "left": 2562500.0,
+      "bottom": 3812500.0,
+      "right": 3125000.0,
+      "top": 4375000.0
+    },
+    {
+      "id": "NZTM2000Quad",
+      "crs": "urn:ogc:def:crs:EPSG::2193",
+      "left": -2008242.4569756764,
+      "bottom": 6681157.35092703,
+      "right": -755898.1855513528,
+      "top": 7933501.622351354
+    },
+    {
+      "id": "UTM31WGS84Quad",
+      "crs": "http://www.opengis.net/def/crs/EPSG/0/32631",
+      "left": -4500982.864656377,
+      "bottom": 5000982.864656348,
+      "right": 500000.00000000745,
+      "top": 10001965.729312731
+    },
+    {
+      "id": "UPSArcticWGS84Quad",
+      "crs": "http://www.opengis.net/def/crs/EPSG/0/5041",
+      "left": -10330569.513452,
+      "bottom": 6110189.839851998,
+      "right": -6220379.676652,
+      "top": 10220379.676652
+    }
+  ]
+}

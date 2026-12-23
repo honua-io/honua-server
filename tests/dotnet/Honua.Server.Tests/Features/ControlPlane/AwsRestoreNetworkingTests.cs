@@ -116,6 +116,125 @@ public sealed class AwsRestoreNetworkingTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task RestoreNew_CopiesProtectionMultiAzParameterGroupAndLogExportsFromSourceInstance()
+    {
+        var rds = CreateSourceRdsSubstitute(new ParameterGroupCase("16.4", "postgres16", "postgres16"));
+        using var client = new AwsRdsCellRestoreClient(rds);
+        var command = new AwsRdsRestoreCommand(
+            "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
+            ["sg-01234567"]);
+
+        var restoreResult = await client.RestoreNewAsync(command, CancellationToken.None);
+        var beginResult = await client.BeginAsync(command, CancellationToken.None);
+
+        Assert.True(restoreResult.Available);
+        Assert.Equal("db-resource-2", beginResult.ResourceId);
+        await rds.Received(2).RestoreDBInstanceFromDBSnapshotAsync(
+            Arg.Is<RestoreDBInstanceFromDBSnapshotRequest>(request =>
+                request.DeletionProtection == true &&
+                request.MultiAZ == true &&
+                request.DBParameterGroupName == "honua-custom-pg" &&
+                request.EnableCloudwatchLogsExports.SequenceEqual(new[] { "postgresql", "upgrade" })),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task RestoreNew_OmitsParameterGroup_WhenSourceInstanceWasUpgradedToDifferentFamily()
+    {
+        var rds = CreateSourceRdsSubstitute(new ParameterGroupCase("15.8", "postgres15", "postgres16"));
+        using var client = new AwsRdsCellRestoreClient(rds);
+        var command = new AwsRdsRestoreCommand(
+            "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
+            ["sg-01234567"]);
+
+        var restoreResult = await client.RestoreNewAsync(command, CancellationToken.None);
+        var beginResult = await client.BeginAsync(command, CancellationToken.None);
+
+        Assert.True(restoreResult.Available);
+        Assert.Equal("db-resource-2", beginResult.ResourceId);
+        await rds.Received(2).RestoreDBInstanceFromDBSnapshotAsync(
+            Arg.Is<RestoreDBInstanceFromDBSnapshotRequest>(request =>
+                request.DeletionProtection == true &&
+                request.MultiAZ == true &&
+                request.DBParameterGroupName == null &&
+                request.EnableCloudwatchLogsExports.SequenceEqual(new[] { "postgresql", "upgrade" })),
+            Arg.Any<CancellationToken>());
+    }
+
+    private sealed record ParameterGroupCase(
+        string SnapshotEngineVersion,
+        string SnapshotFamily,
+        string LiveGroupFamily);
+
+    private static IAmazonRDS CreateSourceRdsSubstitute(ParameterGroupCase parameterGroup)
+    {
+        var rds = Substitute.For<IAmazonRDS>();
+        StubSnapshotAndSourceInstance(rds, parameterGroup.SnapshotEngineVersion);
+        StubParameterGroupCompatibility(rds, parameterGroup);
+        rds.DescribeDBInstancesAsync(Arg.Is<DescribeDBInstancesRequest>(r => r.DBInstanceIdentifier != "honua-source-db"), Arg.Any<CancellationToken>())
+            .Returns(new DescribeDBInstancesResponse
+            {
+                DBInstances = [new DBInstance { DBInstanceStatus = "available", Endpoint = new Endpoint { Address = "restored.internal" } }]
+            });
+        rds.RestoreDBInstanceFromDBSnapshotAsync(Arg.Any<RestoreDBInstanceFromDBSnapshotRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RestoreDBInstanceFromDBSnapshotResponse { DBInstance = new DBInstance { DbiResourceId = "db-resource-2" } });
+        return rds;
+    }
+
+    private static void StubSnapshotAndSourceInstance(IAmazonRDS rds, string snapshotEngineVersion)
+    {
+        rds.DescribeDBSnapshotsAsync(Arg.Any<DescribeDBSnapshotsRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new DescribeDBSnapshotsResponse
+            {
+                DBSnapshots =
+                [
+                    new DBSnapshot
+                    {
+                        DBSnapshotIdentifier = "honua-cert-snapshot",
+                        DBInstanceIdentifier = "honua-source-db",
+                        Engine = "postgres",
+                        EngineVersion = snapshotEngineVersion,
+                    }
+                ]
+            });
+        rds.DescribeDBInstancesAsync(Arg.Is<DescribeDBInstancesRequest>(r => r.DBInstanceIdentifier == "honua-source-db"), Arg.Any<CancellationToken>())
+            .Returns(new DescribeDBInstancesResponse
+            {
+                DBInstances =
+                [
+                    new DBInstance
+                    {
+                        DBInstanceIdentifier = "honua-source-db",
+                        DeletionProtection = true,
+                        MultiAZ = true,
+                        DBParameterGroups = [new DBParameterGroupStatus { DBParameterGroupName = "honua-custom-pg" }],
+                        EnabledCloudwatchLogsExports = ["postgresql", "upgrade"],
+                    }
+                ]
+            });
+    }
+
+    private static void StubParameterGroupCompatibility(IAmazonRDS rds, ParameterGroupCase parameterGroup)
+    {
+        rds.DescribeDBParameterGroupsAsync(
+                Arg.Is<DescribeDBParameterGroupsRequest>(r => r.DBParameterGroupName == "honua-custom-pg"),
+                Arg.Any<CancellationToken>())
+            .Returns(new DescribeDBParameterGroupsResponse
+            {
+                DBParameterGroups = [new DBParameterGroup { DBParameterGroupName = "honua-custom-pg", DBParameterGroupFamily = parameterGroup.LiveGroupFamily }]
+            });
+        rds.DescribeDBEngineVersionsAsync(
+                Arg.Is<DescribeDBEngineVersionsRequest>(r => r.Engine == "postgres" && r.EngineVersion == parameterGroup.SnapshotEngineVersion),
+                Arg.Any<CancellationToken>())
+            .Returns(new DescribeDBEngineVersionsResponse
+            {
+                DBEngineVersions = [new DBEngineVersion { Engine = "postgres", EngineVersion = parameterGroup.SnapshotEngineVersion, DBParameterGroupFamily = parameterGroup.SnapshotFamily }]
+            });
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ObserveRestore_RejectsDifferentProviderResourceIdentity()
     {
         var rds = Substitute.For<IAmazonRDS>();

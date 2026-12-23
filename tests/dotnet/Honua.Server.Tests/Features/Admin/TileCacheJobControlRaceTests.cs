@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.ControlPlane;
@@ -255,6 +256,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
         var services = new ServiceCollection();
         services.AddSingleton(store);
         services.AddSingleton(Substitute.For<IJobQueue>());
+        services.AddSingleton<ILeaseStore>(new InMemoryLeaseStore());
         if (callback != null) services.AddSingleton(callback);
         if (backend != null) services.AddSingleton(backend);
         return services.BuildServiceProvider();

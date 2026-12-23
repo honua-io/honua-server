@@ -119,6 +119,54 @@ public sealed class ImageServerCogIdentifyTests
     }
 
     [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_CogOnlyLayerWithLockRaster_ReadsOnlyLockedCog()
+    {
+        var first = Registration() with { Id = 7 };
+        var second = Registration() with { Id = 8 };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { first, second });
+
+        var samplesFirst = new byte[256 * 256 * 3];
+        new byte[] { 10, 20, 30 }.CopyTo(samplesFirst, ((20 * 256) + 10) * 3);
+        var samplesSecond = new byte[256 * 256 * 3];
+        new byte[] { 40, 50, 60 }.CopyTo(samplesSecond, ((20 * 256) + 10) * 3);
+
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 7), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = samplesFirst, ContentType = "application/octet-stream", Width = 256, Height = 256 });
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 8), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = samplesSecond, ContentType = "application/octet-stream", Width = 256, Height = 256 });
+
+        var context = CreateContext();
+        var request = Request(PointInPixel(row: 20, column: 10), """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[8]}""");
+        var result = await _handler.IdentifyAsync(context, 1, request);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        json.RootElement.GetProperty("objectId").GetInt64().Should().Be(8);
+        json.RootElement.GetProperty("value").GetString().Should().Be("40, 50, 60");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_CogOnlyLayerWithUnmatchedLockRaster_ReportsNoData()
+    {
+        TileWithPixel(row: 20, column: 10, [11, 22, 33]);
+
+        var context = CreateContext();
+        var request = Request(PointInPixel(row: 20, column: 10), """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[999]}""");
+        var result = await _handler.IdentifyAsync(context, 1, request);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        json.RootElement.GetProperty("value").GetString().Should().Be("NoData");
+        await _tileResolver.DidNotReceiveWithAnyArgs().GetTileAsync(default!, default, default, default, default, default);
+    }
+
+    [UnitTest]
     public void ReadBands_BigEndianFloat32_DecodesInFileByteOrder()
     {
         var metadata = CogMetadata() with { BandCount = 1, PixelType = "float32", BitsPerSample = 32, IsLittleEndian = false };
@@ -171,11 +219,12 @@ public sealed class ImageServerCogIdentifyTests
         return await JsonDocument.ParseAsync(context.Response.Body);
     }
 
-    private static IdentifyRequest Request(string geometry) => new()
+    private static IdentifyRequest Request(string geometry, string? mosaicRule = null) => new()
     {
         Geometry = geometry,
         GeometryType = "esriGeometryPoint",
         Sr = "102100",
+        MosaicRule = mosaicRule,
         F = "json",
     };
 

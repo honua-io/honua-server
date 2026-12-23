@@ -122,11 +122,11 @@ internal sealed partial class SqlServerFeatureStore
             await store.EnsureReadPolicyEnforceableAsync(layerId, cancellationToken);
             var (mapping, attributes) = await store.ResolveLayerAsync(layerId, cancellationToken);
             if (editBatch.VersionContext != null || editBatch.UseGlobalIds || editBatch.RowSecurityWriteCheck != null ||
-                !editBatch.OwnerGuards.IsDefaultOrEmpty)
+                !editBatch.OwnerGuards.IsDefaultOrEmpty || editBatch.ExpectsAbsence)
             {
                 throw new NotSupportedException("The bound SQL Server writer cannot enforce the requested edit mode.");
             }
-            var filter = store.PrepareQuery(new FeatureQuery(), mapping).EnforcedSqlFilter;
+            var filter = (await store.PrepareQueryAsync(new FeatureQuery(), mapping, cancellationToken)).EnforcedSqlFilter;
             return new Services.SqlServerRowEditor(transaction, new(store._dataAccess.CommandTimeout, editBatch.Preconditions), new(mapping, attributes, filter));
         }
 

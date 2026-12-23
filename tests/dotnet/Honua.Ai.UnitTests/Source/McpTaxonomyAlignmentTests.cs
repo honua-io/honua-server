@@ -104,6 +104,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua://catalog/features",
         "honua://ops/health",
         "honua://ops/findings",
+        "honua://styles/{styleId}",
         "honua://published-services",
         "honua://published-services/{serviceId}",
         "honua://deployments",
@@ -292,6 +293,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             McpTelemetry.ResourceFamily.Catalog,
             McpTelemetry.ResourceFamily.OpsHealth,
             McpTelemetry.ResourceFamily.OpsFindings,
+            McpTelemetry.ResourceFamily.Styles,
             McpTelemetry.ResourceFamily.PublishedServices,
             McpTelemetry.ResourceFamily.Deployments,
             McpTelemetry.ResourceFamily.PromotionIndex
@@ -603,6 +605,48 @@ public sealed partial class McpTaxonomyAlignmentTests
             $"the shared MCP error envelope must validate against '{descriptor.Name}' outputSchema; errors: {string.Join("; ", errors)}");
     }
 
+    [UnitTest]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
+    public void ToolsThatFileProposals_AdvertiseTheReplyAnAgentGets()
+    {
+        string[] proposingAnalysis = [ExecutePlanTool.ToolName, StartProcessTool.ToolName];
+        var filed = McpApprovalProposals.Result(new McpProposalReceipt
+        {
+            ProposalId = "proposal-1",
+            Summary = "Import into new table \"sidewalks\".",
+            NextStep = "Read the proposal.",
+        });
+        var reply = JObject.Parse(filed.StructuredContent!.Value.GetRawText());
+
+        var tools = BuildTools().Where(tool => tool is IMcpApprovedReplayTool || proposingAnalysis.Contains(tool.Name)).ToArray();
+
+        tools.Select(static tool => tool.Name).Should().Contain(
+            [IngestDatasetTool.ToolName, IngestJobArtifactTool.ToolName, PublishResultTool.ToolName, CancelJobTool.ToolName]);
+        foreach (var tool in tools)
+        {
+            var schema = JSchema.Parse(tool.Describe().OutputSchema!.Value.GetRawText());
+            reply.IsValid(schema, out IList<string> errors).Should().BeTrue(
+                $"clients reject a reply outside '{tool.Name}' outputSchema: {string.Join("; ", errors)}");
+        }
+    }
+
+    [UnitTest]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
+    public void PublishMap_AdvertisesTheReplyForAPublishedMap()
+    {
+        var published = JObject.Parse(
+            """
+            {
+              "status": "published", "publicationId": "publication-1", "versionId": "version-1", "revision": 1,
+              "routeSlug": "parks", "routePath": "/maps/parks", "visibility": "public"
+            }
+            """);
+        var schema = JSchema.Parse(McpToolOutputSchemas.IncludeErrorEnvelope(McpToolOutputSchemas.PublishMapOutputSchema).GetRawText());
+
+        published.IsValid(schema, out IList<string> errors).Should().BeTrue(string.Join("; ", errors));
+        new JObject().IsValid(schema).Should().BeFalse("a reply without a publication or a proposal is not a result");
+    }
+
     private static OperationDescriptor DeterministicReadOnlyOperationDescriptor() => new()
     {
         OperationId = "geo.summary",
@@ -792,6 +836,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             new WorkspaceResource(jobService, NullLogger<WorkspaceResource>.Instance),
             new ProcessCatalogResource(jobService, NullLogger<ProcessCatalogResource>.Instance),
             new FeatureCatalogResource(jobService, NullLogger<FeatureCatalogResource>.Instance),
+            new StyleResource(jobService, NullLogger<StyleResource>.Instance),
             new OpsHealthResource(NullLogger<OpsHealthResource>.Instance),
             new OpsFindingsResource(NullLogger<OpsFindingsResource>.Instance),
             new PublishedServiceResource(

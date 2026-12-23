@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.FileStorage;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
@@ -40,6 +41,27 @@ public sealed class FileStorageServiceExtensionsTests
         options.LocalStorage!.BasePath.Should().Be(Path.Join(Path.GetTempPath(), "honua-storage"));
         options.LocalStorage.CreateDirectoryIfNotExists.Should().BeTrue();
         storage.Should().BeOfType<LocalFileStorage>();
+    }
+
+    [UnitTest]
+    public void AddCloudFileStorage_AwsS3Provider_StagesUploadsInS3()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["FileStorage:Provider"] = "AwsS3",
+                ["FileStorage:AwsS3:BucketName"] = "staging",
+                ["FileStorage:AwsS3:Region"] = "us-west-2",
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCloudFileStorage(configuration);
+
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<IStagedContentStore>().Should().BeOfType<AwsS3StagedContentStore>();
     }
 
     [UnitTheory]
