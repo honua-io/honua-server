@@ -69,6 +69,26 @@ public class ExpressionEvaluatorTests
             .Should().Be("hit");
     }
 
+    public static TheoryData<object, string> StoredSpellings => new() { { 12.00m, "12.00" }, { 0.00005d, "5E-05" } };
+
+    [UnitTheory]
+    [MemberData(nameof(StoredSpellings))]
+    public void Evaluate_NumberNamedByItsStoredSpelling_StillMatches(object stored, string label)
+    {
+        var props = Props(("code", stored));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["match", ["to-string", ["get", "code"]], "{{label}}", "hit", "miss"]"""), props, _noZoom)
+            .Should().Be("hit");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["to-string", ["get", "code"]], "{{label}}"]"""), props, _noZoom)
+            .Should().Be(true);
+    }
+
+    [UnitTest]
+    public void Evaluate_TextCodesThatDifferOnlyInTrailingZeros_StayDistinct()
+        => ExpressionEvaluator.Evaluate(
+            MapLibreExpressionParser.Parse("""["match", ["to-string", ["get", "code"]], "1.1", "hit", "miss"]"""), Props(("code", "1.10")), _noZoom)
+            .Should().Be("miss");
+
     [UnitTest]
     public void Evaluate_HasExpression_ReturnsTrueWhenPresent()
     {

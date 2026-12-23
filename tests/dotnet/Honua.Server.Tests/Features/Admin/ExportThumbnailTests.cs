@@ -93,6 +93,31 @@ public sealed class ExportThumbnailTests
         geometryTypes.Should().Equal(["Point"]);
     }
 
+    [UnitTest]
+    public async Task CaptureTally_ExactDecimal_IsANumberOnlyForTheThumbnail()
+    {
+        var fields = new ExportFields
+        {
+            Declared = [],
+            ExactDecimals = ["zone"],
+            Hidden = [],
+            TileFields = ["zone"],
+            ParquetFields = ["zone"],
+            ObjectIdField = "zone",
+            IdentityField = "zone",
+            Stable = false
+        };
+        var stored = Square() with { Attributes = ImmutableDictionary<string, object?>.Empty.Add("zone", "12.00") };
+        var tally = new ExportCaptureTally(fields, 1);
+
+        await foreach (var captured in tally.ObserveAsync(ToAsync([stored]), CancellationToken.None))
+        {
+            captured.Attributes["zone"].Should().Be("12.00");
+        }
+
+        tally.ThumbnailFeatures.Should().ContainSingle().Which.Attributes["zone"].Should().Be(12.00m);
+    }
+
     private static async IAsyncEnumerable<Feature> ToAsync(IEnumerable<Feature> features)
     {
         foreach (var feature in features)

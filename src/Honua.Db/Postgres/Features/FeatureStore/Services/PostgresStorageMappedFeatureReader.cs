@@ -18,6 +18,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
@@ -96,7 +97,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
         _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
-        _decimalFields = [.. _resource.SchemaFields.Where(static field => field.Type == MetadataV2FieldType.Decimal).Select(static field => field.Name)];
+        _decimalFields = ExactDecimalAttributes.FieldNames(_resource.SchemaFields);
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -1903,20 +1904,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         context.NativeAttributes?.ReadInto(reader, attributes);
-        ReadAsNumbers(context.NumericDecimalFields ?? [], attributes);
-    }
-
-    // NaN, Infinity and values beyond the decimal range stay text.
-    private static void ReadAsNumbers(string[] decimalFields, Dictionary<string, object?> attributes)
-    {
-        foreach (var field in decimalFields)
-        {
-            if (attributes.TryGetValue(field, out var value) && value is string text
-                && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
-            {
-                attributes[field] = number;
-            }
-        }
+        ExactDecimalAttributes.ReadAsNumbers(context.NumericDecimalFields ?? [], attributes);
     }
 
     private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
