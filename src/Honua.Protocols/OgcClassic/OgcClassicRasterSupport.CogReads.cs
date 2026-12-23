@@ -13,55 +13,85 @@ internal static partial class OgcClassicRasterSupport
 {
     private const int ReprojectedTileSize = 256;
 
+    // Every reprojected file shares one zoom, lowered until the whole map fits the read limit.
     private static async Task<CogTileRead[]> CoverRegisteredCogsAsync(
         HttpContext context,
         (CogRegistration[] Registrations, CogMercatorExtent Extent, RasterMapRenderInput Input) map,
         CancellationToken cancellationToken)
     {
         var resolution = ComputeMercatorResolution(map.Extent, map.Input);
-        var reads = new List<CogTileRead>();
-        for (var order = 0; order < map.Registrations.Length; order++)
+        var stored = map.Registrations
+            .SelectMany((registration, order) => CogSupportMatrix.IsOnWebMercatorGrid(registration.Metadata!)
+                ? CoverCogRegistration(registration, map.Extent, resolution).Select(tile => new CogTileRead(order, registration, tile))
+                : [])
+            .ToArray();
+        var areas = await ResolveReprojectedAreasAsync(context, (map.Registrations, map.Extent), cancellationToken).ConfigureAwait(false);
+        var zoom = NeededCogZoom(resolution, ReprojectedTileSize);
+        var reads = CoverAreas(areas, zoom);
+        while (stored.Length + reads.Length > MaxCogMapTiles && zoom > 0 && areas.Count > 0)
+        {
+            reads = CoverAreas(areas, --zoom);
+        }
+
+        return [.. stored, .. reads];
+    }
+
+    private static CogTileRead[] CoverAreas(List<CogMapArea> areas, int zoom)
+        => areas
+            .SelectMany(area => CoverMercatorExtent(area.Covered, zoom, MaxCogMapTiles).Select(tile => new CogTileRead(area.Order, area.Registration, tile)))
+            .Take(MaxCogMapTiles + 1)
+            .ToArray();
+
+    // Files outside the map are dropped with one transform per projection, before their own footprints are resolved.
+    private static async Task<List<CogMapArea>> ResolveReprojectedAreasAsync(
+        HttpContext context,
+        (CogRegistration[] Registrations, CogMercatorExtent Canvas) map,
+        CancellationToken cancellationToken)
+    {
+        var areas = new List<CogMapArea>();
+        var canvasBySrid = new Dictionary<int, RasterExtent?>();
+        var canvas = new RasterExtent { XMin = map.Canvas.XMin, YMin = map.Canvas.YMin, XMax = map.Canvas.XMax, YMax = map.Canvas.YMax, Srid = 3857 };
+        for (var order = 0; order < map.Registrations.Length && areas.Count <= MaxCogMapTiles; order++)
         {
             var registration = map.Registrations[order];
-            var tiles = CogSupportMatrix.IsOnWebMercatorGrid(registration.Metadata!)
-                ? CoverCogRegistration(registration, map.Extent, resolution)
-                : await CoverReprojectedCogAsync(context, (registration.Metadata!, map.Extent, resolution), cancellationToken).ConfigureAwait(false);
-            reads.AddRange(tiles.Select(tile => new CogTileRead(order, registration, tile)));
+            var metadata = registration.Metadata!;
+            if (CogSupportMatrix.IsOnWebMercatorGrid(metadata))
+            {
+                continue;
+            }
+
+            if (!canvasBySrid.TryGetValue(metadata.Srid, out var nativeCanvas))
+            {
+                nativeCanvas = await TryTransformAsync(context, (canvas, 3857, metadata.Srid), cancellationToken).ConfigureAwait(false);
+                canvasBySrid[metadata.Srid] = nativeCanvas;
+            }
+
+            if (nativeCanvas is { } native && !Overlaps(native, metadata.Extent))
+            {
+                continue;
+            }
+
+            var footprint = await TryTransformAsync(context, (metadata.Extent, metadata.Srid, 3857), cancellationToken).ConfigureAwait(false);
+            if ((footprint is { } known ? IntersectMercator(map.Canvas, known) : map.Canvas) is { } covered)
+            {
+                areas.Add(new CogMapArea(order, registration, covered));
+            }
         }
 
-        return [.. reads];
+        return areas;
     }
 
-    private static async Task<List<CogTileAddress>> CoverReprojectedCogAsync(
+    private static bool Overlaps(RasterExtent first, RasterExtent second)
+        => first.XMin < second.XMax && second.XMin < first.XMax && first.YMin < second.YMax && second.YMin < first.YMax;
+
+    // Null when the extent has no image in the target projection; the caller then assumes an overlap.
+    private static async Task<RasterExtent?> TryTransformAsync(
         HttpContext context,
-        (CogMetadata Metadata, CogMercatorExtent Canvas, double Resolution) source,
+        (RasterExtent Extent, int From, int To) request,
         CancellationToken cancellationToken)
     {
-        var footprint = await ResolveMercatorFootprintAsync(context, source.Metadata, cancellationToken).ConfigureAwait(false);
-        var covered = footprint is { } known ? IntersectMercator(source.Canvas, known) : source.Canvas;
-        if (covered is null)
-        {
-            return [];
-        }
-
-        var zoom = NeededCogZoom(source.Resolution, ReprojectedTileSize);
-        var tiles = CoverMercatorExtent(covered, zoom, MaxCogMapTiles);
-        while (tiles.Count > MaxCogMapTiles && zoom > 0)
-        {
-            tiles = CoverMercatorExtent(covered, --zoom, MaxCogMapTiles);
-        }
-
-        return tiles;
-    }
-
-    // Null when the footprint cannot be expressed in Web Mercator; every tile of the map is then asked for.
-    private static async Task<RasterExtent?> ResolveMercatorFootprintAsync(
-        HttpContext context,
-        CogMetadata metadata,
-        CancellationToken cancellationToken)
-    {
-        var extent = metadata.Extent;
-        if (metadata.Srid == 3857)
+        var extent = request.Extent;
+        if (request.From == request.To)
         {
             return extent;
         }
@@ -69,14 +99,16 @@ internal static partial class OgcClassicRasterSupport
         var transformed = await RasterMapRenderingPipeline.TryTransformExtentAsync(
             context,
             new SkiaMapRenderer.RenderExtent(extent.XMin, extent.YMin, extent.XMax, extent.YMax),
-            metadata.Srid,
-            3857,
+            request.From,
+            request.To,
             cancellationToken).ConfigureAwait(false);
         var bounds = transformed.Extent;
         return transformed.IsSuccess && double.IsFinite(bounds.MinX + bounds.MinY + bounds.MaxX + bounds.MaxY)
-            ? new RasterExtent { XMin = bounds.MinX, YMin = bounds.MinY, XMax = bounds.MaxX, YMax = bounds.MaxY, Srid = 3857 }
+            ? new RasterExtent { XMin = bounds.MinX, YMin = bounds.MinY, XMax = bounds.MaxX, YMax = bounds.MaxY, Srid = request.To }
             : null;
     }
+
+    private sealed record CogMapArea(int Order, CogRegistration Registration, CogMercatorExtent Covered);
 
     private static async Task ReadRegisteredCogTilesAsync(
         CogTileReadTarget target,
@@ -119,7 +151,7 @@ internal static partial class OgcClassicRasterSupport
         }
         catch (CogTileRefusedException refused)
         {
-            target.Refusal ??= refused.Lookup;
+            target.RecordRefusal(read, refused);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {

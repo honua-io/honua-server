@@ -147,6 +147,25 @@ public sealed class CogSupportMatrixTests
         CogSupportMatrix.Evaluate(metadata, CogTileOutputFormat.Png).IsSupported.Should().BeFalse();
     }
 
+    // protects=files that cannot be drawn correctly are refused at registration; fails_when=a missing geotransform, other
+    // overview compression or an unusable mask is accepted; no_claim=damage inside the image data.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void EvaluateSource_LayoutThatWouldDrawWrongly_IsRefused()
+    {
+        var source = CreateBaseMetadata() with { Srid = 32610 };
+        var level = source.OverviewLevels[0];
+        CogMetadata With(CogOverviewLevel changed) => source with { OverviewLevels = [changed] };
+
+        CogSupportMatrix.EvaluateSource(source).IsSupported.Should().BeTrue();
+        CogSupportMatrix.EvaluateSource(source with { HasGeotransform = false }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { HasGeotransform = false }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(With(level with { Compression = "JPEG" })).Code.Should().Be("COG_MIXED_COMPRESSION");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask([], [], "DEFLATE") })).Code.Should().Be("COG_UNTILED_SOURCE");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask(level.TileOffsets, level.TileByteCounts, "LERC") })).Code
+            .Should().Be("COG_UNSUPPORTED_COMPRESSION");
+    }
+
     [UnitTest]
     public void EvaluateSource_OffGridWebMercator_IsServedReprojected()
     {

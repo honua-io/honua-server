@@ -175,12 +175,18 @@ public sealed class ImageServerExportTilesCogTests
 
     // protects=an export never omits tiles the server refused to render; fails_when=the package is stored without them;
     // no_claim=tiles the COG does not cover, which are still skipped.
-    [UnitTest]
+    [UnitTheory]
     [Operation(Operations.Export)]
-    public async Task ExportTilesAsync_RefusedCogTile_FailsInsteadOfPackagingAGap()
+    [InlineData(false, StatusCodes.Status400BadRequest, "raster_budget_exceeded")]
+    [InlineData(true, StatusCodes.Status503ServiceUnavailable, "could not be read")]
+    public async Task ExportTilesAsync_RefusedOrUnreadableCogTile_FailsInsteadOfPackagingAGap(bool readFailed, int status, string message)
     {
         _tileResolver.GetTileForLayerAsync(Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews.") });
+            .Returns(new CogTileLookup(null, false)
+            {
+                ReadFailed = readFailed,
+                Failure = readFailed ? null : new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews."),
+            });
         var handler = new ImageServerExportTilesHandler(
             _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
         var context = CreateContext();
@@ -196,8 +202,7 @@ public sealed class ImageServerExportTilesCogTests
         using var body = new MemoryStream();
         context.Response.Body = body;
         await result.ExecuteAsync(context);
-        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
-        System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().Contain("raster_budget_exceeded");
+        System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().Contain($"\"code\":{status}").And.Contain(message);
         await _storage.DidNotReceive().UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>());
     }
 

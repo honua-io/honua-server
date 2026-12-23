@@ -19,7 +19,7 @@ public readonly record struct CogTileLookup(RasterResult? Result, bool EditionGa
 
     // For callers that assemble many tiles, where a skipped tile would look like empty imagery.
     public RasterResult? GetResultOrThrow()
-        => IsRefused || (ReadFailed && Result is null) ? throw new CogTileRefusedException(this) : Result;
+        => IsRefused || ReadFailed ? throw new CogTileRefusedException(this) : Result;
 }
 
 public sealed class CogTileRefusedException(CogTileLookup lookup)

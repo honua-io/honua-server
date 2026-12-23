@@ -89,8 +89,9 @@ public sealed partial class CogReprojectedHttpTests : IAsyncLifetime
     [EmulatorTest(BucketEnv, RegionEnv, AccessKeyEnv, SecretKeyEnv, ServiceUrlEnv, ForcePathStyleEnv)]
     [Operation(Operations.Wms)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task WmsGetMap_UtmCog_DrawsTheImagery()
+    public async Task WmsGetMap_UtmCogBesideWebMercatorCog_DrawsTheUtmImagery()
     {
+        await RegisterAsync(UtmLayer, Path.Join(AppContext.BaseDirectory, "CogFixtures", AlignedFixture));
         const string service = "/rest/services/reprojected-service-1/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0";
         var capabilities = System.Xml.Linq.XDocument.Parse(await _fixture.Client.GetStringAsync($"{service}&REQUEST=GetCapabilities"));
         var layer = capabilities.Descendants().Last(static element => element.Name.LocalName == "Layer").Elements().First(static element => element.Name.LocalName == "Name").Value;

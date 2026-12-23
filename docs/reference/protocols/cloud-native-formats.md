@@ -88,7 +88,9 @@ A tile that cannot be produced answers with a stable code, in the error format o
 | `415` | `unsupported_sample_type` | The samples cannot be encoded in the requested format. Request `tiff` for signed or floating-point data. |
 
 When several files of a layer touch the same tile, the first file with imagery there supplies the whole
-tile. Merge adjacent scenes into one file to avoid gaps along their shared edge. WMS maps draw every file.
+tile. Merge adjacent scenes into one file to avoid gaps along their shared edge. WMS maps draw every file up to 64 tile
+reads; beyond that, a layer whose files all need reprojection is drawn from its layer tiles. A file whose samples cannot
+be drawn is left out of a map as long as another file has imagery there.
 A tile matrix set with 512-pixel tiles can need more source tiles than the default limit of 16; raise the limit for it.
 
 The per-tile limits are `Raster__DynamicTiling__*` in

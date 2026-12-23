@@ -99,7 +99,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         return false;
     }
 
-    // A mask belongs to the image of the same size and tile layout, wherever the file lists it.
+    // A mask follows the image it belongs to and shares its size and tile layout.
     private static async Task AttachMaskAsync(
         HeaderSliceReader source,
         (IfdEntry[] Entries, List<CogOverviewLevel> Levels) target,
@@ -448,7 +448,10 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             state.IsLittleEndian,
             state.PhotometricInterpretation,
             state.PlanarConfiguration,
-            state.NoData);
+            state.NoData)
+        {
+            HasGeotransform = state.HasPixelScale,
+        };
     }
 
     private static async Task<long[]> ReadLongArrayFromEntryAsync(

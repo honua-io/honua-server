@@ -21,7 +21,11 @@ public sealed record CogMetadata(
     bool IsLittleEndian = true,
     int PhotometricInterpretation = 1,
     int PlanarConfiguration = 1,
-    string? NoData = null);
+    string? NoData = null)
+{
+    // False when the file carries no pixel scale or transformation, so its extent means nothing.
+    public bool HasGeotransform { get; init; } = true;
+}
 
 public sealed record CogOverviewLevel(
     int Level,

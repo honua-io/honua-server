@@ -136,7 +136,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             var outcome = await ResolveTileSafeAsync(tileRequest, cancellationToken).ConfigureAwait(false);
             if (outcome.Tile is { } tile)
             {
-                return new CogTileLookup(tile, false);
+                return new CogTileLookup(tile, false) { ReadFailed = readFailed };
             }
 
             readFailed |= outcome.ReadFailed;
@@ -195,7 +195,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var loaded = await LoadAndCacheMetadataAsync(reader, new MetadataLoadRequest(cacheKey, request.Registration), cancellationToken)
             .ConfigureAwait(false);
         return loaded is null
-            ? new CogStandaloneTileOutcome()
+            ? new CogStandaloneTileOutcome { ReadFailed = true }
             : await ServeTileWithPinnedMetadataAsync(reader, new PinnedServeRequest(request, loaded, "cloud"), cancellationToken)
                 .ConfigureAwait(false);
     }

@@ -57,14 +57,29 @@ internal static partial class OgcClassicRasterSupport
     private sealed class CogTileReadTarget(ICogTileResolver resolver, ILogger logger)
     {
         private int _failedReads;
+        private volatile CogTileRefusedException? _refusal;
+        private volatile CogTileRefusedException? _undrawable;
 
         public ICogTileResolver Resolver => resolver;
 
         public ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; } = new();
 
-        public CogTileLookup? Refusal { get; set; }
+        // A file nobody can draw must not hide the others; any other refusal would leave holes in the map.
+        public CogTileRefusedException? Refusal => _refusal ?? (Tiles.IsEmpty ? _undrawable : null);
 
         public bool EveryReadFailed(int readCount) => Volatile.Read(ref _failedReads) == readCount;
+
+        public void RecordRefusal(CogTileRead read, CogTileRefusedException refused)
+        {
+            if (refused.Lookup.Failure is { IsUnsupportedMedia: true })
+            {
+                _undrawable = refused;
+                OgcClassicLog.CogTileReadForMapFailed(logger, read.Registration!.Id, read.Tile.Z, read.Tile.Y, read.Tile.X, refused);
+                return;
+            }
+
+            _refusal = refused;
+        }
 
         public void RecordFailure(CogTileRead read, Exception exception)
         {
@@ -183,12 +198,18 @@ internal static partial class OgcClassicRasterSupport
 
         if (reads.Length > MaxCogMapTiles)
         {
+            if (plan.Registrations.All(static cog => !CogSupportMatrix.IsOnWebMercatorGrid(cog.Metadata!)))
+            {
+                return await RenderFromFallbackCogResolverAsync(
+                    context, (plan.Resolver, plan.Registrations[0].LayerId, plan.Extent, plan.Input), cancellationToken).ConfigureAwait(false);
+            }
+
             return new RasterMapRenderResult(null, CreateTooManyCogReadsError(context));
         }
 
         var target = new CogTileReadTarget(plan.Resolver, CreateCogMapLogger(context));
         await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
-        if (target.Refusal is { } refused && CogTileRefusalHttpResults.TryCreate(context, refused) is { } refusal)
+        if (target.Refusal is { } refused && CogTileRefusalHttpResults.TryCreate(context, refused.Lookup) is { } refusal)
         {
             return new RasterMapRenderResult(null, refusal);
         }

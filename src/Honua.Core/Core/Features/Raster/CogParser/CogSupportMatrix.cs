@@ -6,63 +6,6 @@ using Honua.Core.Features.Tiles;
 
 namespace Honua.Core.Features.Raster.CogParser;
 
-public enum CogTileOutputFormat
-{
-    Png = 0,
-    Jpeg = 1,
-    WebP = 2,
-    Tiff = 3,
-    Cog = 4,
-    Raw = 5
-}
-
-public enum CogSupportDisposition
-{
-    DirectServe = 0,
-    UnsupportedCrs = 1,
-    UnsupportedTileMatrixSet = 2,
-    UnsupportedCompression = 3,
-    UnsupportedPredictor = 4,
-    UntiledSource = 5,
-    UnsupportedSampleLayout = 6,
-    UnsupportedOutputFormat = 7,
-    InvalidSource = 9
-}
-
-public sealed record CogSupportMatrixCell
-{
-    public required string Compression { get; init; }
-
-    public required int Predictor { get; init; }
-
-    public required string PixelType { get; init; }
-
-    public required int BandCount { get; init; }
-
-    public required int PhotometricInterpretation { get; init; }
-
-    public required int PlanarConfiguration { get; init; }
-
-    public required int Srid { get; init; }
-
-    public required CogTileOutputFormat[] OutputFormats { get; init; }
-
-    public required string FixtureName { get; init; }
-}
-
-public sealed record CogSupportEvaluation
-{
-    public required bool IsSupported { get; init; }
-
-    public required CogSupportDisposition Disposition { get; init; }
-
-    public required string Code { get; init; }
-
-    public required string Reason { get; init; }
-
-    public string? PromotionProcessId { get; init; }
-}
-
 public static class CogSupportMatrix
 {
     public const string DefaultPromotionProcessId = "raster.resample";
@@ -170,7 +113,7 @@ public static class CogSupportMatrix
     public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        if (!IsOnWebMercatorGrid(metadata))
+        if (!metadata.HasGeotransform || !IsOnWebMercatorGrid(metadata))
         {
             return EvaluateTileIndex(metadata) ?? EvaluateWarpedSource(metadata) ?? Supported();
         }
@@ -225,14 +168,10 @@ public static class CogSupportMatrix
             ?? EvaluateWarpedSamples(metadata);
     }
 
-    // Without a geotransform the metadata reader reports pixel coordinates as the extent.
     private static CogSupportEvaluation? EvaluateGeoreferencing(CogMetadata metadata)
     {
         var extent = metadata.Extent;
-        var hasArea = extent.XMax > extent.XMin && extent.YMax > extent.YMin;
-        var isPixelSpace = Math.Abs(extent.XMin) + Math.Abs(extent.YMin) < double.Epsilon
-            && Math.Abs(extent.XMax - metadata.Width) + Math.Abs(extent.YMax - metadata.Height) < double.Epsilon;
-        return hasArea && !isPixelSpace
+        return metadata.HasGeotransform && extent.XMax > extent.XMin && extent.YMax > extent.YMin
             ? null
             : Unsupported(
                 CogSupportDisposition.InvalidSource,
@@ -295,7 +234,8 @@ public static class CogSupportMatrix
     {
         var (tileWidth, tileHeight) = TileSizeOf(metadata, level);
         var expected = (((long)level.Width + tileWidth - 1) / tileWidth) * (((long)level.Height + tileHeight - 1) / tileHeight);
-        return expected > 0 && level.TileOffsets.Length >= expected && level.TileByteCounts.Length >= expected;
+        return expected > 0 && level.TileOffsets.Length >= expected && level.TileByteCounts.Length >= expected
+            && (level.Mask is not { } mask || (mask.TileOffsets.Length >= expected && mask.TileByteCounts.Length >= expected));
     }
 
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
@@ -326,6 +266,14 @@ public static class CogSupportMatrix
                 CogSupportDisposition.UnsupportedCompression,
                 "COG_UNSUPPORTED_COMPRESSION",
                 $"Compression '{metadata.Compression}' is not supported for managed COG tile serving.");
+        }
+
+        if (metadata.OverviewLevels.FirstOrDefault(static level => level.Mask is { } mask && (mask.Compression == "JPEG" || !TileDecompressor.IsSupported(mask.Compression))) is { } masked)
+        {
+            return Unsupported(
+                CogSupportDisposition.UnsupportedCompression,
+                "COG_UNSUPPORTED_COMPRESSION",
+                $"Mask compression '{masked.Mask!.Compression}' is not supported for managed COG tile serving.");
         }
 
         if (metadata.OverviewLevels.Any(level => level.Compression is { } stored && !string.Equals(stored, metadata.Compression, StringComparison.Ordinal)))

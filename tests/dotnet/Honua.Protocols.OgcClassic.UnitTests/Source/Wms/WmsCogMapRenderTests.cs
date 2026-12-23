@@ -105,6 +105,57 @@ public sealed class WmsCogMapRenderTests
         (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("Build overviews.");
     }
 
+    // protects=layers with many scenes still draw; fails_when=more scenes than the read limit answer with an error;
+    // no_claim=which scene is on top where they overlap.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_MoreReprojectedScenesThanTheReadLimit_DrawsTheLayerTiles()
+    {
+        _resolver.GetTileForLayerAsync(default!, default).ReturnsForAnyArgs(new CogTileLookup(
+            new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 }, false));
+
+        var result = await RenderAsync(CreateContext(), [.. Enumerable.Repeat(ReprojectedRegistration(4326), 65)]);
+
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(SKColors.Red);
+    }
+
+    // protects=one undrawable file does not hide its neighbours; fails_when=the map fails although another file has
+    // imagery; no_claim=refusals that would leave holes, which fail the map.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_OneUnsupportedFile_DrawsTheOthers()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default).ReturnsForAnyArgs(call =>
+            call.Arg<CogRegistration>().Id == 8
+                ? throw new CogTileRefusedException(new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.UnsupportedSampleType, "No.") })
+                : new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 });
+
+        var result = await RenderAsync(CreateContext(), [ReprojectedRegistration(4326) with { Id = 8 }, ReprojectedRegistration(4326)]);
+
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(SKColors.Red);
+    }
+
+    // protects=an unsupported file never hides that other imagery was refused; fails_when=the map succeeds with a hole;
+    // no_claim=files that are only unsupported.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_UnsupportedFileBeforeRefusedTile_ReturnsTheRefusal()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default).ReturnsForAnyArgs(call =>
+            call.Arg<CogRegistration>().Id switch
+            {
+                8 => throw new CogTileRefusedException(new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.UnsupportedSampleType, "No.") }),
+                9 => throw new CogTileRefusedException(new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews.") }),
+                _ => new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 },
+            });
+        var context = CreateContext();
+        var scene = ReprojectedRegistration(4326);
+
+        var result = await RenderAsync(context, [scene with { Id = 8 }, scene with { Id = 9 }, scene]);
+
+        result.ImageBytes.Should().BeNull();
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("Build overviews.");
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {
