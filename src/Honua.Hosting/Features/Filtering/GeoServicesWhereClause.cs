@@ -34,7 +34,7 @@ internal static class GeoServicesWhereClause
             : GeoServicesWhereTranslation.Failure(translationResult.ErrorMessage ?? "Invalid filter parameter.");
     }
 
-    // The parser already refuses every other non-boolean expression, but it cannot know a field's type.
+    // The parser refuses arithmetic and non-boolean functions, but it cannot know a field's type.
     private static bool IsBareNonBooleanField(FilterExpression expression, MetadataV2Object callerResource)
         => expression switch
         {
