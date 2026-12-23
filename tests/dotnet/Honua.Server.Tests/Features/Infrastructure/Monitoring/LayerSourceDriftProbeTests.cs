@@ -229,7 +229,7 @@ public sealed class LayerSourceDriftProbeTests
         StorageBindingId = BindingId(layer),
         Status = Active,
         Identifier = new() { Value = layer.LayerId.ToString(CultureInfo.InvariantCulture), IsNumeric = true },
-        PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+        PublicationType = MetadataV2LayerType.OgcCollection,
         IsPrimary = true,
     };
 
