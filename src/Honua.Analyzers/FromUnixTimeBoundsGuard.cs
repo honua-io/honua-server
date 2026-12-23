@@ -54,6 +54,13 @@ internal static class FromUnixTimeBoundsGuard
         public SyntaxNodeAnalysisContext AnalysisContext { get; }
     }
 
+    private enum ParentStepOutcome
+    {
+        Continue,
+        Guarded,
+        Invalidated,
+    }
+
     public static bool HasBothBoundsGuard(EpochCallContext request, string variableName)
     {
         var query = new BoundsQuery(variableName, request.Unit, request.AnalysisContext);
@@ -68,183 +75,15 @@ internal static class FromUnixTimeBoundsGuard
                 return bounds == BoundFlags.Both;
             }
 
-            switch (parent)
+            var outcome = EvaluateParentStep(child, parent, query, ref bounds);
+            if (outcome == ParentStepOutcome.Guarded)
             {
-                case BlockSyntax block when child is StatementSyntax statement:
-                {
-                    var (blockBounds, invalidated) = ExtractPrecedingStatementsBounds(block.Statements, statement, query);
-                    bounds |= blockBounds;
-                    if (bounds == BoundFlags.Both)
-                    {
-                        return true;
-                    }
+                return true;
+            }
 
-                    if (invalidated)
-                    {
-                        return false;
-                    }
-
-                    break;
-                }
-
-                case SwitchSectionSyntax switchSection when child is StatementSyntax statement:
-                {
-                    var (sectionBounds, invalidated) = ExtractPrecedingStatementsBounds(switchSection.Statements, statement, query);
-                    bounds |= sectionBounds;
-                    if (bounds == BoundFlags.Both)
-                    {
-                        return true;
-                    }
-
-                    if (invalidated)
-                    {
-                        return false;
-                    }
-
-                    break;
-                }
-
-                case IfStatementSyntax ifStatement:
-                {
-                    var ifBounds = ExtractIfBounds(child, ifStatement, query);
-                    bounds |= ifBounds;
-                    if (bounds == BoundFlags.Both)
-                    {
-                        return true;
-                    }
-
-                    if ((child == ifStatement.Statement || child == ifStatement.Else)
-                        && WritesToVariable(ifStatement.Condition, query.VariableName))
-                    {
-                        return false;
-                    }
-
-                    break;
-                }
-
-                case ConditionalExpressionSyntax conditional:
-                {
-                    var condBounds = ExtractConditionalBounds(child, conditional, query);
-                    bounds |= condBounds;
-                    if (bounds == BoundFlags.Both)
-                    {
-                        return true;
-                    }
-
-                    if ((child == conditional.WhenTrue || child == conditional.WhenFalse)
-                        && WritesToVariable(conditional.Condition, query.VariableName))
-                    {
-                        return false;
-                    }
-
-                    break;
-                }
-
-                case BinaryExpressionSyntax binary when child == binary.Right
-                    && (binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression)):
-                {
-                    var chainBounds = ExtractLogicalChainBounds(child, binary, query);
-                    bounds |= chainBounds;
-                    if (bounds == BoundFlags.Both)
-                    {
-                        return true;
-                    }
-
-                    if (WritesToVariable(binary.Left, query.VariableName))
-                    {
-                        return false;
-                    }
-
-                    break;
-                }
-
-                case SwitchExpressionArmSyntax arm when child == arm.Expression:
-                    bounds |= ExtractSwitchArmBounds(arm, query);
-                    break;
-
-                case SwitchStatementSyntax switchStmt when child != switchStmt.Expression:
-                    if (WritesToVariable(switchStmt.Expression, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case SwitchExpressionSyntax switchExpr when child != switchExpr.GoverningExpression:
-                    if (WritesToVariable(switchExpr.GoverningExpression, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case ForStatementSyntax forStmt when IsInsideForLoopHeaderOrBody(child, forStmt):
-                    if (LoopInvalidatesOuterGuard(forStmt, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case WhileStatementSyntax whileStmt when child == whileStmt.Statement || child == whileStmt.Condition:
-                    if (LoopInvalidatesOuterGuard(whileStmt, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case DoStatementSyntax doStmt when child == doStmt.Statement || child == doStmt.Condition:
-                    if (LoopInvalidatesOuterGuard(doStmt, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case ForEachStatementSyntax forEachStmt when child == forEachStmt.Statement:
-                    if (WritesToVariable(forEachStmt.Expression, query.VariableName)
-                        || WritesToVariable(forEachStmt.Statement, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case ForEachVariableStatementSyntax forEachVarStmt when child == forEachVarStmt.Statement:
-                    if (AssignmentTargetWritesToVariable(forEachVarStmt.Variable, query.VariableName)
-                        || WritesToVariable(forEachVarStmt.Expression, query.VariableName)
-                        || WritesToVariable(forEachVarStmt.Statement, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case UsingStatementSyntax usingStmt when child == usingStmt.Statement:
-                    if ((usingStmt.Expression is not null && WritesToVariable(usingStmt.Expression, query.VariableName))
-                        || (usingStmt.Declaration is not null && WritesToVariable(usingStmt.Declaration, query.VariableName)))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case LockStatementSyntax lockStmt when child == lockStmt.Statement:
-                    if (WritesToVariable(lockStmt.Expression, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
-
-                case FixedStatementSyntax fixedStmt when child == fixedStmt.Statement:
-                    if (WritesToVariable(fixedStmt.Declaration, query.VariableName))
-                    {
-                        return bounds == BoundFlags.Both;
-                    }
-
-                    break;
+            if (outcome == ParentStepOutcome.Invalidated)
+            {
+                return false;
             }
 
             if (bounds == BoundFlags.Both)
@@ -255,6 +94,115 @@ internal static class FromUnixTimeBoundsGuard
 
         return bounds == BoundFlags.Both;
     }
+
+    private static ParentStepOutcome EvaluateParentStep(
+        SyntaxNode child,
+        SyntaxNode parent,
+        BoundsQuery query,
+        ref BoundFlags bounds)
+    {
+        switch (parent)
+        {
+            case BlockSyntax block when child is StatementSyntax statement:
+                return ApplyStatementsStep(block.Statements, statement, query, ref bounds);
+
+            case SwitchSectionSyntax switchSection when child is StatementSyntax statement:
+                return ApplyStatementsStep(switchSection.Statements, statement, query, ref bounds);
+
+            case IfStatementSyntax ifStatement:
+                return ApplyBranchStep(
+                    ExtractIfBounds(child, ifStatement, query),
+                    (child == ifStatement.Statement || child == ifStatement.Else)
+                        && WritesToVariable(ifStatement.Condition, query.VariableName),
+                    ref bounds);
+
+            case ConditionalExpressionSyntax conditional:
+                return ApplyBranchStep(
+                    ExtractConditionalBounds(child, conditional, query),
+                    (child == conditional.WhenTrue || child == conditional.WhenFalse)
+                        && WritesToVariable(conditional.Condition, query.VariableName),
+                    ref bounds);
+
+            case BinaryExpressionSyntax binary when child == binary.Right
+                && (binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression)):
+                return ApplyBranchStep(
+                    ExtractLogicalChainBounds(child, binary, query),
+                    WritesToVariable(binary.Left, query.VariableName),
+                    ref bounds);
+
+            case SwitchExpressionArmSyntax arm when child == arm.Expression:
+                bounds |= ExtractSwitchArmBounds(arm, query);
+                return ParentStepOutcome.Continue;
+
+            default:
+                if (ParentInvalidatesOuterGuard(child, parent, query.VariableName))
+                {
+                    return bounds == BoundFlags.Both ? ParentStepOutcome.Guarded : ParentStepOutcome.Invalidated;
+                }
+
+                return ParentStepOutcome.Continue;
+        }
+    }
+
+    private static ParentStepOutcome ApplyStatementsStep(
+        SyntaxList<StatementSyntax> statements,
+        StatementSyntax currentStatement,
+        BoundsQuery query,
+        ref BoundFlags bounds)
+    {
+        var (statementBounds, invalidated) = ExtractPrecedingStatementsBounds(statements, currentStatement, query);
+        bounds |= statementBounds;
+        if (bounds == BoundFlags.Both)
+        {
+            return ParentStepOutcome.Guarded;
+        }
+
+        return invalidated ? ParentStepOutcome.Invalidated : ParentStepOutcome.Continue;
+    }
+
+    private static ParentStepOutcome ApplyBranchStep(
+        BoundFlags branchBounds,
+        bool conditionWritesVariable,
+        ref BoundFlags bounds)
+    {
+        bounds |= branchBounds;
+        if (bounds == BoundFlags.Both)
+        {
+            return ParentStepOutcome.Guarded;
+        }
+
+        return conditionWritesVariable ? ParentStepOutcome.Invalidated : ParentStepOutcome.Continue;
+    }
+
+    private static bool ParentInvalidatesOuterGuard(SyntaxNode child, SyntaxNode parent, string variableName)
+        => parent switch
+        {
+            SwitchStatementSyntax switchStmt when child != switchStmt.Expression
+                => WritesToVariable(switchStmt.Expression, variableName),
+            SwitchExpressionSyntax switchExpr when child != switchExpr.GoverningExpression
+                => WritesToVariable(switchExpr.GoverningExpression, variableName),
+            ForStatementSyntax forStmt when IsInsideForLoopHeaderOrBody(child, forStmt)
+                => LoopInvalidatesOuterGuard(forStmt, variableName),
+            WhileStatementSyntax whileStmt when child == whileStmt.Statement || child == whileStmt.Condition
+                => LoopInvalidatesOuterGuard(whileStmt, variableName),
+            DoStatementSyntax doStmt when child == doStmt.Statement || child == doStmt.Condition
+                => LoopInvalidatesOuterGuard(doStmt, variableName),
+            ForEachStatementSyntax forEachStmt when child == forEachStmt.Statement
+                => WritesToVariable(forEachStmt.Expression, variableName)
+                    || WritesToVariable(forEachStmt.Statement, variableName),
+            ForEachVariableStatementSyntax forEachVarStmt when child == forEachVarStmt.Statement
+                => AssignmentTargetWritesToVariable(forEachVarStmt.Variable, variableName)
+                    || WritesToVariable(forEachVarStmt.Expression, variableName)
+                    || WritesToVariable(forEachVarStmt.Statement, variableName),
+            UsingStatementSyntax usingStmt when child == usingStmt.Statement
+                => (usingStmt.Expression is not null && WritesToVariable(usingStmt.Expression, variableName))
+                    || (usingStmt.Declaration is not null && WritesToVariable(usingStmt.Declaration, variableName)),
+            LockStatementSyntax lockStmt when child == lockStmt.Statement
+                => WritesToVariable(lockStmt.Expression, variableName),
+            FixedStatementSyntax fixedStmt when child == fixedStmt.Statement
+                => WritesToVariable(fixedStmt.Declaration, variableName),
+            _ => false,
+        };
 
     private static bool IsExecutionBoundary(SyntaxNode node)
         => node is LambdaExpressionSyntax
