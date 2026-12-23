@@ -309,8 +309,10 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
 
     private string[] ChannelsWithoutEvidence(IReadOnlyList<AlertSinkSelfCheckResult> results)
     {
+        var failedChecks = _alertDeliverySinksSample.Findings.ToLookup(static finding => finding.Subject.Channel);
         var deliveringChannels = (source.ReadAlertDeliveryHealth()?.Channels ?? [])
-            .Where(static channel => channel.Status == AlertDeliverySinkHealthStatus.Healthy)
+            .Where(channel => channel.Status == AlertDeliverySinkHealthStatus.Healthy
+                && failedChecks[channel.ChannelType.ToString()].All(failed => channel.LastSuccessAt > failed.DetectedAt))
             .Select(static channel => channel.ChannelType)
             .ToHashSet();
         return results

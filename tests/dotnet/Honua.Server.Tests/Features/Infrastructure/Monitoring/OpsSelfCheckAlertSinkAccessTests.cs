@@ -35,19 +35,28 @@ public sealed class OpsSelfCheckAlertSinkAccessTests
     });
 
     [UnitTheory]
-    [InlineData(AlertChannelType.AwsSns, true, EvidencePostureVocabulary.Completeness.Complete)]
-    [InlineData(AlertChannelType.AwsSns, false, EvidencePostureVocabulary.Completeness.Unavailable)]
-    [InlineData(AlertChannelType.AwsSqs, true, EvidencePostureVocabulary.Completeness.Complete)]
-    [InlineData(AlertChannelType.AwsSqs, false, EvidencePostureVocabulary.Completeness.Unavailable)]
-    public async Task Evaluate_RoleMaySendButNotReadTheSink_IsNotAFailure(
-        AlertChannelType channel, bool delivered, string expectedCompleteness)
+    [InlineData(AlertChannelType.AwsSns)]
+    [InlineData(AlertChannelType.AwsSqs)]
+    public async Task Evaluate_SinkCannotBeReadButDelivers_IsHealthy(AlertChannelType channel)
     {
         var tracker = new AlertDeliveryOutcomeTracker(TimeProvider.System);
-        if (delivered)
-        {
-            tracker.RecordSuccess(channel, TimeProvider.System.GetUtcNow());
-        }
+        tracker.RecordSuccess(channel, TimeProvider.System.GetUtcNow());
 
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, await CompletenessWithoutFindingAsync(channel, tracker));
+    }
+
+    [UnitTheory]
+    [InlineData(AlertChannelType.AwsSns)]
+    [InlineData(AlertChannelType.AwsSqs)]
+    public async Task Evaluate_SinkCannotBeReadAndNothingWasDelivered_IsUnknown(AlertChannelType channel)
+    {
+        var tracker = new AlertDeliveryOutcomeTracker(TimeProvider.System);
+
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, await CompletenessWithoutFindingAsync(channel, tracker));
+    }
+
+    private static async Task<string> CompletenessWithoutFindingAsync(AlertChannelType channel, AlertDeliveryOutcomeTracker tracker)
+    {
         var environment = new OpsSelfCheckEnvironment(null, "2026.1")
         {
             AlertDeliveryHealth = tracker,
@@ -59,9 +68,8 @@ public sealed class OpsSelfCheckAlertSinkAccessTests
         var evaluation = await checks.EvaluateWithEvidenceAsync();
 
         Assert.DoesNotContain(evaluation.Findings, finding => finding.Rule == OpsSelfChecks.AlertSinkUnhealthyRule);
-        var sinkEvidence = Assert.Single(
-            evaluation.Sources, source => source.SourceId == OpsSelfChecks.SourceIdByRule[OpsSelfChecks.AlertSinkUnhealthyRule]);
-        Assert.Equal(expectedCompleteness, sinkEvidence.Completeness);
+        return Assert.Single(
+            evaluation.Sources, source => source.SourceId == OpsSelfChecks.SourceIdByRule[OpsSelfChecks.AlertSinkUnhealthyRule]).Completeness;
     }
 
     private static IAlertDeliverySelfCheck SendOnlySink(AlertChannelType channel)

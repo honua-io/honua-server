@@ -71,7 +71,13 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         };
     }
 
-    private readonly record struct Outcome(DateTimeOffset At, bool Succeeded);
+    private enum DeliveryResult
+    {
+        Succeeded,
+        Failed,
+    }
+
+    private readonly record struct Outcome(DateTimeOffset At, DeliveryResult Result);
 
     private sealed class ChannelWindow(int capacity, int unhealthyThreshold)
     {
@@ -85,7 +91,7 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         {
             lock (_gate)
             {
-                Record(new(timestamp, Succeeded: true));
+                Record(new(timestamp, DeliveryResult.Succeeded));
                 _lastSuccessAt = timestamp;
             }
         }
@@ -94,7 +100,7 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         {
             lock (_gate)
             {
-                Record(new(timestamp, Succeeded: false));
+                Record(new(timestamp, DeliveryResult.Failed));
                 _lastFailureAt = timestamp;
                 _lastFailureSummary = summary ?? AlertDeliveryErrorSummaries.Failed;
             }
@@ -105,8 +111,8 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
             lock (_gate)
             {
                 var recent = _outcomes.Where(outcome => outcome.At > recentSince).ToArray();
-                var recentFailures = recent.Count(static outcome => !outcome.Succeeded);
-                var consecutiveFailures = _outcomes.Reverse().TakeWhile(static outcome => !outcome.Succeeded).Count();
+                var recentFailures = recent.Count(static outcome => outcome.Result == DeliveryResult.Failed);
+                var consecutiveFailures = _outcomes.Reverse().TakeWhile(static outcome => outcome.Result == DeliveryResult.Failed).Count();
                 return new AlertDeliveryChannelHealthSnapshot
                 {
                     ChannelType = channel,

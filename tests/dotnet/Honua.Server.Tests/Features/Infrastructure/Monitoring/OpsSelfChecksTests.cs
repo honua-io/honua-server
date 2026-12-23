@@ -599,13 +599,16 @@ public sealed class OpsSelfChecksTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task AlertDeliverySinks_ReadAccessLostWhileMisconfigured_KeepsTheFinding()
+    public async Task AlertDeliverySinks_ReadAccessLostWhileMisconfigured_KeepsTheFindingUntilADelivery()
     {
         var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(clock);
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow().AddMinutes(-1));
         var source = new FakeSource
         {
             MonitorsAlertDeliverySinks = true,
             AlertDeliverySinks = [new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Misconfigured, "Configured SNS topic was not found.")],
+            AlertDeliveryHealth = tracker.GetSnapshot(),
         };
         using var checks = new OpsSelfChecks(clock, source);
         var open = Assert.Single(await checks.EvaluateAsync());
@@ -614,6 +617,12 @@ public sealed class OpsSelfChecksTests
         clock.Advance(TimeSpan.FromMinutes(5));
 
         Assert.Equal(open, Assert.Single(await checks.EvaluateAsync()));
+
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
+        source.AlertDeliveryHealth = tracker.GetSnapshot();
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        Assert.Empty(await checks.EvaluateAsync());
     }
 
     [UnitTest]
