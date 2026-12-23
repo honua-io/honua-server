@@ -291,14 +291,14 @@ public static partial class OgcStylesEndpoints
             return StandardErrorHelpers.CreateNotFound(context, $"Style '{styleId}' not found.");
         }
 
-        var visibleContent = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(context, styleId, stylesheet)
+        stylesheet = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(context, styleId, stylesheet)
             .ConfigureAwait(false);
 
         // MapLibre sources/sprite/glyphs must be absolute (TileJSON 3.0.0 §3.2);
         // the derived SLD and drawingInfo encodings carry no endpoint URLs.
         var content = stylesheet.Encoding == OgcStyleEncoding.GlStyle
-            ? StyleEndpointUrlResolver.Resolve(visibleContent, StyleUrlContext.From(context))
-            : visibleContent;
+            ? StyleEndpointUrlResolver.Resolve(stylesheet.Content, StyleUrlContext.From(context))
+            : stylesheet.Content;
 
         if (stylesheet.Diagnostics is { Count: > 0 })
         {
