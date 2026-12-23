@@ -497,18 +497,70 @@ public sealed partial class LiveStreamAuthorizationTests
         await new LiveStreamAuthorizationFilter().InvokeAsync(EndpointFilterInvocationContext.Create(context), async _ =>
         {
             var policies = context.Features.Get<LiveStreamPolicyRefreshFeature>()!;
+            var invalidationQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            policies.OnRefreshQueued = () => invalidationQueued.TrySetResult();
             policies.SetRefresh(_ => Task.FromResult(PortalAudienceSnapshot.HasService(context, "svc")));
             var admission = policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None);
             await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var invalidation = registry.RefreshAsync(null, CancellationToken.None);
-            await Task.Delay(100);
+            await invalidationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            invalidation.IsCompleted.Should().BeFalse("invalidation must wait for the in-flight admission refresh");
+            gated.Calls.Should().Be(2, "invalidation must not start a second audience read before admission finishes");
             gated.Resume.TrySetResult();
             await Task.WhenAll(admission, invalidation);
-            gated.Overlapped.Should().BeFalse();
-            PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse();
-            context.RequestAborted.IsCancellationRequested.Should().BeTrue();
+            gated.Overlapped.Should().BeFalse("admission and invalidation must never refresh the audience at the same time");
+            gated.Calls.Should().Be(3, "invalidation must run a fresh audience read after admission finishes");
+            PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse("the revoked audience from invalidation must remain in effect");
+            context.RequestAborted.IsCancellationRequested.Should().BeTrue("the revoked audience must terminate the stream");
             return Results.Empty;
         });
+    }
+
+    [UnitTest]
+    public async Task PortalAudienceSnapshot_OlderRefreshCompletingAfterNewerRefresh_DoesNotRestoreStaleGrant()
+    {
+        var olderStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var olderResume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var audience = Substitute.For<IPortalAudienceSnapshotProvider>();
+        audience.GetServiceIdsAsync("subject-a", Arg.Any<TenantReadScope>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    olderStarted.TrySetResult();
+                    return ReturnAfterGateAsync(olderResume.Task, new HashSet<string> { "svc" });
+                }
+
+                return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+            });
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns("tenant-a");
+        await using var services = CreateServices(registrations =>
+        {
+            registrations.AddSingleton(audience);
+            registrations.AddSingleton(tenant);
+        });
+        using var scope = services.CreateScope();
+        var token = await IssueAsync(services.GetRequiredService<IPortalTokenIssuer>(), "tenant-a", ["reader"]);
+        var context = Context(scope.ServiceProvider, token.Token);
+        context.User = (await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme)).Principal!;
+        PortalAudienceSnapshot.Attach(context);
+
+        var older = PortalAudienceSnapshot.RefreshAsync(context, CancellationToken.None);
+        await olderStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await PortalAudienceSnapshot.RefreshAsync(context, CancellationToken.None);
+        olderResume.TrySetResult();
+        await older.WaitAsync(TimeSpan.FromSeconds(5));
+
+        PortalAudienceSnapshot.HasService(context, "svc")
+            .Should().BeFalse("an older audience read finishing after a newer revocation must not restore a stale grant");
+    }
+
+    private static async Task<IReadOnlySet<string>> ReturnAfterGateAsync(Task gate, IReadOnlySet<string> result)
+    {
+        await gate.ConfigureAwait(false);
+        return result;
     }
 
     [UnitTest]
@@ -614,6 +666,8 @@ public sealed partial class LiveStreamAuthorizationTests
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool Overlapped { get; private set; }
+
+        public int Calls => Volatile.Read(ref _calls);
 
         public async Task<IReadOnlySet<string>> ReadAsync(CancellationToken cancellationToken)
         {

@@ -22,6 +22,7 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     private readonly TimeSpan _checkBudget;
     private readonly SemaphoreSlim _admissionGate = new(1, 1);
     private int _outcome = StreamRunning;
+    private int _refreshDenied;
     private LiveStreamSecurityRegistry? _registry;
 
     // A null scheme admits an anonymous stream, whose grants are re-read without reauthentication.
@@ -83,13 +84,23 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, MonitorStop.Token);
         deadline.CancelAfter(_checkBudget);
+        var callerStopped = false;
         bool authorized;
         var entered = false;
         try
         {
-            await _admissionGate.WaitAsync(deadline.Token).ConfigureAwait(false);
+            await WaitForAdmissionGateAsync(deadline.Token).ConfigureAwait(false);
             entered = true;
+            if (Volatile.Read(ref _refreshDenied) != 0 || Ended)
+            {
+                return;
+            }
             authorized = await IsStillAuthorizedAsync(pendingPolicy, deadline.Token).ConfigureAwait(false);
+            callerStopped = MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
+            if (!authorized && !callerStopped)
+            {
+                Volatile.Write(ref _refreshDenied, 1);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || MonitorStop.IsCancellationRequested)
         {
@@ -99,6 +110,11 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             authorized = false;
+            callerStopped = MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
+            if (!callerStopped)
+            {
+                Volatile.Write(ref _refreshDenied, 1);
+            }
         }
         finally
         {
@@ -109,10 +125,21 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
         }
 
         // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
-        if (!authorized && !MonitorStop.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        if (!authorized && !callerStopped)
         {
             await EndAuthorizationAsync().ConfigureAwait(false);
         }
+    }
+
+    private async Task WaitForAdmissionGateAsync(CancellationToken cancellationToken)
+    {
+        if (_admissionGate.Wait(0, cancellationToken))
+        {
+            return;
+        }
+
+        Policies.OnRefreshQueued?.Invoke();
+        await _admissionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> IsStillAuthorizedAsync(Func<CancellationToken, Task<bool>> pendingPolicy, CancellationToken cancellationToken)
