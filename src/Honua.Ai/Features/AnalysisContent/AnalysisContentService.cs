@@ -248,7 +248,7 @@ internal sealed partial class AnalysisContentService(
             try
             {
                 var snapshot = await metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-                using var layerScope = LayerDefinitionFilterScope.PushOnlyLayerOf(snapshot, layerId);
+                using var layerScope = LayerDefinitionFilterScope.PushLayerMeantBy(snapshot, layerId);
                 var layerReader = await ResolveLayerReaderAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
                 var layerEstimate = await layerReader.GetEstimatesAsync(layerId, cancellationToken).ConfigureAwait(false);
                 layerCount = layerEstimate.EstimatedCount;
@@ -474,7 +474,7 @@ internal sealed partial class AnalysisContentService(
                 var optimized = queryProcessor.OptimizeQuery(query, resource);
                 var featureQuery = queryProcessor.ToFeatureQuery(optimized, resource);
                 var layerReader = await ResolveLayerReaderAsync(snapshot, savedQuery.LayerId, cancellationToken).ConfigureAwait(false);
-                using var layerScope = LayerDefinitionFilterScope.PushOnlyLayerOf(snapshot, savedQuery.LayerId);
+                using var layerScope = LayerDefinitionFilterScope.PushLayerMeantBy(snapshot, savedQuery.LayerId);
                 var result = await layerReader.QueryAsync(savedQuery.LayerId, featureQuery, cancellationToken).ConfigureAwait(false);
 
                 var artifactId = CreatePreviewArtifactId();

@@ -228,6 +228,32 @@ public sealed class PublishedLayerNumberTests(PublishedLayerScopeMatrixFixture f
         }
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview")]
+    public async Task SavedQueryPreview_PrimaryLayerIsWithdrawn_AsksForTheLayer()
+    {
+        using var client = fixture.App.CreateAdminClient();
+        using var created = await client.PostAsJsonAsync(
+            "/api/v1/analysis/content/definitions",
+            new { name = "By number", kind = "savedQuery", savedQuery = new { layerId = 0, previewLimit = 10 } });
+        using var definition = JsonDocument.Parse(await PublishedLayerScopeMatrixFixture.ReadBodyAsync(created));
+        var id = definition.RootElement.GetProperty("item").GetProperty("itemId").GetString();
+        var previous = fixture.WithdrawUnfilteredLayer();
+        try
+        {
+            using var preview = await client.PostAsJsonAsync($"/api/v1/analysis/content/definitions/{id}/versions/1/preview", new { limit = 10 });
+
+            var answer = await preview.Content.ReadAsStringAsync();
+            preview.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest, answer);
+            answer.Should().NotContain(PublishedLayerScopeMatrixFixture.ShownRow);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
     private async Task ExpectEachNamedLayerToServeItsRowsAsync(HttpClient client)
     {
         foreach (var view in Enum.GetValues<LayerView>())

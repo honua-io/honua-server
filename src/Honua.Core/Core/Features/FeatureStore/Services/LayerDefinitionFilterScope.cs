@@ -198,6 +198,23 @@ public static class LayerDefinitionFilterScope
                 ? Enter(Ambient.Value)
                 : Push(LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource));
 
+    // For a number that was stored and is read later: it does not come to mean another layer because the primary one is withdrawn.
+    public static IDisposable PushLayerMeantBy(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource)
+        {
+            var layers = snapshot.PublicationsForStorageLayer(storageLayerId)
+                .Where(layer => string.Equals(layer.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)).ToArray();
+            if (layers.Length > 0 && SharedLayerName.ForStorageNumber(snapshot, storageLayerId).MeantAmong(layers).Count == 0)
+            {
+                throw new PublishedLayerNotNamedException(resource.Metadata.Id);
+            }
+        }
+
+        return PushOnlyLayerOf(snapshot, storageLayerId);
+    }
+
     // For a reader bound to one layer: it reads as that layer unless its caller already said what the read is for.
     public static IDisposable PushUnlessNamed(MetadataV2Object resource, MetadataV2Layer? boundLayer)
         => boundLayer is null || IsWholeResource || CurrentFor(resource) is not null
