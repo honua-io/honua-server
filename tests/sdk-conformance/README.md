@@ -241,6 +241,10 @@ secret is `[redacted]`. `headerSha256` has the SHA-256 of an `Idempotency-Key` a
 its key in the message, and that key is there in the same way, over HTTP/2 and over gRPC-Web. A response of the proxy
 has `status`, `upstreamStatus`, `outcome` and the `fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
 
+The `outcome` is `forwarded`, `answered-by-proxy`, `response-dropped`, `connection-refused`, `stream-cut`, `client-gone` when
+the client left before its reply was sent, or `upstream-failed`. A client that leaves while its reply is held is logged
+when the hold ends, so the time of that entry is not the time it left.
+
 Not covered:
 
 - **HTTP/2 with TLS, and streams from the client.** The proxy sends a call on when the client has finished it.

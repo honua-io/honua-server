@@ -720,11 +720,11 @@
         "lateResponseCount": {"type": "integer", "description": "Responses for rank = 5 that arrived after the response for rank = 7"},
         "cancelledRequestCount": {
           "type": "integer",
-          "description": "Requests for rank = 5 that the client cancelled, before their response arrived, after the filter rank = 7 was set"
+          "description": "Requests for rank = 5 that the client cancelled before their response arrived. The proxy logs them as client-gone when it releases them"
         },
         "staleDisplayCount": {
           "type": "integer",
-          "description": "Times the page showed the count or the sum for rank = 5 after the filter rank = 7 was set, taken from every change of the page and not only from its last state"
+          "description": "Times the count or the sum on the page became the one for rank = 5 after the filter rank = 7 was set, taken from every change of these two values and not only from the last one"
         },
         "settledCount": {"type": "integer", "description": "Count on the page after every request for rank = 5 has ended"},
         "settledAmountSum": {"type": "integer", "description": "Sum on the page after every request for rank = 5 has ended"},
