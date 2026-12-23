@@ -4,6 +4,7 @@
 using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 
