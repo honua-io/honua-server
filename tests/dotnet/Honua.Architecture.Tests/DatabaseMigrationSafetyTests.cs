@@ -106,7 +106,9 @@ public sealed class DatabaseMigrationSafetyTests
         // An opt-out must say what an older reader would violate, and a raised floor must parse.
         // A malformed annotation already fails safe at runtime (reader-incompatible); this keeps it
         // from shipping by accident.
-        var violations = EnumerateMigrationFiles()
+        var migrationFiles = EnumerateMigrationFiles().ToArray();
+        migrationFiles.Should().NotBeEmpty("reader compatibility scan must inspect at least one SQL migration");
+        var violations = migrationFiles
             .SelectMany(file => ReaderCompatibilityAnnotation.Matches(File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal))
                 .Where(match => !WellFormedReaderCompatibilityAnnotation.IsMatch(match.Value))
                 .Select(match => $"{Path.GetFileName(file)}: '{match.Value.Trim()}'"))
@@ -204,7 +206,9 @@ public sealed class DatabaseMigrationSafetyTests
     [ArchitectureTest]
     public void MigrationScripts_ShouldNotUseConcurrentIndexes_WithTransactionalRunner()
     {
-        var violations = EnumerateMigrationFiles()
+        var migrationFiles = EnumerateMigrationFiles().ToArray();
+        migrationFiles.Should().NotBeEmpty("concurrent index scan must inspect at least one SQL migration");
+        var violations = migrationFiles
             .Where(file => ConcurrentIndexPattern.IsMatch(File.ReadAllText(file)))
             .Select(Path.GetFileName)
             .ToArray();

@@ -385,6 +385,7 @@ internal static class TierTraitScanner
     internal static IReadOnlyCollection<string> UntieredTestMethodNames()
     {
         var names = new SortedSet<string>(StringComparer.Ordinal);
+        var scannedMethods = 0;
 
         foreach (var assembly in ScannedAssemblies())
         {
@@ -407,8 +408,13 @@ internal static class TierTraitScanner
                 var hasClassTier = HasTierBearingAttribute(type);
                 foreach (var method in type.GetMethods(TestMemberFlags))
                 {
-                    if (!IsXunitTestMethod(method) || hasClassTier ||
-                        HasTierBearingAttribute(method) || HasArchitectureCategoryTrait(method))
+                    if (!IsXunitTestMethod(method))
+                    {
+                        continue;
+                    }
+
+                    scannedMethods++;
+                    if (hasClassTier || HasTierBearingAttribute(method) || HasArchitectureCategoryTrait(method))
                     {
                         continue;
                     }
@@ -418,6 +424,7 @@ internal static class TierTraitScanner
             }
         }
 
+        scannedMethods.Should().BeGreaterThan(0, "tier-trait scan must inspect at least one xUnit test method");
         return names;
     }
 

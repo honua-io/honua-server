@@ -19,6 +19,8 @@ public sealed class CapabilityCrosswalkDriftTests
     {
         var document = LoadCapabilityKeys();
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        canonicalKeys.Should().NotBeEmpty("CapabilityKeyCatalog must declare canonical capability keys");
+        document.Crosswalks.GeoservicesAssess.Should().NotBeEmpty("geoservicesAssess crosswalk must contain rows");
 
         var unknown = document.Crosswalks.GeoservicesAssess
             .Where(row => !canonicalKeys.Contains(row.Capability))
@@ -33,6 +35,8 @@ public sealed class CapabilityCrosswalkDriftTests
     {
         var document = LoadCapabilityKeys();
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        canonicalKeys.Should().NotBeEmpty("CapabilityKeyCatalog must declare canonical capability keys");
+        document.Crosswalks.Interop.Should().NotBeEmpty("interop crosswalk must contain rows");
 
         var unknown = document.Crosswalks.Interop
             .Where(row => !canonicalKeys.Contains(row.Capability))
@@ -47,6 +51,8 @@ public sealed class CapabilityCrosswalkDriftTests
     {
         var document = LoadCapabilityKeys();
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        canonicalKeys.Should().NotBeEmpty("CapabilityKeyCatalog must declare canonical capability keys");
+        document.Crosswalks.GeoservicesCompatMatrix.Should().NotBeEmpty("geoservicesCompatMatrix crosswalk must contain rows");
 
         var unknown = document.Crosswalks.GeoservicesCompatMatrix
             .Where(row => !canonicalKeys.Contains(row.Capability))
@@ -61,6 +67,8 @@ public sealed class CapabilityCrosswalkDriftTests
     {
         var document = LoadCapabilityKeys();
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        canonicalKeys.Should().NotBeEmpty("CapabilityKeyCatalog must declare canonical capability keys");
+        document.Crosswalks.Geobench.Should().NotBeEmpty("geobench crosswalk must contain rows");
 
         var unknown = document.Crosswalks.Geobench
             .Where(row => !canonicalKeys.Contains(row.Capability))
@@ -78,6 +86,8 @@ public sealed class CapabilityCrosswalkDriftTests
         // row after a parity-index rename.
         var document = LoadCapabilityKeys();
         var parityServiceIds = LoadParityServiceIds();
+        parityServiceIds.Should().NotBeEmpty("geoservices-rest-parity.json must contain service ids");
+        document.Crosswalks.GeoservicesCompatMatrix.Should().NotBeEmpty("geoservicesCompatMatrix crosswalk must contain rows");
 
         var unknown = document.Crosswalks.GeoservicesCompatMatrix
             .Select(row => row.ServiceId)
@@ -125,6 +135,7 @@ public sealed class CapabilityCrosswalkDriftTests
     public void NoGoAllowlist_EveryEntryHasAMarkerAndBoundary()
     {
         var noGoAllowlist = LoadNoGoAllowlist();
+        noGoAllowlist.NotSupported.Should().NotBeEmpty("capability-no-go-allowlist.v1.json must contain entries");
 
         foreach (var entry in noGoAllowlist.NotSupported)
         {

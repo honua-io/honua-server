@@ -17,6 +17,7 @@ public sealed class CapabilityKeyDriftTests
     public void EveryCatalogEntry_HasANonEmptyCapability()
     {
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
 
         var missing = catalog.Entries
             .Where(entry => string.IsNullOrWhiteSpace(entry.Capability))
@@ -34,6 +35,7 @@ public sealed class CapabilityKeyDriftTests
     public void EveryCatalogEntry_CapabilityIsInTheCanonicalVocabulary()
     {
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
 
         var unknown = catalog.Entries
@@ -53,6 +55,7 @@ public sealed class CapabilityKeyDriftTests
     public void EveryCanonicalCapability_HasAnEntryOrANoSurfaceAnnotation()
     {
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         var usedCapabilities = catalog.Entries.Select(entry => entry.Capability).ToHashSet(StringComparer.Ordinal);
         var noSurfaceKeys = LoadNoSurfaceAllowlist().NoSurfaceCapabilities
             .Select(entry => entry.Capability)
@@ -76,6 +79,7 @@ public sealed class CapabilityKeyDriftTests
         // A no-surface entry that later gains a real route must be removed from
         // the allowlist so the artifact does not misrepresent coverage.
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         var usedCapabilities = catalog.Entries.Select(entry => entry.Capability).ToHashSet(StringComparer.Ordinal);
         var noSurfaceKeys = LoadNoSurfaceAllowlist().NoSurfaceCapabilities.Select(entry => entry.Capability);
 
@@ -156,6 +160,7 @@ public sealed class CapabilityKeyDriftTests
         // misrepresents the artifact. A key with no routes at all belongs in the no-surface
         // allowlist instead.
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         var usedCapabilities = catalog.Entries.Select(entry => entry.Capability).ToHashSet(StringComparer.Ordinal);
 
         var inert = CapabilityMaturityOverrides.Load().Overrides
@@ -175,6 +180,7 @@ public sealed class CapabilityKeyDriftTests
         // The committed catalog must actually carry the demoted tier — otherwise the override
         // silently fails to reach the capability matrix (and honua-release's GA-surface gate).
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         var overrides = CapabilityMaturityOverrides.Load();
 
         foreach (var row in overrides.Overrides)
@@ -209,6 +215,7 @@ public sealed class CapabilityKeyDriftTests
     {
         var registry = new CapabilityRegistry();
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         foreach (var capability in new[] { "serve.wmts", "serve.ogc-api-coverages", "serve.ogc-api-edr" })
         {
             registry.Find(capability).Should().NotBeNull();
@@ -257,6 +264,7 @@ public sealed class CapabilityKeyDriftTests
         // analysis, not the GP catalog. Both keep the registry's default RequiresOptIn,
         // which the gate ignores while maturity is Implemented.
         var catalog = LoadCommittedCatalog();
+        catalog.Entries.Should().NotBeEmpty("feature catalog must contain entries");
         foreach (var capability in new[] { "process.geoprocessing", "process.ogc-api-processes", "serve.wps" })
         {
             CapabilityKeyCatalog.All.Single(key => key.Key == capability).Status
