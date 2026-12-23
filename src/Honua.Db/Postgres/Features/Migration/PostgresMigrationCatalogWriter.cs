@@ -966,62 +966,6 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         return new CompositeRelationshipPlan(graph, Changed: false, kept, rejected);
     }
 
-    private static bool RetainsCompositeOwnership(
-        (MetadataV2Relationship Existing, MigrationRelationshipApplyRequest Request) pair,
-        ServiceRelationshipIdAllocator.RelationshipAllocationRequest allocation,
-        ServiceRelationshipIdAllocator idAllocator)
-    {
-        var (existing, request) = pair;
-        if (!MatchesCompositeShape(existing, request))
-        {
-            return false;
-        }
-
-        return RetainsRequestedRelationshipId(existing, request, (allocation, idAllocator));
-    }
-
-    private static bool MatchesCompositeShape(MetadataV2Relationship existing, MigrationRelationshipApplyRequest request)
-    {
-        var role = NormalizeRelationshipRole(request.Role);
-        if (!existing.Composite
-            || !string.Equals(existing.RelatedResourceId, BuildResourceId(request.RelatedLayerId), StringComparison.Ordinal)
-            || !string.Equals(existing.OriginField, request.OriginKeyField, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(existing.DestinationField, request.DestinationKeyField, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(NormalizeRelationshipRole(existing.Role), role, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(existing.Cardinality, MapCardinalityToV2(request.Cardinality), StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return string.IsNullOrWhiteSpace(request.Name)
-            || string.Equals(existing.Name, request.Name, StringComparison.Ordinal);
-    }
-
-    private static bool RetainsRequestedRelationshipId(
-        MetadataV2Relationship existing,
-        MigrationRelationshipApplyRequest request,
-        (ServiceRelationshipIdAllocator.RelationshipAllocationRequest Allocation, ServiceRelationshipIdAllocator Allocator) ctx)
-    {
-        if (!request.GeoServicesRelationshipId.HasValue)
-        {
-            return true;
-        }
-
-        var requestedId = request.GeoServicesRelationshipId.Value;
-        if (existing.GeoServicesRelationshipId is not { } existingId || existingId < 0)
-        {
-            return false;
-        }
-
-        if (ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, existingId))
-        {
-            return false;
-        }
-
-        // Accept a reallocated id only when the requested id is still held by another class.
-        return existingId == requestedId || ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, requestedId);
-    }
-
     private static string BuildRelationshipId(MigrationRelationshipApplyRequest request)
     {
         var idPart = request.GeoServicesRelationshipId.HasValue
