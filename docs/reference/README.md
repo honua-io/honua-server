@@ -33,3 +33,4 @@ Lookup material for Honua's public surfaces: protocols, the admin API, configura
 | [Versioning and support](versioning-and-support.md) | Admin API versioning, deprecation lifecycle, protocol and gRPC stability. |
 | [Integration patterns](integration-patterns.md) | Capability discovery, pagination, polling vs webhooks, auth, idempotent loads. |
 | [Control plane migration guide](control-plane-migration-guide.md) | SDK generation and breaking-change upgrade flow for the admin API. |
+| [Deploy and control-plane code classification](deploy-code-classification.md) | Read-only classification of kept deploy, control-plane, rollback, canary, and watchdog code by actual runtime target. |
