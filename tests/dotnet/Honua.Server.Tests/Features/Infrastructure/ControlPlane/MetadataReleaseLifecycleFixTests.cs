@@ -170,19 +170,19 @@ public sealed class MetadataReleaseLifecycleFixTests
 
     private static (CoordinatedReleaseContainerSpec, MetadataReleaseExecutionPlan) MutateCoordinatedRelease(
         CoordinatedReleaseContainerSpec container, MetadataReleaseExecutionPlan plan, string mutation) => mutation switch
-    {
-        "current-image" => (container with { CurrentImage = "ghcr.io/honua-io/honua-server:0.9.0" }, plan),
-        "requires-approval" => (container with { RequiresExplicitApproval = false }, plan),
-        "plan-environment" => (container, plan with { TargetEnvironment = "staging" }),
-        "data-populate-workload" => (container, plan with { DataPopulateWorkloadId = "populate-other" }),
-        "data-populate-fields" => (container, plan with { DataPopulateFields = ["owner_phone"] }),
-        "script-reversible" => (container, plan with { Script = plan.Script with { Reversible = false } }),
-        "forward-field-type" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0] with { FieldType = "Integer" }] } }),
-        "forward-nullable" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0] with { Nullable = false }] } }),
-        "forward-extra-op" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0], new() { Kind = MetadataReleaseScriptOperationKind.AddColumn, ResourceSemanticId = "parcels", FieldName = "extra_col", FieldType = "String", Nullable = true }] } }),
-        "inverse-operations" => (container, plan with { Script = plan.Script with { InverseOperations = [DropColumnOperation("different_col")] } }),
-        _ => throw new ArgumentOutOfRangeException(nameof(mutation))
-    };
+        {
+            "current-image" => (container with { CurrentImage = "ghcr.io/honua-io/honua-server:0.9.0" }, plan),
+            "requires-approval" => (container with { RequiresExplicitApproval = false }, plan),
+            "plan-environment" => (container, plan with { TargetEnvironment = "staging" }),
+            "data-populate-workload" => (container, plan with { DataPopulateWorkloadId = "populate-other" }),
+            "data-populate-fields" => (container, plan with { DataPopulateFields = ["owner_phone"] }),
+            "script-reversible" => (container, plan with { Script = plan.Script with { Reversible = false } }),
+            "forward-field-type" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0] with { FieldType = "Integer" }] } }),
+            "forward-nullable" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0] with { Nullable = false }] } }),
+            "forward-extra-op" => (container, plan with { Script = plan.Script with { ForwardOperations = [plan.Script.ForwardOperations[0], new() { Kind = MetadataReleaseScriptOperationKind.AddColumn, ResourceSemanticId = "parcels", FieldName = "extra_col", FieldType = "String", Nullable = true }] } }),
+            "inverse-operations" => (container, plan with { Script = plan.Script with { InverseOperations = [DropColumnOperation("different_col")] } }),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation))
+        };
 
     [UnitTest]
     public async Task CoordinatedRelease_CreateAsync_IdempotencyKeyReusedWithNullVsEmptyCurrentImage_ThrowsConflict()
