@@ -1172,7 +1172,7 @@ internal sealed partial class Wfs20Handler
         var localName = element.Name.LocalName switch
         {
             "PropertyName" => "ValueReference",
-            "FeatureId" => "ResourceId",
+            "FeatureId" or "GmlObjectId" => "ResourceId",
             "outerBoundaryIs" => "exterior",
             "innerBoundaryIs" => "interior",
             _ => element.Name.LocalName
@@ -1201,8 +1201,7 @@ internal sealed partial class Wfs20Handler
             }
 
             var attributeName = attribute.Name;
-            if (string.Equals(source.Name.LocalName, "FeatureId", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(attribute.Name.LocalName, "fid", StringComparison.OrdinalIgnoreCase))
+            if (IsLegacyFeatureIdentifier(source.Name.LocalName, attribute.Name))
             {
                 attributeName = "rid";
             }
@@ -1214,6 +1213,14 @@ internal sealed partial class Wfs20Handler
             target.SetAttributeValue(attributeName, attribute.Value);
         }
     }
+
+    private static bool IsLegacyFeatureIdentifier(string elementName, XName attributeName)
+        => elementName switch
+        {
+            "FeatureId" => string.Equals(attributeName.LocalName, "fid", StringComparison.OrdinalIgnoreCase),
+            "GmlObjectId" => attributeName == XName.Get("id", GmlLegacyNamespace),
+            _ => false
+        };
 
     private static bool TryCreateLegacyCoordinateGeometry(XElement element, out XElement normalizedGeometry)
     {
