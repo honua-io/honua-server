@@ -17,6 +17,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.Services;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
@@ -1778,11 +1779,7 @@ internal static partial class TilesEndpoints
         CancellationToken cancellationToken)
     {
         var resolution = await new TileFeatureProviderResolver(providerQueryRouter).ResolveTileProviderAsync(
-            layer.Snapshot,
-            layer.Service,
-            layer.Resource,
-            layer.Publication,
-            layer.StorageLayerId,
+            new MetadataV2ServiceLayerTriple(layer.Service, layer.Publication, layer.Resource) { Snapshot = layer.Snapshot, StorageLayerId = layer.StorageLayerId },
             fallbackProvider,
             cancellationToken).ConfigureAwait(false);
 

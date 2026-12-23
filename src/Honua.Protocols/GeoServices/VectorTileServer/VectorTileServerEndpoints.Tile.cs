@@ -131,11 +131,7 @@ internal static partial class VectorTileServerEndpoints
             var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
             var providerResolution = await new TileFeatureProviderResolver(
                 context.RequestServices.GetService<FeatureProviderQueryRouter>()).ResolveTileProviderAsync(
-                    snapshot,
-                    service,
-                    resource,
-                    publication,
-                    storageLayerId.Value,
+                    new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
                     fallbackProvider,
                     cancellationToken).ConfigureAwait(false);
             if (providerResolution.Provider is null)
@@ -224,7 +220,9 @@ internal static partial class VectorTileServerEndpoints
             }
 
             var providerResolution = await resolver.ResolveTileProviderAsync(
-                snapshot, service, layer.Resource, layer.Descriptor.Publication, storageLayerId, fallbackProvider, cancellationToken)
+                new MetadataV2ServiceLayerTriple(service, layer.Descriptor.Publication, layer.Resource) { Snapshot = snapshot, StorageLayerId = storageLayerId },
+                fallbackProvider,
+                cancellationToken)
                 .ConfigureAwait(false);
             if (providerResolution.Provider is not { } provider)
             {

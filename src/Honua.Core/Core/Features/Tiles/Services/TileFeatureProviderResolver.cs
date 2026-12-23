@@ -66,18 +66,10 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
     }
 
     public Task<TileProviderResolution> ResolveTileProviderAsync(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+        MetadataV2ServiceLayerTriple layer,
         ITileProvider fallbackProvider,
         CancellationToken cancellationToken)
-        => ResolveTileProviderAsync(
-            new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId },
-            namedLayer: publication,
-            fallbackProvider,
-            cancellationToken);
+        => ResolveTileProviderAsync(layer, namedLayer: layer.Publication, fallbackProvider, cancellationToken);
 
     // The layer locates the storage; the named layer is null when the caller has only a storage layer id.
     public async Task<TileProviderResolution> ResolveTileProviderAsync(
