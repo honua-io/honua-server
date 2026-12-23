@@ -237,6 +237,28 @@ public sealed class GpReleaseCommandTests : IDisposable
         verify.Stderr.Should().Contain("summary-tool-1.2.0.tar.gz").And.Contain("does not match the lock");
     }
 
+    [Fact]
+    public void Verify_ArtifactSizeMismatch_ReportsSizeMismatchWithoutHashing()
+    {
+        var project = CreateProject();
+        Run(project, "out").Exit.Should().Be(0);
+        var artifactPath = Path.Join(project, "out", "artifacts", "summary-tool-1.2.0.tar.gz");
+        var originalLength = new FileInfo(artifactPath).Length;
+        using (var fs = new FileStream(artifactPath, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            fs.SetLength(originalLength + 1024);
+        }
+
+        var verify = RunVerify(Path.Join(project, "out", "process-release-lock.json"), Path.Join(project, "out", "artifacts"));
+
+        verify.Exit.Should().Be(1);
+        verify.Stderr.Should().Contain("summary-tool-1.2.0.tar.gz")
+            .And.Contain("does not match the lock")
+            .And.Contain($"{originalLength + 1024} bytes")
+            .And.Contain($"({originalLength} bytes)")
+            .And.NotContain("sha256:");
+    }
+
     [Theory]
     [InlineData("requirements.lock")]
     [InlineData("schema/inputs.schema.json")]

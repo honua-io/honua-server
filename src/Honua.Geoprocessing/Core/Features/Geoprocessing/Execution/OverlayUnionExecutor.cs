@@ -4,6 +4,7 @@
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
+using NetTopologySuite.Index.Strtree;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Geoprocessing.Execution;
@@ -33,8 +34,13 @@ internal sealed class OverlayUnionExecutor(
         var inputUnion = OverlayExecutorSupport.UnionGeometry(source);
         var overlayUnion = OverlayExecutorSupport.UnionGeometry(overlayLayer);
 
+        var overlayIndex = SpatialCandidateBudget.BuildIndexedOrdinals(overlayLayer, cancellationToken);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
         var output = new List<IFeature>();
-        var overlay = new OverlaySide(overlayLayer, overlayUnion, overlayNames);
+        var overlay = new OverlaySide(
+            new IndexedLayer(overlayLayer, overlayIndex, budget),
+            overlayUnion,
+            overlayNames);
 
         // Input-only remainder + intersection pieces.
         foreach (var feature in source)
@@ -71,7 +77,7 @@ internal sealed class OverlayUnionExecutor(
         return output;
     }
 
-    private static void AddInputPieces(
+    internal static void AddInputPieces(
         List<IFeature> output,
         IFeature inputFeature,
         OverlaySide overlay,
@@ -89,9 +95,21 @@ internal sealed class OverlayUnionExecutor(
             return;
         }
 
-        foreach (var other in overlay.Layer)
+        var candidateIndices = overlay.Indexed.Index.Query(geometry.EnvelopeInternal);
+        overlay.Indexed.Budget.ChargeCandidates(candidateIndices.Count);
+        AppendIntersectionPieces(output, new IntersectionRequest(inputFeature, overlay, candidateIndices), cancellationToken);
+    }
+
+    private static void AppendIntersectionPieces(
+        List<IFeature> output,
+        IntersectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var geometry = request.InputFeature.Geometry!;
+        foreach (var otherIndex in request.CandidateIndices.Order())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var other = request.Overlay.Indexed.Layer[otherIndex];
             var otherGeometry = other.Geometry;
             if (otherGeometry is null || otherGeometry.IsEmpty || !geometry.Intersects(otherGeometry))
             {
@@ -104,11 +122,24 @@ internal sealed class OverlayUnionExecutor(
                 continue;
             }
 
-            var attributes = OverlayExecutorSupport.CopyAttributes(inputFeature);
-            OverlayExecutorSupport.AddRenamedAttributes(attributes, other, overlay.FieldNames);
+            var attributes = OverlayExecutorSupport.CopyAttributes(request.InputFeature);
+            OverlayExecutorSupport.AddRenamedAttributes(attributes, other, request.Overlay.FieldNames);
             output.Add(new Feature(piece, attributes));
         }
     }
 
-    private sealed record OverlaySide(FeatureCollection Layer, NtsGeometry? Union, IReadOnlyDictionary<string, string> FieldNames);
+    internal sealed record IndexedLayer(
+        FeatureCollection Layer,
+        STRtree<int> Index,
+        SpatialCandidateBudget Budget);
+
+    internal sealed record OverlaySide(
+        IndexedLayer Indexed,
+        NtsGeometry? Union,
+        IReadOnlyDictionary<string, string> FieldNames);
+
+    private sealed record IntersectionRequest(
+        IFeature InputFeature,
+        OverlaySide Overlay,
+        IList<int> CandidateIndices);
 }
