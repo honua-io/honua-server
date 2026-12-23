@@ -35,6 +35,11 @@ internal static class ArrowParquetTypes
                 (a, i) => ((FloatArray)a).GetValue(i), values => Build(new FloatArray.Builder(), values)),
             DoubleType => new ValueColumn<double>(new DataField(name, typeof(double), nullable),
                 (a, i) => ((DoubleArray)a).GetValue(i), values => Build(new DoubleArray.Builder(), values)),
+            Decimal128Type { Precision: >= 1 and <= 28 } decimalType when decimalType.Scale >= 0 && decimalType.Scale <= decimalType.Precision =>
+                new ValueColumn<decimal>(
+                    new DecimalDataField(name, decimalType.Precision, decimalType.Scale, forceByteArrayEncoding: false, isNullable: nullable),
+                    (a, i) => ((Decimal128Array)a).GetValue(i),
+                    values => BuildDecimal128(decimalType, values)),
             BooleanType => new ValueColumn<bool>(new DataField(name, typeof(bool), nullable),
                 (a, i) => ((BooleanArray)a).GetValue(i), BuildBoolean),
             Date32Type => new ValueColumn<DateOnly>(new DataField(name, typeof(DateOnly), nullable),
@@ -185,6 +190,24 @@ internal static class ArrowParquetTypes
         where TArray : IArrowArray
         where TBuilder : PrimitiveArrayBuilder<T, TArray, TBuilder>
     {
+        foreach (var value in values)
+        {
+            if (value is { } present)
+            {
+                builder.Append(present);
+            }
+            else
+            {
+                builder.AppendNull();
+            }
+        }
+
+        return builder.Build();
+    }
+
+    private static Decimal128Array BuildDecimal128(Decimal128Type type, List<decimal?> values)
+    {
+        var builder = new Decimal128Array.Builder(type);
         foreach (var value in values)
         {
             if (value is { } present)

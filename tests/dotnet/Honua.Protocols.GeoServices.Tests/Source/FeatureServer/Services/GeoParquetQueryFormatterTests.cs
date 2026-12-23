@@ -1702,6 +1702,68 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         await act.Should().ThrowAsync<ArgumentException>();
     }
 
+    [UnitTest]
+    public async Task FormatAsGeoParquet_DeclaredNumericPrecisionAndScale_WritesParquetDecimalWithExactValues()
+    {
+        var bigWhole = 9_007_199_254_740_993m;
+        var preciseDecimal = 1_234_567_890_123_456.12345678m;
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?>
+            {
+                ["big_whole"] = bigWhole,
+                ["amount"] = preciseDecimal
+            }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("big_whole", MetadataV2FieldType.Decimal, sqlType: "numeric(20,0)"),
+            Field("amount", MetadataV2FieldType.Decimal, sqlType: "numeric(24,8)"));
+
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var batchReader = reader.GetRecordBatchReader();
+        using var batch = await batchReader.ReadNextRecordBatchAsync();
+        batch!.Schema.GetFieldByName("big_whole").DataType.Should().BeEquivalentTo(new Apache.Arrow.Types.Decimal128Type(20, 0));
+        batch.Schema.GetFieldByName("amount").DataType.Should().BeEquivalentTo(new Apache.Arrow.Types.Decimal128Type(24, 8));
+        ((Decimal128Array)batch.Column("big_whole")).GetValue(0).Should().Be(bigWhole);
+        ((Decimal128Array)batch.Column("amount")).GetValue(0).Should().Be(preciseDecimal);
+    }
+
+    [UnitTest]
+    public async Task FormatAsGeoParquet_UnboundedNumeric_WritesUtf8StringWithExactDigits()
+    {
+        const string unsignedLongMax = "18446744073709551615";
+        const string highPrecision = "12345678901234567890.123456789";
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?>
+            {
+                ["unsigned_id"] = unsignedLongMax,
+                ["precise_text"] = highPrecision
+            }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("unsigned_id", MetadataV2FieldType.Decimal, sqlType: "numeric"),
+            Field("precise_text", MetadataV2FieldType.Decimal));
+
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var batchReader = reader.GetRecordBatchReader();
+        using var batch = await batchReader.ReadNextRecordBatchAsync();
+        batch!.Schema.GetFieldByName("unsigned_id").DataType.Should().Be(Apache.Arrow.Types.StringType.Default);
+        batch.Schema.GetFieldByName("precise_text").DataType.Should().Be(Apache.Arrow.Types.StringType.Default);
+        ((StringArray)batch.Column("unsigned_id")).GetString(0).Should().Be(unsignedLongMax);
+        ((StringArray)batch.Column("precise_text")).GetString(0).Should().Be(highPrecision);
+    }
+
     private static MetadataV2Object CreateResourceWithoutSpatialSlot(params MetadataV2Field[] fields)
         => FormatterTestResources.WithoutSpatialSlot(TestLayerMetadata(), fields);
 
