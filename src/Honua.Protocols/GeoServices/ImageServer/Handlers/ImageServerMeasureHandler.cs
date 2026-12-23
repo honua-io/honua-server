@@ -193,7 +193,12 @@ internal sealed class ImageServerMeasureHandler
         }
 
         var geometryType = ImageServerRequestValues.GetString(values, "geometryType") ?? "esriGeometryPoint";
-        if (!ImageServerMeasureGeometryParser.TryParseGeometry(ImageServerRequestValues.GetString(values, "fromGeometry"), geometryType, serviceSrid, "fromGeometry", out fromGeometry, out error))
+        var fromInput = new MeasureGeometryInput(
+            ImageServerRequestValues.GetString(values, "fromGeometry"),
+            geometryType,
+            serviceSrid,
+            "fromGeometry");
+        if (!ImageServerMeasureGeometryParser.TryParseGeometry(fromInput, out fromGeometry, out error))
         {
             return false;
         }
@@ -206,7 +211,12 @@ internal sealed class ImageServerMeasureHandler
             "esrimensurationheightfromtopandtopshadow";
         if (requiresToGeometry)
         {
-            if (!ImageServerMeasureGeometryParser.TryParseGeometry(ImageServerRequestValues.GetString(values, "toGeometry"), geometryType, serviceSrid, "toGeometry", out var parsedTo, out error))
+            var toInput = new MeasureGeometryInput(
+                ImageServerRequestValues.GetString(values, "toGeometry"),
+                geometryType,
+                serviceSrid,
+                "toGeometry");
+            if (!ImageServerMeasureGeometryParser.TryParseGeometry(toInput, out var parsedTo, out error))
             {
                 return false;
             }

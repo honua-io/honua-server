@@ -15,35 +15,44 @@ internal readonly record struct MeasureGeometry(
     int? Srid,
     IReadOnlyList<MeasurePoint[]>? Rings = null);
 
+internal readonly record struct MeasureGeometryInput(
+    string? Raw,
+    string GeometryType,
+    int? ServiceSrid,
+    string ParameterName);
+
 internal static class ImageServerMeasureGeometryParser
 {
+    private readonly record struct ParsedGeometryContext(
+        string NormalizedType,
+        int? Srid,
+        string ParameterName);
+
     public static bool TryParseGeometry(
-        string? raw,
-        string geometryType,
-        int? serviceSrid,
-        string parameterName,
+        MeasureGeometryInput input,
         out MeasureGeometry geometry,
         out string? error)
     {
         geometry = default;
         error = null;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrWhiteSpace(input.Raw))
         {
-            error = $"{parameterName} parameter is required.";
+            error = $"{input.ParameterName} parameter is required.";
             return false;
         }
 
-        var normalizedType = NormalizeGeometryType(geometryType);
+        var normalizedType = NormalizeGeometryType(input.GeometryType);
         if (normalizedType is null)
         {
-            error = $"Unsupported geometryType '{geometryType}'.";
+            error = $"Unsupported geometryType '{input.GeometryType}'.";
             return false;
         }
 
-        var trimmed = raw.Trim();
+        var trimmed = input.Raw.Trim();
+        var ctx = new ParsedGeometryContext(normalizedType, input.ServiceSrid, input.ParameterName);
         if (normalizedType == "esriGeometryPoint" && !trimmed.StartsWith('{'))
         {
-            return TryParsePointText(trimmed, normalizedType, serviceSrid, parameterName, out geometry, out error);
+            return TryParsePointText(trimmed, ctx, out geometry, out error);
         }
 
         try
@@ -52,30 +61,28 @@ internal static class ImageServerMeasureGeometryParser
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                error = $"{parameterName} must be a JSON object.";
+                error = $"{input.ParameterName} must be a JSON object.";
                 return false;
             }
 
-            var srid = ImageServerGeometryHelpers.ReadWkid(root) ?? serviceSrid;
+            var resolved = ctx with { Srid = ImageServerGeometryHelpers.ReadWkid(root) ?? input.ServiceSrid };
             return normalizedType switch
             {
-                "esriGeometryPoint" => TryParsePointObject(root, normalizedType, srid, parameterName, out geometry, out error),
-                "esriGeometryEnvelope" => TryParseEnvelopeObject(root, normalizedType, srid, parameterName, out geometry, out error),
-                _ => TryParsePolygonObject(root, normalizedType, srid, parameterName, out geometry, out error),
+                "esriGeometryPoint" => TryParsePointObject(root, resolved, out geometry, out error),
+                "esriGeometryEnvelope" => TryParseEnvelopeObject(root, resolved, out geometry, out error),
+                _ => TryParsePolygonObject(root, resolved, out geometry, out error),
             };
         }
         catch (JsonException)
         {
-            error = $"{parameterName} must be valid JSON.";
+            error = $"{input.ParameterName} must be valid JSON.";
             return false;
         }
     }
 
     private static bool TryParsePointText(
         string trimmed,
-        string normalizedType,
-        int? serviceSrid,
-        string parameterName,
+        ParsedGeometryContext ctx,
         out MeasureGeometry geometry,
         out string? error)
     {
@@ -87,20 +94,18 @@ internal static class ImageServerMeasureGeometryParser
             !double.IsFinite(y))
         {
             geometry = default;
-            error = $"{parameterName} point syntax must be x,y.";
+            error = $"{ctx.ParameterName} point syntax must be x,y.";
             return false;
         }
 
-        geometry = new MeasureGeometry([new MeasurePoint(x, y, null, serviceSrid)], normalizedType, serviceSrid);
+        geometry = new MeasureGeometry([new MeasurePoint(x, y, null, ctx.Srid)], ctx.NormalizedType, ctx.Srid);
         error = null;
         return true;
     }
 
     private static bool TryParsePointObject(
         JsonElement root,
-        string normalizedType,
-        int? srid,
-        string parameterName,
+        ParsedGeometryContext ctx,
         out MeasureGeometry geometry,
         out string? error)
     {
@@ -108,7 +113,7 @@ internal static class ImageServerMeasureGeometryParser
         if (!TryGetJsonDouble(root, "x", out var x) ||
             !TryGetJsonDouble(root, "y", out var y))
         {
-            error = $"{parameterName} must include x and y.";
+            error = $"{ctx.ParameterName} must include x and y.";
             return false;
         }
 
@@ -117,23 +122,21 @@ internal static class ImageServerMeasureGeometryParser
         {
             if (!zElement.TryGetDouble(out var parsedZ) || !double.IsFinite(parsedZ))
             {
-                error = $"{parameterName} z coordinate must be a finite number.";
+                error = $"{ctx.ParameterName} z coordinate must be a finite number.";
                 return false;
             }
 
             z = parsedZ;
         }
 
-        geometry = new MeasureGeometry([new MeasurePoint(x, y, z, srid)], normalizedType, srid);
+        geometry = new MeasureGeometry([new MeasurePoint(x, y, z, ctx.Srid)], ctx.NormalizedType, ctx.Srid);
         error = null;
         return true;
     }
 
     private static bool TryParseEnvelopeObject(
         JsonElement root,
-        string normalizedType,
-        int? srid,
-        string parameterName,
+        ParsedGeometryContext ctx,
         out MeasureGeometry geometry,
         out string? error)
     {
@@ -143,28 +146,26 @@ internal static class ImageServerMeasureGeometryParser
             !TryGetJsonDouble(root, "ymax", out var ymax))
         {
             geometry = default;
-            error = $"{parameterName} envelope must include xmin, ymin, xmax, and ymax.";
+            error = $"{ctx.ParameterName} envelope must include xmin, ymin, xmax, and ymax.";
             return false;
         }
 
         MeasurePoint[] envelopeRing =
         [
-            new MeasurePoint(xmin, ymin, null, srid),
-            new MeasurePoint(xmin, ymax, null, srid),
-            new MeasurePoint(xmax, ymax, null, srid),
-            new MeasurePoint(xmax, ymin, null, srid),
-            new MeasurePoint(xmin, ymin, null, srid)
+            new MeasurePoint(xmin, ymin, null, ctx.Srid),
+            new MeasurePoint(xmin, ymax, null, ctx.Srid),
+            new MeasurePoint(xmax, ymax, null, ctx.Srid),
+            new MeasurePoint(xmax, ymin, null, ctx.Srid),
+            new MeasurePoint(xmin, ymin, null, ctx.Srid)
         ];
-        geometry = new MeasureGeometry(envelopeRing, normalizedType, srid, [envelopeRing]);
+        geometry = new MeasureGeometry(envelopeRing, ctx.NormalizedType, ctx.Srid, [envelopeRing]);
         error = null;
         return true;
     }
 
     private static bool TryParsePolygonObject(
         JsonElement root,
-        string normalizedType,
-        int? srid,
-        string parameterName,
+        ParsedGeometryContext ctx,
         out MeasureGeometry geometry,
         out string? error)
     {
@@ -173,7 +174,7 @@ internal static class ImageServerMeasureGeometryParser
             rings.ValueKind != JsonValueKind.Array ||
             rings.GetArrayLength() == 0)
         {
-            error = $"{parameterName} polygon must include rings.";
+            error = $"{ctx.ParameterName} polygon must include rings.";
             return false;
         }
 
@@ -183,26 +184,26 @@ internal static class ImageServerMeasureGeometryParser
         {
             if (ring.ValueKind != JsonValueKind.Array)
             {
-                error = $"{parameterName} polygon rings must be arrays of numeric [x, y] pairs.";
+                error = $"{ctx.ParameterName} polygon rings must be arrays of numeric [x, y] pairs.";
                 return false;
             }
 
             if (ring.GetArrayLength() == 0)
             {
-                error = $"{parameterName} polygon rings must not be empty.";
+                error = $"{ctx.ParameterName} polygon rings must not be empty.";
                 return false;
             }
 
-            var ringPoints = TryReadRingPoints(ring, srid);
+            var ringPoints = TryReadRingPoints(ring, ctx.Srid);
             if (ringPoints is null)
             {
-                error = $"{parameterName} polygon vertices must be finite numeric [x, y] pairs.";
+                error = $"{ctx.ParameterName} polygon vertices must be finite numeric [x, y] pairs.";
                 return false;
             }
 
             if (ringPoints.Length < 4)
             {
-                error = $"{parameterName} polygon rings must include at least four coordinates.";
+                error = $"{ctx.ParameterName} polygon rings must include at least four coordinates.";
                 return false;
             }
 
@@ -212,11 +213,11 @@ internal static class ImageServerMeasureGeometryParser
 
         if (points.Count < 4)
         {
-            error = $"{parameterName} polygon must include at least four coordinates.";
+            error = $"{ctx.ParameterName} polygon must include at least four coordinates.";
             return false;
         }
 
-        geometry = new MeasureGeometry([.. points], normalizedType, srid, parsedRings);
+        geometry = new MeasureGeometry([.. points], ctx.NormalizedType, ctx.Srid, parsedRings);
         error = null;
         return true;
     }
