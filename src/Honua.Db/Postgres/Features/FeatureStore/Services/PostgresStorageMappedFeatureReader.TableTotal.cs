@@ -29,7 +29,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     // A session whose transaction has written sees rows its snapshot does not describe.
     private const string RememberTableTotalSql =
-        $"SELECT pg_catalog.set_config(pg_catalog.concat('{TableTotalSetting}', $1::pg_catalog.oid), $2, false) " +
+        $"SELECT pg_catalog.set_config(pg_catalog.concat('{TableTotalSetting}', $1::pg_catalog.text), $2, false) " +
         "WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL";
 
     private static readonly TimeSpan CountedSnapshotLifetime = TimeSpan.FromMinutes(5);
@@ -111,7 +111,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private async Task RememberTableTotalAsync(
         NpgsqlConnectionLease connection, CountedTable counted, CancellationToken cancellationToken)
     {
-        if (counted.Basis is not { } basis || basis.Split(' ', 2) is not [var table, var session] || !SawSameSnapshotBefore(session))
+        if (counted.Basis is not { } basis || basis.Split(' ', 2) is not [var table, var session] ||
+            !uint.TryParse(table, NumberStyles.None, CultureInfo.InvariantCulture, out _) || !SawSameSnapshotBefore(session))
         {
             return;
         }
@@ -119,7 +120,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         try
         {
             await using var command = new NpgsqlCommand(RememberTableTotalSql, connection.Connection);
-            command.Parameters.AddWithValue(uint.Parse(table, CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue(table);
             command.Parameters.AddWithValue(string.Create(CultureInfo.InvariantCulture, $"{session} {counted.Total}"));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
