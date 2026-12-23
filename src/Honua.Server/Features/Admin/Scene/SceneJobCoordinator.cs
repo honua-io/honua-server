@@ -6,6 +6,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.PointCloud;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Scene;
 using Honua.Scene;
@@ -49,7 +50,10 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         ArgumentNullException.ThrowIfNull(submission);
         ArgumentNullException.ThrowIfNull(work);
 
-        var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow);
+        var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow)
+        {
+            SourceReference = lease.SourceReference,
+        };
 
         _jobs[entry.JobId] = entry;
         TrimOldTerminalJobs();
@@ -202,6 +206,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             entry.MarkLimitExceeded(lex.Diagnostic);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
         }
+        catch (StagedUploadException upload)
+        {
+            var code = StagedUploadProblems.Describe(upload.Failure).Code;
+            entry.MarkFailed(code, upload.Message);
+            SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, code, upload.Message);
+        }
         catch (ValidationException vex)
         {
             var code = ExtractErrorCode(vex.Message, SceneGenerationErrorCodes.OptionsInvalid);
@@ -315,6 +325,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         public string SourceKind { get; }
         public string? DisplayName { get; }
         public string BaseUrl { get; }
+        public string? SourceReference { get; init; }
         public DateTimeOffset CreatedAt { get; }
 
         public void MarkRunning()
@@ -388,6 +399,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                     Status = _status,
                     SceneId = _sceneId,
                     DisplayName = DisplayName,
+                    SourceReference = SourceReference,
                     StatusUrl = $"/api/v1/admin/scenes/jobs/{JobId}",
                     TilesetUrl = tilesetUrl,
                     I3sUrl = i3sUrl,
@@ -467,6 +479,8 @@ internal sealed record SceneJobSnapshot
     public required string? SceneId { get; init; }
 
     public required string? DisplayName { get; init; }
+
+    public required string? SourceReference { get; init; }
 
     public required string StatusUrl { get; init; }
 

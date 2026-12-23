@@ -104,6 +104,7 @@ internal static class SceneIngestRequestHelpers
         SourceKind = snapshot.SourceKind,
         Status = snapshot.Status,
         SceneId = snapshot.SceneId,
+        SourceReference = snapshot.SourceReference,
         StatusUrl = snapshot.StatusUrl,
         TilesetUrl = snapshot.TilesetUrl,
         I3sUrl = snapshot.I3sUrl,

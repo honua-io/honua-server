@@ -75,20 +75,20 @@ internal static partial class SceneBimIngestEndpoints
         if (!context.Request.HasFormContentType)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the CityGML document.");
+                "Request must be multipart/form-data with a 'file' or 'stagedReference' field naming the CityGML document.");
         }
 
-        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
-            context, new SceneUploadLimit(SceneSourceKind.CityGml, ImportPayloadSize.MaxSceneCityGmlBytes), cancellationToken).ConfigureAwait(false);
+        var limit = new SceneUploadLimit(SceneSourceKind.CityGml, ImportPayloadSize.MaxSceneCityGmlBytes);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(context, limit, cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
         }
-        var file = SceneIngestRequestHelpers.FindUpload(form);
-        if (file is null || file.Length == 0)
+
+        var (source, sourceError) = await SceneIngestSource.ResolveAsync(context, form, new SceneIngestInput(limit, "CityGML document")).ConfigureAwait(false);
+        if (source is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "A non-empty 'file' field carrying the CityGML document is required.");
+            return sourceError!;
         }
 
         var cacheMaxAgeResult = SceneIngestFormHelpers.ParseOptionalInt(form, "cacheMaxAgeSeconds");
@@ -112,10 +112,12 @@ internal static partial class SceneBimIngestEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var document = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
+        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
+        var readsInJob = asyncRequested && source.IsStaged;
+        var document = readsInJob ? null : await source.ReadAsync(budget, cancellationToken).ConfigureAwait(false);
 
         var request = new CityGmlSceneIngestRequest(
-            Document: document,
+            Document: document ?? [],
             SceneId: NullIfBlank(form["sceneId"]),
             DisplayName: NullIfBlank(form["displayName"]),
             Description: NullIfBlank(form["description"]),
@@ -133,7 +135,10 @@ internal static partial class SceneBimIngestEndpoints
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<CityGmlScenePublishExecutor>();
-                    var asyncOutcome = await scopedExecutor.IngestAsync(request, ct).ConfigureAwait(false);
+                    var jobRequest = readsInJob
+                        ? request with { Document = await source.ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), ct).ConfigureAwait(false) }
+                        : request;
+                    var asyncOutcome = await scopedExecutor.IngestAsync(jobRequest, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         asyncOutcome.SceneId,
                         TileCount: asyncOutcome.TileCount,

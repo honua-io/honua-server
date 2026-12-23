@@ -4,13 +4,15 @@
 using System.Diagnostics;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
+using Honua.Infrastructure.StagedUploads;
 
 namespace Honua.Infrastructure.Scene;
 
 // The capacity one admitted scene job holds, from admission until its outcome is recorded.
 internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSource source)
 {
-    private readonly long _admittedAt = Stopwatch.GetTimestamp();
+    private long _preparationStartedAt = Stopwatch.GetTimestamp();
+    private HeldStagedArtifact? _stagedSource;
     private SceneJobSource _source = source;
     private SceneOutputSize? _reservedOutput;
     private long? _startedAt;
@@ -25,13 +27,15 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
 
     public long? OutputBytes => _reservedOutput?.Bytes;
 
+    public string? SourceReference => _stagedSource?.Artifact.Reference.Reference;
+
     public TimeSpan MaxDuration => control.Budgets.MaxJobDuration;
 
     public TimeSpan PreparationTimeLeft
     {
         get
         {
-            var left = control.Budgets.MaxPreparationDuration - Stopwatch.GetElapsedTime(_admittedAt);
+            var left = control.Budgets.MaxPreparationDuration - Stopwatch.GetElapsedTime(_preparationStartedAt);
             return left > TimeSpan.Zero ? left : TimeSpan.Zero;
         }
     }
@@ -45,6 +49,25 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         control.ReplaceInstanceCapacity(source, _source.Bytes);
         _source = source;
         await control.ReserveDeploymentCapacityAsync(this, source, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The job keeps the staged upload until it closes, so every way a job can end also releases it.
+    public void HoldSource(HeldStagedArtifact stagedSource)
+    {
+        if (Interlocked.CompareExchange(ref _stagedSource, stagedSource, null) is not null)
+        {
+            throw new InvalidOperationException("This scene job already holds a staged upload.");
+        }
+    }
+
+    public Task<T> RunHoldingSourceAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+        => _stagedSource?.RunAsync(work, cancellationToken) ?? work(cancellationToken);
+
+    // For a queued job that reads its source once it runs: the time it waited is not preparation time.
+    public Task RestartPreparationAsync(CancellationToken cancellationToken)
+    {
+        _preparationStartedAt = Stopwatch.GetTimestamp();
+        return control.ReserveDeploymentCapacityAsync(this, _source, cancellationToken);
     }
 
     // Half the ledger lease, so a waiting job renews well before its capacity could lapse.
@@ -141,6 +164,18 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
             return;
         }
 
+        try
+        {
+            await CloseAccountingAsync(outcome).ConfigureAwait(false);
+        }
+        finally
+        {
+            await (_stagedSource?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
+        }
+    }
+
+    private async Task CloseAccountingAsync(SceneJobOutcome outcome)
+    {
         control.ReleaseInstanceCapacity(_source.Bytes);
         TimeSpan? runTime = _startedAt is { } startedAt ? Stopwatch.GetElapsedTime(startedAt) : null;
         SceneJobMetrics.RecordFinished(_source.Kind, outcome, runTime);

@@ -18687,13 +18687,27 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -18764,8 +18778,28 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -18838,14 +18872,30 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "file",
                   "longitude",
                   "latitude"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -18953,8 +19003,28 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -19026,8 +19096,17 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "async": {
@@ -19038,6 +19117,11 @@
                     "type": "string",
                     "format": "binary",
                     "description": "CityGML document to ingest. Required and non-empty; maximum 64 MiB."
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -19110,8 +19194,28 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -19183,8 +19287,17 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "async": {
@@ -19195,6 +19308,11 @@
                     "type": "string",
                     "format": "binary",
                     "description": "LAS/LAZ/COPC point cloud to ingest. Required and non-empty; maximum 256 MiB."
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -19294,8 +19412,28 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -28880,6 +29018,11 @@
           "sceneId": {
             "type": "string",
             "nullable": true
+          },
+          "sourceReference": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reference of the staged upload the job reads; absent when the file came with the request."
           },
           "statusUrl": {
             "type": "string"

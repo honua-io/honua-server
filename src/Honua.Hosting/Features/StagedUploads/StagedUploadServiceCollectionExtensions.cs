@@ -40,6 +40,7 @@ internal static class StagedUploadServiceCollectionExtensions
             provider.GetRequiredService<IStagedArtifactLeaseStore>(),
             provider.GetRequiredService<IStagedContentStore>(),
             provider.GetRequiredService<IOptions<StagedUploadOptions>>()));
+        services.AddSingleton<StagedArtifactHolds>();
         services.AddScoped(provider => new StagedUploadMaintenance(
             provider.GetRequiredService<IStagedUploadCleanupStore>(),
             provider.GetRequiredService<IStagedContentStore>(),

@@ -16,6 +16,9 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
     public async Task AdmitAsync(SceneJobSource source, CancellationToken cancellationToken)
         => Attach(await control.AdmitAsync(source, cancellationToken).ConfigureAwait(false));
 
+    public SceneJobLease Admitted
+        => _admitted ?? throw new InvalidOperationException("The scene job must be admitted before its source is prepared.");
+
     public Task RenewAdmittedAsync(SceneJobSource source, CancellationToken cancellationToken)
         => _admitted?.RenewAsync(source, cancellationToken) ?? Task.CompletedTask;
 
@@ -23,7 +26,7 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
     // capacity during it. Every call for one job draws on the same allowance.
     public async Task<T> PrepareAsync<T>(Func<CancellationToken, Task<T>> prepare, CancellationToken cancellationToken)
     {
-        var lease = _admitted ?? throw new InvalidOperationException("The scene job must be admitted before its source is prepared.");
+        var lease = Admitted;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(lease.PreparationTimeLeft);
         try
@@ -66,7 +69,7 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
             await (admitted?.RenewAsync(source, cancellationToken) ?? Task.CompletedTask).ConfigureAwait(false);
             lease.Start();
             deadline.CancelAfter(lease.MaxDuration);
-            var result = await work(lease, deadline.Token).ConfigureAwait(false);
+            var result = await lease.RunHoldingSourceAsync(token => work(lease, token), deadline.Token).ConfigureAwait(false);
             outcome = SceneJobOutcome.Published;
             return result;
         }
