@@ -87,7 +87,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
             if (page > maxPages)
             {
                 Log.PageCapReached(_logger, SourceId, maxPages);
-                throw new InvalidOperationException(
+                throw new DagSourceIncompleteReadException(
                     $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
             }
 

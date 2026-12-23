@@ -335,6 +335,27 @@ public sealed class RemoteSourceExecutorTests
         _lastResult.IsRetryable.Should().BeFalse("a rejected selector fails the same way on every attempt");
     }
 
+    [UnitTest]
+    public async Task RemoteSource_MalformedFeatureGeometry_IsTerminalAndSaysWhy()
+    {
+        var fake = new FakeDagFeatureSource("source.ogc-features",
+        [
+            new DagSourceFeature
+            {
+                GeometryGeoJson = """{"type":"LineString","coordinates":[[1,2]]}""",
+                Attributes = new Dictionary<string, object?> { ["name"] = "one-point line" }
+            }
+        ]);
+
+        var (status, uri, _) = await RunAsync(
+            fake, ("serviceUrl", "https://example.com/ogc"), ("collectionId", "roads"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        uri.Should().BeNull();
+        _lastResult!.ErrorMessage.Should().Contain("invalid GeoJSON geometry");
+        _lastResult.IsRetryable.Should().BeFalse("the same feature fails on every attempt");
+    }
+
     private sealed class RejectingSelectionSource(string message) : IDagFeatureSource
     {
         public string SourceId => "source.honua-layer";

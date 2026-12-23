@@ -169,6 +169,15 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
             // Caller-facing selector rejection (e.g. an unsupported where): fails the same way every attempt.
             return LayerComputationBudget.Refusal($"Invalid {_processId} inputs: {ex.Message}");
         }
+        catch (DagSourceIncompleteReadException ex)
+        {
+            return LayerComputationBudget.Refusal($"{_processId} failed during read: {ex.Message}");
+        }
+        catch (TransformInputException ex)
+        {
+            // The remote service returned a feature that cannot be read, and returns it again on every attempt.
+            return LayerComputationBudget.Refusal($"{_processId} failed during read: {ex.PublicMessage}");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
