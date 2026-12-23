@@ -79,7 +79,7 @@ internal static class RefusedLayerMapperStatusAnalysis
     {
         var statement = expression.FirstAncestorOrSelf<StatementSyntax>();
         var query = new StatusCodeQuery(expression, local, statement);
-        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(in query, context))
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(query, context))
         {
             if (IsStatusCodePropagatedToResponse(expression, statusAccess, context))
             {
@@ -95,7 +95,7 @@ internal static class RefusedLayerMapperStatusAnalysis
         SyntaxNodeAnalysisContext context)
     {
         var query = new StatusCodeQuery(check.ThrownExpression, check.Local, check.ConsumerStatement);
-        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(in query, context))
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(query, context))
         {
             if (IsStatusCodePropagatedToRpcException(check.ThrownExpression, statusAccess, context))
             {
@@ -168,7 +168,7 @@ internal static class RefusedLayerMapperStatusAnalysis
     }
 
     private static IEnumerable<MemberAccessExpressionSyntax> FindUnconditionalStatusCodeAccesses(
-        in StatusCodeQuery query,
+        StatusCodeQuery query,
         SyntaxNodeAnalysisContext context)
     {
         foreach (var memberAccess in query.Expression
