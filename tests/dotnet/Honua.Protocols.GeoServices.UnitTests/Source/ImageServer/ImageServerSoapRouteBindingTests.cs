@@ -15,6 +15,7 @@ using Honua.Core.Features.Raster.Services;
 using Honua.Protocols.GeoServices.ImageServer;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Services;
+using Honua.Protocols.GeoServices.Soap;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -32,11 +33,14 @@ public sealed class ImageServerSoapRouteBindingTests
 
     [UnitTheory]
     [Operation(Operations.Query)]
-    [InlineData("""<GetFields xmlns="http://www.esri.com/schemas/ArcGIS/10.8" />""")]
-    [InlineData("""<GetCatalogItems xmlns="http://www.esri.com/schemas/ArcGIS/10.8"><QueryFilter><WhereClause>1=1</WhereClause></QueryFilter></GetCatalogItems>""")]
-    public async Task SoapOperation_SecondaryPublicationWithStricterMasks_AppliesSecondaryMasks(string operationXml)
+    [InlineData("GetFields", "")]
+    [InlineData("GetCatalogItems", "<QueryFilter><WhereClause>1=1</WhereClause></QueryFilter>")]
+    public async Task SoapOperation_SecondaryPublicationWithStricterMasks_AppliesSecondaryMasks(
+        string operationName,
+        string operationBody)
     {
-        var fixture = CreateSharedStorageLayerFixture();
+        var fixture = await CreateSharedStorageLayerFixtureAsync();
+        var operationXml = $"""<{operationName} xmlns="{GeoServicesSoapNamespaces.Current}">{operationBody}</{operationName}>""";
         var context = CreateSoapContext(operationXml, fixture);
 
         var result = await ImageServerSoapEndpoints.HandlePostSoapImageServer(
@@ -62,9 +66,9 @@ public sealed class ImageServerSoapRouteBindingTests
         public required IImageServerLayerResolver Resolver { get; init; }
     }
 
-    private static SoapRouteFixture CreateSharedStorageLayerFixture()
+    private static async Task<SoapRouteFixture> CreateSharedStorageLayerFixtureAsync()
     {
-        var graph = BuildSharedLayerGraph();
+        var graph = await BuildSharedLayerGraphAsync();
         var maskSource = Substitute.For<IFieldMaskSource>();
         maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(callInfo =>
@@ -92,8 +96,11 @@ public sealed class ImageServerSoapRouteBindingTests
         };
     }
 
-    private static TestMetadataV2GraphProvider BuildSharedLayerGraph() =>
-        new TestMetadataV2GraphBuilder()
+    private static async Task<TestMetadataV2GraphProvider> BuildSharedLayerGraphAsync()
+    {
+        var seedSnapshot = await ImageServerTestFixtures.BuildGraphWithLayer(StorageLayerId).GetCurrentAsync();
+        var imageLayerType = seedSnapshot.Graph.Publications[0].PublicationType;
+        return new TestMetadataV2GraphBuilder()
             .AddResource("res-a", "layer-a", MetadataV2ObjectType.RasterDataset)
             .AddResource("res-b", "layer-b", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("binding-a", "res-a", "test.rasters", storageLayerId: StorageLayerId)
@@ -107,7 +114,7 @@ public sealed class ImageServerSoapRouteBindingTests
                 storageBindingId: "binding-a",
                 layerIndex: 0,
                 isPrimary: true,
-                publicationType: MetadataV2LayerType.EsriImageLayer)
+                publicationType: imageLayerType)
             .AddPublication(
                 "pub-b",
                 "svc-b",
@@ -115,8 +122,9 @@ public sealed class ImageServerSoapRouteBindingTests
                 storageBindingId: "binding-b",
                 layerIndex: 0,
                 isPrimary: false,
-                publicationType: MetadataV2LayerType.EsriImageLayer)
+                publicationType: imageLayerType)
             .BuildProvider();
+    }
 
     private static IRasterStore CreateSharedRasterStore()
     {
