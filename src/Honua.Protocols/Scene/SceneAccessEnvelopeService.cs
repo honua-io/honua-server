@@ -105,7 +105,8 @@ internal sealed class SceneAccessEnvelopeService
         var refreshAfter = now + (ttl * refreshFraction);
         var policyFingerprint = ComputePolicyFingerprint(accessPolicy);
 
-        var token = SignToken(sceneId, expiresAt.ToUnixTimeSeconds(), policyFingerprint, signingKey);
+        var signatureInput = new EnvelopeSignatureInput(sceneId, expiresAt.ToUnixTimeSeconds(), policyFingerprint);
+        var token = SignToken(signatureInput, signingKey);
         var assetScopes = BuildAssetScopes(sceneId, baseUrl);
 
         return new SceneAccessEnvelope(
@@ -161,7 +162,7 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Tampered;
         }
 
-        if (!TryParseEnvelope(rawToken, out var payload, out var providedHash))
+        if (ParseEnvelope(rawToken) is not { } parsed)
         {
             return EnvelopeValidationResult.Tampered;
         }
@@ -170,8 +171,8 @@ internal sealed class SceneAccessEnvelopeService
         // anything about a forged payload via a status-code oracle.
         var expectedPolicyFingerprint = ComputePolicyFingerprint(currentAccessPolicy);
         var signatureInput = new EnvelopeSignatureInput(
-            payload.SceneId,
-            payload.ExpiresAtUnixSeconds,
+            parsed.Payload.SceneId,
+            parsed.Payload.ExpiresAtUnixSeconds,
             expectedPolicyFingerprint);
         Span<byte> expectedHash = stackalloc byte[32];
         if (!TryComputeHash(signatureInput, signingKey, expectedHash))
@@ -179,24 +180,24 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Tampered;
         }
 
-        if (!CryptographicOperations.FixedTimeEquals(expectedHash, providedHash))
+        if (!CryptographicOperations.FixedTimeEquals(expectedHash, parsed.ProvidedHash))
         {
             return EnvelopeValidationResult.Tampered;
         }
 
-        if (!string.Equals(payload.PolicyFingerprint, expectedPolicyFingerprint, StringComparison.Ordinal))
+        if (!string.Equals(parsed.Payload.PolicyFingerprint, expectedPolicyFingerprint, StringComparison.Ordinal))
         {
             return EnvelopeValidationResult.Tampered;
         }
 
         var nowSeconds = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
-        if (payload.ExpiresAtUnixSeconds <= nowSeconds
-            || payload.ExpiresAtUnixSeconds - nowSeconds > (SceneAccessSigningOptions.MaxTokenTtlMinutes * 60L) + MaxClockSkewSeconds)
+        if (parsed.Payload.ExpiresAtUnixSeconds <= nowSeconds
+            || parsed.Payload.ExpiresAtUnixSeconds - nowSeconds > (SceneAccessSigningOptions.MaxTokenTtlMinutes * 60L) + MaxClockSkewSeconds)
         {
             return EnvelopeValidationResult.Expired;
         }
 
-        if (!string.Equals(payload.SceneId, requestedSceneId, StringComparison.Ordinal))
+        if (!string.Equals(parsed.Payload.SceneId, requestedSceneId, StringComparison.Ordinal))
         {
             return EnvelopeValidationResult.WrongScene;
         }
@@ -204,71 +205,63 @@ internal sealed class SceneAccessEnvelopeService
         return EnvelopeValidationResult.Allowed;
     }
 
-    private static bool TryParseEnvelope(
-        string rawToken,
-        out SceneAccessTokenPayload payload,
-        out byte[] providedHash)
-    {
-        payload = null!;
-        providedHash = [];
+    private readonly record struct ParsedEnvelope(
+        SceneAccessTokenPayload Payload,
+        byte[] ProvidedHash);
 
+    private static ParsedEnvelope? ParseEnvelope(string rawToken)
+    {
         // Split at the last '.' so the base64url payload (which never
         // contains '.') is preserved exactly.
         var separatorIndex = rawToken.LastIndexOf('.');
         if (separatorIndex <= 0 || separatorIndex >= rawToken.Length - 1)
         {
-            return false;
+            return null;
         }
 
-        var payloadSegment = rawToken.AsSpan(0, separatorIndex);
-        var signatureSegment = rawToken.AsSpan(separatorIndex + 1);
+        var payload = DeserializePayload(rawToken.AsSpan(0, separatorIndex));
+        if (payload is null)
+        {
+            return null;
+        }
 
+        return TryDecodeHexLower(rawToken.AsSpan(separatorIndex + 1), out var providedHash)
+            ? new ParsedEnvelope(payload, providedHash)
+            : null;
+    }
+
+    private static SceneAccessTokenPayload? DeserializePayload(ReadOnlySpan<char> payloadSegment)
+    {
         if (!TryDecodeBase64Url(payloadSegment, out var payloadBytes))
         {
-            return false;
+            return null;
         }
 
-        SceneAccessTokenPayload? deserialized;
         try
         {
-            deserialized = JsonSerializer.Deserialize(
+            var payload = JsonSerializer.Deserialize(
                 payloadBytes,
                 SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
+            return payload is null || string.IsNullOrEmpty(payload.SceneId) ? null : payload;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
-
-        if (deserialized is null || string.IsNullOrEmpty(deserialized.SceneId))
-        {
-            return false;
-        }
-
-        if (!TryDecodeHexLower(signatureSegment, out var decodedHash))
-        {
-            return false;
-        }
-
-        payload = deserialized;
-        providedHash = decodedHash;
-        return true;
     }
 
-    private string SignToken(
-        string sceneId,
-        long expiresAtUnixSeconds,
-        string policyFingerprint,
-        byte[] signingKey)
+    private static string SignToken(EnvelopeSignatureInput signatureInput, byte[] signingKey)
     {
-        var payload = new SceneAccessTokenPayload(sceneId, expiresAtUnixSeconds, policyFingerprint);
+        var payload = new SceneAccessTokenPayload(
+            signatureInput.SceneId,
+            signatureInput.ExpiresAtUnixSeconds,
+            signatureInput.PolicyFingerprint);
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(
             payload,
             SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
 
         var encodedPayload = EncodeBase64Url(payloadBytes);
 
-        var signatureInput = new EnvelopeSignatureInput(sceneId, expiresAtUnixSeconds, policyFingerprint);
         Span<byte> hash = stackalloc byte[32];
         if (!TryComputeHash(signatureInput, signingKey, hash))
         {
