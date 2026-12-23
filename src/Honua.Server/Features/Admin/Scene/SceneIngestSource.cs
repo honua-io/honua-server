@@ -12,12 +12,13 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Server.Features.Admin.Scene;
 
 // The file an ingest job reads: the one in the request body, or a staged upload the job holds.
-internal sealed class SceneIngestSource
+internal sealed partial class SceneIngestSource
 {
     public const string StagedReferenceField = "stagedReference";
 
     private readonly IFormFile? _file;
     private readonly HeldStagedArtifact? _staged;
+    private readonly ILogger? _logger;
 
     private SceneIngestSource(IFormFile file)
     {
@@ -25,9 +26,10 @@ internal sealed class SceneIngestSource
         FileName = file.FileName;
     }
 
-    private SceneIngestSource(HeldStagedArtifact staged)
+    private SceneIngestSource(HeldStagedArtifact staged, ILogger logger)
     {
         _staged = staged;
+        _logger = logger;
         FileName = staged.Artifact.FileName;
     }
 
@@ -53,6 +55,19 @@ internal sealed class SceneIngestSource
         return file is { Length: > 0 }
             ? (new SceneIngestSource(file), null)
             : (null, BadRequest(context, $"A non-empty 'file' field carrying the {input.Description} is required."));
+    }
+
+    // Reads the content now, or leaves it for the queued job that calls the result.
+    public async Task<SceneContentReader> OpenAsync(HttpContext context, bool isQueued)
+    {
+        if (isQueued && IsStaged)
+        {
+            return (services, token) => ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), token);
+        }
+
+        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
+        var content = await ReadAsync(budget, context.RequestAborted).ConfigureAwait(false);
+        return (_, _) => Task.FromResult(content);
     }
 
     public Task<byte[]> ReadAsync(SceneJobBudget budget, CancellationToken cancellationToken)
@@ -97,18 +112,24 @@ internal sealed class SceneIngestSource
         }
 
         await budget.RenewAdmittedAsync(new SceneJobSource(limit.SourceKind, sizeBytes), context.RequestAborted).ConfigureAwait(false);
-        return (new SceneIngestSource(staged), null);
+        return (new SceneIngestSource(staged, services.GetRequiredService<ILogger<SceneIngestSource>>()), null);
     }
 
-    private static async Task<byte[]> ReadExactlyAsync(Stream content, long sizeBytes, CancellationToken cancellationToken)
+    private async Task<byte[]> ReadExactlyAsync(Stream content, long sizeBytes, CancellationToken cancellationToken)
     {
         var bytes = new byte[sizeBytes];
         try
         {
             await content.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (EndOfStreamException exception)
         {
+            LogReadFailed(_logger!, exception);
+            throw StagedUploadException.ContentLost();
+        }
+        catch (IOException exception)
+        {
+            LogReadFailed(_logger!, exception);
             throw new StagedUploadException(StagedUploadFailure.StorageUnavailable, "The staged upload could not be read to its end.");
         }
 
@@ -117,6 +138,11 @@ internal sealed class SceneIngestSource
 
     private static IResult BadRequest(HttpContext context, string detail)
         => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, detail);
+
+    [LoggerMessage(EventId = 8564, Level = LogLevel.Warning, Message = "A staged upload could not be read to its end.")]
+    private static partial void LogReadFailed(ILogger logger, Exception exception);
 }
+
+internal delegate Task<byte[]> SceneContentReader(IServiceProvider services, CancellationToken cancellationToken);
 
 internal readonly record struct SceneIngestInput(SceneUploadLimit Limit, string Description);

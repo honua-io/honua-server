@@ -173,6 +173,49 @@ public sealed class SceneJobStagedSourceTests : IDisposable
             (0, null), (3, RecordingArtifactLeases.Claim.Reference));
     }
 
+    [UnitTest]
+    public async Task Submit_LimitReachedBeforeTheBuild_IsRecordedAsALimit()
+    {
+        var job = await SubmitHoldingAsync((services, _) => throw services.GetRequiredService<SceneJobBudget>()
+            .RefuseSource(SceneSourceKind.Archive, maximum: 1, requested: 2));
+
+        await _leases.Released;
+
+        _coordinator.GetJob(job.JobId)!.Limit.Should().NotBeNull();
+        _ledger.Closures.Should().ContainSingle().Which.Outcome.Should().Be(SceneJobOutcome.LimitExceeded);
+    }
+
+    [UnitTest]
+    public async Task Submit_FromARequest_RunsWithoutTheRequestsAmbientState()
+    {
+        var ambient = new AsyncLocal<string?> { Value = "request" };
+        string? seen = "not run";
+
+        await SubmitHoldingAsync((_, _) =>
+        {
+            seen = ambient.Value;
+            return Task.FromResult(Published());
+        });
+        await _leases.Released;
+
+        seen.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task RestartPreparation_AfterAWaitLongerThanThePreparationLimit_GivesTheJobItsFullTime()
+    {
+        var limits = new SceneBudgetOptions { MaxPreparationDuration = TimeSpan.FromSeconds(1) };
+        var budget = SceneJobTestSupport.CreateBudget(limits, _ledger);
+        await budget.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, 0), default);
+        await Task.Delay(limits.MaxPreparationDuration);
+        budget.Admitted.PreparationTimeLeft.Should().Be(TimeSpan.Zero);
+
+        await budget.Admitted.RestartPreparationAsync(default);
+
+        budget.Admitted.PreparationTimeLeft.Should().BePositive();
+        await budget.ReleaseUnstartedAsync(SceneJobOutcome.Cancelled);
+    }
+
     private async Task<SceneJobBudget> AdmitHoldingAsync()
     {
         var budget = new SceneJobBudget(_admission);

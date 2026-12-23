@@ -85,6 +85,8 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
                     case RenewalResult.Renewed:
                         renewedAt = attemptedAt;
                         break;
+                    case RenewalResult.Failed when released.IsCancellationRequested:
+                        return;
                     // Another attempt is made only when it would finish before the lease ends.
                     case RenewalResult.Failed when Stopwatch.GetElapsedTime(renewedAt) + interval + attemptTimeout < _context.Duration:
                         break;

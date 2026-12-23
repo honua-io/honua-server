@@ -10,6 +10,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Scene;
@@ -42,6 +43,7 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
 
     private readonly DirectoryInfo _output = Directory.CreateTempSubdirectory("honua-scene-staged-");
     private readonly PointCloudConverter _converter = new();
+    private readonly ReadFault _readFault = new();
     private readonly WebAppFixture _fixture;
     private HttpClient _client = null!;
     private UploadSessionClient _uploads = null!;
@@ -51,6 +53,7 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         .UsePrivateDatabase()
         .WithTestLicense(HonuaEdition.Enterprise)
         .ReplaceService<IPointCloudDecompressorFactory>(_converter)
+        .DecorateService<IStagedContentStore>(store => new FaultyReads(store, _readFault))
         .ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");
@@ -120,7 +123,8 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/scenes/jobs/{jobId}")]
     public async Task IngestPointCloud_QueuedJob_KeepsTheExpiredUploadUntilItHasRun()
     {
-        var reference = await StageAsync(PointCloudSceneFixtures.ColoredGridGeographic(), "cloud.las");
+        var cloud = PointCloudSceneFixtures.ColoredGridGeographic();
+        var reference = await StageAsync(cloud, "cloud.las");
         var release = await OccupyTheOnlySlotAsync();
         using var accepted = await IngestAsync("pointcloud", reference, ("async", "true"));
         accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
@@ -132,6 +136,7 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         (await LeaseHoldersAsync()).Should().Equal($"scene-job:{jobId}");
         var queued = await GetJobAsync(jobId);
         (queued.Status, queued.SourceReference).Should().Be(("queued", reference));
+        (await StoredJobAsync()).Should().Be((reference, (long)cloud.Length), "a waiting job holds capacity for its whole file");
         release.SetResult();
         (await WaitForJobAsync(jobId)).Status.Should().Be("succeeded");
         await WaitUntilAsync(async () => (await LeaseHoldersAsync()).Count == 0);
@@ -259,6 +264,18 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         (await LeaseHoldersAsync()).Should().BeEmpty();
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
+    public async Task IngestModel_UploadThatCannotBeReadToItsEnd_SaysWhetherToRetry()
+    {
+        var reference = await StageAsync(_model, "tower.obj");
+        _readFault.Apply = _ => new MemoryStream(_model[..^1]);
+        await ShouldFailAsync(await IngestAsync("model", reference, _placement), HttpStatusCode.Gone, "upload.content_lost");
+        _readFault.Apply = _ => new BrokenStream();
+        await ShouldFailAsync(await IngestAsync("model", reference, _placement), HttpStatusCode.ServiceUnavailable, "upload.storage_unavailable");
+        (await LeaseHoldersAsync()).Should().BeEmpty();
+    }
+
     private HttpClient CreateClient(string apiKey)
         => _fixture.CreateClient(http => http.DefaultRequestHeaders.Add("X-API-Key", apiKey));
 
@@ -348,10 +365,10 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
     private async Task<IReadOnlyList<string>> LeaseHoldersAsync()
         => await QueryAsync(tables => $"SELECT holder_id FROM {tables.Leases}", reader => reader.GetString(0));
 
-    private async Task<(string? Reference, long Bytes)> StoredJobAsync()
+    private async Task<(string Reference, long Bytes)> StoredJobAsync()
         => (await QueryAsync(
-            _ => "SELECT source_reference, source_bytes FROM honua.scene_job_ledger",
-            reader => (reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt64(1)))).Single();
+            _ => "SELECT source_reference, source_bytes FROM honua.scene_job_ledger WHERE source_reference IS NOT NULL",
+            reader => (reader.GetString(0), reader.GetInt64(1)))).Single();
 
     private async Task ExpireUploadsAsync() => await QueryAsync(
         tables => $"UPDATE {tables.Sessions} SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' RETURNING 1", _ => 0);

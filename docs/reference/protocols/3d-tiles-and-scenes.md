@@ -203,8 +203,8 @@ async requests and the job status routes return HTTP 503.
 The experimental queue is bounded by the [scene limits](#scene-limits-and-usage). A
 full queue returns HTTP 429 with `Retry-After: 5`. A queued job that a limit stops
 ends as `failed`, with the limit's code in `errorCode` and its values in `limit`. Poll the instance that accepted the job. Restarting
-that instance loses accepted jobs and their status. Durable staging, shared job
-status across replicas, and idempotent async submission remain future work.
+that instance loses accepted jobs and their status. Shared job
+status across replicas and idempotent async submission remain future work.
 
 ## Scene jobs and asset lifecycle (admin)
 
@@ -249,7 +249,8 @@ server's general request size check, with a plain `413`.
 A limit response is a problem document with `code`, `retryable` and `limit`, where
 `limit` holds `name`, `scope` (`request`, `job`, `instance` or `deployment`), `maximum`
 and, when it is known, `requested`. Only `429` is retryable; it carries `Retry-After`.
-Capacity is checked against the declared upload size before the body is read. An
+Capacity is checked against the declared upload size before the body is read, and
+again with the size of the staged file when the request names one. An
 upload without a `Content-Length` reserves, and may not exceed, the smallest of its route's
 upload limit, `MaxAdmittedBytes` and `MaxDeploymentInFlightBytes`.
 

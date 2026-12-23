@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
@@ -61,8 +62,24 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         SceneJobCoordinatorLog.JobQueued(_logger, entry.JobId, entry.SourceKind, submission.RequestedSceneId ?? "<auto>");
 
         var snapshot = entry.ToSnapshot();
-        _ = Task.Run(() => ExecuteJobAsync(entry, work, lease), CancellationToken.None);
+        RunOutsideTheRequest(() => ExecuteJobAsync(entry, work, lease));
         return snapshot;
+    }
+
+    // The job outlives the request, so it must not see the request's ambient state, such as its HttpContext. Only the trace is kept.
+    private static void RunOutsideTheRequest(Func<Task> job)
+    {
+        var submitter = Activity.Current;
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(
+                () =>
+                {
+                    Activity.Current = submitter;
+                    return job();
+                },
+                CancellationToken.None);
+        }
     }
 
     public SceneJobSnapshot? GetJob(string jobId)
@@ -166,6 +183,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     {
         var token = _lifetime.ApplicationStopping;
         var acquired = false;
+        var isRefusedByLimit = false;
         try
         {
             await lease.WaitForSlotAsync(_concurrencyGate, lease.QueueRenewalInterval, token).ConfigureAwait(false);
@@ -203,6 +221,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         }
         catch (SceneLimitExceededException lex)
         {
+            isRefusedByLimit = true;
             entry.MarkLimitExceeded(lex.Diagnostic);
             SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
         }
@@ -250,8 +269,8 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             }
             finally
             {
-                await lease.CloseAsync(token.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed)
-                    .ConfigureAwait(false);
+                var unfinishedOutcome = token.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed;
+                await lease.CloseAsync(isRefusedByLimit ? SceneJobOutcome.LimitExceeded : unfinishedOutcome).ConfigureAwait(false);
             }
         }
     }

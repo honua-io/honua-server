@@ -113,12 +113,10 @@ internal static partial class SceneBimIngestEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
-        var readsInJob = asyncRequested && source.IsStaged;
-        var document = readsInJob ? null : await source.ReadAsync(budget, cancellationToken).ConfigureAwait(false);
+        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
 
         var request = new CityGmlSceneIngestRequest(
-            Document: document ?? [],
+            Document: [],
             SceneId: NullIfBlank(form["sceneId"]),
             DisplayName: NullIfBlank(form["displayName"]),
             Description: NullIfBlank(form["description"]),
@@ -136,10 +134,8 @@ internal static partial class SceneBimIngestEndpoints
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<CityGmlScenePublishExecutor>();
-                    var jobRequest = readsInJob
-                        ? request with { Document = await source.ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), ct).ConfigureAwait(false) }
-                        : request;
-                    var asyncOutcome = await scopedExecutor.IngestAsync(jobRequest, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var asyncOutcome = await scopedExecutor.IngestAsync(request with { Document = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         asyncOutcome.SceneId,
                         TileCount: asyncOutcome.TileCount,
@@ -153,7 +149,8 @@ internal static partial class SceneBimIngestEndpoints
         try
         {
             var executor = context.RequestServices.GetRequiredService<CityGmlScenePublishExecutor>();
-            var outcome = await executor.IngestAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await executor.IngestAsync(request with { Document = content }, cancellationToken).ConfigureAwait(false);
             await InvalidateSceneCacheAsync(context, outcome.SceneId, logger, cancellationToken).ConfigureAwait(false);
 
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);

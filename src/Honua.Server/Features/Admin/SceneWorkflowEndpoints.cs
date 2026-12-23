@@ -151,9 +151,7 @@ internal static partial class SceneWorkflowEndpoints
             return sourceError!;
         }
 
-        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
-        var readsInJob = asyncRequested && source.IsStaged;
-        var fileBytes = readsInJob ? null : await source.ReadAsync(budget, cancellationToken).ConfigureAwait(false);
+        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
 
         if (!SceneIngestRequestHelpers.TryParseFormInt(form, "cacheMaxAgeSeconds", out var cacheMaxAge, out var cacheError))
         {
@@ -166,7 +164,7 @@ internal static partial class SceneWorkflowEndpoints
         }
 
         var request = new SceneTilesetArchiveImportRequest(
-            ArchiveBytes: fileBytes ?? [],
+            ArchiveBytes: [],
             SceneId: SceneIngestRequestHelpers.NullIfEmpty(form["sceneId"]),
             DisplayName: SceneIngestRequestHelpers.NullIfEmpty(form["displayName"]),
             Description: SceneIngestRequestHelpers.NullIfEmpty(form["description"]),
@@ -185,10 +183,8 @@ internal static partial class SceneWorkflowEndpoints
                 work: async (services, ct) =>
                 {
                     var importer = services.GetRequiredService<SceneTilesetArchiveImporter>();
-                    var jobRequest = readsInJob
-                        ? request with { ArchiveBytes = await source.ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), ct).ConfigureAwait(false) }
-                        : request;
-                    var outcome = await importer.ImportAsync(jobRequest, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var outcome = await importer.ImportAsync(request with { ArchiveBytes = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         outcome.SceneId,
                         TileCount: null,
@@ -202,7 +198,8 @@ internal static partial class SceneWorkflowEndpoints
         var syncImporter = context.RequestServices.GetRequiredService<SceneTilesetArchiveImporter>();
         try
         {
-            var outcome = await syncImporter.ImportAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await syncImporter.ImportAsync(request with { ArchiveBytes = content }, cancellationToken).ConfigureAwait(false);
             await SceneIngestRequestHelpers.InvalidateCacheBestEffortAsync(
                 context, outcome.SceneId, ex => SceneWorkflowLog.CacheInvalidationFailed(logger, outcome.SceneId, ex), cancellationToken).ConfigureAwait(false);
 
@@ -280,9 +277,7 @@ internal static partial class SceneWorkflowEndpoints
             return sourceError!;
         }
 
-        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
-        var readsInJob = asyncRequested && source.IsStaged;
-        var fileBytes = readsInJob ? null : await source.ReadAsync(budget, cancellationToken).ConfigureAwait(false);
+        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
 
         if (!TryParsePlacement(form, out var placement, out var placementError))
         {
@@ -300,7 +295,7 @@ internal static partial class SceneWorkflowEndpoints
         }
 
         var request = new ModelSceneIngestRequest(
-            ModelBytes: fileBytes ?? [],
+            ModelBytes: [],
             FileName: source.FileName,
             Placement: placement!,
             SceneId: SceneIngestRequestHelpers.NullIfEmpty(form["sceneId"]),
@@ -320,10 +315,8 @@ internal static partial class SceneWorkflowEndpoints
                 work: async (services, ct) =>
                 {
                     var executor = services.GetRequiredService<ModelScenePublishExecutor>();
-                    var jobRequest = readsInJob
-                        ? request with { ModelBytes = await source.ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), ct).ConfigureAwait(false) }
-                        : request;
-                    var outcome = await executor.IngestAsync(jobRequest, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var outcome = await executor.IngestAsync(request with { ModelBytes = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         outcome.SceneId,
                         TileCount: 1,
@@ -337,7 +330,8 @@ internal static partial class SceneWorkflowEndpoints
         var syncExecutor = context.RequestServices.GetRequiredService<ModelScenePublishExecutor>();
         try
         {
-            var outcome = await syncExecutor.IngestAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await syncExecutor.IngestAsync(request with { ModelBytes = content }, cancellationToken).ConfigureAwait(false);
             await SceneIngestRequestHelpers.InvalidateCacheBestEffortAsync(
                 context, outcome.SceneId, ex => SceneWorkflowLog.CacheInvalidationFailed(logger, outcome.SceneId, ex), cancellationToken).ConfigureAwait(false);
 
