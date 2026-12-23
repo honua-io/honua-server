@@ -367,19 +367,3 @@ public sealed class I3sNodePageDefinition
     [JsonPropertyName("lodSelectionMetricType")]
     public string? LodSelectionMetricType { get; set; }
 }
-
-[JsonSourceGenerationOptions(
-    PropertyNameCaseInsensitive = true,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(I3sSceneLayerDocument))]
-[JsonSerializable(typeof(I3sSpatialReference))]
-[JsonSerializable(typeof(I3sFullExtent))]
-[JsonSerializable(typeof(I3sHeightModelInfo))]
-[JsonSerializable(typeof(I3sStore))]
-[JsonSerializable(typeof(I3sAttributeStorageInfo))]
-[JsonSerializable(typeof(I3sGeometryDefinition))]
-[JsonSerializable(typeof(I3sMaterialDefinition))]
-[JsonSerializable(typeof(I3sTextureSetDefinition))]
-public sealed partial class I3sSceneLayerJsonContext : System.Text.Json.Serialization.JsonSerializerContext
-{
-}
