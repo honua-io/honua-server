@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import gzip
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -18,10 +20,26 @@ sys.path[:0] = [str(SUITE_DIR), str(SUITE_DIR / "faults")]
 
 from content import Content, lead_to_origin  # noqa: E402
 from fault_rules import Faults, Request  # noqa: E402
+from grpc_messages import frames_in, idempotency_key, messages_in  # noqa: E402
 from request_log import Credentials, ReceivedRequest, RequestLog  # noqa: E402
 
 SECRET = "s3cret/+Value="
 HOLD = {"kind": "hold", "match": {"path": "^/first$"}, "releaseAfter": {"path": "^/later$"}, "timeoutSeconds": 0.5}
+
+
+APPLY_EDITS, APPLY_SERVICE_EDITS = (f"/geospatial.v1.FeatureService/{name}" for name in ("ApplyEdits", "ApplyServiceEdits"))
+
+
+def framed(message: bytes) -> bytes:
+    return b"\0" + len(message).to_bytes(4, "big") + message
+
+
+def framed_compressed(message: bytes) -> bytes:
+    return b"\1" + framed(gzip.compress(message))[1:]
+
+
+def text_field(number: int, text: bytes) -> bytes:
+    return bytes([number << 3 | 2, len(text)]) + text
 
 
 def request(sequence: int, path: str) -> Request:
@@ -97,6 +115,81 @@ class RequestLogTests(unittest.TestCase):
             with self.subTest(name):
                 entry = self.logged("/item", name, "Accept")
                 self.assertEqual((entry["credentialIn"], entry["headerNames"]), (["header"], ["[redacted]", "accept"]))
+
+
+class GrpcMessageTests(unittest.TestCase):
+    OTHER_FIELDS = (
+        text_field(1, b"service") + b"\x10\x80\x01"  # the number 128 takes two bytes
+        + b"\x19" + b"\xff" * 8 + b"\x25" + b"\xff" * 4 + text_field(6, b"\x42\x03not"))
+
+    def logged_hashes(self, path, body, headers=()):
+        with tempfile.TemporaryDirectory() as directory:
+            log = RequestLog(Path(directory) / "log.jsonl", Credentials([]))
+            self.addCleanup(log.close)
+            return log.request(ReceivedRequest("POST", path, list(headers), body))["headerSha256"]
+
+    def test_messages_are_found_however_the_body_is_split(self):
+        body = framed(b"first") + framed(b"") + framed_compressed(b"third")
+        for size in (1, 4, 7, len(body)):
+            chunks = [body[start:start + size] for start in range(0, len(body), size)]
+            self.assertEqual(b"".join(frames_in(chunks)), body)
+            self.assertEqual(len(list(frames_in(chunks))), 3)
+        self.assertEqual(messages_in(body), [b"first", b"", b"third"])
+        self.assertEqual(list(frames_in([body, b"\0\0"]))[-1], b"\0\0")
+        for unfinished in (body[:-1], body + b"\0\0", b"no frames here"):
+            self.assertEqual(messages_in(unfinished), [])
+
+    def test_a_message_is_passed_on_before_the_next_one_arrives(self):
+        def chunks(message):
+            yield framed(message)
+            self.fail("the message was held back")
+
+        for message in (b"first", b""):
+            self.assertEqual(next(frames_in(chunks(message))), framed(message))
+
+    def test_the_key_of_an_edit_is_read_from_its_field_of_the_message(self):
+        for path, field in ((APPLY_EDITS, 8), (APPLY_SERVICE_EDITS, 4)):
+            for frame in (framed, framed_compressed):
+                with self.subTest(path=path, frame=frame.__name__):
+                    message = self.OTHER_FIELDS + text_field(field, b"key-1") + self.OTHER_FIELDS
+                    self.assertEqual(idempotency_key(path, frame(message)), b"key-1")
+                    self.assertEqual(idempotency_key(f"/gis{path}", framed(message)), b"key-1")
+                    self.assertIsNone(idempotency_key(path, framed(self.OTHER_FIELDS + text_field(12 - field, b"key-1"))))
+
+    def test_a_long_key_is_read_whole(self):
+        key = b"k" * 200
+        self.assertEqual(idempotency_key(APPLY_EDITS, framed(b"\x42\xc8\x01" + key + text_field(9, b"next"))), key)
+
+    def test_what_carries_no_key_has_none(self):
+        keyed = framed(text_field(8, b"key-1"))
+        for path, body in (
+                (APPLY_EDITS, framed(self.OTHER_FIELDS)), (APPLY_EDITS, framed(text_field(8, b""))), (APPLY_EDITS, b""),
+                (APPLY_EDITS, b"{}"), (APPLY_EDITS, framed(b"\x42")), (APPLY_EDITS, framed(b"\x42\x09key-1")),
+                (APPLY_EDITS, framed(text_field(8, b"key-1") + b"\x19half")), (APPLY_EDITS, framed(b"\x43four" + text_field(8, b"key-1"))),
+                (APPLY_EDITS, b"\x01" + keyed[1:]), (APPLY_EDITS.replace("Apply", "Query"), keyed), ("/edits", keyed)):
+            with self.subTest(path=path, body=body):
+                self.assertIsNone(idempotency_key(path, body))
+
+    def test_the_log_has_the_hash_of_a_key_in_the_message_or_in_the_header(self):
+        def digest(key):
+            return {"idempotency-key": hashlib.sha256(key).hexdigest()}
+
+        header, keyed = [("Idempotency-Key", "key-2")], framed(text_field(8, b"key-1"))
+        self.assertEqual(self.logged_hashes(APPLY_EDITS, keyed), digest(b"key-1"))
+        self.assertEqual(self.logged_hashes(APPLY_EDITS, keyed, header), digest(b"key-1"))
+        self.assertEqual(self.logged_hashes(APPLY_EDITS, framed(b""), header), digest(b"key-2"))
+        self.assertEqual(self.logged_hashes(APPLY_EDITS, framed(b"")), {})
+
+    def test_a_credential_in_a_compressed_message_is_found(self):
+        body = framed_compressed(text_field(1, SECRET.encode()))
+        for content_type in ("application/grpc", "application/grpc-web+proto"):
+            received = ReceivedRequest("POST", APPLY_EDITS, [("Content-Type", content_type)], body)
+            self.assertEqual(Credentials([SECRET]).places(received), ["body"])
+
+    def test_a_credential_in_a_body_that_holds_no_message_is_found(self):
+        for content_type, body in (("application/grpc", SECRET.encode()), ("text/plain", b"token-2 and more")):
+            received = ReceivedRequest("POST", APPLY_EDITS, [("Content-Type", content_type)], body)
+            self.assertEqual(Credentials([SECRET, "token-2"]).places(received), ["body"])
 
 
 if __name__ == "__main__":
