@@ -112,19 +112,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         sql.ReadsTableTotal = true;
     }
 
-    // Names the table, backend and snapshot of a fresh scan. Null when the total was remembered, and
-    // on a standby, whose snapshot text omits running transactions.
+    // Names the table, backend and snapshot of a fresh scan. Empty when the total was remembered. Null when
+    // a scanned total cannot be, as on a standby, whose snapshot text omits running transactions.
     private void AppendTotalBasis(SqlBuilder sql)
     {
         sql.Append(CultureInfo.InvariantCulture, $"""
             , (SELECT CASE
-                WHEN NOT pg_catalog.pg_is_in_recovery()
-                 AND {TableKeepsItsName}
-                 AND {RememberedTableTotalSql} IS NULL
+                WHEN {RememberedTableTotalSql} IS NOT NULL THEN ''
+                WHEN NOT pg_catalog.pg_is_in_recovery() AND {TableKeepsItsName}
                 THEN pg_catalog.concat({TableOid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS {TotalBasisColumn}
             """);
         sql.ProjectsTotalBasis = true;
     }
+
+    internal static long? ScannedRows(string? basis, long total) => basis is "" ? null : total;
 
     // The total is already known, so failing to remember it must not fail the read. A caller that
     // goes on to use a broken session still has to learn why it broke.
@@ -176,7 +177,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private async Task RememberPageTotalAsync(
         FeatureReadSession session, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
-        if (session.TotalBasis is not { } basis)
+        if (session.TotalBasis is not { Length: > 0 } basis)
         {
             return;
         }

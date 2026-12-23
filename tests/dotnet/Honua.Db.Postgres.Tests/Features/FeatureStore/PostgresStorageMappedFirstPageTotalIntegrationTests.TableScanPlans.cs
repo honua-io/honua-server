@@ -123,7 +123,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     public async Task QueryAsync_PlanOfTheCountUnreadable_KeepsThePlainCount()
     {
         await using var database = await RestrictedDatabase.CreateAsync(fixture, _schema);
-        await UseSourceAsync(database.CreateSource());
+        await UseSourceAsync(database.CreateSource(sessions: 2));
         await database.ExecuteAsync("REVOKE SELECT ON pg_catalog.pg_am FROM PUBLIC;");
 
         await AssertNeverSkipsAsync();
@@ -133,7 +133,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     public async Task QueryAsync_WhileAnotherRequestReadsThePlan_CountsWithoutWaiting()
     {
         await using var database = await RestrictedDatabase.CreateAsync(fixture, _schema);
-        await UseSourceAsync(database.CreateSource());
+        await UseSourceAsync(database.CreateSource(sessions: 2));
         _reuseTableTotals = false;
         var reader = CreateReader("points", Reads.OnePass);
         await WarmBothSessionsAsync(reader);
@@ -151,6 +151,56 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await waiting).Should().Be(ManyPoints);
 
         async Task<long> TotalAsync() => (await reader.QueryAsync(1, LaterPage)).TotalCount;
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_ProbeBehindALock_CountsPlainlyAndDoesNotProbeAgain()
+    {
+        await using var database = await RestrictedDatabase.CreateAsync(fixture, _schema);
+        var reader = await CreateWarmReaderAsync(database);
+
+        await using (await database.LockAsync("pg_catalog.pg_am"))
+        {
+            var page = await reader.QueryAsync(1, LaterPage).WaitAsync(TimeSpan.FromSeconds(10));
+            page.TotalCount.Should().Be(ManyPoints);
+        }
+
+        (await reader.QueryAsync(1, LaterPage)).TotalCount.Should().Be(ManyPoints);
+        (await SkippingStatementsAsync()).Should().BeEmpty("the missing answer is remembered");
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_ProbingRequestCancelled_LeavesTheProbeToTheNextRequest()
+    {
+        await using var database = await RestrictedDatabase.CreateAsync(fixture, _schema);
+        var reader = await CreateWarmReaderAsync(database);
+        using var cancellation = new CancellationTokenSource();
+
+        await using (var blocker = await database.LockAsync("pg_catalog.pg_am"))
+        {
+            var cancelled = reader.QueryAsync(1, LaterPage, cancellation.Token);
+            await RestrictedDatabase.UntilAnotherSessionWaitsAsync(blocker);
+            await cancellation.CancelAsync();
+            await FluentActions.Awaiting(() => cancelled).Should().ThrowAsync<OperationCanceledException>();
+        }
+
+        (await reader.QueryAsync(1, LaterPage)).TotalCount.Should().Be(ManyPoints);
+        (await SkippingStatementsAsync()).Should().NotBeEmpty();
+    }
+
+    // Its one session has loaded what planning needs, and the last total is known but not how to scan.
+    private async Task<PostgresStorageMappedFeatureReader> CreateWarmReaderAsync(RestrictedDatabase database)
+    {
+        await UseSourceAsync(database.CreateSource(sessions: 1));
+        _reuseTableTotals = false;
+        var reader = CreateReader("points", Reads.OnePass);
+        for (var read = 0; read < 5; read++)
+        {
+            await reader.QueryAsync(1, LaterPage with { Where = "id > 0" });
+        }
+
+        (await reader.QueryAsync(1, LaterPage)).TotalCount.Should().Be(ManyPoints);
+        return reader;
     }
 
     [IntegrationTest]

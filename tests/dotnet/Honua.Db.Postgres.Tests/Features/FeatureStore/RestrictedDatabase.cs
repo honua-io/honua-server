@@ -34,34 +34,15 @@ internal sealed class RestrictedDatabase : IAsyncDisposable
             GRANT USAGE ON SCHEMA {schema} TO {database._role};
             GRANT SELECT ON {schema}.points TO {database._role};
             """);
-        await database.VacuumAsync($"{schema}.points");
+        await VacuumedTable.MarkAllVisibleAsync(database._connectionString, $"{schema}.points");
         return database;
     }
 
-    // An older snapshot elsewhere can keep VACUUM from marking pages visible, and then no index alone answers a count.
-    private async Task VacuumAsync(string table)
-    {
-        await using var isVisible = _owner.CreateCommand(
-            $"SELECT relallvisible = relpages FROM pg_catalog.pg_class WHERE oid = '{table}'::regclass");
-        for (var attempt = 0; attempt < 50; attempt++)
-        {
-            await ExecuteAsync($"VACUUM ANALYZE {table};");
-            if (await isVisible.ExecuteScalarAsync() is true)
-            {
-                return;
-            }
-
-            await Task.Delay(100);
-        }
-
-        throw new InvalidOperationException($"VACUUM did not mark every page of {table} visible.");
-    }
-
-    public NpgsqlDataSource CreateSource() => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(_connectionString)
+    public NpgsqlDataSource CreateSource(int sessions) => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(_connectionString)
     {
         Username = _role,
         Password = Password,
-        MaxPoolSize = 2,
+        MaxPoolSize = sessions,
         NoResetOnClose = true,
         MaxAutoPrepare = 20,
         AutoPrepareMinUsages = 1

@@ -33,6 +33,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // Short, because the plan of a count changes with every vacuum.
     private static readonly TimeSpan CountingColumnLifetime = TimeSpan.FromMinutes(1);
 
+    // The probe only plans a statement and reads catalogs, which takes milliseconds. One that waits
+    // longer is behind a lock, and the count itself may have to wait for that lock as well.
+    private const int ProbeTimeoutSeconds = 1;
+
+    // Each plan node nests two levels, and a view can join many tables.
+    private static readonly JsonDocumentOptions PlanFormat = new() { MaxDepth = 10_000 };
+
     private static readonly ConcurrentDictionary<string, CountingColumn> CountingColumns = new(StringComparer.Ordinal);
 
     private static readonly ConcurrentDictionary<string, byte> CountingColumnProbes = new(StringComparer.Ordinal);
@@ -144,14 +151,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private async Task<string?> ReadCountingColumnAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
         await using var explain = new NpgsqlCommand(
-            $"EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM {_qualifiedTableName}", connection);
+            $"EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM {_qualifiedTableName}", connection)
+        {
+            CommandTimeout = ProbeTimeoutSeconds
+        };
         if (await explain.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string plan ||
             SeriallyCountedIndex(plan) is not { } index)
         {
             return null;
         }
 
-        await using var command = new NpgsqlCommand(SingleColumnOfIndexSql, connection);
+        await using var command = new NpgsqlCommand(SingleColumnOfIndexSql, connection) { CommandTimeout = ProbeTimeoutSeconds };
         command.Parameters.AddWithValue(_qualifiedTableName);
         command.Parameters.AddWithValue(index);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string column
@@ -159,18 +169,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             : null;
     }
 
+    // Null for anything but the expected plan, so an unknown format costs only the cheaper scan.
     internal static string? SeriallyCountedIndex(string explainedCount)
     {
-        using var document = JsonDocument.Parse(explainedCount);
-        var aggregate = document.RootElement[0].GetProperty("Plan");
-        if (!aggregate.TryGetProperty("Plans", out var inputs) || inputs.GetArrayLength() != 1)
+        try
+        {
+            using var document = JsonDocument.Parse(explainedCount, PlanFormat);
+            var aggregate = Property(OnlyItem(document.RootElement), "Plan");
+            var scan = OnlyItem(Property(aggregate, "Plans"));
+            return Text(Property(scan, "Node Type")) == "Index Only Scan" ? Text(Property(scan, "Index Name")) : null;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
             return null;
         }
-
-        var scan = inputs[0];
-        return scan.GetProperty("Node Type").GetString() == "Index Only Scan" ? scan.GetProperty("Index Name").GetString() : null;
     }
+
+    private static JsonElement? OnlyItem(JsonElement? items) =>
+        items is { ValueKind: JsonValueKind.Array } array && array.GetArrayLength() == 1 ? array[0] : null;
+
+    private static JsonElement? Property(JsonElement? node, string name) =>
+        node is { ValueKind: JsonValueKind.Object } known && known.TryGetProperty(name, out var value) ? value : null;
+
+    private static string? Text(JsonElement? value) =>
+        value is { ValueKind: JsonValueKind.String } text ? text.GetString() : null;
 
     // num_nonnulls is never null itself, so a null in the column still counts as a row.
     private void AppendTableScanTotal(SqlBuilder sql)

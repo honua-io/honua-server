@@ -86,7 +86,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         if (sql.RemembersTableTotal)
         {
             var counted = await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false);
-            RememberLastTotal(query, counted.Basis is null ? null : counted.Total);
+            RememberLastTotal(query, ScannedRows(counted.Basis, counted.Total));
             return counted.Total;
         }
 

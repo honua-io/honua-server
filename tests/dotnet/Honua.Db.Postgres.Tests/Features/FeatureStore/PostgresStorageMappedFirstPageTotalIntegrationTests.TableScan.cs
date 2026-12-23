@@ -223,22 +223,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         return reader;
     }
 
-    // A transaction still open elsewhere in the database can keep VACUUM from marking pages visible.
-    private async Task VacuumPointsAsync()
-    {
-        for (var attempt = 0; attempt < Attempts; attempt++)
-        {
-            await fixture.ExecuteAsync($"VACUUM ANALYZE {_schema}.points;");
-            if (await ScalarAsync<bool>($"SELECT relallvisible = relpages FROM pg_class WHERE oid = '{_schema}.points'::regclass"))
-            {
-                return;
-            }
-
-            await Task.Delay(100);
-        }
-
-        Assert.Fail("VACUUM did not mark every page of the table visible.");
-    }
+    private Task VacuumPointsAsync() =>
+        VacuumedTable.MarkAllVisibleAsync(fixture.ConnectionString, $"{_schema}.points");
 
     // PostgreSQL does not yet use an index built over row versions that an older transaction can still see.
     private async Task IndexNamesAsync(string index)
