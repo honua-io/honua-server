@@ -223,6 +223,16 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             for step in job["steps"]:
                 self.assertNotRegex(step.get("run", ""), r"\$\{\{\s*(matrix|inputs|env)\.")
 
+    def test_wfs20_workflow_dispatch_accepts_candidate_image_inputs(self):
+        doc = workflow("cite-wfs20-conformance.yml")
+        dispatch_inputs = (doc["on"]["workflow_dispatch"] or {}).get("inputs", {})
+        call_inputs = (doc["on"]["workflow_call"] or {}).get("inputs", {})
+        for key in ("server_image", "source_sha"):
+            self.assertIn(key, dispatch_inputs)
+            self.assertIn(key, call_inputs)
+            self.assertEqual(dispatch_inputs[key].get("required"), "false")
+            self.assertEqual(dispatch_inputs[key].get("default"), "")
+
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaises(ValueError):
             yaml.load("with:\n  profile: basic\n  profile: full\n", Loader=UniqueKeyLoader)
