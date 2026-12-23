@@ -525,16 +525,17 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             resource,
             new LayerStyleDocument { LayerId = storageLayerId.Value, MapLibreStyle = mapLibre, ExpectedVersion = options.ExpectedVersion },
             cancellationToken).ConfigureAwait(false);
+        var combinedWarnings = CombineWarnings(warnings, result.UnsupportedSymbolizers);
 
         return result.Status switch
         {
-            LayerStyleUpdateStatus.Updated => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, warnings)
+            LayerStyleUpdateStatus.Updated => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, combinedWarnings)
             {
                 StorageLayerId = storageLayerId.Value,
             },
             LayerStyleUpdateStatus.NotFound => new OgcStyleUpdateResult(OgcStyleUpdateStatus.NotFound, $"Style '{styleId}' not found."),
             LayerStyleUpdateStatus.PreconditionFailed => StaleWrite(),
-            _ => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, result.ErrorMessage ?? "drawingInfo is invalid.", warnings)
+            _ => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, result.ErrorMessage ?? "drawingInfo is invalid.", combinedWarnings)
         };
     }
 
@@ -1025,57 +1026,32 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         }
 
         MapLibreStyleLayer[] layers;
+        var skippedDiagnostics = new List<string>();
         using (var document = JsonDocument.Parse(mapLibreJson))
         {
             layers = !document.RootElement.TryGetProperty("layers", out var layersElement)
                 || layersElement.ValueKind != JsonValueKind.Array
                 ? Array.Empty<MapLibreStyleLayer>()
-                : DeserializeSupportedSldLayers(layersElement);
+                : DeserializeSupportedSldLayers(layersElement, skippedDiagnostics);
         }
 
         var export = MapLibreToSldConverter.Export(layers, layerName);
         var sldXml = export.SldXml;
+        var diagnostics = FormatSldDiagnostics(skippedDiagnostics, export.Diagnostics);
 
         if (encoding == OgcStyleEncoding.Sld11)
         {
             sldXml = RewriteToSld11(sldXml);
-            return new OgcStylesheet(sldXml, OgcStyleMediaTypes.Sld11, OgcStyleEncoding.Sld11);
+            return new OgcStylesheet(sldXml, OgcStyleMediaTypes.Sld11, OgcStyleEncoding.Sld11)
+            {
+                Diagnostics = diagnostics
+            };
         }
 
-        return new OgcStylesheet(sldXml, OgcStyleMediaTypes.Sld10, OgcStyleEncoding.Sld10);
-    }
-
-    private static MapLibreStyleLayer[] DeserializeSupportedSldLayers(JsonElement layersElement)
-    {
-        var layers = new List<MapLibreStyleLayer>();
-        foreach (var layerElement in layersElement.EnumerateArray())
+        return new OgcStylesheet(sldXml, OgcStyleMediaTypes.Sld10, OgcStyleEncoding.Sld10)
         {
-            if (layerElement.ValueKind != JsonValueKind.Object
-                || !layerElement.TryGetProperty("type", out var typeElement)
-                || typeElement.ValueKind != JsonValueKind.String)
-            {
-                continue;
-            }
-
-            try
-            {
-                var layer = JsonSerializer.Deserialize(
-                    layerElement.GetRawText(),
-                    MapLibreStyleJsonContext.Default.MapLibreStyleLayer);
-                if (layer is not null)
-                {
-                    layers.Add(layer);
-                }
-            }
-            catch (JsonException)
-            {
-                // Standalone styles deliberately tolerate unsupported MapLibre members.
-                // Keep SLD projection equally tolerant by omitting only the malformed
-                // layer instead of turning a previously accepted style into a 500.
-            }
-        }
-
-        return [.. layers];
+            Diagnostics = diagnostics
+        };
     }
 
     internal static string RewriteToSld11(string sldXml)
