@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -176,10 +177,151 @@ public sealed class GpGeometryAndLayerHardeningTests : ManagedExecutorTestBase
     }
 
     [UnitTheory]
+    [InlineData(GeometryLengthJobExecutor.HandledProcessId, "input-crs-units")]
+    [InlineData(GeometryAreaJobExecutor.HandledProcessId, "input-crs-units-squared")]
+    public async Task GeometryMeasure_GeographicSridWithOnlyCatalogDefaults_ReportsCrsUnits(string processId, string expectedUnit)
+    {
+        var result = await MeasureUnitSquareWithCatalogDefaultsAsync(processId);
+
+        result.Job.Status.Should().Be(ExecutionJobStatus.Succeeded, result.Job.ErrorMessage);
+        Encoding.UTF8.GetString(Convert.FromBase64String(result.Uri![(result.Uri!.IndexOf(',', StringComparison.Ordinal) + 1)..]))
+            .Should().Contain($"\"{expectedUnit}\"");
+    }
+
+    [UnitTheory]
+    [InlineData(GeometryLengthJobExecutor.HandledProcessId, "meters")]
+    [InlineData(GeometryAreaJobExecutor.HandledProcessId, "square-meters")]
+    public async Task GeometryMeasure_GeographicSridWithRequestedLinearUnit_IsRefused(string processId, string unit)
+    {
+        var result = await MeasureUnitSquareWithCatalogDefaultsAsync(processId, ("unit", unit));
+
+        result.Job.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.Job.ErrorMessage.Should().Contain("geodesic=true");
+    }
+
+    [UnitTheory]
+    [InlineData("surface.slope")]
+    [InlineData("surface.hillshade")]
+    public void SurfaceProcess_ZFactor_DeclaresNoDefaultSoTheCrsScaleApplies(string processId)
+        => new BuiltInProcessCatalog().GetProcess(processId)!.Parameters
+            .Single(parameter => parameter.Name == "zFactor").DefaultValue.Should().BeNull();
+
+    // Clients such as a WPS Execute submit every default the catalog declares alongside the caller's own inputs.
+    private static async Task<(JobExecutionResult Job, string? Uri)> MeasureUnitSquareWithCatalogDefaultsAsync(
+        string processId, params (string Name, string Value)[] callerInputs)
+    {
+        var polygon = new GeometryFactory(new PrecisionModel(), 4326).ToGeometry(new Envelope(0, 1, 0, 1));
+        var inputs = new BuiltInProcessCatalog().GetProcess(processId)!.Parameters
+            .Where(parameter => parameter.DefaultValue is not null)
+            .ToDictionary(parameter => parameter.Name, parameter => parameter.DefaultValue!, StringComparer.Ordinal);
+        inputs["wkb"] = Convert.ToBase64String(new WKBWriter().Write(polygon));
+        inputs["srid"] = "4326";
+        foreach (var (name, value) in callerInputs)
+        {
+            inputs[name] = value;
+        }
+
+        IProcessExecutor executor = processId == GeometryLengthJobExecutor.HandledProcessId
+            ? new GeometryLengthJobExecutor(Options(), NullLogger<GeometryLengthJobExecutor>.Instance)
+            : new GeometryAreaJobExecutor(Options(), NullLogger<GeometryAreaJobExecutor>.Instance);
+        string? uri = null;
+        var context = CreateContext();
+        context.When(c => c.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => uri = call.ArgAt<string>(0));
+        var result = await executor.ExecuteAsync(
+            CreateJob(processId, inputs.Select(input => (input.Key, input.Value)).ToArray()), context, CancellationToken.None);
+        return (result, uri);
+    }
+
+    [UnitTheory]
+    [InlineData(4167)]
+    [InlineData(4171)]
+    [InlineData(4490)]
+    [InlineData(4612)]
+    [InlineData(4619)]
+    [InlineData(4674)]
+    [InlineData(4979)]
+    [InlineData(6668)]
+    [InlineData(7844)]
+    public async Task CrsMeasurementFrame_GeographicSridAlignedWithWgs84_MeasuresWithoutATransformService(int srid)
+    {
+        var expected = await MeasureGeodesicLengthAsync(4326);
+
+        var outcome = await MeasureGeodesicLengthAsync(srid);
+
+        outcome.Error.Should().BeNull();
+        outcome.Value.Should().BeApproximately(expected.Value, 1e-6);
+    }
+
+    [UnitTheory]
+    [InlineData(4674, ExecutionJobStatus.Succeeded)]
+    [InlineData(7844, ExecutionJobStatus.Succeeded)]
+    [InlineData(4267, ExecutionJobStatus.Failed)]
+    [InlineData(4618, ExecutionJobStatus.Failed)]
+    public async Task GeometryBuffer_GeographicSridWithoutATransformService_NeedsADatumAlignedWithWgs84(
+        int srid, ExecutionJobStatus expected)
+    {
+        var (status, _) = await RunAsync(
+            new GeometryBufferJobExecutor(Options(), NullLogger<GeometryBufferJobExecutor>.Instance),
+            GeometryBufferJobExecutor.HandledProcessId,
+            ("wkb", Convert.ToBase64String(new WKBWriter().Write(new Point(-47.9, -15.8)))),
+            ("srid", srid.ToString(CultureInfo.InvariantCulture)),
+            ("distance", "100"),
+            ("geodesic", "true"));
+
+        status.Should().Be(expected);
+    }
+
+    private static ValueTask<MeasureOutcome> MeasureGeodesicLengthAsync(int srid)
+    {
+        var line = new GeometryFactory(new PrecisionModel(), srid).CreateLineString([new Coordinate(-48, -16), new Coordinate(-47, -15)]);
+        return new CrsMeasurementFrame().MeasureAsync(
+            new MeasureRequest
+            {
+                Geometry = line,
+                Inputs = new MeasuredGeometryInputs
+                {
+                    WkbBytes = [],
+                    Srid = srid,
+                    Mode = MeasurementMode.Geodesic,
+                    Unit = "meters",
+                    MetersPerUnit = 1.0,
+                },
+                Measure = GeometryMeasure.Length,
+            },
+            CancellationToken.None);
+    }
+
+    [UnitTheory]
+    [InlineData("4326")]
+    [InlineData("EPSG:4326")]
+    [InlineData("urn:ogc:def:crs:EPSG::4326")]
+    [InlineData("urn:ogc:def:crs:EPSG:6.9:4326")]
+    [InlineData("urn:x-ogc:def:crs:EPSG::4326")]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/4326")]
+    [InlineData("https://www.opengis.net/def/crs/EPSG/9.9.1/4326")]
+    [InlineData("CRS84")]
+    public async Task ManagedBufferAggregate_StandardSourceCrsIdentifier_IsAccepted(string sourceCrs)
+    {
+        var result = await new ManagedBufferAggregateExecutor(Options()).ExecuteAsync(
+            CreateJob(
+                ManagedBufferAggregateExecutor.HandledProcessId,
+                ("input", BuildUri(Feature(Point(0, 0)))),
+                ("distance", "10"),
+                ("sourceCrs", sourceCrs)),
+            CreateContext(),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+    }
+
+    [UnitTheory]
     [InlineData("0")]
     [InlineData("-4326")]
     [InlineData("junk/4326")]
     [InlineData("foo:3857")]
+    [InlineData("EPSG:43260x")]
+    [InlineData("urn:ogc:def:crs:OTHER::4326")]
     public async Task ManagedBufferAggregate_InvalidSourceCrs_Fails(string sourceCrs)
     {
         var input = BuildUri(Feature(Point(0, 0)));

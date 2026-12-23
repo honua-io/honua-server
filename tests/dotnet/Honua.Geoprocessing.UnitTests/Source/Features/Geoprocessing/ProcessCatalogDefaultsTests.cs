@@ -15,6 +15,8 @@ public sealed class ProcessCatalogDefaultsTests
     // Defaults computed from the data or the run, or meaning "no filter", rather than a fixed value.
     private static readonly HashSet<string> ComputedDefaults = new(StringComparer.Ordinal)
     {
+        "geometry.area.unit",
+        "geometry.length.unit",
         "enrichment.enrich.outputFields",
         "raster.resample.cellSizeY",
         "raster.interpolate-kriging.sill",
@@ -48,8 +50,6 @@ public sealed class ProcessCatalogDefaultsTests
 
     [UnitTheory]
     [InlineData("geometry.buffer", "unit", "meters")]
-    [InlineData("geometry.area", "unit", "square-meters")]
-    [InlineData("geometry.length", "unit", "meters")]
     [InlineData("analytics.cluster", "algorithm", "dbscan")]
     [InlineData("analytics.density", "mode", "hex")]
     [InlineData("raster.interpolate-kriging", "width", "256")]

@@ -66,8 +66,8 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 | `geometry.intersect` | Intersection of two geometries. | `targetWkb`, `intersectorWkb`, `srid` | job, workflow |
 | `geometry.clip` | Clip to the bounding envelope of a clip geometry. | `targetWkb`, `clipEnvelopeWkb`, `srid` | job, workflow |
 | `geometry.difference` | Subtract an eraser geometry. | `targetWkb`, `eraserWkb`, `srid` | job, workflow |
-| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
-| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees and refuses `unit`; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees and refuses `unit`; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
 | `geometry.centroid` | Centroid point. | `wkb`, `srid` | job, workflow |
 | `geometry.convex-hull` | Convex hull (PostGIS `ST_ConvexHull` semantics). | `wkb`, `srid` | job, workflow |
 | `geometry.dissolve` | Union by optional group key, one feature per group. | `wkbs`, `srid`, `groupKeys` | job, workflow |
@@ -151,9 +151,9 @@ DEM-derived raster products executed by the GDAL worker via `gdaldem` / `gdal_co
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `surface.slope` | Slope raster. | `units` (degrees/percent), `zFactor` | job, workflow |
+| `surface.slope` | Slope raster. | `units` (degrees/percent), `zFactor` (omit to scale from the raster CRS) | job, workflow |
 | `surface.aspect` | Compass-bearing aspect raster. | `source` | job, workflow |
-| `surface.hillshade` | Hillshade raster. | `azimuth` (315), `altitude` (45), `zFactor` | job, workflow |
+| `surface.hillshade` | Hillshade raster. | `azimuth` (315), `altitude` (45), `zFactor` (omit to scale from the raster CRS) | job, workflow |
 | `surface.rugosity-tri` | Terrain ruggedness index (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
 | `surface.rugosity-tpi` | Topographic position index (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
 | `surface.roughness` | Roughness raster (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
