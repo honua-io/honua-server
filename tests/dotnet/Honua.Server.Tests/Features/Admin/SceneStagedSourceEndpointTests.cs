@@ -275,7 +275,7 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
             _ => "SELECT source_reference, source_bytes FROM honua.scene_job_ledger",
             reader => (reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt64(1)))).Single();
 
-    private Task ExpireUploadsAsync() => QueryAsync(
+    private async Task ExpireUploadsAsync() => await QueryAsync(
         tables => $"UPDATE {tables.Sessions} SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' RETURNING 1", _ => 0);
 
     private async Task<IReadOnlyList<T>> QueryAsync<T>(Func<StagedUploadDatabase, string> sql, Func<System.Data.Common.DbDataReader, T> read)
