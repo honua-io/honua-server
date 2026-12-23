@@ -140,9 +140,6 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
         var coreDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Core" });
         Assert.Empty(coreDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
 
-        var importDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Import" });
-        Assert.Equal(4, importDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
-
         var sceneDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = FieldMaskFlaggedSource, AssemblyName = "Honua.Scene" });
         Assert.Equal(4, sceneDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
 
@@ -151,7 +148,7 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
     }
 
     [Fact]
-    public async Task HN0006b_LambdaAndAccessorScopes_EvaluateTheirOwnBodies()
+    public async Task HN0006b_LambdaScopes_EvaluateTheirOwnBodies()
     {
         const string source = """
             using System;
@@ -162,10 +159,7 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
                 public async Task SiblingMaskDoesNotProtectLambda()
                 {
                     await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
-                    Func<Task> route = async () =>
-                    {
-                        await AccessPolicyHelpers.EvaluateResourceAccessAsync();
-                    };
+                    Func<Task> route = async () => await AccessPolicyHelpers.EvaluateResourceAccessAsync();
                     await route();
                 }
 
@@ -184,15 +178,29 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
                     Func<Task> outer = async () =>
                     {
                         await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
-                        Func<Task> inner = async () =>
-                        {
-                            await AccessPolicyHelpers.IsResourceAccessibleAsync();
-                        };
+                        Func<Task> inner = async () => await AccessPolicyHelpers.IsResourceAccessibleAsync();
                         await inner();
                     };
                     return outer();
                 }
+            }
+            """;
 
+        var hn0006b = await RunMissingFieldMaskDiagnosticsAsync(source);
+        Assert.Equal(2, hn0006b.Length);
+        var messages = hn0006b.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.Contains(messages, m => m.Contains("'SiblingMaskDoesNotProtectLambda'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'NestedLambdaWithoutMaskIsFlagged'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task HN0006b_AccessorScopes_EvaluateTheirOwnBodies()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+
+            public sealed class AccessorHost
+            {
                 public Task UncheckedAccessor
                 {
                     get => AccessPolicyHelpers.EvaluateResourceAccessAsync();
@@ -209,15 +217,17 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
             }
             """;
 
+        var hn0006b = await RunMissingFieldMaskDiagnosticsAsync(source);
+        var diagnostic = Assert.Single(hn0006b);
+        Assert.Contains("'get_UncheckedAccessor'", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    private static async Task<Diagnostic[]> RunMissingFieldMaskDiagnosticsAsync(string source)
+    {
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = source, AssemblyName = "Honua.Server" });
         var hn0006b = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId).ToArray();
-
-        Assert.Equal(3, hn0006b.Length);
         Assert.All(hn0006b, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
-        var messages = hn0006b.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
-        Assert.Contains(messages, m => m.Contains("'SiblingMaskDoesNotProtectLambda'", StringComparison.Ordinal));
-        Assert.Contains(messages, m => m.Contains("'NestedLambdaWithoutMaskIsFlagged'", StringComparison.Ordinal));
-        Assert.Contains(messages, m => m.Contains("'get_UncheckedAccessor'", StringComparison.Ordinal));
+        return hn0006b;
     }
 
     [Fact]

@@ -268,9 +268,8 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_FlagsUnsafeHolesAndAllowsSafeOnes()
     {
-        var diagnostics = await RunAnalyzerAsync(
-            new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() },
-            requireCleanCompilation: true);
+        var diagnostics = await RunAnalyzerOnCleanCompilationAsync(
+            new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(21, hn0002.Length);
@@ -345,27 +344,31 @@ public sealed class P0P1ClassLockAnalyzersTests
         public string FilePath { get; init; } = "/repo/src/Sample.cs";
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
-        AnalyzerRunRequest request,
-        bool requireCleanCompilation = false)
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerOnCleanCompilationAsync(AnalyzerRunRequest request)
+    {
+        var compilation = CreateCompilation(request);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        return await compilation
+            .WithAnalyzers([request.Analyzer])
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
+    {
+        var compilation = CreateCompilation(request);
+        return await compilation
+            .WithAnalyzers([request.Analyzer])
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
+    private static CSharpCompilation CreateCompilation(AnalyzerRunRequest request)
     {
         var tree = CSharpSyntaxTree.ParseText(request.Source, path: request.FilePath);
-        var compilation = CSharpCompilation.Create(
+        return CSharpCompilation.Create(
             request.AssemblyName,
             [tree],
             CommonReferences,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
-        if (requireCleanCompilation)
-        {
-            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
-        }
-
-        var diagnostics = await compilation
-            .WithAnalyzers([request.Analyzer])
-            .GetAnalyzerDiagnosticsAsync();
-
-        return diagnostics;
     }
 
     private static MetadataReference[] BuildCommonReferences()
