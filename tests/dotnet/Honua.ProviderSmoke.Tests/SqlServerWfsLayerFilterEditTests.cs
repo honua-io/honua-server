@@ -62,35 +62,40 @@ public sealed class SqlServerWfsLayerFilterEditTests : IClassFixture<SqlServerPr
         {
             ["SqlServer:EnableTransactionalEditing"] = "true",
         });
-        _webApp.ConfigureServices(services =>
-        {
-            services.RemoveAll<IMetadataV2GraphProvider>();
-            services.RemoveAll<IMetadataV2GraphStore>();
-            var graphProvider = new TestMetadataV2GraphProvider(graph);
-            services.AddSingleton(graphProvider);
-            services.AddSingleton<IMetadataV2GraphProvider>(sp => sp.GetRequiredService<TestMetadataV2GraphProvider>());
-            services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<TestMetadataV2GraphProvider>());
-            services.Replace(ServiceDescriptor.Singleton<ISecureConnectionResolver>(secretResolver));
-
-            var config = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["SqlServer:EnableTransactionalEditing"] = "true",
-                })
-                .Build();
-            Honua.Db.SqlServer.ServiceCollectionExtensions.AddSqlServerFeatureProvider(services, config);
-            services.Replace(ServiceDescriptor.Scoped<SqlServerFeatureDataAccess>(static sp =>
-                new SqlServerFeatureDataAccess(
-                    sp.GetRequiredService<ISqlServerConnectionFactory>(),
-                    sp.GetRequiredService<IOptions<SqlServerOptions>>(),
-                    sp.GetRequiredService<ILogger<SqlServerFeatureDataAccess>>())
-                {
-                    HasPrivateSecretsEndpoint = static () => true,
-                }));
-        });
+        _webApp.ConfigureServices(services => ConfigureSqlServerServices(services, graph, secretResolver));
 
         await _webApp.InitializeAsync();
         await RegisterSecretConnectionAsync(connectionId);
+    }
+
+    private static void ConfigureSqlServerServices(
+        IServiceCollection services,
+        MetadataV2Graph graph,
+        FixedSecretResolver secretResolver)
+    {
+        services.RemoveAll<IMetadataV2GraphProvider>();
+        services.RemoveAll<IMetadataV2GraphStore>();
+        var graphProvider = new TestMetadataV2GraphProvider(graph);
+        services.AddSingleton(graphProvider);
+        services.AddSingleton<IMetadataV2GraphProvider>(sp => sp.GetRequiredService<TestMetadataV2GraphProvider>());
+        services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<TestMetadataV2GraphProvider>());
+        services.Replace(ServiceDescriptor.Singleton<ISecureConnectionResolver>(secretResolver));
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SqlServer:EnableTransactionalEditing"] = "true",
+            })
+            .Build();
+        Honua.Db.SqlServer.ServiceCollectionExtensions.AddSqlServerFeatureProvider(services, config);
+        services.Replace(ServiceDescriptor.Scoped<SqlServerFeatureDataAccess>(static sp =>
+            new SqlServerFeatureDataAccess(
+                sp.GetRequiredService<ISqlServerConnectionFactory>(),
+                sp.GetRequiredService<IOptions<SqlServerOptions>>(),
+                sp.GetRequiredService<ILogger<SqlServerFeatureDataAccess>>())
+            {
+                HasPrivateSecretsEndpoint = static () => true,
+            }));
     }
 
     public async Task DisposeAsync()

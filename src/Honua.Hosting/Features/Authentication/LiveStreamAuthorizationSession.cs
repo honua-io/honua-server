@@ -107,20 +107,25 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
         }
         finally
         {
-            if (!authorized && !IsCallerStopped(cancellationToken))
-            {
-                Volatile.Write(ref _refreshDenied, 1);
-            }
-            if (entered)
-            {
-                _admissionGate.Release();
-            }
+            FinishAdmissionAttempt(authorized, entered, cancellationToken);
         }
 
         // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
         if (!authorized && !IsCallerStopped(cancellationToken))
         {
             await EndAuthorizationAsync().ConfigureAwait(false);
+        }
+    }
+
+    private void FinishAdmissionAttempt(bool authorized, bool entered, CancellationToken cancellationToken)
+    {
+        if (!authorized && !IsCallerStopped(cancellationToken))
+        {
+            Volatile.Write(ref _refreshDenied, 1);
+        }
+        if (entered)
+        {
+            _admissionGate.Release();
         }
     }
 
