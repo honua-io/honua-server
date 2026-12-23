@@ -17,7 +17,7 @@ metrics, metric filters, or a sidecar.
 - **Unit:** `Count`
 - **Cadence:** background worker polls every 5 seconds; a database lease (`ops-heartbeat:<stackName>`)
   limits emission to at most one publish per 60-second window across all replicas
-- **Bounds:** at most 8 metric datums per `PutMetricData` call; 10-second timeout; `MaxErrorRetry = 0`;
+- **Bounds:** at most 11 metric datums per `PutMetricData` call (8 core health datums plus 3 optional alert-delivery tracker datums); 10-second timeout; `MaxErrorRetry = 0`;
   failed metric queries omit the affected datums and publish failures are logged without interrupting request serving
 - **Off switches:** leaving `Observability:Heartbeat:StackName` unset disables heartbeat publishing completely;
   setting `Observability:Heartbeat:HealthMetricsEnabled` to `false` (default `true`, read at startup; restart required)

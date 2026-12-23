@@ -61,6 +61,9 @@ internal static class OpsFindingEvidenceMap
     private static readonly IReadOnlyList<string> CacheObservabilitySources =
         [EvidencePostureVocabulary.SourceIds.FindingsCacheObservability];
 
+    private static readonly IReadOnlyList<string> LayerSourceDriftSources =
+        [EvidencePostureVocabulary.SourceIds.FindingsLayerSourceDrift];
+
     private static readonly IReadOnlyList<string> ReleaseDivergenceSources =
     [
         EvidencePostureVocabulary.SourceIds.FindingsControlPlane,
@@ -92,6 +95,7 @@ internal static class OpsFindingEvidenceMap
         OpsFindingsService.RuleCachePurgeFailed => CacheObservabilitySources,
         OpsFindingsService.RuleCacheVariantExplosion => CacheObservabilitySources,
         OpsFindingsService.RuleCacheSecurityViolation => CacheObservabilitySources,
+        OpsFindingsService.RuleLayerSourceDrift => LayerSourceDriftSources,
         _ => [EvidencePostureVocabulary.SourceIds.Findings],
     };
 

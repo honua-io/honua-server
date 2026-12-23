@@ -87,6 +87,8 @@ internal sealed class OpsFindingsExtendedSignals
 
     public IOpsExternalEventStore? ExternalEventStore { get; init; }
 
+    public ILayerSourceDriftProbe? LayerSourceDriftProbe { get; init; }
+
     public OpsFindingsCollectionLedger? CollectionLedger { get; init; }
 
     public TimeProvider? TimeProvider { get; init; }

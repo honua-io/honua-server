@@ -69,7 +69,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             return new AuditChainGapAttestationOutcome
             {
                 Status = AuditChainGapAttestationStatus.KeyNotConfigured,
-                Detail = "AuditLog:ChainVerification:Key is not configured; activate the chain key before attesting a gap.",
+                Detail = "AuditLog:ChainVerification:Key is not configured; configure the chain key before rolling updates and activate it before attesting a gap.",
             };
         }
 

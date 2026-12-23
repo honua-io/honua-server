@@ -4,21 +4,26 @@
 using Amazon;
 using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsHeartbeatPublisher, IDisposable
+internal sealed class AwsOpsHeartbeatPublisher(
+    IAmazonCloudWatch client,
+    IAlertDeliveryHealthTracker? alertDeliveryHealth = null) : IOpsHeartbeatPublisher, IDisposable
 {
     private const string MetricNamespace = "Honua/Operations";
-    private const int MaxDatumsPerRequest = 8;
+    private const int MaxDatumsPerRequest = 11;
 
     public async Task PublishAsync(string stackName, CancellationToken cancellationToken)
     {
-        var timestamp = DateTime.UtcNow;
-        var dimensions = BuildDimensions(stackName);
-        await SendAsync([CreateHeartbeatDatum(dimensions, timestamp)], cancellationToken).ConfigureAwait(false);
+        var envelope = new MetricEnvelope(BuildDimensions(stackName), DateTime.UtcNow);
+        var datums = new List<MetricDatum>(4) { CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp) };
+        AppendAlertDeliveryTrackerDatums(datums, envelope);
+
+        await SendAsync(datums, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task PublishAsync(
@@ -32,10 +37,24 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
         var datums = new List<MetricDatum>(MaxDatumsPerRequest);
         AppendReadinessDatums(datums, metrics, envelope);
         AppendAlertDatums(datums, metrics, envelope);
+        AppendAlertDeliveryTrackerDatums(datums, envelope);
         AppendJobDatums(datums, metrics, envelope);
         AppendSelfCheckDatum(datums, metrics, envelope);
 
         await SendAsync(datums, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void AppendAlertDeliveryTrackerDatums(List<MetricDatum> datums, MetricEnvelope envelope)
+    {
+        if (alertDeliveryHealth is null)
+        {
+            return;
+        }
+
+        var snapshot = alertDeliveryHealth.GetSnapshot();
+        datums.Add(BuildCountDatum("AlertDeliveryDegradedChannels", snapshot.DegradedChannelCount, envelope));
+        datums.Add(BuildCountDatum("AlertDeliveryUnhealthyChannels", snapshot.UnhealthyChannelCount, envelope));
+        datums.Add(BuildCountDatum("AlertDeliveryRecentFailures", snapshot.RecentFailureCount, envelope));
     }
 
     private static void AppendReadinessDatums(
@@ -48,25 +67,11 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
             datums.Add(CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp));
         }
 
-        datums.Add(new MetricDatum
-        {
-            MetricName = "ReadinessHealthy",
-            Dimensions = envelope.Dimensions,
-            Value = metrics.ReadinessHealthy ? 1 : 0,
-            Unit = StandardUnit.Count,
-            Timestamp = envelope.Timestamp,
-        });
+        datums.Add(BuildCountDatum("ReadinessHealthy", metrics.ReadinessHealthy ? 1 : 0, envelope));
 
         if (metrics.MigrationFailed is { } migrationFailed)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "MigrationFailed",
-                Dimensions = envelope.Dimensions,
-                Value = migrationFailed ? 1 : 0,
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("MigrationFailed", migrationFailed ? 1 : 0, envelope));
         }
     }
 
@@ -77,26 +82,12 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
     {
         if (metrics.AlertDeliveryDegraded is { } alertDeliveryDegraded)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "AlertDeliveryDegraded",
-                Dimensions = envelope.Dimensions,
-                Value = alertDeliveryDegraded ? 1 : 0,
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("AlertDeliveryDegraded", alertDeliveryDegraded ? 1 : 0, envelope));
         }
 
         if (metrics.AlertDeliveryFailedCount is { } alertDeliveryFailedCount)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "AlertDeliveryFailedCount",
-                Dimensions = envelope.Dimensions,
-                Value = Math.Max(0, alertDeliveryFailedCount),
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("AlertDeliveryFailedCount", Math.Max(0, alertDeliveryFailedCount), envelope));
         }
     }
 
@@ -107,26 +98,12 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
     {
         if (metrics.FailedJobsCount is { } failedJobsCount)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "FailedJobsCount",
-                Dimensions = envelope.Dimensions,
-                Value = Math.Max(0, failedJobsCount),
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("FailedJobsCount", Math.Max(0, failedJobsCount), envelope));
         }
 
         if (metrics.QueueBacklogDepth is { } queueBacklogDepth)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "QueueBacklogDepth",
-                Dimensions = envelope.Dimensions,
-                Value = Math.Max(0, queueBacklogDepth),
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("QueueBacklogDepth", Math.Max(0, queueBacklogDepth), envelope));
         }
     }
 
@@ -137,14 +114,7 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
     {
         if (metrics.SelfCheckFailures is { } selfCheckFailures)
         {
-            datums.Add(new MetricDatum
-            {
-                MetricName = "SelfCheckFailures",
-                Dimensions = envelope.Dimensions,
-                Value = Math.Max(0, selfCheckFailures),
-                Unit = StandardUnit.Count,
-                Timestamp = envelope.Timestamp,
-            });
+            datums.Add(BuildCountDatum("SelfCheckFailures", Math.Max(0, selfCheckFailures), envelope));
         }
     }
 
@@ -161,20 +131,23 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
         => [new Dimension { Name = "StackName", Value = stackName }];
 
     private static MetricDatum CreateHeartbeatDatum(List<Dimension> dimensions, DateTime timestamp)
+        => BuildCountDatum("Heartbeat", 1, new MetricEnvelope(dimensions, timestamp));
+
+    private static MetricDatum BuildCountDatum(string metricName, double value, MetricEnvelope envelope)
         => new()
         {
-            MetricName = "Heartbeat",
-            Dimensions = dimensions,
-            Value = 1,
+            MetricName = metricName,
+            Dimensions = envelope.Dimensions,
+            Value = value,
             Unit = StandardUnit.Count,
-            Timestamp = timestamp,
+            Timestamp = envelope.Timestamp,
         };
 
     public void Dispose() => client.Dispose();
 
     internal static void Register(IServiceCollection services, string? region)
     {
-        services.AddSingleton<IOpsHeartbeatPublisher>(_ =>
+        services.AddSingleton<IOpsHeartbeatPublisher>(provider =>
         {
             var config = new AmazonCloudWatchConfig { Timeout = TimeSpan.FromSeconds(10), MaxErrorRetry = 0 };
             if (!string.IsNullOrWhiteSpace(region))
@@ -182,7 +155,9 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
                 config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
             }
 
-            return new AwsOpsHeartbeatPublisher(new AmazonCloudWatchClient(config));
+            return new AwsOpsHeartbeatPublisher(
+                new AmazonCloudWatchClient(config),
+                provider.GetService<IAlertDeliveryHealthTracker>());
         });
     }
 }

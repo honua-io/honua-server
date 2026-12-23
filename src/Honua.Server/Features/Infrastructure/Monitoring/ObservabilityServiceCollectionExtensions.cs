@@ -101,6 +101,10 @@ internal static class ObservabilityServiceCollectionExtensions
             CatalogActivationWatches = sp.GetService<Honua.Core.Features.Metadata.Abstractions.ICatalogActivationWatchStore>(),
             RollupStore = sp.GetService<IOpsHealthRollupStore>(),
             ExternalEventStore = sp.GetService<IOpsExternalEventStore>(),
+            LayerSourceDriftProbe = sp.GetService<Honua.Server.Features.Admin.Services.LayerValidationService>() is { } validation
+                && sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>() is { } graph
+                ? new LayerValidationSourceDriftProbe(graph, validation)
+                : null,
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
