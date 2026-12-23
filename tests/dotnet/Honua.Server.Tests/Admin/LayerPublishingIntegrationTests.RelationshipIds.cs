@@ -91,7 +91,7 @@ public sealed partial class LayerPublishingIntegrationTests
     {
         Id = $"same-{field}",
         Name = $"Same {field}",
-        RelatedStorageLayerId = _layerId,
+        RelatedStorageLayerId = _layerId!.Value,
         Role = "origin",
         Cardinality = "one-to-many",
         OriginField = field,

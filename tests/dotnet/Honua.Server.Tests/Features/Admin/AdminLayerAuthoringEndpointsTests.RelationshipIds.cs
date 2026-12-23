@@ -251,12 +251,12 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         using var client = _fixture.CreateAdminClient();
         foreach (var layer in new[] { 0, 1 })
         {
-            using var stored = await PutRelationshipAsync(client, layer, PairedRelationship(layer, "one-to-many"));
+            using var stored = await PutRelationshipAsync(client, layer, new PairSide(layer).ToUpdate());
             stored.Be200Ok();
         }
 
         using (var edited = await PutRelationshipAsync(
-            client, editedLayer, PairedRelationship(editedLayer, "one-to-one", ownField: "category")))
+            client, editedLayer, (new PairSide(editedLayer) with { OwnField = "category", Cardinality = "one-to-one" }).ToUpdate()))
         {
             edited.Be200Ok();
         }
@@ -282,12 +282,12 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         foreach (var layer in new[] { 0, 1 })
         {
             using var stored = await PutRelationshipAsync(client, layer,
-                PairedRelationship(layer, "one-to-many"), PairedRelationship(layer, "one-to-many", geoServicesId: 8));
+                new PairSide(layer).ToUpdate(), new PairSide(layer, 8).ToUpdate());
             stored.Be200Ok();
         }
 
         using var edited = await PutRelationshipAsync(client, 0,
-            PairedRelationship(0, "one-to-many", ownField: "category"), PairedRelationship(0, "one-to-many", geoServicesId: 8));
+            (new PairSide(0) with { OwnField = "category" }).ToUpdate(), new PairSide(0, 8).ToUpdate());
 
         edited.Be200Ok();
         _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById["res-layer-1"].Relationships
@@ -295,18 +295,85 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
             .Should().Equal((7, "category"), (8, "objectid"));
     }
 
-    private static LayerRelationshipUpdateItem PairedRelationship(
-        int layer, string cardinality, string ownField = "objectid", int geoServicesId = 7) => new()
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    public async Task PutRelationships_SwappingTheIdsOfTwoPairs_SwapsThemOnTheOtherLayer()
     {
-        Id = $"side-{layer}-{geoServicesId}",
-        Name = $"From layer {layer}",
-        RelatedStorageLayerId = 1 - layer,
-        OriginField = ownField,
-        DestinationField = "objectid",
-        Role = layer == 0 ? "origin" : "destination",
-        Cardinality = cardinality,
-        GeoServicesRelationshipId = geoServicesId,
-    };
+        PrepareRelationshipBatchGraph();
+        using var client = _fixture.CreateAdminClient();
+        foreach (var layer in new[] { 0, 1 })
+        {
+            using var stored = await PutRelationshipAsync(client, layer,
+                new PairSide(layer).ToUpdate(), new PairSide(layer, 8).ToUpdate());
+            stored.Be200Ok();
+        }
+
+        using var edited = await PutRelationshipAsync(client, 0,
+            (new PairSide(0) with { GeoServicesId = 8 }).ToUpdate(),
+            (new PairSide(0, 8) with { GeoServicesId = 7 }).ToUpdate());
+
+        edited.Be200Ok();
+        _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById["res-layer-1"].Relationships
+            .Select(relationship => (relationship.Id, relationship.GeoServicesRelationshipId))
+            .Should().Equal(("side-1-7", 8), ("side-1-8", 7));
+        await AssertServiceListsRelationshipsAsync(client, 2);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    public async Task PutRelationships_OtherLayerUsesTheOldIdTwice_ChangesOnlyTheEditedLayer()
+    {
+        PrepareRelationshipBatchGraph();
+        using var client = _fixture.CreateAdminClient();
+        foreach (var layer in new[] { 0, 1 })
+        {
+            using var stored = await PutRelationshipAsync(client, layer,
+                new PairSide(layer).ToUpdate(), new PairSide(layer, 8).ToUpdate());
+            stored.Be200Ok();
+        }
+
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetRelationshipBatchGraph(graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-1"
+                ? resource with
+                {
+                    Relationships = [.. resource.Relationships.Select(static relationship => relationship with { GeoServicesRelationshipId = 7 })]
+                }
+                : resource)]
+        });
+
+        using var edited = await PutRelationshipAsync(client, 0,
+            (new PairSide(0) with { GeoServicesId = 5 }).ToUpdate(),
+            new PairSide(0, 8).ToUpdate());
+
+        edited.Be200Ok();
+        _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById["res-layer-1"].Relationships
+            .Select(static relationship => relationship.GeoServicesRelationshipId).Should().Equal(7, 7);
+    }
+
+    private sealed record PairSide(int Layer, int PairNumber = 7)
+    {
+        public string OwnField { get; init; } = "objectid";
+
+        public string Cardinality { get; init; } = "one-to-many";
+
+        public int GeoServicesId { get; init; } = PairNumber;
+
+        public LayerRelationshipUpdateItem ToUpdate() => new()
+        {
+            Id = $"side-{Layer}-{PairNumber}",
+            Name = $"From layer {Layer}",
+            RelatedStorageLayerId = 1 - Layer,
+            OriginField = OwnField,
+            DestinationField = "objectid",
+            Role = Layer == 0 ? "origin" : "destination",
+            Cardinality = Cardinality,
+            GeoServicesRelationshipId = GeoServicesId,
+        };
+    }
 
     // Layers 0 and 1 both hold relationship id 0, as a graph saved before the ids were checked can.
     private async Task StoreSharedRelationshipIdAsync(HttpClient client)
