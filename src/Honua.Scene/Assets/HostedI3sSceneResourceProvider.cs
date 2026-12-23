@@ -1,17 +1,20 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Scene.Conversion;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Scene.Assets;
 
-internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) : II3sSceneResourceProvider, IDisposable
+internal sealed partial class HostedI3sSceneResourceProvider(
+    TimeProvider timeProvider,
+    ILogger<HostedI3sSceneResourceProvider> logger) : II3sSceneResourceProvider, IDisposable
 {
-    private const long ByteBudget = 64 * 1024 * 1024;
-    private const int VertexBudget = 500_000;
+    private const string UnreadableReason = "Its published files could not be read. The server log has the cause.";
     // 3D Tiles SSE = geometricError * focalLength / distance. At 16 pixels,
     // the enclosing sphere projects to pi * (radius * 16 / error)^2 pixels².
     private const double ServingScreenSpaceError = 16;
@@ -19,12 +22,12 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
     private readonly Dictionary<string, ResourceFlight> _flights = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
 
-    public async Task<I3sSceneResources?> GetResourcesAsync(SceneDataset scene, CancellationToken cancellationToken)
+    public async Task<I3sSceneAvailability> GetResourcesAsync(SceneDataset scene, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = scene.AssetRoot + "\n" + scene.TilesetFileName;
         var policy = scene.CachePolicy ?? SceneCachePolicy.Default;
-        if (TryGetCurrent(scene, key, policy) is { } cached) { return cached; }
+        if (TryGetCurrent(scene, key, policy) is { } cached) { return I3sSceneAvailability.Available(cached); }
         ResourceFlight flight;
         lock (_cacheGate)
         {
@@ -40,17 +43,17 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
         {
             await flight.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             acquired = true;
-            if (TryGetCurrent(scene, key, policy) is { } current) { return current; }
+            if (TryGetCurrent(scene, key, policy) is { } current) { return I3sSceneAvailability.Available(current); }
 
             lock (_cacheGate) { _cache.Remove(key); }
             var builder = new ResourceBuilder(scene, cancellationToken);
             var resources = await builder.BuildAsync().ConfigureAwait(false);
-            if (!policy.NoStore && policy.MaxAgeSeconds > 0 && resources.ByteSize <= ByteBudget)
+            if (!policy.NoStore && policy.MaxAgeSeconds > 0 && resources.ByteSize <= I3sServingLimits.MaxSceneBytes)
             {
                 var created = timeProvider.GetUtcNow();
                 lock (_cacheGate)
                 {
-                    while (_cache.Count >= 16 || _cache.Values.Sum(entry => entry.Resources.ByteSize) + resources.ByteSize > ByteBudget)
+                    while (_cache.Count >= 16 || _cache.Values.Sum(entry => entry.Resources.ByteSize) + resources.ByteSize > I3sServingLimits.MaxSceneBytes)
                     {
                         var oldest = _cache.MinBy(entry => entry.Value.Created).Key;
                         _cache.Remove(oldest);
@@ -59,14 +62,16 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
                 }
             }
 
-            return resources;
+            return I3sSceneAvailability.Available(resources);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or ArgumentException or FormatException or InvalidOperationException or KeyNotFoundException or OverflowException or IndexOutOfRangeException)
         {
             // Malformed or unsupported source assets are unavailable as a whole;
             // descriptors must never advertise invented or partially decoded resources.
-            return null;
+            // Only the reader's own refusals are written for clients; other messages can name server paths.
+            Log.Unavailable(logger, scene.Id, exception);
+            return I3sSceneAvailability.Unavailable(exception is InvalidDataException ? exception.Message : UnreadableReason);
         }
         finally
         {
@@ -101,6 +106,12 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         { return null; }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(EventId = 8467, Level = LogLevel.Warning, Message = "Scene {SceneId} cannot be served as I3S.")]
+        public static partial void Unavailable(ILogger logger, string sceneId, Exception exception);
     }
 
     private sealed class ResourceFlight
@@ -143,7 +154,7 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
                     if (group.Any(feature => feature.Attributes.Count != first.Attributes.Count
                         || feature.Attributes.Any(pair => !first.Attributes.TryGetValue(pair.Key, out var value) || !SameScalar(value, pair.Value))))
                     {
-                        throw new InvalidDataException("A feature identity has inconsistent persisted attributes.");
+                        throw new InvalidDataException("Two features in different tiles have the same identifier; publish the layer's object id with the tiles.");
                     }
 
                     return first;
@@ -180,9 +191,10 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
                 I3sPersistedResourceEncoder.Statistics(features, attributes),
                 new(all.Min(p => p.Longitude), all.Min(p => p.Latitude), all.Max(p => p.Longitude), all.Max(p => p.Latitude), all.Min(p => p.Height), all.Max(p => p.Height)),
                 _assets.ToArray());
-            if (result.ByteSize > ByteBudget || !result.Assets.All(asset => IsCurrent(scene, asset)))
+            if (result.ByteSize > I3sServingLimits.MaxSceneBytes) { throw SceneBytesExceeded(); }
+            if (!result.Assets.All(asset => IsCurrent(scene, asset)))
             {
-                throw new InvalidDataException("Scene revision changed or exceeds the derived resource budget.");
+                throw new InvalidDataException("The scene's files changed while they were read.");
             }
 
             if (resources.ContainsKey(0))
@@ -190,7 +202,7 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
                 return result;
             }
 
-            var remainingBytes = ByteBudget - result.ByteSize;
+            var remainingBytes = I3sServingLimits.MaxSceneBytes - result.ByteSize;
             // A legacy root geometry response has one mesh, with no LOD traversal.
             // Select the first available mesh on each branch to avoid overlaying replacement LODs.
             var rootMeshes = CollectCoarsestMeshes(0).ToArray();
@@ -267,7 +279,7 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
         private void Walk(JsonElement tile, double[] parentTransform, string directory, string? upAxis, int? parent, int depth, bool root = false, string inheritedRefine = "REPLACE")
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (depth > 128 || _nodes.Count >= 4096) { throw new InvalidDataException("Tileset exceeds the serving node budget."); }
+            if (depth > 128) { throw new InvalidDataException("The tileset nests more than 128 levels deep."); }
             var transform = SceneAffineTransform.Multiply(parentTransform, SceneAffineTransform.Read(tile, "transform"));
             var error = tile.TryGetProperty("geometricError", out var encodedError) ? encodedError.GetDouble() : 0;
             if (!double.IsFinite(error) || error < 0) { throw new InvalidDataException("Invalid geometric error."); }
@@ -333,7 +345,12 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
                     foreach (var mesh in decoded)
                     {
                         _vertices = checked(_vertices + mesh.Triangles.Count * 3);
-                        if (_vertices > VertexBudget) { throw new InvalidDataException("Scene exceeds the serving vertex budget."); }
+                        if (_vertices > I3sServingLimits.MaxSceneVertices)
+                        {
+                            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                                $"Its tiles hold more than {I3sServingLimits.MaxSceneVertices:N0} triangle vertices."));
+                        }
+
                     }
 
                     meshes.AddRange(decoded);
@@ -343,7 +360,12 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
 
         private int Add(int? parent, double threshold, SceneDecodedMesh? mesh)
         {
-            if (_nodes.Count >= 4096) { throw new InvalidDataException("Scene exceeds the serving node budget."); }
+            if (_nodes.Count >= I3sServingLimits.MaxSceneNodes)
+            {
+                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                    $"Its tileset holds more than {I3sServingLimits.MaxSceneNodes:N0} nodes."));
+            }
+
             var index = _nodes.Count;
             _nodes.Add(new(new() { Index = index, ParentIndex = parent, Children = new List<int>() }, mesh, threshold));
             if (parent is { } parentIndex) { ((List<int>)_nodes[parentIndex].Entry.Children!).Add(index); }
@@ -421,21 +443,24 @@ internal sealed class HostedI3sSceneResourceProvider(TimeProvider timeProvider) 
 
         private ResolvedSceneAsset Resolve(string path)
         {
-            if (!SceneAssetResolver.TryResolve(scene, path, out var asset, out _) || asset.File.Length > ByteBudget - _readBytes)
-            { throw new InvalidDataException("Source asset is unavailable or exceeds the serving byte budget."); }
+            if (!SceneAssetResolver.TryResolve(scene, path, out var asset, out _)) { throw new InvalidDataException("A file its tileset names is missing."); }
+            if (asset.File.Length > I3sServingLimits.MaxSceneBytes - _readBytes) { throw SceneBytesExceeded(); }
             return asset;
         }
 
         private byte[] Allocate(long length)
         {
-            if (length < 0 || length > ByteBudget - _readBytes) { throw new InvalidDataException("Source asset exceeds the serving byte budget."); }
+            if (length < 0 || length > I3sServingLimits.MaxSceneBytes - _readBytes) { throw SceneBytesExceeded(); }
             return new byte[checked((int)length)];
         }
+
+        private static InvalidDataException SceneBytesExceeded()
+            => new(string.Create(CultureInfo.InvariantCulture, $"It needs more than {I3sServingLimits.MaxSceneMebibytes} MiB."));
 
         private void Record(ResolvedSceneAsset asset, int bytes)
         {
             _readBytes = checked(_readBytes + bytes);
-            if (_readBytes > ByteBudget || bytes != asset.File.Length) { throw new InvalidDataException("Source asset changed while reading."); }
+            if (_readBytes > I3sServingLimits.MaxSceneBytes || bytes != asset.File.Length) { throw new InvalidDataException("Source asset changed while reading."); }
             _assets.Add(new(asset.File.FullName, asset.File.Length, asset.File.LastWriteTimeUtc));
         }
 

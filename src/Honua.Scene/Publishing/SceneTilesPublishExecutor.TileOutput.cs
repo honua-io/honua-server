@@ -2,15 +2,21 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
+using Honua.Scene.Assets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Infrastructure.Scene;
 
 internal sealed partial class SceneTilesPublishExecutor
 {
     private const string TilesetFileName = "tileset.json";
+
+    private const string I3sCapabilityKey = "serve.i3s-scene";
 
     private const string SingleTileFileName = "tile_0000.glb";
 
@@ -119,12 +125,43 @@ internal sealed partial class SceneTilesPublishExecutor
         };
     }
 
-    // Small and medium datasets keep the byte-stable single-tile layout; the quadtree LOD layout starts once a
-    // dataset crosses the configured threshold.
+    // Small and medium datasets keep the byte-stable single-tile layout. The quadtree LOD layout starts once a
+    // dataset crosses the configured threshold, or once its polygons would not fit the one mesh I3S can serve.
     private static Task<int> WriteTilesAsync(SceneTileOutput output, CancellationToken cancellationToken)
-        => output.Features.Count >= output.ServerOptions.LodFeatureThreshold
+        => output.Features.Count >= output.ServerOptions.LodFeatureThreshold || ExceedsI3sMesh(output)
             ? WriteLodTilesetAsync(output, cancellationToken)
             : WriteSingleTileAsync(output, cancellationToken);
+
+    private static bool ExceedsI3sMesh(SceneTileOutput output)
+        => output.Features[0].Geometry.Kind == SceneGeometryKind.Polygon
+            && output.Features.Sum(feature => SceneOutputProjection.VertexCount(feature, output.Rendering.Extrusion))
+                > I3sServingLimits.MaxMeshVertices;
+
+    // Reads the staged tiles the way the I3S routes will, so the publisher learns now what those routes would answer.
+    private async Task WarnWhenI3sCannotServeAsync(SceneTileOutput output, string sceneId, CancellationToken cancellationToken)
+    {
+        if (_services.GetService<II3sSceneResourceProvider>() is not { } i3s
+            || _services.GetService<IConfiguration>() is not { } configuration
+            || !CapabilityFlagOptions.IsExperimentalEnabled(configuration, I3sCapabilityKey))
+        {
+            return;
+        }
+
+        var availability = await i3s.GetResourcesAsync(
+            new SceneDataset
+            {
+                Id = sceneId,
+                Name = sceneId,
+                AssetRoot = output.StagingDirectory,
+                TilesetFileName = TilesetFileName,
+                CachePolicy = new SceneCachePolicy(MaxAgeSeconds: 0, NoStore: true)
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (availability.UnavailableNotice is { } notice)
+        {
+            output.Warnings.Add(notice);
+        }
+    }
 
     private static async Task<int> WriteSingleTileAsync(SceneTileOutput output, CancellationToken cancellationToken)
     {

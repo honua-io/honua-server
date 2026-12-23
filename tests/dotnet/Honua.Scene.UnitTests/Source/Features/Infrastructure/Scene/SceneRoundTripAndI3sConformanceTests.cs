@@ -35,7 +35,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             OutputRoot = _outputRoot,
             GeneratorTag = "honua-roundtrip/1.0",
         });
-        _i3sProvider = new HostedI3sSceneResourceProvider(TimeProvider.System);
+        _i3sProvider = new HostedI3sSceneResourceProvider(TimeProvider.System, NullLogger<HostedI3sSceneResourceProvider>.Instance);
     }
 
     public void Dispose()
@@ -61,7 +61,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         SceneAssetResolver.TryResolve(scene, "tileset.json", out var tilesetAsset, out _).Should().BeTrue();
         tilesetAsset.File.Length.Should().BeGreaterThan(0);
 
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
     }
@@ -171,7 +171,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         var outcome = await executor.RunDirectAsync(intent, CancellationToken.None);
         var scene = ToSceneDataset(outcome.Result.SceneId, outcome.Result.AssetRoot);
 
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
         resources!.Extent.ZMax.Should().BeApproximately(45.0, 0.5);
@@ -191,7 +191,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             CancellationToken.None);
 
         var scene = ToSceneDataset(outcome.SceneId, outcome.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
         resources!.Extent.XMin.Should().BeApproximately(-157.8581, 0.01);
@@ -224,7 +224,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         await File.WriteAllTextAsync(tilesetPath, tileset.ToJsonString());
 
         var scene = ToSceneDataset(outcome.SceneId, outcome.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
 
         resources.Should().NotBeNull();
         resources!.Nodes.Values.Count(node => node.Geometry is not null).Should().Be(2);
@@ -266,7 +266,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             CancellationToken.None);
 
         var scene = ToSceneDataset(imported.SceneId, imported.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
     }
@@ -352,7 +352,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             new SceneTilesetArchiveImportRequest(archiveBytes, SceneId: "uri-archive"),
             CancellationToken.None);
 
-        var resources = await _i3sProvider.GetResourcesAsync(ToSceneDataset(imported.SceneId, imported.AssetRoot), CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(ToSceneDataset(imported.SceneId, imported.AssetRoot), CancellationToken.None)).Resources;
         resources.Should().NotBeNull("valid relative content URIs with query, fragment, dot, or parent segments accepted by import must resolve for I3S");
         AssertValidI3sRootGeometry(resources!);
     }
@@ -403,8 +403,23 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             """;
         await File.WriteAllTextAsync(Path.Join(sceneDir, "tileset.json"), tilesetJson);
 
-        var resources = await _i3sProvider.GetResourcesAsync(ToSceneDataset("unsafe", sceneDir), CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(ToSceneDataset("unsafe", sceneDir), CancellationToken.None)).Resources;
         resources.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task PointTileContent_IsReportedAsTheReasonI3sHasNoResources()
+    {
+        var sceneDir = Path.Join(_outputRoot, "points");
+        Directory.CreateDirectory(sceneDir);
+        await File.WriteAllBytesAsync(Path.Join(sceneDir, "0.pnts"), "pnts\u0001"u8.ToArray());
+        await File.WriteAllTextAsync(Path.Join(sceneDir, "tileset.json"),
+            """{"asset":{"version":"1.0"},"geometricError":0,"root":{"geometricError":0,"refine":"ADD","content":{"uri":"0.pnts"}}}""");
+
+        var availability = await _i3sProvider.GetResourcesAsync(ToSceneDataset("points", sceneDir), CancellationToken.None);
+
+        availability.Resources.Should().BeNull();
+        availability.UnavailableReason.Should().Contain("point or line geometry");
     }
 
     private static SceneDataset ToSceneDataset(string sceneId, string assetRoot) => new()
