@@ -179,6 +179,8 @@ Not covered:
 
 - **gRPC.** The proxy speaks HTTP/1.1, and gRPC needs HTTP/2, so no fault reaches the gRPC transport. W02 and W03 and the
   fault cases of R03, R11, R13 and R14 need an HTTP/2 proxy before they can run there.
+- **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
+  builds links when `Public__BaseUrl` has a path.
 - **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
 - **A closed port.** `refuse` accepts the connection and resets it.
 
