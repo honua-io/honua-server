@@ -28,7 +28,7 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
     public const int FilteredIndex = 41;
     private const string FilteredSuffix = "-filtered";
 
-    public WebAppFixture App { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
+    public WebAppFixture App { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).WithTestAuthorization();
 
     public long AllRows { get; private set; }
 
@@ -315,6 +315,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
             using var served = await owner.GetAsync(url);
             served.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, await served.Content.ReadAsStringAsync());
 
+            using var primary = await visitor.GetAsync("/ogc/features/collections/pub-layer-0/items");
+            primary.StatusCode.Should().Be(System.Net.HttpStatusCode.Unauthorized, "the visitor may not read the primary layer");
             using var refused = await visitor.GetAsync(url);
             using var named = await visitor.GetAsync("/ogc/features/collections/pub-layer-0-filtered/items?limit=1000");
 
