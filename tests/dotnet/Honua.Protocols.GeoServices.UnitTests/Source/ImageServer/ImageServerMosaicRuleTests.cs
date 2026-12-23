@@ -266,4 +266,23 @@ public class ImageServerMosaicRuleTests
         notImplemented.Should().BeFalse();
         rule.Method.Should().Be(MosaicMethod.None);
     }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Operation(Operations.Export)]
+    [InlineData("OBJECTID", "5")]
+    [InlineData("BandCount", "3.5")]
+    [InlineData("AcquisitionDate", "1704067200000")]
+    [InlineData("OBJECTID", "true")]
+    public void TryParse_ByAttributeNonStringSortValue_ClassifiesAsUnsupported(string sortField, string sortValueJson)
+    {
+        var ok = ImageServerMosaicRule.TryParse(
+            $"{{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"{sortField}\",\"sortValue\":{sortValueJson}}}",
+            out var rule, out _, out _);
+
+        ok.Should().BeTrue();
+        rule.Method.Should().Be(MosaicMethod.Unsupported);
+        rule.ToAttributeSort().Should().BeNull();
+    }
 }

@@ -427,7 +427,7 @@ internal sealed partial class ExecutionJobReconciler(
             return null;
         }
 
-        IReadOnlyList<string> retainedArtifacts = [];
+        IReadOnlyList<string> retainedArtifacts = job.CommittedEffectReferences;
         foreach (var guard in _retryGuards)
         {
             var decision = guard.EvaluateRetry(job);

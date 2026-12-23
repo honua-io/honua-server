@@ -494,12 +494,12 @@ internal sealed partial class Wfs20Handler
         var primaryKeyField = resource.FindPrimaryIdField();
         var isGeometry = geometryField is not null &&
                          geometryField.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase);
-        var isFeatureId = primaryKeyField is not null &&
-                          primaryKeyField.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase) ||
-                          resolvedName.Equals("objectid", StringComparison.OrdinalIgnoreCase);
         var field = resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography) &&
             candidate.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase));
+        var isFeatureId = (primaryKeyField is not null &&
+                           primaryKeyField.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase)) ||
+                          (field is null && resolvedName.Equals("objectid", StringComparison.OrdinalIgnoreCase));
 
         return new ValueReferenceResolution(valueReference, resolvedName, isGeometry, isFeatureId, field)
         {

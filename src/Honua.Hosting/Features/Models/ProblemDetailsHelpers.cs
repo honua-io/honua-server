@@ -11,7 +11,7 @@ internal static class ProblemDetailsHelpers
 {
     internal const string ContentType = "application/problem+json";
     private const string OgcType = "about:blank";
-    private const string AdminType = "https://honua.io/problems/admin";
+    internal const string AdminType = "https://honua.io/problems/admin";
     private const string ValidationType = "https://honua.io/problems/validation";
 
     public static IResult CreateOgcProblem(HttpContext context, int statusCode, string detail)

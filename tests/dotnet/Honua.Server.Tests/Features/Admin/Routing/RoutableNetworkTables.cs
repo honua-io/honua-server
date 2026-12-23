@@ -13,20 +13,20 @@ internal sealed record RoutableNetworkTables(string EdgeTable, string VertexTabl
         return new RoutableNetworkTables($"public.edges_{suffix}", $"public.vertices_{suffix}");
     }
 
-    public static async Task<RoutableNetworkTables> CreateAsync(WebAppFixture fixture, string datasetId)
+    public static async Task<RoutableNetworkTables> CreateAsync(WebAppFixture fixture, string datasetId, int srid = 4326)
     {
         var tables = ForDataset(datasetId);
         await ExecuteAsync(
             fixture,
             $"""
-            CREATE TABLE {tables.VertexTable} (id bigint PRIMARY KEY, the_geom geometry(Point, 4326));
+            CREATE TABLE {tables.VertexTable} (id bigint PRIMARY KEY, the_geom geometry(Point, {srid}));
             CREATE TABLE {tables.EdgeTable} (
                 gid bigint PRIMARY KEY,
                 source bigint,
                 target bigint,
                 cost double precision,
                 reverse_cost double precision,
-                the_geom geometry(Geometry, 4326));
+                the_geom geometry(Geometry, {srid}));
             """);
         return tables;
     }

@@ -26,7 +26,7 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
 
-        var mode = TemplateBuildHelpers.FirstArtifactMetadata(package, "mode") ?? "hex";
+        var mode = TemplateBuildHelpers.FirstArtifactMetadata(package, "mode") ?? "Not recorded";
         var cellSize = TemplateBuildHelpers.TryGetMetadataDouble(package, "cellSizeMeters")
             ?? TemplateBuildHelpers.TryGetMetadataDouble(package, "cellSize");
         var binCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "binCount");

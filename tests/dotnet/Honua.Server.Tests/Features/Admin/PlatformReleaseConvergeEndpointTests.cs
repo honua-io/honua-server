@@ -129,6 +129,29 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/platform-release/converge")]
+    public async Task Converge_AfterFailedDeploy_CreatesNewOperationAndFoldsRetriesWhileActive()
+    {
+        _ladder.Tier = GuardrailTier.DirectExecute;
+        SeedSucceededDeploy("srv-divergent", "ghcr.io/honua/server:2026.06.0");
+
+        var firstOperationId = await ConvergeAndReadTargetOperationId("srv-divergent");
+        firstOperationId.Should().NotBeNullOrWhiteSpace();
+        var failed = await _workflowStore.GetAsync(firstOperationId!);
+        _workflowStore.Seed(failed! with
+        {
+            Status = WorkflowOperationStatus.Failed,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+
+        var retryOperationId = await ConvergeAndReadTargetOperationId("srv-divergent");
+        retryOperationId.Should().NotBeNullOrWhiteSpace().And.NotBe(firstOperationId);
+
+        var repeatedRetryId = await ConvergeAndReadTargetOperationId("srv-divergent");
+        repeatedRetryId.Should().Be(retryOperationId);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/platform-release/converge")]
     public async Task Converge_AfterCompatibleRemoteRollbackWithoutRestore_IsNotBlocked()
     {
         _ladder.Tier = GuardrailTier.DirectExecute;

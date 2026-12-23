@@ -75,22 +75,22 @@ public sealed class AwsS3RangeReaderTests
         using var client = new StubS3Client { ResponseBytes = new byte[12] };
         var reader = new AwsS3RangeReader(client);
 
-        await Assert.ThrowsAsync<InvalidDataException>(
-            () => reader.ReadRangeStreamAsync("bucket", "key", offset: 0, length: 8));
+        await using var stream = await reader.ReadRangeStreamAsync("bucket", "key", offset: 0, length: 8);
+        await Assert.ThrowsAsync<InvalidDataException>(() => stream.CopyToAsync(Stream.Null));
     }
 
     [UnitTest]
-    public async Task ReadRangeStreamAsync_SmallPayloadWithLargeCeiling_ReturnsActualBytesWithoutOverAllocating()
+    public async Task ReadRangeStreamAsync_SmallPayloadWithLargeCeiling_ReturnsActualBytes()
     {
         var payload = new byte[] { 1, 2, 3, 4 };
         using var client = new StubS3Client { ResponseBytes = payload };
         var reader = new AwsS3RangeReader(client);
 
-        using var stream = await reader.ReadRangeStreamAsync("bucket", "key", offset: 0, length: 64 * 1024 * 1024);
-        var memory = Assert.IsType<MemoryStream>(stream);
+        await using var stream = await reader.ReadRangeStreamAsync("bucket", "key", offset: 0, length: 64 * 1024 * 1024);
+        using var copy = new MemoryStream();
+        await stream.CopyToAsync(copy);
 
-        Assert.Equal(payload, memory.ToArray());
-        Assert.True(memory.Capacity < 1024 * 1024, $"Expected small capacity, got {memory.Capacity}.");
+        Assert.Equal(payload, copy.ToArray());
     }
 
     [UnitTest]

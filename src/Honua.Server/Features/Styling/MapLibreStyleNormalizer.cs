@@ -1223,9 +1223,10 @@ internal static class MapLibreStyleNormalizer
             return false;
         }
 
-        for (var i = 3; i < items.Length - 1; i += 2)
+        for (var i = 2; i < items.Length - 1; i += 2)
         {
-            if (!TryValidateExpression(items[i], context, out error))
+            error = ValidateMatchLabel(items[i], context);
+            if (error is not null || !TryValidateExpression(items[i + 1], context, out error))
             {
                 return false;
             }
@@ -1233,6 +1234,22 @@ internal static class MapLibreStyleNormalizer
 
         return TryValidateExpression(items[^1], context, out error);
     }
+
+    private static string? ValidateMatchLabel(JsonElement label, string context)
+    {
+        if (IsMatchLabelScalar(label)
+            || (label.ValueKind == JsonValueKind.Array
+                && label.GetArrayLength() > 0
+                && label.EnumerateArray().All(IsMatchLabelScalar)))
+        {
+            return null;
+        }
+
+        return $"MapLibre expression 'match' labels in {context} must be literal scalars or non-empty arrays of literal scalars.";
+    }
+
+    internal static bool IsMatchLabelScalar(JsonElement element)
+        => element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False;
 
     private static bool TryValidateStepExpression(JsonElement[] items, string context, out string? error)
     {

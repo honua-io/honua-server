@@ -444,6 +444,7 @@ internal sealed partial class DeployWorkflowService
                 ? WorkflowOperationStatus.Submitted : DeterminePersistedStatus(planningResult.Plan),
             Priority = priority,
             CreatedAt = now,
+            SubmittedAt = submitImmediately && planningResult.Plan.IsReadyToSubmit ? now : null,
             UpdatedAt = now,
             CurrentPhase = DeterminePersistedPhase(planningResult.Plan, submitImmediately),
             ErrorMessage = planningResult.Plan.BlockingReasons.Count > 0
@@ -699,6 +700,7 @@ internal sealed partial class DeployWorkflowService
         var preliminary = operation with
         {
             Status = WorkflowOperationStatus.Submitted,
+            SubmittedAt = operation.SubmittedAt ?? DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
             CurrentPhase = backend is ICheckpointedDeployBackend checkpointed && checkpointed.RequiresCheckpoint(operation)
                 ? ICheckpointedDeployBackend.PendingPhase

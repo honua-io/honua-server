@@ -278,6 +278,7 @@ internal static partial class SceneDatasetEndpoints
             Name = name,
             Description = request.Description ?? existing.Description,
             AssetRoot = assetRoot,
+            AssetStoragePrefix = NamesSameDirectory(assetRoot, existing.AssetRoot) ? existing.AssetStoragePrefix : null,
             TilesetFileName = string.IsNullOrWhiteSpace(request.TilesetFileName)
                 ? existing.TilesetFileName
                 : request.TilesetFileName!,
@@ -295,6 +296,11 @@ internal static partial class SceneDatasetEndpoints
         error = string.Empty;
         return true;
     }
+
+    // Published objects describe the directory they were uploaded from. Keeping them for another directory would serve,
+    // and on hydration install, the old tree over the operator's files.
+    private static bool NamesSameDirectory(string left, string right)
+        => string.Equals(Path.TrimEndingDirectorySeparator(left), Path.TrimEndingDirectorySeparator(right), StringComparison.Ordinal);
 
     private static bool TryParseDatasetType(string? value, out SceneDatasetType type, out string error)
     {
@@ -351,7 +357,13 @@ internal static partial class SceneDatasetEndpoints
             return false;
         }
 
-        extent = new SceneExtent(dto.XMin.Value, dto.YMin.Value, dto.XMax.Value, dto.YMax.Value);
+        if (dto.ZMin.HasValue != dto.ZMax.HasValue)
+        {
+            error = "Extent heights require both zMin and zMax.";
+            return false;
+        }
+
+        extent = new SceneExtent(dto.XMin.Value, dto.YMin.Value, dto.XMax.Value, dto.YMax.Value, dto.ZMin, dto.ZMax);
         return true;
     }
 

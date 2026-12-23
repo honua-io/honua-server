@@ -77,7 +77,7 @@ public class OgcMapsRenderingHandlerTests
             NullLogger<OgcMapsRenderingHandler>.Instance);
 
         await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "-158,20,-156,22", Width = 1, Height = 1 },
             CreateGrantContext());
 
@@ -106,7 +106,7 @@ public class OgcMapsRenderingHandlerTests
         var context = CreateGrantContext();
 
         await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "0,0,2,1", Width = 64, Height = 32 },
             context);
 
@@ -127,7 +127,7 @@ public class OgcMapsRenderingHandlerTests
             NullLogger<OgcMapsRenderingHandler>.Instance);
 
         await handler.RenderDatasetMapAsync(
-            [1],
+            [new RequestedMapCollection(1)],
             new OgcMapRequest { Bbox = "-158,20,-156,22", Width = 1, Height = 1 },
             CreateGrantContext());
 
@@ -457,7 +457,7 @@ public class OgcMapsRenderingHandlerTests
 
         var defaultContext = CreateGrantContext();
         await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "-158,20,-156,22", Width = 1, Height = 1 },
             defaultContext);
         defaultContext.Response.Headers["Content-Crs"].ToString()
@@ -467,7 +467,7 @@ public class OgcMapsRenderingHandlerTests
 
         var epsg4326Context = CreateGrantContext();
         await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "-158,20,-156,22", Crs = "EPSG:4326", Width = 1, Height = 1 },
             epsg4326Context);
         epsg4326Context.Response.Headers["Content-Crs"].ToString()
@@ -494,7 +494,7 @@ public class OgcMapsRenderingHandlerTests
         var acceptContext = CreateGrantContext();
         acceptContext.Request.Headers.Accept = "application/xml";
         var notAcceptable = await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "-158,20,-156,22", Width = 1, Height = 1 },
             acceptContext);
         notAcceptable.Should().BeAssignableTo<IStatusCodeHttpResult>()
@@ -503,7 +503,7 @@ public class OgcMapsRenderingHandlerTests
         var badFormatContext = CreateGrantContext();
         badFormatContext.Request.Headers.Accept = "application/xml";
         var badRequest = await handler.RenderCollectionMapAsync(
-            1,
+            new RequestedMapCollection(1),
             new OgcMapRequest { Bbox = "-158,20,-156,22", F = "invalid", Width = 1, Height = 1 },
             badFormatContext);
         badRequest.Should().BeAssignableTo<IStatusCodeHttpResult>()

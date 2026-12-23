@@ -447,8 +447,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
             new DefaultObjectPoolProvider().Create(new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy()),
             resource,
             CreateMapping(settings.SourceBacked),
-            connection: null, connectionEncryptionService: null,
-            rlsFilterSource: settings.Secured ? rls : null, fieldMaskSource: settings.Secured ? masks : null,
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, settings.Secured ? rls : null, settings.Secured ? masks : null),
             preferSerialBoundedSpatialReads: settings.Enabled)
         {
             ForceCustomPlanForPointViewports = settings.ForceCustomPlan

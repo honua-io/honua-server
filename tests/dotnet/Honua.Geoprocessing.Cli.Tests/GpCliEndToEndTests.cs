@@ -694,6 +694,38 @@ public sealed class GpCliEndToEndTests
         }
     }
 
+    [Theory]
+    [InlineData("surface.slope")]
+    [InlineData("raster.clip")]
+    [InlineData("raster.reclassify")]
+    public async Task RunAsync_Plan_BindsRasterInputFileToSourceParameter(string processId)
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"honua-gpcli-raster-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var rasterPath = Path.Join(tempDir, "dem.tif");
+            byte[] payload = [0x49, 0x49, 0x2A, 0x00];
+            await File.WriteAllBytesAsync(rasterPath, payload);
+
+            var args = processId switch
+            {
+                "raster.clip" => new[] { "plan", processId, "--input", rasterPath, "--param", "boundary=AQE=" },
+                "raster.reclassify" => new[] { "plan", processId, "--input", rasterPath, "--param", "remap=0..10:1" },
+                _ => new[] { "plan", processId, "--input", rasterPath },
+            };
+            var (exit, stdout, stderr) = await InvokeAsync(args);
+
+            exit.Should().Be(0, stderr + stdout);
+            stdout.Should().Contain("valid        : yes");
+            stdout.Should().Contain($"- source [Text, optional] = {Convert.ToBase64String(payload)}  (caller)");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static string ResolveGpFixtureRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

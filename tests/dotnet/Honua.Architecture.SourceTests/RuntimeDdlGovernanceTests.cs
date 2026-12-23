@@ -64,11 +64,11 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/PostgresOgcApiFeaturesCollectionSink.cs"] =
                 new(RuntimeDdlCategory.ExternalSinkTarget, 6, "PostgresOgcApiFeaturesCollectionSink owns its destination schema/table and import-scope cleanup. The two CREATE replacement literals select collision-refusing creation after the transactional ownership check; they do not broaden the target scope."),
             ["src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/ExternalPostgisSinkExecutor.cs"] =
-                new(RuntimeDdlCategory.ExternalSinkTarget, 2, "ExternalPostgisSinkExecutor owns the caller-selected external sink table transaction."),
+                new(RuntimeDdlCategory.ExternalSinkTarget, 3, "ExternalPostgisSinkExecutor owns the transaction that creates the caller-selected external sink table and its batch receipts table."),
             ["src/Honua.Io/Features/Export/Writers/GeoPackageExportWriter.cs"] =
                 new(RuntimeDdlCategory.ExportArtifact, 4, "GeoPackageExportWriter owns and disposes the standalone export artifact."),
             ["src/Honua.Routing/Features/Routing/Providers/NetworkTopologyShadowTopologyBuilder.cs"] =
-                new(RuntimeDdlCategory.RoutingShadow, 11, "NetworkTopologyShadowTopologyBuilder owns attempt-scoped shadow tables and failure cleanup."),
+                new(RuntimeDdlCategory.RoutingShadow, 12, "NetworkTopologyShadowTopologyBuilder owns attempt-scoped shadow tables, their indexes (including the geography index that nearest-vertex snapping reads) and failure cleanup."),
             ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyRebuildStore.cs"] =
                 new(RuntimeDdlCategory.RoutingShadow, 2, "PostgresNetworkTopologyRebuildStore owns terminal cleanup of attempt-scoped shadow tables."),
             ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyPromotionStore.cs"] =

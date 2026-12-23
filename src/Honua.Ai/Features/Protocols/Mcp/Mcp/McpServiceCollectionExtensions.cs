@@ -308,6 +308,7 @@ internal static class McpServiceCollectionExtensions
             // return a structured store-unavailable result if a host wired the
             // metadata graph without the style catalog).
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.GetStyleTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, StyleResource>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.ApplyStylePresetTool>());
         }
 

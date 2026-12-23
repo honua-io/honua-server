@@ -278,6 +278,39 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
     public async Task ValidateLayerAsync_WithInactiveExternalConnection_ReportsConnectionError()
         => await AssertUnresolvableConnectionIsReportedAsync(new Honua.Core.Exceptions.DataConnectionInactiveException("inactive"));
 
+    [UnitTest]
+    public async Task ValidateLayerAsync_WithNonPostgresExternalConnectionString_ReportsConnectionError()
+    {
+        var externalConnectionId = Guid.NewGuid();
+        var graph = BuildValidationGraph(new ValidationLayerSpec
+        {
+            LayerId = 9003,
+            Name = "External Non-Postgres",
+            Locator = "dbo.ext_table",
+            Srid = 4326,
+            GeometryField = "geom",
+            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
+            Options = [],
+            ConnectionId = externalConnectionId.ToString("D")
+        });
+        var serverConnections = Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>();
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync(externalConnectionId, Arg.Any<CancellationToken>())
+            .Returns("Data Source=sql.example.test;Initial Catalog=gis;User ID=reader;Password=secret;Encrypt=True;");
+        var service = new Honua.Server.Features.Admin.Services.LayerValidationService(
+            new Honua.Server.Features.Admin.Services.LayerValidationDependencies(
+                Substitute.For<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>(), serverConnections, resolver),
+            Substitute.For<Honua.Core.Queries.Filters.IFilterExpressionService>(),
+            new TestMetadataV2GraphProvider(graph));
+
+        var result = await service.ValidateLayerAsync(9003, CancellationToken.None);
+
+        result.IsValid.Should().BeTrue();
+        result.Resource!.IsValid.Should().BeFalse();
+        result.Resource.Checks.Should().Contain(check => check.Code == "storage-connection" && check.Severity == "error");
+        await serverConnections.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
+    }
+
     private static async Task AssertUnresolvableConnectionIsReportedAsync(Exception resolutionFailure)
     {
         var externalConnectionId = Guid.NewGuid();

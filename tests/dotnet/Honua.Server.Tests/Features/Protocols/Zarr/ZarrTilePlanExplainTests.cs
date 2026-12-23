@@ -3,12 +3,17 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.Protocols.Ogc.Api.Coverages.Services;
 using Honua.Server.Features.Protocols.Zarr;
 using Honua.Server.Features.Protocols.Zarr.Models;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.Protocols.Zarr;
@@ -39,6 +44,28 @@ public sealed class ZarrTilePlanExplainTests
         unknownSelection.Selected.Should().BeNull();
         unknownSelection.Selection.SelectionReason.Should().Be("unresolved");
         unknownSelection.Refusal!.Code.Should().Be("not_found");
+    }
+
+    [UnitTest]
+    public async Task DefaultStoreSelection_NewestFirstStoreListing_MatchesAcrossTilePlanResolverAndCoverages()
+    {
+        var newest = NewRegistration(id: 20, ZarrFormatVersion.V3);
+        var oldest = NewRegistration(id: 10, ZarrFormatVersion.V2);
+        var store = Substitute.For<IZarrStore>();
+        store.ListByLayerAsync(42, Arg.Any<CancellationToken>()).Returns([newest, oldest]);
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+
+        var tilePlanSelected = ZarrTilePlanBuilder.SelectStore([newest, oldest], explicitStoreId: null).Selected;
+        var resolverSelected = await ZarrServableRegistrationResolver.ResolveAsync(
+            store, [reader], layerId: 42, CancellationToken.None);
+        var coverageService = new ZarrCoverageService(
+            store, new ZarrSubsetReader(), [reader], NullLogger<ZarrCoverageService>.Instance);
+        var coverageSelected = await coverageService.FindServableRegistrationAsync(42, CancellationToken.None);
+
+        tilePlanSelected!.Id.Should().Be(10);
+        resolverSelected.Registration!.Id.Should().Be(tilePlanSelected.Id);
+        coverageSelected!.Id.Should().Be(tilePlanSelected.Id);
     }
 
     [UnitTest]

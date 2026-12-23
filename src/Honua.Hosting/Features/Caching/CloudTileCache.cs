@@ -62,7 +62,7 @@ internal static class CloudTileCache
     // Other software can write a source table without advancing the metadata etag or change generation in a tile's key,
     // so one source-backed layer keeps the whole tile out of storage.
     internal static bool CanStoreTilesOf(MetadataV2GraphSnapshot snapshot, params IEnumerable<int> storageLayerIds)
-        => !storageLayerIds.Any(layerId => StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId));
+        => !storageLayerIds.Any(layerId => StorageLayerFeatureReaders.HasSourceBackedBinding(snapshot, layerId));
 
     internal static async Task<CloudTileCacheHit?> TryReadAsync(
         CloudTileCacheReadRequest request,

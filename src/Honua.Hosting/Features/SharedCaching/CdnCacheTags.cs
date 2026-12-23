@@ -77,6 +77,15 @@ internal static class CdnCacheTags
 
     internal static string[] InvalidationsForEditedStorageLayer(int layerId) => InvalidationsForEditedLayer([layerId], []);
 
+    // A scene's assets and its GeoServices SceneServer, under either address, and the services directory that lists it.
+    internal static string[] InvalidationsForScene(string sceneId)
+        =>
+        [
+            InvalidationPrefix + SceneScope(Name(sceneId)),
+            InvalidationPrefix + ServicesScope(Name(sceneId)),
+            InvalidationPrefix + ServicesDirectoryScope,
+        ];
+
     internal static string[] InvalidationsForOgcSurface => [InvalidationPrefix + OgcScope];
 
     internal static bool IsTagInvalidation(string item) => item.StartsWith(InvalidationPrefix, StringComparison.Ordinal);
@@ -84,6 +93,10 @@ internal static class CdnCacheTags
     private const string StacScope = Prefix + "scope:stac";
 
     private const string OgcScope = Prefix + "scope:ogc";
+
+    private const string ServicesDirectoryScope = Prefix + "scope:rest/services";
+
+    private static string SceneScope(string scene) => $"{Prefix}scope:scenes/{scene}";
 
     private static string TilesScope(string layer) => $"{Prefix}scope:tiles/{layer}";
 
@@ -103,9 +116,7 @@ internal static class CdnCacheTags
         string? resolvedServiceId)
     {
         var first = pathSpan[ranges[0]];
-        var isRestServices = ranges.Length >= 2
-            && first.Equals("rest", StringComparison.OrdinalIgnoreCase)
-            && pathSpan[ranges[1]].Equals("services", StringComparison.OrdinalIgnoreCase);
+        var isRestServices = IsRestServices(pathSpan, ranges);
         if ((first.Equals("services", StringComparison.OrdinalIgnoreCase) || isRestServices)
             && !string.IsNullOrWhiteSpace(resolvedServiceId))
         {
@@ -129,9 +140,30 @@ internal static class CdnCacheTags
             return TilesScope(layerId.ToString(CultureInfo.InvariantCulture));
         }
 
-        return isRestServices && ranges.Length >= 3
+        return AddressedResourceScope(pathSpan, ranges);
+    }
+
+    private static bool IsRestServices(ReadOnlySpan<char> pathSpan, ReadOnlySpan<Range> ranges)
+        => ranges.Length >= 2
+            && pathSpan[ranges[0]].Equals("rest", StringComparison.OrdinalIgnoreCase)
+            && pathSpan[ranges[1]].Equals("services", StringComparison.OrdinalIgnoreCase);
+
+    // A scene asset carries its scene; a GeoServices service, or the services directory, carries its own scope.
+    private static string? AddressedResourceScope(ReadOnlySpan<char> pathSpan, ReadOnlySpan<Range> ranges)
+    {
+        if (ranges.Length >= 2 && pathSpan[ranges[0]].Equals("scenes", StringComparison.OrdinalIgnoreCase))
+        {
+            return SceneScope(Name(pathSpan[ranges[1]].ToString()));
+        }
+
+        if (!IsRestServices(pathSpan, ranges))
+        {
+            return null;
+        }
+
+        return ranges.Length >= 3
             ? ServicesScope(Name(pathSpan[ranges[2]].ToString()))
-            : null;
+            : ServicesDirectoryScope;
     }
 
     private static int? ParseTileLayerId(ReadOnlySpan<char> segment)

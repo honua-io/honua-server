@@ -1193,6 +1193,47 @@ public class ImageServerExportHandlerTests
         result.Should().BeOfType<JsonHttpResult<ExportImageResponse>>();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("RSP_Majority")]
+    [InlineData("bogus")]
+    public async Task ExportImageAsync_UnsupportedInterpolation_ReturnsNotImplemented(string interpolation)
+    {
+        SetupSuccessfulExport();
+
+        var context = CreateImageServerContext();
+        var request = CreateRequest(interpolation: interpolation);
+        var result = await _handler.ExportImageAsync(context, 1, request);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("rsp_nearestneighbor", ResamplingAlgorithm.NearestNeighbor)]
+    [InlineData("rsp_cubicconvolution", ResamplingAlgorithm.Bicubic)]
+    public async Task ExportImageAsync_CaseInsensitiveInterpolation_MapsToExpectedAlgorithm(
+        string interpolation,
+        ResamplingAlgorithm expected)
+    {
+        SetupSuccessfulExport();
+        RasterQuery? captured = null;
+        _rasterStore.ExportImageAsync(1, 100, Arg.Any<RasterQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured = call.Arg<RasterQuery>();
+                return CreateTestRasterResult();
+            });
+
+        var context = CreateImageServerContext();
+        var request = CreateRequest(interpolation: interpolation);
+        var result = await _handler.ExportImageAsync(context, 1, request);
+
+        result.Should().BeOfType<JsonHttpResult<ExportImageResponse>>();
+        captured.Should().NotBeNull();
+        captured!.Value.ResamplingAlgorithm.Should().Be(expected);
+    }
+
     [UnitTest]
     [Operation(Operations.Export)]
     public async Task ExportImageAsync_WithImageSr_ReturnsOk()

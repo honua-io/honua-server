@@ -61,7 +61,7 @@ Limits must be distinct and above zero; a request outside the bounds returns `40
 the routing service's concurrent-solve limiter, which answers `503` with `Retry-After` when it is
 full, and under database pressure anonymous solves receive a retryable `503` like the other
 analytics routes. A deployment without a solvable network (no pgRouting extension, no road
-network tables, or a network dataset not stored in WGS 84) returns `501`.
+network tables, empty road network tables, or a network dataset not stored in WGS 84) returns `501`.
 
 ## How an area is computed
 

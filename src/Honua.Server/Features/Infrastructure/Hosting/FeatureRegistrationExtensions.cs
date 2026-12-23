@@ -80,6 +80,7 @@ using Honua.Protocols.Ogc.Classic.Wps20;
 #endif
 #if !HONUA_EXCLUDE_SCENE
 using Honua.Protocols.Scene;
+using Honua.Protocols.Scene.GeoVolumes;
 using Honua.Protocols.Scene.I3s;
 #endif
 using Honua.Server.Features.Protocols.SpatialAnalytics;
@@ -177,8 +178,11 @@ internal static class FeatureRegistrationExtensions
         var sceneI3sEnabled = CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene");
         var sceneBimEnabled = CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.bim-ingest");
         var scenePointCloudEnabled = CapabilityFlagOptions.IsExperimentalEnabled(configuration, "scene.pointcloud-ingest");
+        var sceneRegistryRequired = sceneCatalogEnabled || scene3dTilesEnabled || sceneI3sEnabled || sceneBimEnabled
+            || scenePointCloudEnabled
+            || CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.3d-geovolumes");
 #if !HONUA_EXCLUDE_SCENE
-        if (sceneCatalogEnabled || scene3dTilesEnabled || sceneI3sEnabled || sceneBimEnabled || scenePointCloudEnabled)
+        if (sceneRegistryRequired)
         {
             services.AddScene(configuration);
             services.AddPostgresSceneRegistry(configuration);
@@ -192,7 +196,7 @@ internal static class FeatureRegistrationExtensions
 
         services.AddSceneGeneration(configuration, scene3dTilesEnabled, sceneBimEnabled, scenePointCloudEnabled);
 #else
-        if (sceneCatalogEnabled || scene3dTilesEnabled || sceneI3sEnabled || sceneBimEnabled || scenePointCloudEnabled)
+        if (sceneRegistryRequired)
         {
             services.AddPostgresSceneRegistry(configuration);
         }
@@ -535,13 +539,25 @@ internal static class FeatureRegistrationExtensions
                 endpoints.MapSceneIngestEndpoints();
             }
         }
-        if (plane.IncludesPublic && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene"))
+        if (plane.IncludesPublic)
         {
-            endpoints.MapI3sSceneServerEndpoints();
+            MapSceneIndexEndpoints(endpoints, configuration);
         }
         if (plane.IncludesAdmin)
         {
             endpoints.MapSceneWorkflowEndpoints();
+        }
+    }
+
+    private static void MapSceneIndexEndpoints(IEndpointRouteBuilder endpoints, IConfiguration configuration)
+    {
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene"))
+        {
+            endpoints.MapI3sSceneServerEndpoints();
+        }
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.3d-geovolumes"))
+        {
+            endpoints.MapGeoVolumesEndpoints();
         }
     }
 

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -43,7 +44,8 @@ internal sealed partial class TileOperationExecutionCore
         public required string ScopeKey { get; init; }
         public TileOptions? TileOptions { get; init; }
 
-        public bool CanStoreTilesOf(TileSource source) => CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
+        public bool CanStoreTilesOf(TileSource source)
+            => source.TilesAreCacheable && CloudTileCache.CanStoreTilesOf(Snapshot, source.StorageLayerId);
     }
 
     private sealed record TileSeedUnit
@@ -148,6 +150,7 @@ internal sealed partial class TileOperationExecutionCore
         TileSeedWriteTarget target,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(unit.Source.Publication);
         // The tile routes serve these bytes, so they are drawn with the query those routes run.
         var servedQuery = VectorTileExecution.CreateQuery(unit.Source.Resource?.ReadSrid() ?? SpatialReference.WGS84.Wkid);
         var tileBytes = await unit.Source.Provider.GetMvtTileAsync(

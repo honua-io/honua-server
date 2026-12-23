@@ -1123,6 +1123,7 @@
         "src/Honua.Core/Core/Honua.Core.csproj",
         "src/Honua.Geometry/Honua.Geometry.csproj",
         "src/Honua.Hosting/Honua.Hosting.csproj",
+        "src/Honua.Protocols/Ogc.Shared/Honua.Protocols.Ogc.Shared.csproj",
         "src/Honua.Protocols/Scene/Honua.Protocols.Scene.csproj",
         "src/Honua.Scene/Honua.Scene.csproj",
         "src/Honua.ServiceDefaults/Honua.ServiceDefaults.csproj"
@@ -1184,6 +1185,7 @@
         "src/Honua.Core/Core/Honua.Core.csproj",
         "src/Honua.Geometry/Honua.Geometry.csproj",
         "src/Honua.Hosting/Honua.Hosting.csproj",
+        "src/Honua.Protocols/Ogc.Shared/Honua.Protocols.Ogc.Shared.csproj",
         "src/Honua.Protocols/Scene/Honua.Protocols.Scene.csproj",
         "src/Honua.Scene/Honua.Scene.csproj",
         "src/Honua.ServiceDefaults/Honua.ServiceDefaults.csproj"
