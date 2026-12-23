@@ -80,52 +80,69 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     internal Task RefreshAuthorizationAsync(CancellationToken cancellationToken) =>
         RefreshAdmissionAsync(static _ => Task.FromResult(true), cancellationToken);
 
+    private enum AdmissionVerdict
+    {
+        Stopped,
+        Authorized,
+        Denied,
+    }
+
     private async Task RefreshAdmissionAsync(Func<CancellationToken, Task<bool>> pendingPolicy, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, MonitorStop.Token);
         deadline.CancelAfter(_checkBudget);
-        var authorized = false;
-        var entered = false;
-        try
-        {
-            await WaitForAdmissionGateAsync(deadline.Token).ConfigureAwait(false);
-            entered = true;
-            if (Volatile.Read(ref _refreshDenied) != 0 || Ended)
-            {
-                return;
-            }
-            authorized = await IsStillAuthorizedAsync(pendingPolicy, deadline.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (IsCallerStopped(cancellationToken))
-        {
-            // A stopped caller or a finished stream is no verdict; only the check's own deadline denies.
-            return;
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            authorized = false;
-        }
-        finally
-        {
-            FinishAdmissionAttempt(authorized, entered, cancellationToken);
-        }
-
+        var verdict = await EvaluateAdmissionAsync(pendingPolicy, deadline.Token, cancellationToken).ConfigureAwait(false);
         // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
-        if (!authorized && !IsCallerStopped(cancellationToken))
+        if (verdict == AdmissionVerdict.Denied && !IsCallerStopped(cancellationToken))
         {
             await EndAuthorizationAsync().ConfigureAwait(false);
         }
     }
 
-    private void FinishAdmissionAttempt(bool authorized, bool entered, CancellationToken cancellationToken)
+    private async Task<AdmissionVerdict> EvaluateAdmissionAsync(
+        Func<CancellationToken, Task<bool>> pendingPolicy,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
     {
-        if (!authorized && !IsCallerStopped(cancellationToken))
+        var verdict = AdmissionVerdict.Denied;
+        var entered = false;
+        try
+        {
+            await WaitForAdmissionGateAsync(deadlineToken).ConfigureAwait(false);
+            entered = true;
+            if (Volatile.Read(ref _refreshDenied) != 0 || Ended)
+            {
+                verdict = AdmissionVerdict.Stopped;
+                return verdict;
+            }
+            var ok = await IsStillAuthorizedAsync(pendingPolicy, deadlineToken).ConfigureAwait(false);
+            verdict = ok ? AdmissionVerdict.Authorized : AdmissionVerdict.Denied;
+            return verdict;
+        }
+        catch (OperationCanceledException) when (IsCallerStopped(callerToken))
+        {
+            verdict = AdmissionVerdict.Stopped;
+            return verdict;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return AdmissionVerdict.Denied;
+        }
+        finally
+        {
+            RecordDenialIfActive(verdict, callerToken);
+            if (entered)
+            {
+                _admissionGate.Release();
+            }
+        }
+    }
+
+    private void RecordDenialIfActive(AdmissionVerdict verdict, CancellationToken callerToken)
+    {
+        if (verdict == AdmissionVerdict.Denied && !IsCallerStopped(callerToken))
         {
             Volatile.Write(ref _refreshDenied, 1);
-        }
-        if (entered)
-        {
-            _admissionGate.Release();
         }
     }
 
