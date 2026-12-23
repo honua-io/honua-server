@@ -210,9 +210,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
     }
 
     public async Task<bool> TryRequeueIfStuckAsync(
-        string operationId,
-        long expectedVersion,
-        OperationPriority priority = OperationPriority.Normal,
+        StuckJobRequeueRequest request,
         CancellationToken cancellationToken = default)
     {
         var updated = await _database.ExecuteAsync(
@@ -231,9 +229,9 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
                       AND version = @expected_version
                     """,
                     connection);
-                command.Parameters.Add(new NpgsqlParameter("operation_id", NpgsqlDbType.Text) { Value = operationId });
-                command.Parameters.Add(new NpgsqlParameter("expected_version", NpgsqlDbType.Bigint) { Value = expectedVersion });
-                command.Parameters.Add(new NpgsqlParameter("queue_priority", NpgsqlDbType.Smallint) { Value = ExecutionJobRow.PriorityBand(priority) });
+                command.Parameters.Add(new NpgsqlParameter("operation_id", NpgsqlDbType.Text) { Value = request.OperationId });
+                command.Parameters.Add(new NpgsqlParameter("expected_version", NpgsqlDbType.Bigint) { Value = request.ExpectedVersion });
+                command.Parameters.Add(new NpgsqlParameter("queue_priority", NpgsqlDbType.Smallint) { Value = ExecutionJobRow.PriorityBand(request.Priority) });
                 return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             },
             StatementRepeat.SafeToRepeat,
@@ -244,7 +242,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             return false;
         }
 
-        Log.JobRequeued(_logger, operationId);
+        Log.JobRequeued(_logger, request.OperationId);
         _enqueued?.Wake();
         return true;
     }

@@ -11,11 +11,11 @@ namespace Honua.Server.Features.ControlPlane.Remediation;
 
 internal sealed class StuckJobRequeueRemediationCandidate(
     IJobQueue jobQueue,
-    AutoRemediationGuard guard,
-    AutoRemediationBudgetTracker? budget = null)
+    AutoRemediationGuard guard)
 {
     internal const string ActionName = "ops.remediate.stuck_job_requeue";
-    private readonly AutoRemediationBudgetTracker _budget = budget ?? new AutoRemediationBudgetTracker();
+
+    internal AutoRemediationBudgetTracker Budget { get; init; } = new();
 
     public async Task<AutoRemediationOutcome> TryRemediateAsync(
         ExecutionJobRecord? job,
@@ -31,36 +31,43 @@ internal sealed class StuckJobRequeueRemediationCandidate(
         }
 
         var budgetRequest = BuildBudgetRequest(job!, options, now);
-        var budgetDenial = _budget.TryReserve(budgetRequest, out var reservation);
-        using (reservation)
+        var attempt = Budget.TryReserve(budgetRequest);
+        using (attempt.Reservation)
         {
-            if (budgetDenial is not null)
+            if (attempt.DenialReason is not null)
             {
-                return AutoRemediationOutcome.Refused(targetId, budgetDenial);
+                return AutoRemediationOutcome.Refused(targetId, attempt.DenialReason);
             }
 
-            return await ExecuteRequeueAsync(job!, budgetRequest, reservation!, cancellationToken).ConfigureAwait(false);
+            return await ExecuteRequeueAsync(
+                new RequeueAttempt(job!, budgetRequest.Now, attempt.Reservation!),
+                cancellationToken).ConfigureAwait(false);
         }
     }
 
+    private readonly record struct RequeueAttempt(
+        ExecutionJobRecord Job,
+        DateTimeOffset Now,
+        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation Reservation);
+
     private Task<AutoRemediationOutcome> ExecuteRequeueAsync(
-        ExecutionJobRecord job,
-        AutoRemediationBudgetRequest budgetRequest,
-        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation reservation,
+        RequeueAttempt attempt,
         CancellationToken cancellationToken)
         => guard.ExecuteAuditedAsync(new AutoRemediationExecution
         {
             Action = ActionName,
             ResourceType = "execution-job",
-            ResourceId = job.OperationId,
+            ResourceId = attempt.Job.OperationId,
             CorrelationId = $"remediate-job-{Guid.NewGuid():N}",
             SuccessReason = "requeued",
-            Timestamp = budgetRequest.Now,
-            Reservation = reservation,
+            Timestamp = attempt.Now,
+            Reservation = attempt.Reservation,
             RunAsync = async ct => await jobQueue
-                .TryRequeueIfStuckAsync(job.OperationId, job.Version, job.Priority, ct)
+                .TryRequeueIfStuckAsync(
+                    new StuckJobRequeueRequest(attempt.Job.OperationId, attempt.Job.Version, attempt.Job.Priority),
+                    ct)
                 .ConfigureAwait(false) ? 1 : 0,
-            FormatSuccessDetails = (_, attempt) => $"Requeued stuck queued job (attempt {attempt}).",
+            FormatSuccessDetails = (_, count) => $"Requeued stuck queued job (attempt {count}).",
         }, cancellationToken);
 
     private static AutoRemediationBudgetRequest BuildBudgetRequest(
@@ -94,11 +101,16 @@ internal sealed class StuckJobRequeueRemediationCandidate(
             return "job-already-claimed";
         }
 
-        if (job.CancellationRequestedAt is not null)
-        {
-            return "cancellation-requested";
-        }
+        return job.CancellationRequestedAt is not null
+            ? "cancellation-requested"
+            : ValidateJobRetryAndBackend(job, options, now);
+    }
 
+    private static string? ValidateJobRetryAndBackend(
+        ExecutionJobRecord job,
+        AutoRemediationCandidateOptions options,
+        DateTimeOffset now)
+    {
         if (job.NextRetryAt is { } nextRetry && nextRetry > now)
         {
             return "retry-backoff-active";
@@ -126,12 +138,12 @@ internal sealed class StuckJobRequeueRemediationCandidate(
 internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
     IAlertDispatchHealth alertHealth,
     IAlertDispatchStore dispatchStore,
-    AutoRemediationGuard guard,
-    AutoRemediationBudgetTracker? budget = null)
+    AutoRemediationGuard guard)
 {
     internal const string ActionName = "ops.remediate.alert_dispatch_drain";
     private const string TargetId = "alert-dispatch-dead-letters";
-    private readonly AutoRemediationBudgetTracker _budget = budget ?? new AutoRemediationBudgetTracker();
+
+    internal AutoRemediationBudgetTracker Budget { get; init; } = new();
 
     public async Task<AutoRemediationOutcome> TryRemediateAsync(CancellationToken cancellationToken = default)
     {
@@ -145,23 +157,28 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
 
         var observation = alertHealth.LastObservation!;
         var budgetRequest = BuildBudgetRequest(observation, options, now);
-        var budgetDenial = _budget.TryReserve(budgetRequest, out var reservation);
-        using (reservation)
+        var attempt = Budget.TryReserve(budgetRequest);
+        using (attempt.Reservation)
         {
-            if (budgetDenial is not null)
+            if (attempt.DenialReason is not null)
             {
-                return AutoRemediationOutcome.Refused(TargetId, budgetDenial);
+                return AutoRemediationOutcome.Refused(TargetId, attempt.DenialReason);
             }
 
             var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
-            return await ExecuteDrainAsync(batchSize, budgetRequest, reservation!, cancellationToken).ConfigureAwait(false);
+            return await ExecuteDrainAsync(
+                new DrainAttempt(batchSize, budgetRequest.Now, attempt.Reservation!),
+                cancellationToken).ConfigureAwait(false);
         }
     }
 
+    private readonly record struct DrainAttempt(
+        int BatchSize,
+        DateTimeOffset Now,
+        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation Reservation);
+
     private Task<AutoRemediationOutcome> ExecuteDrainAsync(
-        int batchSize,
-        AutoRemediationBudgetRequest budgetRequest,
-        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation reservation,
+        DrainAttempt attempt,
         CancellationToken cancellationToken)
         => guard.ExecuteAuditedAsync(new AutoRemediationExecution
         {
@@ -170,9 +187,9 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
             ResourceId = TargetId,
             CorrelationId = $"remediate-alerts-{Guid.NewGuid():N}",
             SuccessReason = "drained",
-            Timestamp = budgetRequest.Now,
-            Reservation = reservation,
-            RunAsync = ct => dispatchStore.RedriveUnpausedDeadLettersAsync(budgetRequest.Now, batchSize, ct),
+            Timestamp = attempt.Now,
+            Reservation = attempt.Reservation,
+            RunAsync = ct => dispatchStore.RedriveUnpausedDeadLettersAsync(attempt.Now, attempt.BatchSize, ct),
             FormatSuccessDetails = (redriven, _) => $"Redrove {redriven} dead-lettered alert dispatch row(s).",
         }, cancellationToken);
 
@@ -221,7 +238,13 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
             return "observation-stale";
         }
 
-        var backlog = observation.Backlog;
+        return ValidateBacklogPauseState(observation.Backlog, options);
+    }
+
+    private static string? ValidateBacklogPauseState(
+        AlertDispatchBacklog backlog,
+        AutoRemediationCandidateOptions options)
+    {
         if (backlog.DeadLetteredCount < options.AlertDrainMinDeadLetterCount)
         {
             return "below-dead-letter-threshold";

@@ -454,33 +454,33 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         WHERE d.dispatch_id = c.dispatch_id
         """;
 
+    private readonly record struct RedriveCommand(string Sql, DateTimeOffset Now, int BatchLimit);
+
     public Task<int> RedriveDeadLettersAsync(
         DateTimeOffset now,
         int batchLimit,
         CancellationToken cancellationToken = default)
-        => ExecuteRedriveSqlAsync(RedriveAllSql, now, batchLimit, cancellationToken);
+        => ExecuteRedriveSqlAsync(new RedriveCommand(RedriveAllSql, now, batchLimit), cancellationToken);
 
     public Task<int> RedriveUnpausedDeadLettersAsync(
         DateTimeOffset now,
         int batchLimit,
         CancellationToken cancellationToken = default)
-        => ExecuteRedriveSqlAsync(RedriveUnpausedSql, now, batchLimit, cancellationToken);
+        => ExecuteRedriveSqlAsync(new RedriveCommand(RedriveUnpausedSql, now, batchLimit), cancellationToken);
 
     private async Task<int> ExecuteRedriveSqlAsync(
-        string sql,
-        DateTimeOffset now,
-        int batchLimit,
+        RedriveCommand commandSpec,
         CancellationToken cancellationToken)
     {
-        if (batchLimit <= 0)
+        if (commandSpec.BatchLimit <= 0)
         {
             return 0;
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("now", NpgsqlDbType.TimestampTz, now);
-        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, batchLimit);
+        await using var command = new NpgsqlCommand(commandSpec.Sql, connection);
+        command.Parameters.AddWithValue("now", NpgsqlDbType.TimestampTz, commandSpec.Now);
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, commandSpec.BatchLimit);
 
         var redriven = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (redriven > 0)

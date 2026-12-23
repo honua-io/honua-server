@@ -39,6 +39,14 @@ internal static class AutoRemediationCandidateRegistration
             return services;
         }
 
+        RegisterEnabledCandidates(services, options);
+        return services;
+    }
+
+    private static void RegisterEnabledCandidates(
+        IServiceCollection services,
+        AutoRemediationCandidateOptions options)
+    {
         services.TryAddSingleton<AutoRemediationCandidateBudgets>();
         services.TryAddScoped(static sp => new AutoRemediationGuard(
             sp.GetRequiredService<IOptionsMonitor<AutoRemediationCandidateOptions>>(),
@@ -54,8 +62,10 @@ internal static class AutoRemediationCandidateRegistration
         {
             services.TryAddScoped(static sp => new StuckJobRequeueRemediationCandidate(
                 sp.GetRequiredService<IJobQueue>(),
-                sp.GetRequiredService<AutoRemediationGuard>(),
-                sp.GetRequiredService<AutoRemediationCandidateBudgets>().StuckJobRequeue));
+                sp.GetRequiredService<AutoRemediationGuard>())
+            {
+                Budget = sp.GetRequiredService<AutoRemediationCandidateBudgets>().StuckJobRequeue,
+            });
         }
 
         if (options.AlertDispatchBacklogDrainEnabled)
@@ -63,10 +73,10 @@ internal static class AutoRemediationCandidateRegistration
             services.TryAddScoped(static sp => new AlertDispatchBacklogDrainRemediationCandidate(
                 sp.GetRequiredService<IAlertDispatchHealth>(),
                 sp.GetRequiredService<IAlertDispatchStore>(),
-                sp.GetRequiredService<AutoRemediationGuard>(),
-                sp.GetRequiredService<AutoRemediationCandidateBudgets>().AlertDispatchDrain));
+                sp.GetRequiredService<AutoRemediationGuard>())
+            {
+                Budget = sp.GetRequiredService<AutoRemediationCandidateBudgets>().AlertDispatchDrain,
+            });
         }
-
-        return services;
     }
 }

@@ -34,9 +34,9 @@ public sealed class StuckJobRequeueRemediationTests
     public async Task StuckJobRequeue_WhenEligibleAndEnabled_RequeuesOnceAndAudits()
     {
         var jobQueue = Substitute.For<IJobQueue>();
-        jobQueue.TryRequeueIfStuckAsync("job-1", 1, Arg.Any<OperationPriority>(), Arg.Any<CancellationToken>()).Returns(true);
+        jobQueue.TryRequeueIfStuckAsync(Arg.Is<StuckJobRequeueRequest>(r => r.OperationId == "job-1" && r.ExpectedVersion == 1), Arg.Any<CancellationToken>()).Returns(true);
         var auditLog = Substitute.For<IAuditLog>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), auditLog));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), new GuardConfig { AuditLog = auditLog }));
         var job = CreateJob(new JobFixture { Id = "job-1", UpdatedAt = BaseTime.AddMinutes(-10) });
 
         var first = await candidate.TryRemediateAsync(job);
@@ -48,7 +48,7 @@ public sealed class StuckJobRequeueRemediationTests
         first.AuditCorrelationId.Should().NotBeNullOrWhiteSpace();
         duplicate.Acted.Should().BeFalse();
         duplicate.Reason.Should().Be("already-acted-for-snapshot");
-        await jobQueue.Received(1).TryRequeueIfStuckAsync("job-1", 1, job.Priority, Arg.Any<CancellationToken>());
+        await jobQueue.Received(1).TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-1", 1, job.Priority), Arg.Any<CancellationToken>());
         await auditLog.Received(1).RecordAsync(
             Arg.Is<AuditEvent>(e => e.Action == StuckJobRequeueRemediationCandidate.ActionName
                 && e.ResourceId == "job-1"
@@ -63,14 +63,14 @@ public sealed class StuckJobRequeueRemediationTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var jobQueue = Substitute.For<IJobQueue>();
-        jobQueue.TryRequeueIfStuckAsync("job-race", 1, Arg.Any<OperationPriority>(), Arg.Any<CancellationToken>())
+        jobQueue.TryRequeueIfStuckAsync(Arg.Is<StuckJobRequeueRequest>(r => r.OperationId == "job-race" && r.ExpectedVersion == 1), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 started.TrySetResult();
                 return release.Task;
             });
         var auditLog = Substitute.For<IAuditLog>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), auditLog));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), new GuardConfig { AuditLog = auditLog }));
         var job = CreateJob(new JobFixture { Id = "job-race", UpdatedAt = BaseTime.AddMinutes(-10) });
 
         var firstTask = candidate.TryRemediateAsync(job);
@@ -82,7 +82,7 @@ public sealed class StuckJobRequeueRemediationTests
         first.Acted.Should().BeTrue();
         second.Acted.Should().BeFalse();
         second.Reason.Should().Be("target-action-in-flight");
-        await jobQueue.Received(1).TryRequeueIfStuckAsync("job-race", 1, job.Priority, Arg.Any<CancellationToken>());
+        await jobQueue.Received(1).TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-race", 1, job.Priority), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -90,9 +90,9 @@ public sealed class StuckJobRequeueRemediationTests
     public async Task StuckJobRequeue_WhenStoreUpdatesZeroRows_ReportsRefusedWithoutSuccessAudit()
     {
         var jobQueue = Substitute.For<IJobQueue>();
-        jobQueue.TryRequeueIfStuckAsync("job-stale", 1, Arg.Any<OperationPriority>(), Arg.Any<CancellationToken>()).Returns(false);
+        jobQueue.TryRequeueIfStuckAsync(Arg.Is<StuckJobRequeueRequest>(r => r.OperationId == "job-stale" && r.ExpectedVersion == 1), Arg.Any<CancellationToken>()).Returns(false);
         var auditLog = Substitute.For<IAuditLog>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), auditLog));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), new GuardConfig { AuditLog = auditLog }));
 
         var outcome = await candidate.TryRemediateAsync(CreateJob(new JobFixture { Id = "job-stale", UpdatedAt = BaseTime.AddMinutes(-10) }));
 
@@ -109,17 +109,17 @@ public sealed class StuckJobRequeueRemediationTests
         var auditLog = Substitute.For<IAuditLog>();
         var options = EnabledJobOptions();
         options.StuckJobMaxRequeuesPerJob = 1;
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, new GuardConfig { AuditLog = auditLog }));
         var job = CreateJob(new JobFixture { Id = "job-cancel", UpdatedAt = BaseTime.AddMinutes(-10) });
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        jobQueue.TryRequeueIfStuckAsync("job-cancel", 1, job.Priority, Arg.Any<CancellationToken>())
+        jobQueue.TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-cancel", 1, job.Priority), Arg.Any<CancellationToken>())
             .ThrowsAsync(new OperationCanceledException(cts.Token));
         var cancelled = () => candidate.TryRemediateAsync(job, cts.Token);
         await cancelled.Should().ThrowAsync<OperationCanceledException>();
 
-        jobQueue.TryRequeueIfStuckAsync("job-cancel", 1, job.Priority, Arg.Any<CancellationToken>())
+        jobQueue.TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-cancel", 1, job.Priority), Arg.Any<CancellationToken>())
             .Returns(true);
         (await candidate.TryRemediateAsync(job)).Acted.Should().BeTrue();
     }
@@ -135,13 +135,13 @@ public sealed class StuckJobRequeueRemediationTests
         var jobQueue = Substitute.For<IJobQueue>();
         var (options, autonomy) = BuildSwitchConfig(EnabledJobOptions(), mode, static o => o.StuckJobRequeueEnabled = false);
         var auditLog = mode == "audit-missing" ? null : Substitute.For<IAuditLog>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog, autonomy));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, new GuardConfig { AuditLog = auditLog, AutonomyOptions = autonomy }));
 
         var outcome = await candidate.TryRemediateAsync(CreateJob(new JobFixture { Id = "job-1", UpdatedAt = BaseTime.AddMinutes(-10) }));
 
         outcome.Acted.Should().BeFalse();
         outcome.Reason.Should().Be(expectedReason);
-        await jobQueue.DidNotReceiveWithAnyArgs().TryRequeueIfStuckAsync(default!, default, default, default);
+        await jobQueue.DidNotReceiveWithAnyArgs().TryRequeueIfStuckAsync(default, default);
     }
 
     [UnitTheory]
@@ -160,13 +160,13 @@ public sealed class StuckJobRequeueRemediationTests
     public async Task StuckJobRequeue_UnsafeOrAmbiguousState_Refuses(string scenario, string expectedReason)
     {
         var jobQueue = Substitute.For<IJobQueue>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), Substitute.For<IAuditLog>()));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), new GuardConfig { AuditLog = Substitute.For<IAuditLog>() }));
 
         var outcome = await candidate.TryRemediateAsync(CreateUnsafeJob(scenario));
 
         outcome.Acted.Should().BeFalse();
         outcome.Reason.Should().Be(expectedReason);
-        await jobQueue.DidNotReceiveWithAnyArgs().TryRequeueIfStuckAsync(default!, default, default, default);
+        await jobQueue.DidNotReceiveWithAnyArgs().TryRequeueIfStuckAsync(default, default);
     }
 
     [UnitTest]
@@ -178,18 +178,18 @@ public sealed class StuckJobRequeueRemediationTests
         var clock = new MutableTimeProvider(BaseTime);
         var options = EnabledJobOptions();
         options.StuckJobMaxRequeuesPerJob = 2;
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog, clock: clock));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, new GuardConfig { AuditLog = auditLog, Clock = clock }));
         var jobV1 = CreateJob(new JobFixture { Id = "job-retry", UpdatedAt = BaseTime.AddMinutes(-10), Version = 1 });
         var jobV2 = jobV1 with { Version = 2 };
 
-        jobQueue.TryRequeueIfStuckAsync("job-retry", 1, jobV1.Priority, Arg.Any<CancellationToken>())
+        jobQueue.TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-retry", 1, jobV1.Priority), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("queue down"));
         var failed = () => candidate.TryRemediateAsync(jobV1);
         await failed.Should().ThrowAsync<InvalidOperationException>();
         await auditLog.Received(1).RecordAsync(
             Arg.Is<AuditEvent>(e => e.Outcome == AuditOutcome.Failure), Arg.Any<CancellationToken>());
 
-        jobQueue.TryRequeueIfStuckAsync("job-retry", 1, jobV1.Priority, Arg.Any<CancellationToken>())
+        jobQueue.TryRequeueIfStuckAsync(new StuckJobRequeueRequest("job-retry", 1, jobV1.Priority), Arg.Any<CancellationToken>())
             .Returns(true);
         (await candidate.TryRemediateAsync(jobV1)).Acted.Should().BeTrue();
         var capped = await candidate.TryRemediateAsync(jobV2);

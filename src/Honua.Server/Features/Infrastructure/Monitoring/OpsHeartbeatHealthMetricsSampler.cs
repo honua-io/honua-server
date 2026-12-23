@@ -94,17 +94,7 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
 
         try
         {
-            var activeJobs = await jobStore.ListActiveAsync(kind: null, cancellationToken: sampleTimeout.Token)
-                .ConfigureAwait(false);
-            var recentFailures = await OpsFindingsService
-                .QueryRecentFailedJobsAsync(jobStore, timeProvider.GetUtcNow(), sampleTimeout.Token)
-                .ConfigureAwait(false);
-            if (recentFailures.HasUnreadPages)
-            {
-                JobStoreFailedCountTruncated(logger, recentFailures.Jobs.Count);
-            }
-
-            return (recentFailures.Jobs.Count, activeJobs.Count);
+            return await QueryJobStoreCountsAsync(jobStore, sampleTimeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -120,6 +110,23 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
             JobStoreMetricsUnavailable(logger, ex.GetType().Name);
             return (null, null);
         }
+    }
+
+    private async Task<(long? FailedJobsCount, long? QueueBacklogDepth)> QueryJobStoreCountsAsync(
+        IExecutionJobStore jobStore,
+        CancellationToken cancellationToken)
+    {
+        var activeJobs = await jobStore.ListActiveAsync(kind: null, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var recentFailures = await OpsFindingsService
+            .QueryRecentFailedJobsAsync(jobStore, timeProvider.GetUtcNow(), cancellationToken)
+            .ConfigureAwait(false);
+        if (recentFailures.HasUnreadPages)
+        {
+            JobStoreFailedCountTruncated(logger, recentFailures.Jobs.Count);
+        }
+
+        return (recentFailures.Jobs.Count, activeJobs.Count);
     }
 
     [LoggerMessage(

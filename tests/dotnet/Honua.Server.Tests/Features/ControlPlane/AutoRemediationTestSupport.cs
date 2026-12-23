@@ -34,17 +34,22 @@ internal static class AutoRemediationTestSupport
         return (options, autonomy);
     }
 
+    internal sealed record GuardConfig
+    {
+        public IAuditLog? AuditLog { get; init; }
+        public OpsAutonomyOptions? AutonomyOptions { get; init; }
+        public TimeProvider? Clock { get; init; }
+    }
+
     public static AutoRemediationGuard CreateGuard(
         AutoRemediationCandidateOptions options,
-        IAuditLog? auditLog = null,
-        OpsAutonomyOptions? autonomyOptions = null,
-        TimeProvider? clock = null)
+        GuardConfig? config = null)
         => new(
             new StaticOptionsMonitor<AutoRemediationCandidateOptions>(options),
-            new StaticOptionsMonitor<OpsAutonomyOptions>(autonomyOptions ?? new OpsAutonomyOptions()),
-            clock ?? new MutableTimeProvider(BaseTime))
+            new StaticOptionsMonitor<OpsAutonomyOptions>(config?.AutonomyOptions ?? new OpsAutonomyOptions()),
+            config?.Clock ?? new MutableTimeProvider(BaseTime))
         {
-            AuditLog = auditLog,
+            AuditLog = config?.AuditLog,
         };
 
     public sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider

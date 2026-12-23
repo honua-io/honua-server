@@ -16,7 +16,7 @@ internal sealed class AutoRemediationBudgetTracker
     private readonly Queue<DateTimeOffset> _windowActions = new();
     private int _inFlightCount;
 
-    public string? TryReserve(AutoRemediationBudgetRequest request, out AutoRemediationBudgetReservation? reservation)
+    public BudgetReservationAttempt TryReserve(AutoRemediationBudgetRequest request)
     {
         lock (_gate)
         {
@@ -24,17 +24,19 @@ internal sealed class AutoRemediationBudgetTracker
             var denial = CheckUnlocked(request);
             if (denial is not null)
             {
-                reservation = null;
-                return denial;
+                return new BudgetReservationAttempt(denial, null);
             }
 
             _inFlightTargets.Add(request.TargetId);
             _inFlightSnapshots.Add(request.SnapshotKey);
             _inFlightCount++;
-            reservation = new AutoRemediationBudgetReservation(this, request);
-            return null;
+            return new BudgetReservationAttempt(null, new AutoRemediationBudgetReservation(this, request));
         }
     }
+
+    internal readonly record struct BudgetReservationAttempt(
+        string? DenialReason,
+        AutoRemediationBudgetReservation? Reservation);
 
     private string? CheckUnlocked(AutoRemediationBudgetRequest request)
     {

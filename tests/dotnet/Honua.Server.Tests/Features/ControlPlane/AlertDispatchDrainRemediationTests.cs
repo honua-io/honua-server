@@ -25,7 +25,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var store = Substitute.For<IAlertDispatchStore>();
         store.RedriveUnpausedDeadLettersAsync(BaseTime, 50, Arg.Any<CancellationToken>()).Returns(42);
         var auditLog = Substitute.For<IAuditLog>();
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), auditLog));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), new GuardConfig { AuditLog = auditLog }));
 
         var first = await candidate.TryRemediateAsync();
         var duplicate = await candidate.TryRemediateAsync();
@@ -56,7 +56,7 @@ public sealed class AlertDispatchDrainRemediationTests
                 return release.Task;
             });
         var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
-            health, store, CreateGuard(EnabledAlertOptions(), Substitute.For<IAuditLog>()));
+            health, store, CreateGuard(EnabledAlertOptions(), new GuardConfig { AuditLog = Substitute.For<IAuditLog>() }));
 
         var firstTask = candidate.TryRemediateAsync();
         await started.Task;
@@ -78,7 +78,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var store = Substitute.For<IAlertDispatchStore>();
         store.RedriveUnpausedDeadLettersAsync(BaseTime, 3, Arg.Any<CancellationToken>()).Returns(0);
         var auditLog = Substitute.For<IAuditLog>();
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), auditLog));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), new GuardConfig { AuditLog = auditLog }));
 
         var outcome = await candidate.TryRemediateAsync();
 
@@ -99,7 +99,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var store = Substitute.For<IAlertDispatchStore>();
         var (options, autonomy) = BuildSwitchConfig(EnabledAlertOptions(), mode, static o => o.AlertDispatchBacklogDrainEnabled = false);
         var auditLog = mode == "audit-missing" ? null : Substitute.For<IAuditLog>();
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(options, auditLog, autonomy));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(options, new GuardConfig { AuditLog = auditLog, AutonomyOptions = autonomy }));
 
         var outcome = await candidate.TryRemediateAsync();
 
@@ -122,7 +122,7 @@ public sealed class AlertDispatchDrainRemediationTests
     {
         var store = Substitute.For<IAlertDispatchStore>();
         var health = CreateUnsafeAlertHealth(scenario);
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), Substitute.For<IAuditLog>()));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), new GuardConfig { AuditLog = Substitute.For<IAuditLog>() }));
 
         var outcome = await candidate.TryRemediateAsync();
 
@@ -142,7 +142,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var options = EnabledAlertOptions();
         options.AlertDrainMaxDrainsPerWindow = 1;
         var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
-            health, store, CreateGuard(options, Substitute.For<IAuditLog>(), clock: clock));
+            health, store, CreateGuard(options, new GuardConfig { AuditLog = Substitute.For<IAuditLog>(), Clock = clock }));
 
         (await candidate.TryRemediateAsync()).Acted.Should().BeTrue();
         health.LastObservation.Returns(new AlertDispatchObservation(
@@ -150,7 +150,7 @@ public sealed class AlertDispatchDrainRemediationTests
             {
                 PendingCount = 0,
                 DeadLetteredCount = 4,
-                Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: 4)],
+                Channels = [CreateActiveChannel(AlertChannelType.Webhook, deadLettered: 4)],
             },
             BaseTime.AddSeconds(-5)));
 
@@ -165,7 +165,7 @@ public sealed class AlertDispatchDrainRemediationTests
             {
                 PendingCount = 0,
                 DeadLetteredCount = 2,
-                Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: 2)],
+                Channels = [CreateActiveChannel(AlertChannelType.Webhook, deadLettered: 2)],
             },
             recoveredTime.AddSeconds(-5)));
         (await candidate.TryRemediateAsync()).Acted.Should().BeTrue();
@@ -182,7 +182,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var options = EnabledAlertOptions();
         options.AlertDrainMaxDrainsPerWindow = 1;
         var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
-            health, store, CreateGuard(options, Substitute.For<IAuditLog>()));
+            health, store, CreateGuard(options, new GuardConfig { AuditLog = Substitute.For<IAuditLog>() }));
 
         var failed = () => candidate.TryRemediateAsync();
         await failed.Should().ThrowAsync<InvalidOperationException>();
@@ -230,7 +230,7 @@ public sealed class AlertDispatchDrainRemediationTests
     {
         ObservedAt = BaseTime,
         DeadLettered = 3,
-        Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: true, deadLettered: 3)],
+        Channels = [CreatePausedChannel(AlertChannelType.Webhook, deadLettered: 3)],
     });
 
     private static IAlertDispatchHealth CreatePartialPausedAlertHealth() => CreateAlertHealth(new AlertFixture
@@ -239,15 +239,25 @@ public sealed class AlertDispatchDrainRemediationTests
         DeadLettered = 5,
         Channels =
         [
-            CreateChannel(AlertChannelType.Webhook, isPaused: true, deadLettered: 3),
-            CreateChannel(AlertChannelType.Slack, isPaused: false, deadLettered: 2),
+            CreatePausedChannel(AlertChannelType.Webhook, deadLettered: 3),
+            CreateActiveChannel(AlertChannelType.Slack, deadLettered: 2),
         ],
     });
 
-    private static AlertDispatchChannelBacklog CreateChannel(AlertChannelType channel, bool isPaused, long deadLettered) => new()
+    private static AlertDispatchChannelBacklog CreateActiveChannel(AlertChannelType channel, long deadLettered) => new()
     {
         ChannelType = channel,
-        IsPaused = isPaused,
+        IsPaused = false,
+        PendingCount = 0,
+        RetryingCount = 0,
+        DeadLetteredCount = deadLettered,
+        OldestItemAt = BaseTime.AddMinutes(-5),
+    };
+
+    private static AlertDispatchChannelBacklog CreatePausedChannel(AlertChannelType channel, long deadLettered) => new()
+    {
+        ChannelType = channel,
+        IsPaused = true,
         PendingCount = 0,
         RetryingCount = 0,
         DeadLetteredCount = deadLettered,
@@ -263,7 +273,7 @@ public sealed class AlertDispatchDrainRemediationTests
     private static IAlertDispatchHealth CreateAlertHealth(AlertFixture fixture)
     {
         var channels = fixture.Channels.Count == 0 && fixture.IncludeDefaultChannel && fixture.DeadLettered > 0
-            ? [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: fixture.DeadLettered)]
+            ? [CreateActiveChannel(AlertChannelType.Webhook, deadLettered: fixture.DeadLettered)]
             : fixture.Channels;
         var health = Substitute.For<IAlertDispatchHealth>();
         health.IsDispatcherEnabled.Returns(true);
