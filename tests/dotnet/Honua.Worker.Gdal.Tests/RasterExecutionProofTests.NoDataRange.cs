@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.IO;
+using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
