@@ -146,12 +146,18 @@ internal sealed class ImageServerSamplesHandler
                 return maskError;
             }
 
+            var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, resolved.Resource, cancellationToken)
+                .ConfigureAwait(false);
+            var rasterIdMasked = ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID");
             var requestSrid = ImageServerGeometryHelpers.TryParseSrid(ImageServerRequestValues.GetString(values, "sr"));
             var mergeStrategy = mosaicRule.Operation
                 ?? ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);
             var isLockRaster = mosaicRule.Method == MosaicMethod.LockRaster;
 
-            var cogSampler = new ImageServerCogSampler(context, new(snapshot, resolved.Publication, []));
+            var cogSampler = new ImageServerCogSampler(context, new(snapshot, resolved.Publication, []))
+            {
+                LockRasterIds = mosaicRule.RestrictedRasterIds,
+            };
             var count = Math.Min(samplePoints.Count, maxSampleCount);
             var samples = new List<SampleEntry>(count);
             RasterPointSamples? batch = null;
@@ -168,7 +174,7 @@ internal sealed class ImageServerSamplesHandler
                 var srid = point.Srid ?? requestSrid;
                 if (batch?.BandValues[i] is { } bands)
                 {
-                    samples.Add(CreateSampleEntry(point with { Srid = srid }, bands, (batch.RasterId, batch.Resolution)));
+                    samples.Add(CreateSampleEntry(point with { Srid = srid }, bands, (rasterIdMasked ? null : batch.RasterId, batch.Resolution)));
                     continue;
                 }
 
@@ -187,7 +193,7 @@ internal sealed class ImageServerSamplesHandler
                     return cogRefusal;
                 }
 
-                selectedRasters = cog?.Raster is { } cogRaster ? mosaicRule.RestrictToLockedRasters([cogRaster]) : selectedRasters;
+                selectedRasters = cog?.Raster is { } cogRaster ? [cogRaster] : selectedRasters;
                 if (selectedRasters.Length == 0)
                 {
                     continue;
@@ -215,7 +221,7 @@ internal sealed class ImageServerSamplesHandler
                         cancellationToken: cancellationToken));
 
                 samples.Add(CreateSampleEntry(new(pixelResult.X, pixelResult.Y, srid), pixelResult.BandValues,
-                    (selectedRasters.Length == 1 ? selectedRasters[0].Id : null, ResolveResolution(selectedRasters))));
+                    (selectedRasters.Length == 1 && !rasterIdMasked ? selectedRasters[0].Id : null, ResolveResolution(selectedRasters))));
             }
 
             ImageServerLog.IdentifyCompleted(_logger, layerId, samples.Count > 0, samples.Count);

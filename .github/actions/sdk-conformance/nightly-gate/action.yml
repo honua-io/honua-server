@@ -1,6 +1,7 @@
 name: Require a green nightly SDK conformance run
 description: >
-  Fails while the last nightly conformance run on the default branch is red, too old or missing. Use it in a
+  Fails while the last nightly conformance run on the default branch is red, cancelled, being run again,
+  too old or missing. Use it in a
   required pull request job, so that a nightly failure blocks the next pull request. A pull request that repairs
   the nightly run passes once the nightly workflow has succeeded on its own head commit. The job needs the
   permission actions: read.

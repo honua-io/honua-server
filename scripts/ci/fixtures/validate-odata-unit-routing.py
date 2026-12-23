@@ -55,7 +55,7 @@ def check_pre_pr_full_support() -> None:
 
 def check_ranking_tiers() -> None:
     # The moved suite has 14 Fast cases and 66 untyped cases. A Slow case remains
-    # excluded under both policies; other integration shards retain their filter.
+    # excluded everywhere; only Server.Tests shards leave their Fast cases to another PR Gate job.
     methods = [f"Fast{i}" for i in range(14)] + [f"Normal{i}" for i in range(66)] + ["Slow"]
     tiers = {name: {"Fast"} for name in methods if name.startswith("Fast")}
     tiers["Slow"] = {"Slow"}
@@ -65,7 +65,9 @@ def check_ranking_tiers() -> None:
         cli = {**entry, "csproj": "tests/dotnet/Honua.Geoprocessing.Cli.Tests/Honua.Geoprocessing.Cli.Tests.csproj"}
         assert len(selector.runnable_methods(ROOT, "Probe", cli)) == 80
         old = {**entry, "csproj": "tests/dotnet/Honua.Protocols.OData.Tests/Honua.Protocols.OData.Tests.csproj"}
-        assert len(selector.runnable_methods(ROOT, "Probe", old)) == 66
+        assert len(selector.runnable_methods(ROOT, "Probe", old)) == 80
+        server = {**entry, "csproj": selector.DEFAULT_TEST_PROJECT}
+        assert len(selector.runnable_methods(ROOT, "Probe", server)) == 66
 
 
 def check_runner_filters() -> None:

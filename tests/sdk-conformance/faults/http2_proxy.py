@@ -12,9 +12,16 @@ from typing import Iterator
 from h2.exceptions import H2Error
 
 from content import Headers, StreamCut
-from exchange import Exchange, ExchangeHandler, ProxyContext, cut_chunks
+from exchange import Exchange, ExchangeHandler, ProxyContext, ServerLost, cut_chunks
 from grpc_messages import frames_in
 from http2 import Call, Http2Connection, Stream
+
+
+def chunks_from_server(call: Call) -> Iterator[bytes]:
+    try:
+        yield from call.chunks
+    except (OSError, H2Error) as error:
+        raise ServerLost from error
 
 
 class Http2ExchangeHandler(ExchangeHandler):
@@ -56,7 +63,7 @@ class Http2ExchangeHandler(ExchangeHandler):
     def _act_on_response(self, exchange: Exchange, call: Call) -> None:
         try:
             if exchange.kind == "drop-response":
-                deque(call.chunks, maxlen=0)
+                deque(chunks_from_server(call), maxlen=0)
                 self.record(exchange, "response-dropped", upstreamStatus=call.status)
                 self.reset_connection()
             else:
@@ -64,15 +71,13 @@ class Http2ExchangeHandler(ExchangeHandler):
         except StreamCut:
             self.record(exchange, "stream-cut", status=call.status, upstreamStatus=call.status, sentBytes=exchange.sent_bytes)
             self._http2.close()
-        except (OSError, H2Error):
-            self._give_up(exchange, call)
+        except (OSError, H2Error, ServerLost) as error:
+            self._give_up(exchange, call, error)
 
-    def _give_up(self, exchange: Exchange, call: Call) -> None:
-        is_client_gone = self._http2.is_lost(self._stream)
-        if exchange.kind == "cut":
-            self.withdraw_fault(exchange)
-        self.record(exchange, "client-gone" if is_client_gone else "upstream-failed", upstreamStatus=call.status)
-        if not is_client_gone:
+    def _give_up(self, exchange: Exchange, call: Call, error: Exception) -> None:
+        outcome = "upstream-failed" if isinstance(error, ServerLost) else "client-gone"
+        self.record_loss(exchange, outcome, call.status)
+        if not self._http2.is_lost(self._stream):
             self._http2.reset_stream(self._stream)
 
     def _send_response(self, exchange: Exchange, call: Call) -> None:
@@ -106,8 +111,9 @@ class Http2ExchangeHandler(ExchangeHandler):
             yield frame
 
     def _chunks_to_send(self, exchange: Exchange, call: Call) -> Iterator[bytes]:
+        chunks = chunks_from_server(call)
         if exchange.kind == "cut":
-            return cut_chunks(exchange.fault, call.chunks)
+            return cut_chunks(exchange.fault, chunks)
         if exchange.kind == "delay":
-            return self._after_a_pause(frames_in(call.chunks), exchange.fault.parameter("milliseconds") / 1000)
-        return call.chunks
+            return self._after_a_pause(frames_in(chunks), exchange.fault.parameter("milliseconds") / 1000)
+        return chunks

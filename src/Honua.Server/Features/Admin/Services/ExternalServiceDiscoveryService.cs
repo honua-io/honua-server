@@ -997,18 +997,20 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
     private static ExternalServiceExtent? MapOgcExtent(OgcExtentDocument? extent)
     {
-        var bbox = extent?.Spatial?.Bbox?.FirstOrDefault(static values => values.Length >= 4);
+        var bbox = extent?.Spatial?.Bbox?.FirstOrDefault(static values => values.Length is 4 or 6);
         if (bbox is null)
         {
             return null;
         }
 
+        var upper = bbox.Length / 2;
+
         return new ExternalServiceExtent
         {
             XMin = bbox[0],
             YMin = bbox[1],
-            XMax = bbox[2],
-            YMax = bbox[3],
+            XMax = bbox[upper],
+            YMax = bbox[upper + 1],
             Srid = ParseOgcCrsSrid(extent?.Spatial?.Crs) ?? 4326
         };
     }

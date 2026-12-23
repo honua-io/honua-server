@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using System.Globalization;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
@@ -187,7 +186,9 @@ internal sealed partial class CogWarpedTileReader
             return null;
         }
 
-        var noData = ResolveNoData(prepared);
+        var noData = prepared.Request.NoDataOverride is { } noDataOverride
+            ? CogNoData.AtSamplePrecision(prepared.Metadata, noDataOverride)
+            : CogNoData.ParseFinite(prepared.Metadata);
         var (resampledBands, mask) = ResampleSelectedBands(
             (prepared.Request.Resampling, selectedBands, noData),
             assembled,
@@ -275,7 +276,7 @@ internal sealed partial class CogWarpedTileReader
     {
         for (var i = 0; i < selectedBands.Length; i++)
         {
-            if (double.IsNaN(bands[selectedBands[i]][index]))
+            if (!double.IsFinite(bands[selectedBands[i]][index]))
             {
                 return true;
             }
@@ -293,7 +294,7 @@ internal sealed partial class CogWarpedTileReader
 
         for (var b = 0; b < bands.Count; b++)
         {
-            if (bands[b][index].CompareTo(code) != 0)
+            if (!CogNoData.Matches(bands[b][index], code))
             {
                 return false;
             }
@@ -355,13 +356,4 @@ internal sealed partial class CogWarpedTileReader
         (_, 64) => RasterSampleType.Floating64,
         _ => RasterSampleType.Unsigned8,
     };
-
-    // Float32 samples hold the nearest float32 to a declared nodata value such as -9999.9.
-    private static double? ResolveNoData(PreparedWarpRead prepared)
-        => (prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData)) is { } declared
-            ? MapSampleType(prepared.Metadata) == RasterSampleType.Floating32 ? (float)declared : declared
-            : null;
-
-    private static double? ParseNoData(string? raw)
-        => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
 }

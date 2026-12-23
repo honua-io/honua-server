@@ -14,13 +14,16 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
+import zlib
 
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(SUITE_DIR), str(SUITE_DIR / "faults")]
 
-from content import Content, lead_to_origin  # noqa: E402
+from content import (  # noqa: E402
+    Content, PathPrefix, StreamCut, cut_after_bytes, cut_after_events, events_in, lead_to_origin)
 from fault_rules import Faults, Request  # noqa: E402
-from grpc_messages import frames_in, idempotency_key, messages_in  # noqa: E402
+from grpc_messages import frames_in, idempotency_key, messages_in, size_of  # noqa: E402
 from request_log import Credentials, ReceivedRequest, RequestLog  # noqa: E402
 
 SECRET = "s3cret/+Value="
@@ -42,8 +45,8 @@ def text_field(number: int, text: bytes) -> bytes:
     return bytes([number << 3 | 2, len(text)]) + text
 
 
-def request(sequence: int, path: str) -> Request:
-    return Request(ReceivedRequest("GET", path, [], b""), path, {"sequence": sequence})
+def request(sequence: int, path: str, method: str = "GET") -> Request:
+    return Request(ReceivedRequest(method, path, [], b""), path, {"sequence": sequence})
 
 
 class FaultRuleTests(unittest.TestCase):
@@ -74,6 +77,95 @@ class FaultRuleTests(unittest.TestCase):
             faults.clear()
             self.assertEqual(waiting.result(5), "cleared")
 
+    def test_only_a_later_request_that_matches_releases_a_held_one(self):
+        for sequence, path, method in ((1, "/later", "GET"), (2, "/later", "GET"), (3, "/other", "GET"), (3, "/later", "OPTIONS")):
+            with self.subTest(sequence=sequence, path=path, method=method):
+                faults = Faults()
+                faults.arm({**HOLD, "timeoutSeconds": 0.01})
+                held = request(2, "/first")
+                faults.take(held)
+                faults.delivered(request(sequence, path, method))
+                self.assertEqual(faults.hold(held), "timeout")
+
+    def test_the_first_reason_for_a_release_counts(self):
+        faults = Faults()
+        faults.arm(HOLD)
+        held = request(1, "/first")
+        faults.take(held)
+        faults.delivered(request(2, "/later"))
+        faults.clear()
+        self.assertEqual(faults.hold(held), "later-response")
+
+    def test_a_request_with_another_fault_waits_for_no_release(self):
+        faults = Faults()
+        faults.arm({"kind": "drop-response", "match": {"path": "^/first$"}})
+        self.assertEqual(faults.take(request(1, "/first")).kind, "drop-response")
+        faults.delivered(request(2, "/later"))
+
+    def test_a_hold_without_a_timeout_ends_after_thirty_seconds(self):
+        faults = Faults()
+        faults.arm({name: value for name, value in HOLD.items() if name != "timeoutSeconds"})
+        held = request(1, "/first")
+        faults.take(held)
+        with mock.patch("threading.Event.wait") as wait:
+            faults.hold(held)
+        wait.assert_called_once_with(30)
+
+    def test_a_rule_that_names_the_method_takes_a_preflight(self):
+        faults = Faults()
+        faults.arm({"kind": "refuse", "match": {"method": "options"}})
+        self.assertIsNone(faults.take(request(1, "/first")))
+        self.assertIsNotNone(faults.take(request(2, "/first", "OPTIONS")))
+
+    def test_the_smallest_parameters_can_be_armed_and_smaller_ones_cannot(self):
+        smallest = [
+            {"kind": "refuse", "id": "a"}, {"kind": "refuse", "times": 1}, {"kind": "respond", "status": 200},
+            {"kind": "cut", "afterBytes": 0}, {"kind": "cut", "afterEvents": 1}, {"kind": "delay", "milliseconds": 0},
+            {**HOLD, "timeoutSeconds": 0.001},
+            *({"kind": "redirect", "status": status} for status in (301, 302, 303, 307, 308))]
+        for fault in smallest:
+            with self.subTest(fault):
+                Faults().arm(fault)
+        too_small = [
+            {"kind": "refuse", "id": ""}, {"kind": "refuse", "times": 0}, {"kind": "respond", "status": 199},
+            {"kind": "cut", "afterBytes": -1}, {"kind": "cut", "afterEvents": 0}, {"kind": "delay", "milliseconds": -1},
+            {"kind": "redirect", "status": 304}, {**HOLD, "timeoutSeconds": 0}]
+        for fault in too_small:
+            with self.subTest(fault), self.assertRaises(ValueError):
+                Faults().arm(fault)
+
+    def test_an_unknown_kind_is_answered_with_the_known_ones(self):
+        with self.assertRaisesRegex(ValueError, "^the kind is one of drop-response, refuse, .*, delay$"):
+            Faults().arm({"kind": "explode"})
+
+    def test_a_fault_that_lasts_until_cleared_says_so(self):
+        faults = Faults()
+        faults.arm({"kind": "refuse", "times": "until-cleared"})
+        faults.take(request(1, "/first"))
+        self.assertEqual([(fault["remaining"], fault["fired"]) for fault in faults.describe()], [("until-cleared", 1)])
+
+
+class CutTests(unittest.TestCase):
+    def arrived(self, chunks):
+        """What arrives, and whether the stream was cut after it."""
+        received = []
+        try:
+            for chunk in chunks:
+                received.append(chunk)
+        except StreamCut:
+            return b"".join(received), True
+        return b"".join(received), False
+
+    def test_a_cut_in_bytes_needs_a_byte_that_does_not_arrive(self):
+        for limit, arrived in ((0, (b"", True)), (3, (b"abc", True)), (4, (b"abcd", False)), (5, (b"abcd", False))):
+            with self.subTest(limit):
+                self.assertEqual(self.arrived(cut_after_bytes(iter([b"ab", b"cd"]), limit)), arrived)
+
+    def test_the_rest_after_the_last_event_is_passed_on_and_is_no_event(self):
+        self.assertEqual(list(events_in(iter([b"data: 1\n", b"\ndata: 2"]))), [b"data: 1\n\n", b"data: 2"])
+        self.assertEqual(
+            self.arrived(cut_after_events(iter([b"data: 1\n\ndata: 2"]), b"data", 2)), (b"data: 1\n\ndata: 2", False))
+
 
 class NextLinkTests(unittest.TestCase):
     def leads_away(self, link: str) -> bool:
@@ -86,6 +178,63 @@ class NextLinkTests(unittest.TestCase):
         for relation in ('"nextpage"', "nextpage", "next-item", '"next-item"', '"pre-next"', '"prev"'):
             with self.subTest(relation):
                 self.assertFalse(self.leads_away(f"<http://first.test/page?after=1>; rel={relation}"))
+
+    def test_only_these_members_hold_a_next_link(self):
+        address = "http://first.test/page?after=1"
+        documents = {True: [{name: address} for name in ("next", "nextLink", "@odata.nextLink")] + [{"rel": "next", "href": address}],
+                     False: [{name: address} for name in ("previous", "nextPage", "href")] + [{"rel": "nextpage", "href": address}]}
+        for is_link, examples in documents.items():
+            for document in examples:
+                with self.subTest(document):
+                    content = Content([], json.dumps({"links": [document]}).encode())
+                    changed = lead_to_origin(content, "http://second.test", "http://first.test/")
+                    self.assertIs(changed is not None and b"http://second.test/page?after=1" in changed.body, is_link)
+
+    def test_only_a_text_is_a_next_link(self):
+        document = {"next": None, "nextLink": {"next": "/page?after=1"}, "links": [{"rel": "next"}, {"rel": "next", "href": 5}]}
+        changed = lead_to_origin(Content([], json.dumps(document).encode()), "http://second.test", "http://first.test/page")
+        self.assertEqual(json.loads(changed.body), {**document, "nextLink": {"next": "http://second.test/page?after=1"}})
+
+    def test_only_the_link_header_holds_a_next_link(self):
+        link = '<http://first.test/page?after=1>; rel="next"'
+        moved = link.replace("first", "second")
+        headers = [("Link", link), ("link", link), ("X-Note", link), ("X-Link", link)]
+        changed = lead_to_origin(Content(headers, b""), "http://second.test", "http://first.test/")
+        self.assertEqual(changed.headers, [("Link", moved), ("link", moved), ("X-Note", link), ("X-Link", link)])
+
+
+class PathPrefixTests(unittest.TestCase):
+    def test_only_the_headers_that_hold_an_address_of_the_server_move(self):
+        origin = "http://first.test:5000"
+        moved = PathPrefix(origin, "/gis").add_to_headers
+        for name, value, expected in (
+                ("Location", "/page", "/gis/page"), ("Location", f"{origin}/page", f"{origin}/gis/page"),
+                ("Location", "//other.test/page", "//other.test/page"), ("Location", "page", "page"),
+                ("Content-Location", f"{origin}/page", f"{origin}/gis/page"), ("Link", f"<{origin}/page>", f"<{origin}/gis/page>"),
+                ("X-Path", "/page", "/page"), ("X-Origin", f"{origin}/page", f"{origin}/page")):
+            with self.subTest(name=name, value=value):
+                self.assertEqual(moved([(name, value)]), [(name, expected)])
+
+
+class BodyTextTests(unittest.TestCase):
+    def test_a_body_is_read_the_way_its_headers_say(self):
+        grpc, packed = framed(b"words"), gzip.compress(b"words")
+        cut_short = packed[:-4]
+        for name, value, body, text in (
+                ("Content-Encoding", "deflate", zlib.compress(b"words"), "words"), ("Content-Encoding", "gzip", packed, "words"),
+                ("Content-Encoding", " GZIP ", packed, "words"),
+                ("Content-Encoding", "gzip", cut_short, cut_short.decode(errors="replace")),
+                ("Content-Encoding", "identity", zlib.compress(b"words"), zlib.compress(b"words").decode(errors="replace")),
+                ("Content-Encoding", "identity", packed, packed.decode(errors="replace")),
+                ("Content-Type", "application/grpc", grpc, "words"), ("Content-Type", "application/grpc", b"", ""),
+                ("Content-Type", "application/octet-stream", grpc, grpc.decode())):
+            with self.subTest(name=name, value=value, body=body):
+                self.assertEqual(ReceivedRequest("POST", "/item", [(name, value)], body).text, text)
+
+    def test_a_credential_has_to_be_a_text(self):
+        for value in ("", 5, None):
+            with self.subTest(value), self.assertRaises(ValueError):
+                Credentials([value])
 
 
 class RequestLogTests(unittest.TestCase):
@@ -155,6 +304,14 @@ class GrpcMessageTests(unittest.TestCase):
                     self.assertEqual(idempotency_key(path, frame(message)), b"key-1")
                     self.assertEqual(idempotency_key(f"/gis{path}", framed(message)), b"key-1")
                     self.assertIsNone(idempotency_key(path, framed(self.OTHER_FIELDS + text_field(12 - field, b"key-1"))))
+
+    def test_a_number_before_the_key_takes_its_own_size(self):
+        for number in (b"\x25" + b"\xff" * 4, b"\x19" + b"\xff" * 8, b"\x10\x80\x01"):
+            with self.subTest(number):
+                self.assertEqual(idempotency_key(APPLY_EDITS, framed(number + text_field(8, b"key-1"))), b"key-1")
+
+    def test_every_byte_of_the_announced_size_counts(self):
+        self.assertEqual(size_of(b"\0\x01\x02\x03\x04"), 5 + 0x01020304)
 
     def test_a_long_key_is_read_whole(self):
         key = b"k" * 200

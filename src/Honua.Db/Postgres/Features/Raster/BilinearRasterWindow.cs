@@ -6,6 +6,7 @@ using System.Data.Common;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Shared.Models;
 
@@ -74,7 +75,7 @@ internal sealed class BilinearRasterWindow
             return null;
         }
 
-        var bounds = PostgresRasterStore.BuildAutoTileStretchBounds(
+        var bounds = DefaultDisplayStretch.Resolve(
             [new RasterStatistics { Band = 1, MinValue = min, MaxValue = max }]);
         return new BilinearRasterWindow((x, y), kernel, bounds?[0] ?? new StretchBounds(0, 255));
     }

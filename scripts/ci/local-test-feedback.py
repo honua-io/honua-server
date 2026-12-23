@@ -38,7 +38,7 @@ def order_shards(root, plan, timings):
     spec.loader.exec_module(module)
     config = json.loads((root / '.github/ci-shards.json').read_text())
     names = list(dict.fromkeys(s['name'] for s in plan['shards']))
-    ordered = module.order_names(names, config, module.observations(config, timings))
+    ordered = module.order_names(names, config, module.pull_request_observations(config, timings))
     positions = {name: index for index, name in enumerate(ordered)}
     plan['shards'] = sorted(plan['shards'], key=lambda shard: positions[shard['name']])
     plan['ordering'] = {'changed': names != ordered, 'timingsDirectory': str(timings),
@@ -97,7 +97,7 @@ def make_plan(catalog, unit_plan, routing, registry, changed):
         if not expression:
             raise ValueError('Selected shard has no filter: ' + name)
         effective = '(' + expression + ')&Tier!=Slow'
-        if entry['role'] not in {'unit', 'component'}:
+        if project == MONOLITH:
             effective = '(' + effective + ')&Tier!=Fast'
         shards.append({'name': name, 'project': project, 'filter': expression,
                        'effectiveFilter': effective, 'resources': entry['resources'],
@@ -171,7 +171,7 @@ def shard_environment(execution_env, shard, directory):
     env.update({'HONUA_SERVER_TEST_SHARD_NAME': shard['name'], 'HONUA_SERVER_TEST_CSPROJ': shard['project'],
                 'HONUA_SERVER_TEST_FILTER': shard['filter'], 'HONUA_SERVER_TEST_LOG_NAME': 'feedback',
                 'HONUA_SERVER_TEST_CONFIGURATION': 'Release', 'HONUA_SERVER_TEST_RESULTS_DIR': str(directory),
-                'HONUA_SERVER_TEST_EXCLUDE_SLOW': 'true', 'HONUA_SERVER_TEST_EXCLUDE_FAST': 'true'})
+                'HONUA_SERVER_TEST_EXCLUDE_SLOW': 'true', 'HONUA_SERVER_TEST_EXCLUDE_FAST': str(shard['project'] == MONOLITH).lower()})
     for key, value in [('HONUA_SERVER_TEST_TIMEOUT_MINUTES', shard['timeoutMinutes']),
                        ('HONUA_SERVER_TEST_MAX_CPU_COUNT', shard['maxCpuCount'])]:
         if value is not None:
