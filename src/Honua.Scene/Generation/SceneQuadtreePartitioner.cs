@@ -70,9 +70,15 @@ public static class SceneQuadtreePartitioner
         var leafThresholdReached = memberIndices.Length <= options.MaxFeaturesPerTile;
         var depthLimitReached = depth >= options.MaxDepth;
 
+        var cell = new TileCell
+        {
+            Bounds = (west, south, east, north),
+            Depth = depth,
+            GeometricError = geometricError,
+        };
         if (leafThresholdReached || depthLimitReached)
         {
-            return BuildLeaf(features, memberIndices, new TileCell(west, south, east, north, depth, geometricError));
+            return BuildLeaf(features, memberIndices, cell);
         }
 
         // Interior node: split into four lon/lat quadrants about the envelope
@@ -114,8 +120,8 @@ public static class SceneQuadtreePartitioner
         if (nonEmptyQuadrants <= 1)
         {
             var envelope = CentroidEnvelope(centroids, memberIndices);
-            return envelope.Equals((west, south, east, north))
-                ? BuildLeaf(features, memberIndices, new TileCell(west, south, east, north, depth, geometricError))
+            return envelope.Equals(cell.Bounds)
+                ? BuildLeaf(features, memberIndices, cell)
                 : BuildNode(
                     features,
                     centroids,
@@ -156,8 +162,14 @@ public static class SceneQuadtreePartitioner
             children);
     }
 
-    private readonly record struct TileCell(
-        double West, double South, double East, double North, int Depth, double GeometricError);
+    private readonly record struct TileCell
+    {
+        public required (double West, double South, double East, double North) Bounds { get; init; }
+
+        public required int Depth { get; init; }
+
+        public required double GeometricError { get; init; }
+    }
 
     // A leaf carries every member feature in ascending original order.
     private static SceneTileNode BuildLeaf(
@@ -166,12 +178,12 @@ public static class SceneQuadtreePartitioner
         TileCell cell)
     {
         var leafFeatures = MaterializeFeatures(features, memberIndices);
-        var (west, south, east, north, depth, geometricError) = cell;
+        var (west, south, east, north) = cell.Bounds;
         ExpandBoundsToFeatures(leafFeatures, ref west, ref south, ref east, ref north);
         return new SceneTileNode(
             west, south, east, north,
-            geometricError: LeafGeometricError(depth, geometricError),
-            depth,
+            geometricError: LeafGeometricError(cell.Depth, cell.GeometricError),
+            cell.Depth,
             leafFeatures,
             children: Array.Empty<SceneTileNode>());
     }
