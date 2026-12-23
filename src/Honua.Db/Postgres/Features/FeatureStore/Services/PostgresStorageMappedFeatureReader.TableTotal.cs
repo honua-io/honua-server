@@ -66,14 +66,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         PooledSessionState.SurvivesLease(connection.Connection);
 
     // The source and filter builders themselves decide, so nothing they add can be counted as the whole table.
-    private bool CountsWholeTable(SqlBuilder sql, FeatureQuery query)
+    private bool IsWholeTable(FeatureQuery query)
     {
-        if (!sql.ReusesTableTotal || query.SpatialFilter is not null || !HasOnlySpatialPredicate(query))
+        if (query.SpatialFilter is not null || !HasOnlySpatialPredicate(query))
         {
             return false;
         }
 
-        var probe = new SqlBuilder { SmallintComparison = sql.SmallintComparison };
+        var probe = new SqlBuilder();
         return BuildFeatureSource(query, probe) == _qualifiedTableName && BuildFilterConditions(probe, query) is [] or ["TRUE"];
     }
 
@@ -99,8 +99,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // PostgreSQL scans only when the session has no total for this snapshot.
     private void AppendTableTotal(SqlBuilder sql)
     {
+        if (!sql.ReusesTableTotal)
+        {
+            AppendTableScanTotal(sql);
+            return;
+        }
+
         sql.Append(CultureInfo.InvariantCulture,
-            $"SELECT COALESCE({RememberedTableTotalSql}, (SELECT COUNT(*)::bigint FROM {_qualifiedTableName}))");
+            $"SELECT COALESCE({RememberedTableTotalSql}, (");
+        AppendTableScanTotal(sql);
+        sql.Append(CultureInfo.InvariantCulture, "))");
         sql.ReadsTableTotal = true;
     }
 
@@ -156,11 +164,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return seen;
     }
 
-    private SqlBuilder BuildPageWithTotalSelect(FeatureQuery query, NpgsqlConnectionLease? connection)
+    private SqlBuilder BuildPageWithTotalSelect(FeatureQuery query, FeatureReadOpenOptions options)
     {
         var selection = (FeatureSelectProjection.PageWithTotal, ProbeLimit: false);
         var sql = CreateFeatureSelectBuilder(selection, comparison: null);
-        sql.ReusesTableTotal = connection is { } lease && CanReuseTableTotal(lease);
+        sql.ReusesTableTotal = options.BorrowedConnection is { } lease && CanReuseTableTotal(lease);
+        sql.SkippedRows = options.SkippedRows;
         return AppendFeatureSelect(sql, query, selection);
     }
 

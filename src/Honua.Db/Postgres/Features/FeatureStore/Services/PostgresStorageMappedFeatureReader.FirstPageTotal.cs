@@ -186,7 +186,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         try
         {
             var plan = UsesMatchedKeys(query) ? FeatureReadPlanMode.AllowSerial : FeatureReadPlanMode.Default;
-            var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection);
+            var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection)
+            {
+                SkippedRows = await FindSkippedRowsAsync(connection, query, cancellationToken).ConfigureAwait(false)
+            };
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
             var offset = query.Offset.GetValueOrDefault();
@@ -200,6 +203,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
             var page = QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
+            RememberLastTotal(query, total);
             await RememberPageTotalAsync(session, connection, cancellationToken).ConfigureAwait(false);
             return page;
         }
@@ -256,7 +260,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadOpenOptions options) =>
         options.PagingMode == FeatureReadPagingMode.PageWithTotal
-            ? BuildPageWithTotalSelect(query, options.BorrowedConnection)
+            ? BuildPageWithTotalSelect(query, options)
             : BuildFeatureSelect(query, options.PagingMode == FeatureReadPagingMode.ProbeNextPage);
 
     private readonly record struct PagedSourceColumns(IReadOnlyList<string> Columns, IReadOnlyList<string> OuterOrder);
@@ -283,7 +287,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendFilteredCount(SqlBuilder sql, FeatureQuery query)
     {
-        if (CountsWholeTable(sql, query))
+        if (IsWholeTable(query))
         {
             AppendTableTotal(sql);
             return;
@@ -296,7 +300,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
     {
         AppendMatchedTotalColumn(sql, query);
-        if (CountsWholeTable(sql, query))
+        if (sql.ReusesTableTotal && IsWholeTable(query))
         {
             AppendTotalBasis(sql);
         }

@@ -311,11 +311,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false);
     }
 
-    private SqlBuilder BuildCountSql(FeatureQuery query) => AppendCount(new SqlBuilder(), query);
-
-    private SqlBuilder BuildSessionTotalCountSql(FeatureQuery query) =>
-        AppendCount(new SqlBuilder { ReusesTableTotal = true }, query);
-
     private SqlBuilder AppendCount(SqlBuilder sql, FeatureQuery query)
     {
         if (!query.Distinct)

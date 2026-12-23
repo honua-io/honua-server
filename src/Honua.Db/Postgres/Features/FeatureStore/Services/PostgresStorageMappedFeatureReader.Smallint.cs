@@ -115,6 +115,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public RasterPointWindow? Window { get; init; }
 
+        public SkippedRows? SkippedRows { get; init; }
+
         public bool IsRaster => Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints;
     }
 

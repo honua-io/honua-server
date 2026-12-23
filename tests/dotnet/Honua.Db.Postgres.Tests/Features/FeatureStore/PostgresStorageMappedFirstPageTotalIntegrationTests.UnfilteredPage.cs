@@ -81,9 +81,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertSessionRestoredAsync();
     }
 
-    // A count of the whole table either begins the statement or follows a total its session may remember.
+    // A count of the whole table begins the statement, follows the rows it skips or follows a total its session may remember.
     private static bool IsSeparateCount(string sql) =>
-        sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal) || sql.StartsWith("SELECT COALESCE(", StringComparison.Ordinal);
+        sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal) || sql.StartsWith("SELECT CASE WHEN tail.", StringComparison.Ordinal) ||
+        sql.StartsWith("SELECT COALESCE(", StringComparison.Ordinal);
 
     private async Task<int> CountExecutionsAsync(string sql, int limit)
     {

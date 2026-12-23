@@ -70,7 +70,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
-        var sql = CanReuseTableTotal(connection) ? BuildSessionTotalCountSql(query) : BuildCountSql(query);
+        var skipped = options.Scope == CountScope.AssociatedFeatureRead
+            ? await FindSkippedRowsAsync(connection, query, options.CancellationToken).ConfigureAwait(false)
+            : null;
+        var sql = AppendCount(new SqlBuilder { ReusesTableTotal = CanReuseTableTotal(connection), SkippedRows = skipped }, query);
 
         // A caller-owned transaction would retain SET LOCAL beyond this count.
         if (connection.Transaction is null && ResolveCountPlan(query, options.Scope) is { } plan)
@@ -80,13 +83,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
-        if (sql.RemembersTableTotal)
-        {
-            return await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false);
-        }
-
-        var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        var total = sql.RemembersTableTotal
+            ? await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false)
+            : Convert.ToInt64(
+                await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false),
+                CultureInfo.InvariantCulture);
+        RememberLastTotal(query, total);
+        return total;
     }
 
     // The count is the batch's second statement, so its error can surface while advancing to its result.

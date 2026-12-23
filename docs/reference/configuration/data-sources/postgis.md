@@ -450,6 +450,14 @@ changes the snapshot, so a busy database scans for most totals. Set
 `Database__ReuseTableTotals=false` to scan for every total, for example to size
 a database for its write-heavy hours.
 
+For a page of a table with 10,000 to 150,000 rows, Honua can use a cheaper
+scan. It skips most rows with `OFFSET`, counts the rest and adds the two. It
+visits every row in one statement, so the total is exact. If the table has
+shrunk below the skipped rows, the same statement counts it in full. This
+scan needs a table that is at least 90% marked visible by `VACUUM`, and a
+smallest B-tree index on one column that the page also reads. Other tables
+use a plain `COUNT(*)`.
+
 ## Related pages
 
 - [Data sources overview](README.md)

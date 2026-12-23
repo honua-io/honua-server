@@ -42,17 +42,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
     [Fact]
     public void BuildCountSql_Distinct_CountsAttributeTuples()
     {
-        var reader = CreateReader(CreateResource());
-        var query = new FeatureQuery
-        {
-            Distinct = true,
-            OutFields = ["status"]
-        };
-
-        var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [query])!
-            .ToString()!;
+        var sql = BuildCountSql(new FeatureQuery { Distinct = true, OutFields = ["status"] }, CountStart.Scan);
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM (SELECT DISTINCT");
         sql.Should().Contain("::text AS attributes FROM");
@@ -63,7 +53,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
     [Fact]
     public void BuildCountSql_WithoutDistinct_StaysAPlainCount()
     {
-        var sql = BuildCountSql(nameof(BuildCountSql), new FeatureQuery());
+        var sql = BuildCountSql(new FeatureQuery(), CountStart.Scan);
 
         sql.Should().StartWith("SELECT COUNT(*)::bigint FROM");
         sql.Should().NotContain("SELECT DISTINCT");

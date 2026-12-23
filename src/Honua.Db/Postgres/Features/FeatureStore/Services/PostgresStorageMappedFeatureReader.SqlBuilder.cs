@@ -55,6 +55,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public bool ReadsTableTotal { get; set; }
 
+        public SkippedRows? SkippedRows { get; set; }
+
         public bool ProjectsTotalBasis { get; set; }
 
         // Both halves come from the same query, and a total is remembered only when both were written.
