@@ -271,6 +271,11 @@ internal sealed class PortalTokenAuthenticationHandler(
         }
 
         var fromForm = await TryReadFormTokenAsync().ConfigureAwait(false);
+        if (fromForm.Token is not null)
+        {
+            Context.Features.Set(new PresentedFormToken(fromForm.Token));
+        }
+
         return (fromForm.Token, fromForm.HasConflictingValues, false, PortalTokenTransport.Form);
     }
 
@@ -509,6 +514,9 @@ internal sealed class PortalTokenAuthenticationHandler(
             : (bearer.Token, bearer.HasConflict, bearer.HasMalformed, PortalTokenTransport.Authorization);
     }
 }
+
+// The token this request carried in its form body, kept so later checks see it without reading the body again.
+internal sealed record PresentedFormToken(string Token);
 
 internal enum PortalTokenTransport
 {
