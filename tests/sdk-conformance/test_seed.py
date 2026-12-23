@@ -20,7 +20,7 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
-from assertions import failures, parameter_combinations  # noqa: E402
+from assertions import ScenarioRun, failures, parameter_combinations  # noqa: E402
 from json_schema import load_json  # noqa: E402
 import seed  # noqa: E402
 
@@ -78,7 +78,7 @@ class SeededDatabaseTests(unittest.TestCase):
                     with self.subTest(scenario=scenario["id"], parameters=parameters, flag=flag):
                         values = {**empty, "boolean": flag}
                         observed = {name: values.get(item["type"], []) for name, item in scenario["observations"].items()}
-                        self.assertTrue(failures(scenario, parameters, observed, self.answer_key))
+                        self.assertTrue(failures(scenario, ScenarioRun(parameters, observed, self.answer_key)))
 
     def test_a_wrong_row_count_is_refused(self):
         broken = copy.deepcopy(self.answer_key)

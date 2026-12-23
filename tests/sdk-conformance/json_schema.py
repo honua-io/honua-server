@@ -11,6 +11,7 @@ values, so a document that holds one is loaded as an error and never validates.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import math
 import re
@@ -87,49 +88,92 @@ SIMPLE_KEYWORDS = {
 }
 
 
-def schema_errors(value: Any, schema: dict[str, Any], root: dict[str, Any] | None = None, path: str = "$") -> Iterator[str]:
-    if root is None:
-        root = schema
+@dataclass(frozen=True)
+class ValidationContext:
+    root: dict[str, Any]
+    path: str = "$"
+
+    def child(self, suffix: str) -> ValidationContext:
+        return ValidationContext(self.root, f"{self.path}{suffix}")
+
+
+def _type_errors(value: Any, argument: Any, context: ValidationContext) -> Iterator[str]:
+    allowed = argument if isinstance(argument, list) else [argument]
+    if not any(TYPES[name](value) for name in allowed):
+        yield f"{context.path} is not of type {' or '.join(allowed)}"
+
+
+def _not_errors(value: Any, argument: dict[str, Any], context: ValidationContext) -> Iterator[str]:
+    if next(schema_errors(value, argument, context), None) is None:
+        yield f"{context.path} matches a schema it must not match"
+
+
+def _required_errors(value: Any, argument: list[str], context: ValidationContext) -> Iterator[str]:
+    if isinstance(value, dict):
+        yield from (f"{context.path} lacks {name}" for name in argument if name not in value)
+
+
+def _property_errors(value: Any, argument: dict[str, dict[str, Any]], context: ValidationContext) -> Iterator[str]:
+    if isinstance(value, dict):
+        for name in argument.keys() & value.keys():
+            yield from schema_errors(value[name], argument[name], context.child(f".{name}"))
+
+
+def _additional_property_errors(value: Any, schema: dict[str, Any], context: ValidationContext) -> Iterator[str]:
+    if not isinstance(value, dict):
+        return
+    argument = schema["additionalProperties"]
+    for name in value.keys() - schema.get("properties", {}).keys():
+        if argument is False:
+            yield f"{context.path} has the undeclared property {name}"
+        else:
+            yield from schema_errors(value[name], argument, context.child(f".{name}"))
+
+
+def _item_errors(value: Any, argument: dict[str, Any], context: ValidationContext) -> Iterator[str]:
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from schema_errors(item, argument, context.child(f"[{index}]"))
+
+
+def _one_of_errors(value: Any, argument: list[dict[str, Any]], context: ValidationContext) -> Iterator[str]:
+    match_count = sum(not any(schema_errors(value, option, context)) for option in argument)
+    if match_count != 1:
+        yield f"{context.path} matches {match_count} of the allowed forms instead of one"
+
+
+KEYWORD_HANDLERS = {
+    "$ref": lambda value, argument, context: schema_errors(
+        value, resolve_reference(context.root, argument), context),
+    "type": _type_errors,
+    "not": _not_errors,
+    "required": _required_errors,
+    "properties": _property_errors,
+    "items": _item_errors,
+    "oneOf": _one_of_errors,
+}
+
+
+def schema_errors(
+    value: Any,
+    schema: dict[str, Any],
+    context: ValidationContext | None = None,
+) -> Iterator[str]:
+    if context is None:
+        context = ValidationContext(schema)
         if not is_json(value):
-            yield f"{path} holds a value that JSON cannot represent"
+            yield f"{context.path} holds a value that JSON cannot represent"
             return
     for keyword, argument in schema.items():
         if keyword in ANNOTATIONS:
             continue
-        if keyword == "$ref":
-            yield from schema_errors(value, resolve_reference(root, argument), root, path)
-        elif keyword == "type":
-            allowed = argument if isinstance(argument, list) else [argument]
-            if not any(TYPES[name](value) for name in allowed):
-                yield f"{path} is not of type {' or '.join(allowed)}"
-        elif keyword == "not":
-            if next(schema_errors(value, argument, root, path), None) is None:
-                yield f"{path} matches a schema it must not match"
-        elif keyword == "required":
-            if isinstance(value, dict):
-                yield from (f"{path} lacks {name}" for name in argument if name not in value)
-        elif keyword == "properties":
-            if isinstance(value, dict):
-                for name in argument.keys() & value.keys():
-                    yield from schema_errors(value[name], argument[name], root, f"{path}.{name}")
-        elif keyword == "additionalProperties":
-            if isinstance(value, dict):
-                for name in value.keys() - schema.get("properties", {}).keys():
-                    if argument is False:
-                        yield f"{path} has the undeclared property {name}"
-                    else:
-                        yield from schema_errors(value[name], argument, root, f"{path}.{name}")
-        elif keyword == "items":
-            if isinstance(value, list):
-                for index, item in enumerate(value):
-                    yield from schema_errors(item, argument, root, f"{path}[{index}]")
-        elif keyword == "oneOf":
-            matches = sum(not any(schema_errors(value, option, root, path)) for option in argument)
-            if matches != 1:
-                yield f"{path} matches {matches} of the allowed forms instead of one"
+        if keyword == "additionalProperties":
+            yield from _additional_property_errors(value, schema, context)
+        elif keyword in KEYWORD_HANDLERS:
+            yield from KEYWORD_HANDLERS[keyword](value, argument, context)
         elif keyword in SIMPLE_KEYWORDS:
             if not SIMPLE_KEYWORDS[keyword](value, argument):
-                yield f"{path} fails {keyword} {argument}"
+                yield f"{context.path} fails {keyword} {argument}"
         else:
             raise ValueError(f"unsupported schema keyword {keyword}")
 

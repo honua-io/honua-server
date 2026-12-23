@@ -46,7 +46,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Check the scenario list against its schema
-        run: python3 -m unittest discover -s tests/sdk-conformance -p test_scenarios.py -v
+        run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_scenario*.py' -v
 
   seed:
     name: Seed and answer key

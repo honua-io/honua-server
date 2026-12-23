@@ -131,7 +131,7 @@ def is_empty(value: Any) -> bool:
     return value in ("", {}, EMPTY_TEXT_SHA256) or is_number(value) and value <= 0
 
 
-def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> None:
+def _layer_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
     problems = []
     declared = {layer["name"]: layer for layer in scenarios["layers"]}
     created = {layer["name"]: layer["id"] for layer in answer_key["service"]["layers"]}
@@ -141,6 +141,11 @@ def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, An
         actual = answer_key["layers"].get(name, {}).get("count")
         if actual != layer["rowCount"]:
             problems.append(f"{name} has {actual} rows, expected {layer['rowCount']}")
+    return problems
+
+
+def _key_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
+    problems = []
     for scenario_id, key in expected_keys(scenarios):
         try:
             resolved = resolve_key(answer_key, key)
@@ -150,12 +155,23 @@ def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, An
             problems.append(f"{scenario_id} refers to {key}, which the answer key does not hold")
         elif is_empty(resolved):
             problems.append(f"{scenario_id} refers to {key}, which is empty")
+    return problems
+
+
+def _server_edit_problems(answer_key: dict[str, Any]) -> list[str]:
     after_edit = answer_key["layers"].get("replica", {}).get("afterServerEdit", {})
-    for name in ("addedIds", "updatedIds", "deletedIds"):
-        if not after_edit.get(name):
-            problems.append(f"the server edit left {name} empty")
+    problems = [f"the server edit left {name} empty" for name in ("addedIds", "updatedIds", "deletedIds")
+                if not after_edit.get(name)]
     if after_edit.get("updatedStatus") != SERVER_EDITED_STATUS:
         problems.append(f"the server edit left the status {after_edit.get('updatedStatus')}, expected {SERVER_EDITED_STATUS}")
+    return problems
+
+
+def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> None:
+    problems = (
+        _layer_problems(answer_key, scenarios)
+        + _key_problems(answer_key, scenarios)
+        + _server_edit_problems(answer_key))
     if problems:
         raise SeedError("; ".join(problems))
 
