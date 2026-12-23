@@ -1634,9 +1634,19 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         var useObjectIdsFastPath = ShouldUseInternalObjectIdsFastPath(resource);
-        if (!useObjectIdsFastPath &&
-            validatedParams.ObjectIds is { Length: > 0 } objectIds &&
-            TryCreateObjectIdsExpression(resource, objectIds, out var objectIdsExpression))
+        if (validatedParams.ObjectIds is { Length: 0 })
+        {
+            var matchNothing = new BinaryExpression(
+                new Literal(1, LiteralType.Number),
+                BinaryOperator.Equal,
+                new Literal(0, LiteralType.Number));
+            filterExpression = filterExpression is null
+                ? matchNothing
+                : new BinaryExpression(filterExpression, BinaryOperator.And, matchNothing);
+        }
+        else if (!useObjectIdsFastPath &&
+                 validatedParams.ObjectIds is { Length: > 0 } objectIds &&
+                 TryCreateObjectIdsExpression(resource, objectIds, out var objectIdsExpression))
         {
             filterExpression = filterExpression is null
                 ? objectIdsExpression
@@ -1951,7 +1961,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // Grouped statistics default to the full transfer limit rather than the feature page default,
     // because clients read an unpaged statistics response as the complete set of groups.
     internal static int StatisticsPageSize(int? requestedRecordCount, QueryLimits queryLimits) =>
-        requestedRecordCount is > 0 and < int.MaxValue
+        requestedRecordCount is >= 0 and < int.MaxValue
             ? Math.Min(requestedRecordCount.Value, queryLimits.MaxRecordCount)
             : queryLimits.MaxRecordCount;
 
@@ -2256,7 +2266,7 @@ internal sealed partial class FeatureServerQueryHandler(
     {
         ArgumentNullException.ThrowIfNull(queryParams);
 
-        if (queryParams.ObjectIds is { Length: > 0 } ||
+        if (queryParams.ObjectIds is not null ||
             !string.IsNullOrWhiteSpace(queryParams.Geometry) ||
             !string.IsNullOrWhiteSpace(queryParams.Time))
         {
