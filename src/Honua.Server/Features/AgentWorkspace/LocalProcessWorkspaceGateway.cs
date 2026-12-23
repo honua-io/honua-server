@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.Server.Features.AgentWorkspace;
 
@@ -225,9 +226,27 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
 
     private static bool PrivateHost(string host)
     {
-        if (host is "localhost" or "host.docker.internal") return true;
-        if (!IPAddress.TryParse(host, out var address)) return false;
-        if (IPAddress.IsLoopback(address)) return true;
+        if (OutboundHttpUrlValidator.IsLocalhostHostName(host) ||
+            string.Equals(host.TrimEnd('.'), "host.docker.internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!IPAddress.TryParse(host, out var address))
+        {
+            return false;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(address))
+        {
+            return true;
+        }
+
         var bytes = address.GetAddressBytes();
         return bytes.Length == 4
             ? bytes[0] == 10 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 || bytes[0] == 192 && bytes[1] == 168
