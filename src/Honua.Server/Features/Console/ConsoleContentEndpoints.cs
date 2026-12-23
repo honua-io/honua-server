@@ -74,7 +74,7 @@ internal static class ConsoleContentEndpoints
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
     }
 
-    private sealed class ConsoleContentListRequest
+    internal sealed class ConsoleContentListRequest
     {
         [FromServices]
         public required ProjectedConsoleContentStore Store { get; init; }
@@ -115,7 +115,7 @@ internal static class ConsoleContentEndpoints
         public string? Sort { get; init; }
     }
 
-    private sealed class ConsoleContentSearchRequest
+    internal sealed class ConsoleContentSearchRequest
     {
         [FromServices]
         public required ProjectedConsoleContentStore Store { get; init; }

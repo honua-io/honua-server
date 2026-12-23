@@ -247,7 +247,7 @@ internal static class ContentPublicationEndpoints
         }
     }
 
-    private sealed class VersionDocumentRequest
+    internal sealed class VersionDocumentRequest
     {
         public required string PublicationId { get; init; }
 
