@@ -10,6 +10,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="NSubstitute" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Honua.Cloud/Aws/Honua.Aws.csproj" />
@@ -19,5 +20,6 @@
   <ItemGroup>
     <Compile Include="../Shared/AlertUnitSupport/AlertEventTestFactories.cs" Link="Shared/AlertEventTestFactories.cs" />
     <Compile Include="../Shared/AlertUnitSupport/AwsPublisherFakes.cs" Link="Shared/AwsPublisherFakes.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/RecordingLogger.cs" Link="Shared/RecordingLogger.cs" />
   </ItemGroup>
 </Project>

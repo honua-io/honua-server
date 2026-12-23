@@ -47,9 +47,12 @@ jobs:
 
       - name: Resolve package version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
+          set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            package_version="${{ github.event.inputs.version }}"
+            package_version="${INPUT_VERSION}"
           elif [[ "${GITHUB_REF_NAME}" == honua-core-v* ]]; then
             package_version="${GITHUB_REF_NAME#honua-core-v}"
           else
@@ -58,6 +61,11 @@ jobs:
 
           if [[ -z "${package_version}" ]]; then
             echo "Package version is required."
+            exit 1
+          fi
+
+          if [[ ! "${package_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Package version must be valid SemVer (e.g. 2026.1.0 or 2026.1.0-rc.3)."
             exit 1
           fi
 

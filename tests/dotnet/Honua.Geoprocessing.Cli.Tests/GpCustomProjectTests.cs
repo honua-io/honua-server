@@ -329,4 +329,198 @@ public sealed class GpCustomProjectTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("expected", "../outside")]
+    [InlineData("expected", ".")]
+    [InlineData("source", "../outside")]
+    [InlineData("build", "../outside/Proj.csproj")]
+    [InlineData("assemblyDir", "../outside/bin")]
+    [InlineData("harnessDll", "../outside/Honua.CustomCode.Harness.dll")]
+    public void ManifestLoad_LegacySchema_RejectsUncontainedPaths(string key, string value)
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-manifest-paths-");
+        try
+        {
+            var lines = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["source"] = "process",
+                ["build"] = "tests/T.csproj",
+                ["assemblyDir"] = "process/bin",
+                ["harnessDll"] = "tests/bin/Honua.CustomCode.Harness.dll",
+                ["expected"] = "expected",
+            };
+            lines[key] = value;
+            var path = Path.Join(directory.FullName, GpProjectManifest.FileName);
+            File.WriteAllText(
+                path,
+                $"schema: honua.gp.project/v0\nname: demo\nlanguage: dotnet\nentrypoint: A::B\nsource: {lines["source"]}\nbuild: {lines["build"]}\nassemblyDir: {lines["assemblyDir"]}\nharnessDll: {lines["harnessDll"]}\nfixtures:\n  params: fixtures/params.json\n  inputs:\n    features: fixtures/input.geojson\nexpected: {lines["expected"]}\n");
+
+            var act = () => GpProjectManifest.Load(path);
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("expected: ../outside")]
+    [InlineData("expected: .")]
+    [InlineData("source: ../outside")]
+    [InlineData("params: ../outside.json")]
+    [InlineData("features: ../outside.geojson")]
+    public void ManifestLoad_DescriptorSchema_RejectsUncontainedAuthoringPaths(string replacement)
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-descriptor-paths-");
+        try
+        {
+            var yaml = Encoding.UTF8.GetString(GpCustomProjectScaffolder.Plan(GpProjectLanguage.Python, "demo", null)
+                .Single(f => f.RelativePath == GpProjectManifest.FileName).Contents);
+            var key = replacement.Split(':')[0];
+            yaml = key switch
+            {
+                "expected" => yaml.Replace("  expected: expected", "  " + replacement, StringComparison.Ordinal),
+                "source" => yaml.Replace("  source: process", "  " + replacement, StringComparison.Ordinal),
+                "params" => yaml.Replace("    params: fixtures/params.json", "    " + replacement, StringComparison.Ordinal),
+                "features" => yaml.Replace("      features: fixtures/input.geojson", "      " + replacement, StringComparison.Ordinal),
+                _ => yaml,
+            };
+            var path = Path.Join(directory.FullName, GpProjectManifest.FileName);
+            File.WriteAllText(path, yaml);
+
+            var act = () => GpProjectManifest.Load(path);
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("../outside.json")]
+    [InlineData("sub/output.json")]
+    [InlineData("..")]
+    public void Update_RejectsNonBareGoldenArtifactName(string artifactName)
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-golden-name-");
+        try
+        {
+            var produced = Directory.CreateDirectory(Path.Join(directory.FullName, "produced")).FullName;
+            var expected = Directory.CreateDirectory(Path.Join(directory.FullName, "expected")).FullName;
+            File.WriteAllText(Path.Join(directory.FullName, "outside.json"), "{\"x\":1}");
+            var stalePath = Path.Join(expected, "stale.json");
+            File.WriteAllText(stalePath, "{\"keep\":true}");
+            File.WriteAllText(Path.Join(expected, "golden.json"), $"{{\"artifact\":\"{artifactName}\",\"sha256\":\"old\"}}");
+            File.WriteAllText(Path.Join(produced, "current.json"), "{\"count\":2}");
+
+            var act = () => GpCustomProjectTester.ReconcileExpectations(produced, expected, []);
+            act.Should().Throw<InvalidDataException>();
+            File.Exists(stalePath).Should().BeTrue("rejected update must not delete stale expected files");
+            File.Exists(Path.Join(expected, "current.json")).Should().BeFalse("rejected update must not copy produced files");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ValidateReceiptPath_RejectsPathOutsideRunsDirectory()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-receipt-dir-");
+        try
+        {
+            var runs = Directory.CreateDirectory(Path.Join(directory.FullName, "runs")).FullName;
+            var outside = Directory.CreateDirectory(Path.Join(directory.FullName, "outside")).FullName;
+            var outsideReceipt = Path.Join(outside, "receipt.json");
+            File.WriteAllText(outsideReceipt, "{}");
+
+            var act = () => GpCustomProjectPaths.ValidateReceiptPath(outsideReceipt, runs);
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsDirectoryTraversal()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-contained-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Join(directory.FullName, "project")).FullName;
+            var act = () => GpCustomProjectPaths.ResolveContainedPath(root, "../outside", "expected");
+            act.Should().Throw<InvalidDataException>();
+
+            var valid = GpCustomProjectPaths.ResolveContainedPath(root, "expected", "expected");
+            valid.Should().Be(Path.Join(root, "expected"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsNonExistentChildUnderExternalLink()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-link-child-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Join(directory.FullName, "project")).FullName;
+            var outside = Directory.CreateDirectory(Path.Join(directory.FullName, "outside")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(root, "linked-dir"), outside);
+
+            var act = () => GpCustomProjectPaths.ResolveContainedPath(root, "linked-dir/new-sub", "expected");
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveContainedPath_RejectsLinkPointingToProjectRoot()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-link-root-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Join(directory.FullName, "project")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(root, "self-link"), root);
+
+            var act = () => GpCustomProjectPaths.ResolveContainedPath(root, "self-link", "expected");
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ValidateReceiptPath_RejectsNonExistentChildUnderExternalLink()
+    {
+        var directory = Directory.CreateTempSubdirectory("gp-receipt-link-");
+        try
+        {
+            var runs = Directory.CreateDirectory(Path.Join(directory.FullName, "runs")).FullName;
+            var outside = Directory.CreateDirectory(Path.Join(directory.FullName, "outside")).FullName;
+            Directory.CreateSymbolicLink(Path.Join(runs, "linked-run"), outside);
+
+            var act = () => GpCustomProjectPaths.ValidateReceiptPath(
+                Path.Join(runs, "linked-run", "new-sub", "receipt.json"),
+                runs);
+            act.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }

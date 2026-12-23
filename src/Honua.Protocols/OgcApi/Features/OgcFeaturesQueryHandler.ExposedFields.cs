@@ -100,30 +100,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     private static GeoJsonFeature ApplyExposedFields(
         GeoJsonFeature ogcFeature,
         ExposedFieldApplication application)
-    {
-        var (sourceAttributes, exposedFields, projectedProperties) = application;
-        var filtered = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in ogcFeature.Properties)
-        {
-            var targetName = exposedFields.FindField(key) is { } field ? exposedFields.ExposedNameOf(field) : key;
-            if (projectedProperties is null || projectedProperties.Contains(key) || projectedProperties.Contains(targetName))
-            {
-                filtered[targetName] = value;
-            }
-        }
-
-        var computed = exposedFields.ProjectProperties(sourceAttributes, projectedProperties);
-        foreach (var computedField in exposedFields.ComputedFields)
-        {
-            var exposedName = exposedFields.ExposedNameOf(computedField);
-            if (computed.TryGetValue(exposedName, out var computedValue))
-            {
-                filtered[exposedName] = computedValue;
-            }
-        }
-
-        return ogcFeature with { Properties = filtered };
-    }
+        => application.ExposedFields.ApplyTo(ogcFeature, application.SourceAttributes, application.ProjectedProperties);
 
     private enum SingleItemLoadError
     {

@@ -176,6 +176,30 @@ public sealed class FeatureQueryBuilderTopFeaturesTests
         result.Sql.Should().Contain("3857");
     }
 
+    [Fact]
+    public void BuildTopFeaturesCountQuery_AggregatesPerGroupCountsWithoutWindowOrPaging()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("attributes->>'region' = @p0", new object?[] { "west" }),
+            TopFilter = CreateTopFilter(topCount: 4),
+            Limit = 10,
+            Offset = 5
+        };
+
+        var result = queryBuilder.BuildTopFeaturesCountQuery(layerId: 1, query);
+
+        result.Sql.Should().Contain("SELECT COALESCE(SUM(LEAST(sub.cnt, $2)), 0)::bigint");
+        result.Sql.Should().Contain("GROUP BY attributes->>'category'");
+        result.Sql.Should().Contain("AND (attributes->>'region' = $3)");
+        result.Sql.Should().NotContain("ROW_NUMBER");
+        result.Sql.Should().NotContain("ORDER BY");
+        result.Sql.Should().NotContain("LIMIT");
+        result.Sql.Should().NotContain("OFFSET");
+        result.WhereParameters.Should().Equal(4, "west");
+    }
+
     private static TopFilter CreateTopFilter(int topCount)
         => new()
         {

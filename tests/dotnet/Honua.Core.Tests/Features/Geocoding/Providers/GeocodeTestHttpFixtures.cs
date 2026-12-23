@@ -2,8 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 
 namespace Honua.Core.Tests.Features.Geocoding.Providers;
+
+internal sealed class ErrorStatusHttpMessageHandler(HttpStatusCode statusCode, string body) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(statusCode)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "text/plain")
+        });
+}
 
 internal sealed class StalledBodyHttpMessageHandler : HttpMessageHandler
 {

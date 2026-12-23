@@ -6,8 +6,10 @@ using Honua.Core.Features.Assets;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
@@ -34,9 +36,7 @@ internal sealed class WorkTaskCompletionEdits(
             return CompletionWritebackPreparation.Fail(validation.ErrorMessage ?? "The mapped asset update cannot be applied safely.");
         }
 
-        // The mapped columns get the same type, editability and domain checks as a client edit.
-        var fields = FeatureAttributeValidator.Validate(target.Resource!, completion.Mapped, new AttributeValidationOptions(
-            AttributeValidationProfile.GeoServices, AttributeMutationOperation.Update, ExactValueCoercion.CanonicalText));
+        var fields = ValidateMappedFields(completion);
         if (!fields.IsValid)
         {
             return Refused(completion, fields.ErrorMessage ?? "The mapped asset update cannot be applied safely.");
@@ -60,6 +60,18 @@ internal sealed class WorkTaskCompletionEdits(
         return new() { Plan = plan with { Batch = checkedBatch }, Scope = scope, Target = target, EditHooks = editHooks };
     }
 
+    // The mapped columns get the same type, editability and domain checks as a client edit.
+    private static ValidationResult<ImmutableDictionary<string, object?>> ValidateMappedFields(CompletionMappedEdit completion)
+    {
+        var resource = completion.Target.Resource!;
+        var update = new AttributeUpdate(completion.Mapped, completion.StoredFeature.Attributes);
+        return FeatureAttributeValidator.Validate(resource, completion.Mapped, new AttributeValidationOptions(
+            AttributeValidationProfile.GeoServices, AttributeMutationOperation.Update, ExactValueCoercion.CanonicalText)
+        {
+            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, update),
+        });
+    }
+
     // The same pre-write path as protocol edits: attribute rules, owner policy, editor
     // tracking stamped with the completing principal, then contingent values and plugin hooks.
     private async Task<(FeatureEditBatch Batch, CompletionEditHookContext? EditHooks, string? Denied, string? Rejected)> CheckAsync(
@@ -77,6 +89,7 @@ internal sealed class WorkTaskCompletionEdits(
             EffectiveAttributes = row => FeatureEditGate.EffectiveAttributes(row, storedRows),
         };
         var rules = FeatureEditGate.ApplyAttributeRules(check);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
         var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(features,
             target.StorageLayerId!.Value, resource.OwnerEditPolicy, rules.Batch, principal, cancellationToken).ConfigureAwait(false);
         if (!prepared.IsAllowed)

@@ -738,6 +738,7 @@ internal static partial class ImportEndpoints
                 LoadMode = request.LoadMode,
                 KeyColumns = SplitKeyColumns(request.KeyField),
                 ReportId = uploadId,
+                AppendOnceId = shouldQueueBackground ? null : request.AppendOnceId,
             });
 
             if (shouldQueueBackground)
@@ -768,6 +769,7 @@ internal static partial class ImportEndpoints
                 }
 
                 var jobId = await jobService.QueueImportAsync(importRequest, request.File.SizeBytes, cancellationToken);
+                ImportIdempotency.FinishDespiteDisconnect(context);
                 // Ownership of the cloud-staged blob transferred to the background worker.
                 deleteCloudFile = false;
 
@@ -811,6 +813,7 @@ internal static partial class ImportEndpoints
             // consistent with the freshly imported data.
             if (importResult.Success)
             {
+                ImportIdempotency.FinishDespiteDisconnect(context);
                 var snapshotSchema = string.IsNullOrWhiteSpace(importResult.Schema)
                     ? importRequest.TargetSchema
                     : importResult.Schema;
@@ -1878,6 +1881,7 @@ internal sealed record ImportExecutionRequest
     public string SourceKind { get; init; } = "file";
     public string? SourceUrl { get; init; }
     public string? UploadId { get; init; }
+    public string? AppendOnceId { get; init; }
     public string? TargetSchema { get; init; }
     public int? SourceSrid { get; init; }
     public string? SourceLayer { get; init; }

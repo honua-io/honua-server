@@ -29,10 +29,10 @@ public sealed class RenderGoldenTests
     [MemberData(nameof(Cases))]
     [Trait("Category", "Integration")]
     [Operation(Operations.Metadata)]
-    public async Task MarkdownGoldenMatches(string goldenName, Func<AnalysisResultPackage> factory)
+    public void MarkdownGoldenMatches(string goldenName, Func<AnalysisResultPackage> factory)
     {
         var renderer = new MarkdownReportRenderer();
-        var report = await BuildReportAsync(factory());
+        var report = BuildReport(factory());
         var actual = Normalize(renderer.Render(report));
 
         AssertGoldenMatches(goldenName + ".md", actual);
@@ -42,10 +42,10 @@ public sealed class RenderGoldenTests
     [MemberData(nameof(Cases))]
     [Trait("Category", "Integration")]
     [Operation(Operations.Metadata)]
-    public async Task HtmlGoldenMatches(string goldenName, Func<AnalysisResultPackage> factory)
+    public void HtmlGoldenMatches(string goldenName, Func<AnalysisResultPackage> factory)
     {
         var renderer = new HtmlReportRenderer();
-        var report = await BuildReportAsync(factory());
+        var report = BuildReport(factory());
         var actual = Normalize(renderer.Render(report));
 
         AssertGoldenMatches(goldenName + ".html", actual);
@@ -66,11 +66,8 @@ public sealed class RenderGoldenTests
         }
     }
 
-    private static async Task<AnalysisReport> BuildReportAsync(AnalysisResultPackage package)
-    {
-        var builder = ReportingFixtures.CreateBuilder();
-        return await builder.BuildAsync("job-golden", package, CancellationToken.None);
-    }
+    private static AnalysisReport BuildReport(AnalysisResultPackage package)
+        => ReportingFixtures.CreateBuilder().Build("job-golden", package);
 
     private static void AssertGoldenMatches(string relativeName, string actual)
     {

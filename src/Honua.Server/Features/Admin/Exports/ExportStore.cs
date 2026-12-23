@@ -51,11 +51,14 @@ internal sealed class ExportStore
 
     public string VersionKey(string version, string fileName) => $"{_exportKey}/{version}/{fileName}";
 
+    private string OperationKey(string operationId)
+        => $"{_exportKey}/operations/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))}.json";
+
     // A create-only marker fences overlapping attempts before any artifact upload. It also
     // survives a lost job receipt; retries recover its version instead of recapturing data.
     public async Task<ExportPointer?> BeginOperationAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
     {
-        var operationKey = $"{_exportKey}/operations/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))}.json";
+        var operationKey = OperationKey(operationId);
         var pointer = new ExportPointer(run.ExportId, run.Version,
             $"{run.Version}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
         using var content = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(pointer, ExportVersionJsonContext.Default.ExportPointer));
@@ -86,6 +89,29 @@ internal sealed class ExportStore
 
         return await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false)
             ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
+    }
+
+    // Releases the reservation only when the pointer definitively names another version, so an
+    // uncertain activation remains fenced while a failed capture or build can be retried cleanly.
+    public async Task ReleaseOperationIfUnactivatedAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
+    {
+        if (await PointerStateAsync(run.Version).ConfigureAwait(false) != PointerState.NamesOther)
+        {
+            return;
+        }
+
+        var operationKey = OperationKey(operationId);
+        var marker = await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false);
+        if (marker is null || !string.Equals(marker.Version, run.Version, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var metadata = await _storage.GetMetadataAsync(operationKey, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(metadata?.ETag))
+        {
+            await _storage.DeleteIfMatchAsync(operationKey, metadata.ETag, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // Null when no version has been switched in yet.

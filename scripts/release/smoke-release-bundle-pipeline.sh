@@ -99,7 +99,7 @@ echo "[OK] duplicate integration and SDK receipts are rejected"
 echo
 echo "Validating: manifest builds from the merged evidence with a passed candidate image"
 "$GEN" --evidence "$W/evidence.json" \
-  --release-id honua-pipeline-test --channel preview --server-ref abc123 \
+  --release-id honua-pipeline-test --channel preview --server-ref aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   --image-repository ghcr.io/honua-io/honua-server \
   --image-tag rc-honua-pipeline-test-abc123 \
   --image-digest "sha256:3333333333333333333333333333333333333333333333333333333333333333" \
@@ -110,22 +110,19 @@ jq -e '[.releaseGates[]|select(.evidenceState=="passed")]|length == '"$exp_gates
   || { echo "[ERROR] all server gates should be passed for all-green input" >&2; exit 1; }
 echo "[OK] manifest built; all server gates passed"
 
-# Optional downstream consume check.
-VALIDATOR="$REPO_ROOT/../honua-devops/scripts/compat-train-release-validation.sh"
-if [[ -x "$VALIDATOR" ]]; then
+# release-bundle-tooling.yml sets RELEASE_TRAIN_VALIDATOR to the copy release-bundle.yml runs.
+if [[ -n "${RELEASE_TRAIN_VALIDATOR:-}" ]]; then
   echo
-  echo "Validating: validator covers server+sdk; manual admin/helm/terraform lanes are the only gaps"
-  COMPAT_TRAIN_MODE=advisory COMPAT_TRAIN_BUNDLE_OUTPUT="$W/bundle.json" \
-    "$VALIDATOR" "$W/manifest.json" >/dev/null
-  jq -e '(.summary.surfacesCovered|index("server")) and (.summary.surfacesCovered|index("sdk"))' "$W/bundle.json" >/dev/null \
-    || { echo "[ERROR] server+sdk surfaces should be covered" >&2; jq '.summary' "$W/bundle.json"; exit 1; }
-  # The only blocked checks should be the manual lanes (admin/helm/terraform) not yet wired.
-  unexpected="$(jq -r '[.checks[] | select(.state=="blocked") | select(.surface as $s | ["admin","helm","terraform"] | index($s) | not)] | length' "$W/bundle.json")"
-  [[ "$unexpected" == "0" ]] \
-    || { echo "[ERROR] unexpected blocked checks beyond manual lanes" >&2; jq '[.checks[]|select(.state=="blocked")|{id,surface}]' "$W/bundle.json"; exit 1; }
-  echo "[OK] server+sdk covered; only manual lanes pending (expected foundation state)"
+  echo "Validating: honua-release's validator blocks an all-green train only on Terraform"
+  python3 "$RELEASE_TRAIN_VALIDATOR" --manifest "$W/manifest.json" --out "$W/bundle.json" >/dev/null
+  # No lane reports on Terraform, so a train cannot be promoted until one does or honua-release drops the surface.
+  blocked="$(jq -r '[.checks[] | select(.status == "blocked") | .id] | sort | join(" ")' "$W/bundle.json")"
+  expected="terraform-surface"
+  [[ "$blocked" == "$expected" ]] \
+    || { echo "[ERROR] blocked checks are '$blocked', expected '$expected'" >&2; jq '.checks' "$W/bundle.json"; exit 1; }
+  echo "[OK] the validator read the manifest (verdict: $(jq -r .verdict "$W/bundle.json"))"
 else
-  echo "[SKIP] honua-devops validator not a sibling; skipping downstream consume check"
+  echo "[SKIP] RELEASE_TRAIN_VALIDATOR is not set; the validator was not run"
 fi
 
 echo

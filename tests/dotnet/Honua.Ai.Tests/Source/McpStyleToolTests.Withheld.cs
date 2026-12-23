@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -37,6 +38,68 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             GetStyleTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "includeStylesheet": true }""",
+            new() { Catalog = catalog, GraphProvider = BuildGraphProviderWithHiddenNotes() });
+
+        response!.Error.Should().BeNull();
+        var body = response.Result!.Value.GetProperty("structuredContent").GetProperty("encodings").EnumerateArray()
+            .Single(encoding => encoding.GetProperty("encoding").GetString() == "mapbox-style")
+            .GetProperty("inlineBody").GetString();
+        body.Should().Contain("\"classes\"").And.NotContain("Confidential").And.NotContain("notes");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_style")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GetStyle_ByLayerStandaloneCatalogStyle_InlinesNoClassOfAHiddenField()
+    {
+        const string standaloneStyleId = "preset-standalone";
+        var standalone = Preset(standaloneStyleId) with
+        {
+            MapLibreStyleJson = """
+                {"version":8,"layers":[{"id":"classes","type":"fill",
+                  "paint":{"fill-color":["match",["get","notes"],"Confidential","#f00","#00f"]}}]}
+                """
+        };
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStylesForLayerAsync(StorageLayerId, Arg.Any<CancellationToken>()).Returns(new[] { standalone });
+        catalog.GetStyleAsync(standaloneStyleId, Arg.Any<CancellationToken>()).Returns(standalone);
+        catalog.ListAssociationsAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<StyleLayerAssociation>());
+
+        var response = await DispatchAsync(
+            GetStyleTool.ToolName,
+            $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "includeStylesheet": true }""",
+            new() { Catalog = catalog, GraphProvider = BuildGraphProviderWithHiddenNotes() });
+
+        response!.Error.Should().BeNull();
+        var body = response.Result!.Value.GetProperty("structuredContent").GetProperty("encodings").EnumerateArray()
+            .Single(encoding => encoding.GetProperty("encoding").GetString() == "mapbox-style")
+            .GetProperty("inlineBody").GetString();
+        body.Should().Contain("\"classes\"").And.NotContain("Confidential").And.NotContain("notes");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_style")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GetStyle_ByStandaloneStyleIdBoundToLayer_InlinesNoClassOfAHiddenField()
+    {
+        const string standaloneStyleId = "preset-standalone-bound";
+        var standalone = Preset(standaloneStyleId) with
+        {
+            MapLibreStyleJson = """
+                {"version":8,"layers":[{"id":"classes","type":"fill",
+                  "paint":{"fill-color":["match",["get","notes"],"Confidential","#f00","#00f"]}}]}
+                """
+        };
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(standaloneStyleId, Arg.Any<CancellationToken>()).Returns(standalone);
+        catalog.ListAssociationsAsync(Arg.Any<CancellationToken>())
+            .Returns([new StyleLayerAssociation(StorageLayerId, standaloneStyleId, 0)]);
+
+        var response = await DispatchAsync(
+            GetStyleTool.ToolName,
+            $$"""{ "styleId": "{{standaloneStyleId}}", "includeStylesheet": true }""",
             new() { Catalog = catalog, GraphProvider = BuildGraphProviderWithHiddenNotes() });
 
         response!.Error.Should().BeNull();

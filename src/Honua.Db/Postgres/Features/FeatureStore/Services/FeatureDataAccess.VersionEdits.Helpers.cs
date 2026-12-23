@@ -19,8 +19,9 @@ internal sealed partial class FeatureDataAccess
         public required Guid VersionId { get; init; }
         public required FeatureEditBatch EditBatch { get; init; }
         public required Dictionary<long, FeatureEditPrecondition>? Preconditions { get; init; }
-        public required NpgsqlConnection Connection { get; init; }
-        public required NpgsqlTransaction Transaction { get; init; }
+        public required EditSession Edit { get; init; }
+        public NpgsqlConnection Connection => Edit.Connection;
+        public NpgsqlTransaction Transaction => Edit.Transaction!;
         public ImmutableArray<long>.Builder CreatedIds { get; } = ImmutableArray.CreateBuilder<long>();
         public ImmutableArray<EditOperationResult>.Builder CreateResults { get; } = ImmutableArray.CreateBuilder<EditOperationResult>();
         public ImmutableArray<EditOperationResult>.Builder UpdateResults { get; } = ImmutableArray.CreateBuilder<EditOperationResult>();
@@ -40,7 +41,7 @@ internal sealed partial class FeatureDataAccess
         var singleUpdate = editBatch.Updates.Length == 1 &&
             editBatch.Creates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty &&
             editBatch.Operations.IsDefaultOrEmpty;
-        return singleUpdate || (!editBatch.Preconditions.IsDefaultOrEmpty && editBatch.Preconditions.Any(p => p.ExpectedRowAbsent))
+        return singleUpdate || editBatch.ExpectsAbsence || (!editBatch.Preconditions.IsDefaultOrEmpty && editBatch.Preconditions.Any(p => p.ExpectedRowAbsent))
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
     }
@@ -50,6 +51,7 @@ internal sealed partial class FeatureDataAccess
         CancellationToken cancellationToken)
     {
         await WaitForPostAndBlockNextAsync(session, cancellationToken).ConfigureAwait(false);
+        await ReserveExpectedAbsencesAsync(session.Edit, (session.LayerId, session.EditBatch), cancellationToken).ConfigureAwait(false);
         var failed = !session.EditBatch.Operations.IsDefaultOrEmpty
             ? await ExecuteOrderedVersionedOperationsAsync(session, cancellationToken).ConfigureAwait(false)
             : await ExecuteUnorderedVersionedEditsAsync(session, cancellationToken).ConfigureAwait(false);

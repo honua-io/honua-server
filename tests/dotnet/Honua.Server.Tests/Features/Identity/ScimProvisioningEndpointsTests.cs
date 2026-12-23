@@ -539,6 +539,82 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("PATCH /scim/v2/Groups/{id}")]
+    public async Task PatchGroup_MemberValueShapes_AreAppliedOrRefused()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var userName = $"shape-user-{suffix}@example.com";
+        await CreateUserAsync(userName);
+        var created = await _client.PostAsJsonAsync("/scim/v2/Groups", new
+        {
+            displayName = $"shapes-{suffix}",
+            members = new[] { new { value = userName } },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var groupId = (await ReadAsync(created)).GetProperty("id").GetString()!;
+
+        foreach (var unreadable in new object[] { 7, new { display = userName }, new object[] { new { value = userName }, new { value = 7 } } })
+        {
+            await AssertInvalidValueAsync(await PatchMembersAsync(groupId, "remove", unreadable));
+            Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+        }
+
+        foreach (var single in new object[] { new { value = userName }, userName })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await PatchMembersAsync(groupId, "remove", single)).StatusCode);
+            Assert.Empty(await ReadMemberIdsAsync(groupId));
+            Assert.Equal(HttpStatusCode.OK, (await PatchMembersAsync(groupId, "add", single)).StatusCode);
+            Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchMembersAsync(groupId, "add", Array.Empty<object>())).StatusCode);
+        Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /scim/v2/Groups")]
+    [Endpoint("PUT /scim/v2/Groups/{id}")]
+    public async Task GroupWrites_MemberWithoutAReadableValue_ReturnInvalidValueAndKeepTheMembers()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var userName = $"readable-user-{suffix}@example.com";
+        var groupName = $"readable-{suffix}";
+        await CreateUserAsync(userName);
+
+        foreach (var unreadable in new object?[] { new { display = userName }, new { value = " " }, null })
+        {
+            await AssertInvalidValueAsync(await _client.PostAsJsonAsync("/scim/v2/Groups", GroupWith(unreadable)));
+        }
+
+        var created = await _client.PostAsJsonAsync("/scim/v2/Groups", GroupWith());
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var groupId = (await ReadAsync(created)).GetProperty("id").GetString()!;
+
+        foreach (var unreadable in new object?[] { new { display = userName }, new { value = " " }, null })
+        {
+            await AssertInvalidValueAsync(await _client.PutAsJsonAsync($"/scim/v2/Groups/{groupId}", GroupWith(unreadable)));
+            Assert.Equal([userName], await ReadMemberIdsAsync(groupId));
+        }
+
+        object GroupWith(params object?[] others)
+            => new { displayName = groupName, members = new object?[] { new { value = userName } }.Concat(others) };
+    }
+
+    private Task<HttpResponseMessage> PatchMembersAsync(string groupId, string op, object value)
+        => _client.PatchAsync($"/scim/v2/Groups/{groupId}", JsonContent.Create(new
+        {
+            Operations = new[] { new { op, path = "members", value } },
+        }));
+
+    private async Task<string[]> ReadMemberIdsAsync(string groupId)
+    {
+        var group = await ReadAsync(await _client.GetAsync($"/scim/v2/Groups/{groupId}"));
+        return group.TryGetProperty("members", out var members) && members.ValueKind == JsonValueKind.Array
+            ? [.. members.EnumerateArray().Select(member => member.GetProperty("value").GetString()!)]
+            : [];
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /scim/v2/ServiceProviderConfig")]
     public async Task ServiceProviderConfig_ReturnsSupportedFeatures()
     {

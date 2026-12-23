@@ -23,18 +23,18 @@ public sealed class I3sAttributeBufferBuilderTests
         bytes.Should().NotBeNull();
         var span = bytes!.AsSpan();
 
-        var expectedLength = I3sAttributeBufferBuilder.HeaderBytes
+        var expectedLength = 4
             + (geometry.FeatureCount * I3sAttributeBufferBuilder.Oid32ValueBytes);
         bytes.Length.Should().Be(expectedLength);
 
         var count = BinaryPrimitives.ReadUInt32LittleEndian(span[..4]);
         count.Should().Be((uint)geometry.FeatureCount);
 
-        // Values must equal the source feature ids in feature order, so a picked
-        // feature resolves to the same OBJECTID the geometry feature section maps.
-        var id0 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes, 4));
-        var id1 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes + 4, 4));
-        var id2 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes + 8, 4));
+        // Values must equal the source feature ids in feature order starting directly
+        // after the 4-byte UInt32 count header (I3S 1.7 Oid32 layout).
+        var id0 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(4, 4));
+        var id1 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(8, 4));
+        var id2 = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(12, 4));
         id0.Should().Be(11);
         id1.Should().Be(22);
         id2.Should().Be(33);
@@ -83,10 +83,11 @@ public sealed class I3sAttributeBufferBuilderTests
 
         bytes.Should().NotBeNull();
         var span = bytes!.AsSpan();
+        bytes.Length.Should().Be(4 + (3 * I3sAttributeBufferBuilder.Oid32ValueBytes));
         BinaryPrimitives.ReadUInt32LittleEndian(span[..4]).Should().Be(3);
-        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes, 4)).Should().Be(11);
-        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes + 4, 4)).Should().Be(22);
-        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(I3sAttributeBufferBuilder.HeaderBytes + 8, 4)).Should().Be(33);
+        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(4, 4)).Should().Be(11);
+        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(8, 4)).Should().Be(22);
+        BinaryPrimitives.ReadInt32LittleEndian(span.Slice(12, 4)).Should().Be(33);
     }
 
     [UnitTest]

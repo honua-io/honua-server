@@ -17,6 +17,8 @@ public sealed class ClientCertificateTrustProfileResponse
 
     public string[] AcceptedIssuerSubjects { get; init; } = [];
 
+    public string[] CustomTrustAnchorCertificates { get; init; } = [];
+
     public string[] AllowedSanTypes { get; init; } = [];
 
     public bool AllowSubjectFallback { get; init; }

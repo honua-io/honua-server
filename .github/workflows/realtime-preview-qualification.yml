@@ -88,6 +88,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Verify realtime scale client negative controls
+        run: node --test --test-timeout=10000 scripts/conformance/realtime/scale-client.test.mjs
+
       - name: Verify immutable dispatch identities
         env:
           CANDIDATE_REVISION: ${{ inputs.candidate_revision }}

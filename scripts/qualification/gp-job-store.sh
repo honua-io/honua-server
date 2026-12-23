@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by gp-lifecycle-harness.sh; uses its compose, scenario_fail and runtime_taint.
 
-# A job and its queue position are one row of honua.execution_jobs (ADR-0081); the cache
+# A job and its queue position are one row of honua.execution_jobs (ADR-0096); the cache
 # container holds no job state. The database-stamped attempt columns override their JSON copies, as the
 # store does when it reads a row.
 job_sql() {
@@ -51,6 +51,18 @@ requeue_claimed_job() {
           queue_visible_at = now(), updated_at = now()
       WHERE operation_id = '${job}' AND backend = 'local' AND status IN ('Provisioning', 'Running')
       RETURNING operation_id")" == "${job}" ]]
+}
+
+# The server refuses native work until a native worker has announced itself. An image from before
+# that check has no presence table and needs no wait.
+wait_native_worker() {
+  local deadline=$((SECONDS + 60))
+  [[ -n "$(job_sql "SELECT to_regclass('honua.job_worker_presence')")" ]] || return 0
+  while (( SECONDS < deadline )); do
+    [[ -z "$(job_sql "SELECT 1 FROM honua.job_worker_presence WHERE runtime_profile = 'native'")" ]] || return 0
+    sleep 1
+  done
+  return 1
 }
 
 # Local jobs waiting to be claimed.

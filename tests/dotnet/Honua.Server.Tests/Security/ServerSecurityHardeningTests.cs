@@ -39,6 +39,7 @@ using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Tests.Security;
 
@@ -98,7 +99,7 @@ public sealed class ServerSecurityHardeningTests
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         };
         var validator = Substitute.For<IResourceValidator>();
-        validator.ValidateServiceV2Async("svc-b", Arg.Any<CancellationToken>())
+        validator.ValidateServiceV2Async("svc-b", MetadataV2ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(otherTenantService));
         var replicas = Substitute.For<IReplicaRepository>();
 
@@ -128,7 +129,7 @@ public sealed class ServerSecurityHardeningTests
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
         };
         var validator = Substitute.For<IResourceValidator>();
-        validator.ValidateServiceV2Async("svc-a", Arg.Any<CancellationToken>())
+        validator.ValidateServiceV2Async("svc-a", MetadataV2ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(sameTenantService));
         var replicas = Substitute.For<IReplicaRepository>();
         replicas.ListByServiceAsync("svc-a", Arg.Any<CancellationToken>())

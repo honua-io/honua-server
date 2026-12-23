@@ -269,6 +269,7 @@ public sealed class ServerSurfacePlaneTests
             "/wfs?service=WFS&request=GetCapabilities",
             "/tiles/1/tile.json",
             "/api/styles/demo.json",
+            "/api/styles/glyphs/Arial/0-255.pbf",
             "/api/v1/published/demo",
             "/api/v1/open-data/datasets",
         ];

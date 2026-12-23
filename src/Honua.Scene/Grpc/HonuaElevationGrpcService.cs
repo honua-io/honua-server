@@ -75,7 +75,7 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
         // Enforce per-layer read RBAC BEFORE CRS WKT detection and querying,
         // mirroring the HTTP elevation surface (ElevationEndpoints.ValidateDatasetAsync).
         var authorized = await ElevationAccessGuard
-            .EnforceReadAccessAsync(context, request.LayerId, context.CancellationToken)
+            .EnforceReadAccessAsync(context, new ElevationAccessGuard.ElevationAccessRequest(request.LayerId, request.DatasetId), context.CancellationToken)
             .ConfigureAwait(false);
 
         var srid = await ValidateSridAsync(
@@ -83,6 +83,11 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
             SceneGrpcTelemetry.GetElevationOperation,
             request.LayerId,
             context.CancellationToken).ConfigureAwait(false);
+
+        if (srid is null or Wgs84 && !IsWithinWgs84Bounds(x, y))
+        {
+            ThrowOutOfWgs84Bounds(SceneGrpcTelemetry.GetElevationOperation, request.LayerId, "point");
+        }
 
         // Resolve the merge strategy through the shared RasterMosaicUtilities used
         // by the HTTP elevation path (ElevationEndpoints), so the request rule and
@@ -142,15 +147,20 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
         // Enforce per-layer read RBAC BEFORE CRS WKT detection and coordinate allocation,
         // mirroring the HTTP elevation surface (ElevationEndpoints.ValidateDatasetAsync).
         var authorized = await ElevationAccessGuard
-            .EnforceReadAccessAsync(context, request.LayerId, context.CancellationToken)
+            .EnforceReadAccessAsync(context, new ElevationAccessGuard.ElevationAccessRequest(request.LayerId, request.DatasetId), context.CancellationToken)
             .ConfigureAwait(false);
 
-        var lineString = BuildLineString(request.Line!, request.LayerId);
+        var lineString = BuildLineString(request.Line!);
         var srid = await ValidateSridAsync(
             request.SpatialReference,
             SceneGrpcTelemetry.GetElevationProfileOperation,
             request.LayerId,
             context.CancellationToken).ConfigureAwait(false) ?? Wgs84;
+
+        if (srid == Wgs84 && lineString.Coordinates.Any(c => !IsWithinWgs84Bounds(c.X, c.Y)))
+        {
+            ThrowOutOfWgs84Bounds(SceneGrpcTelemetry.GetElevationProfileOperation, request.LayerId, "line");
+        }
 
         var samplingOptions = new ProfileSamplingOptions
         {
@@ -259,12 +269,12 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
                 StatusCode.InvalidArgument,
                 $"line coordinate count ({path.Coords.Count}) exceeds the configured maximum of {maxVertices}."));
         }
+
+        EnsureFiniteCoordinates(path, layerId);
     }
 
-    private LineString BuildLineString(Proto.PolylineGeometry line, int layerId)
+    private void EnsureFiniteCoordinates(Proto.CoordinateSequence path, int layerId)
     {
-        var path = line.Paths[0];
-        var coordinates = new Coordinate[path.Coords.Count];
         for (var i = 0; i < path.Coords.Count; i++)
         {
             var coord = path.Coords[i];
@@ -273,11 +283,31 @@ internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService
                 Log.InvalidArgument(_logger, SceneGrpcTelemetry.GetElevationProfileOperation, layerId, "line coordinates must be finite values.");
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "line coordinates must be finite values."));
             }
+        }
+    }
 
+    private static LineString BuildLineString(Proto.PolylineGeometry line)
+    {
+        var path = line.Paths[0];
+        var coordinates = new Coordinate[path.Coords.Count];
+        for (var i = 0; i < path.Coords.Count; i++)
+        {
+            var coord = path.Coords[i];
             coordinates[i] = new Coordinate(coord.X, coord.Y);
         }
 
         return new LineString(coordinates);
+    }
+
+    private static bool IsWithinWgs84Bounds(double x, double y)
+        => x is >= -180 and <= 180 && y is >= -90 and <= 90;
+
+    private void ThrowOutOfWgs84Bounds(string operation, int layerId, string subject)
+    {
+        Log.InvalidArgument(_logger, operation, layerId, "coordinates must be within WGS 84 bounds.");
+        throw new RpcException(new Status(
+            StatusCode.InvalidArgument,
+            $"{subject} coordinates must be within WGS 84 bounds when spatial_reference is omitted or 4326: longitude in [-180, 180] and latitude in [-90, 90]."));
     }
 
     private static RpcException ToRpcException(ElevationQueryException exception)

@@ -91,6 +91,7 @@ internal static class GeoServicesToMapLibreConverter
         });
     }
 
+
     private static void ValidateSymbolType(
         JsonElement symbol,
         StyleLayerDescriptor layer,
@@ -179,6 +180,7 @@ internal static class GeoServicesToMapLibreConverter
         }
 
         ValidateSymbolType(symbol, layer, unsupported);
+        GeoServicesRendererOptionWarnings.RecordVisualVariables(renderer, "simple", unsupported);
 
         var sourceId = StyleDefaults.GetSourceId(layer);
         var layers = new List<Dictionary<string, object?>>();
@@ -226,6 +228,8 @@ internal static class GeoServicesToMapLibreConverter
             RecordPayloadIncomplete(unsupported, "uniqueValue", "missing 'field1' or 'field' string");
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
+
+        GeoServicesRendererOptionWarnings.RecordForUniqueValue(renderer, unsupported);
 
         if (!renderer.TryGetProperty("uniqueValueInfos", out var infos) || infos.ValueKind != JsonValueKind.Array)
         {
@@ -346,6 +350,8 @@ internal static class GeoServicesToMapLibreConverter
             RecordPayloadIncomplete(unsupported, "classBreaks", "missing 'field' string");
             return StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         }
+
+        GeoServicesRendererOptionWarnings.RecordForClassBreaks(renderer, unsupported);
 
         if (!renderer.TryGetProperty("classBreakInfos", out var infos) || infos.ValueKind != JsonValueKind.Array)
         {

@@ -412,7 +412,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         var count = await RegisteredPostgresFeatureStore.RunAsync(
             values,
             _provider,
-            store => store.CreateReaderForBinding(new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer(),
+            store => store.CreateReaderForBinding(new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer { ResourceId = resource.Metadata.Id },
                 new MetadataV2StorageBinding { ResourceId = resource.Metadata.Id }, CreateMapping(sourceBacked: true), LayerId, (IFeatureDataProvider)store, Connection: null))
                 .CountAsync(LayerId, BboxQuery()));
         count.Should().Be(3);
@@ -537,7 +537,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         _provider,
         new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         CreateResource(knownGeometry, geometryType), CreateMapping(sourceBacked) with { TableName = observe ? "read_points" : "points" },
-        connection: null, connectionEncryptionService: null,
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null),
         preferSerialBoundedSpatialReads: false,
         disableJitForSourceSpatialCounts: disableJit, preferSerialSourceSpatialCounts: enabled);
 

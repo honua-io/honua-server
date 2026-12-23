@@ -50,6 +50,7 @@ internal sealed class GeoprocessingJobDispatcher
     private readonly IOperationEnvelopeFactory? _operationEnvelopeFactory;
     private readonly ExecutionAdmissionCoordinator _admissionCoordinator;
     private readonly IJobSecurityContextSealer? _sealer;
+    private readonly RuntimeProfileAvailability _availability;
 
     internal IGeoprocessingHostRuntime HostRuntime { get; init; } = ProcessEnvironmentHostRuntime.Instance;
 
@@ -62,7 +63,8 @@ internal sealed class GeoprocessingJobDispatcher
         IEnumerable<IBatchComputeBackend>? backends = null,
         IExecutionAdmissionEvaluator? admissionEvaluator = null,
         GeoprocessApprovalServices? approvals = null,
-        ExecutionAdmissionCoordinator? admissionCoordinator = null)
+        ExecutionAdmissionCoordinator? admissionCoordinator = null,
+        RuntimeProfileAvailability? availability = null)
     {
         _logger = logger;
         _executorOptions = executorOptions;
@@ -75,6 +77,7 @@ internal sealed class GeoprocessingJobDispatcher
         _operationEnvelopeFactory = approvals?.EnvelopeFactory;
         _admissionCoordinator = admissionCoordinator ?? ExecutionAdmissionCoordinator.ProcessLocal;
         _sealer = approvals?.Sealer;
+        _availability = availability ?? new RuntimeProfileAvailability(workloadRegistry);
     }
 
     // The proposal's snapshot is used on resume only when its seal verifies for this proposal; a
@@ -229,6 +232,9 @@ internal sealed class GeoprocessingJobDispatcher
 
         throw new GeoprocessingApprovalRequiredException(policyRef, detail: null, proposalId: result.ProposalId);
     }
+
+    public Task<bool> HasNativeWorkerAsync(CancellationToken cancellationToken)
+        => _availability.ServesGeoprocessingAsync(RuntimeProfiles.Native, cancellationToken);
 
     // A managed job is not placed on the in-process queue of a serverless host, because that loop stops when the invocation ends.
     public async Task<ExecutionJobDefinition?> ResolveWorkloadAsync(

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Linq;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
 namespace Honua.Core.Features.FeatureStore.Domain;
@@ -15,6 +16,9 @@ public readonly record struct RelatedQuery
     public required long[] ObjectIds { get; init; }
 
     public int? RelatedLayerId { get; init; }
+
+    // The origin's published layer is ambient; a relationship reads a second one, so the query names it.
+    public MetadataV2Layer? RelatedPublication { get; init; }
 
     public string? OriginForeignKeyField { get; init; }
 
