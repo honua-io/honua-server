@@ -111,7 +111,7 @@ internal sealed class ManagedClusterExecutor(
             return labels;
         }
 
-        var index = BuildIndex(points, cancellationToken);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), cancellationToken);
         var budget = new SpatialCandidateBudget(HandledProcessId);
 
         var query = new NeighborQueryContext(new PointIndex(index, points), eps, budget);
@@ -270,22 +270,6 @@ internal sealed class ManagedClusterExecutor(
         }
 
         return labels;
-    }
-
-    internal static STRtree<int> BuildIndex(
-        List<MaterializedPoint> points,
-        CancellationToken cancellationToken)
-    {
-        var index = new STRtree<int>();
-        for (var i = 0; i < points.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var point = points[i];
-            index.Insert(new Envelope(point.X, point.X, point.Y, point.Y), i);
-        }
-
-        index.Build();
-        return index;
     }
 
     internal static List<int> QueryNeighbors(

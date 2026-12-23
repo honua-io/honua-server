@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 
 namespace Honua.Geoprocessing.Execution;
@@ -45,6 +46,23 @@ internal sealed class SpatialCandidateBudget
         }
 
         _evaluated += count;
+    }
+
+    internal static STRtree<int> BuildPointIndex<T>(
+        IReadOnlyList<T> points,
+        Func<T, (double X, double Y)> coordinates,
+        CancellationToken cancellationToken)
+    {
+        var index = new STRtree<int>();
+        for (var i = 0; i < points.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (x, y) = coordinates(points[i]);
+            index.Insert(new Envelope(x, x, y, y), i);
+        }
+
+        index.Build();
+        return index;
     }
 
     internal static STRtree<int> BuildIndexedOrdinals(

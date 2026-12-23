@@ -27,7 +27,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             new(Feature(Point(15, 0), ("v", 2)), 15, 0, 2),
         };
 
-        var index = ManagedHotSpotExecutor.BuildIndex(points, CancellationToken.None);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), CancellationToken.None);
         var budget = new SpatialCandidateBudget(ManagedHotSpotExecutor.HandledProcessId, limit: 1);
 
         var (valueSum, count) = ManagedHotSpotExecutor.SumNeighbours(index, points, origin: 0, distanceBand: 10, budget);
@@ -42,7 +42,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         var points = Enumerable.Range(0, 5)
             .Select(i => new ManagedHotSpotExecutor.MaterializedPoint(Feature(Point(i * 0.1, 0), ("v", 1)), i * 0.1, 0, 1))
             .ToList();
-        var index = ManagedHotSpotExecutor.BuildIndex(points, CancellationToken.None);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), CancellationToken.None);
 
         var budget = new SpatialCandidateBudget(ManagedHotSpotExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedHotSpotExecutor.SumNeighbours(index, points, origin: 0, distanceBand: 10, budget);
@@ -64,7 +64,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
             new(Feature(Point(15, 0)), 15, 0),
         };
 
-        var index = ManagedClusterExecutor.BuildIndex(points, CancellationToken.None);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), CancellationToken.None);
         var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 1);
 
         var neighbors = ManagedClusterExecutor.QueryNeighbors(
@@ -83,7 +83,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         var points = Enumerable.Range(0, 5)
             .Select(i => new ManagedClusterExecutor.MaterializedPoint(Feature(Point(i * 0.1, 0)), i * 0.1, 0))
             .ToList();
-        var index = ManagedClusterExecutor.BuildIndex(points, CancellationToken.None);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), CancellationToken.None);
 
         var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedClusterExecutor.QueryNeighbors(

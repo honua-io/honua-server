@@ -66,7 +66,7 @@ internal sealed class ManagedHotSpotExecutor(
 
         var standardDeviation = Math.Sqrt(variance);
 
-        var index = BuildIndex(points, cancellationToken);
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), cancellationToken);
         var budget = new SpatialCandidateBudget(HandledProcessId);
 
         var output = new List<IFeature>(n);
@@ -188,22 +188,6 @@ internal sealed class ManagedHotSpotExecutor(
         }
 
         return (valueSum, count);
-    }
-
-    internal static STRtree<int> BuildIndex(
-        List<MaterializedPoint> points,
-        CancellationToken cancellationToken)
-    {
-        var index = new STRtree<int>();
-        for (var i = 0; i < points.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var point = points[i];
-            index.Insert(new Envelope(point.X, point.X, point.Y, point.Y), i);
-        }
-
-        index.Build();
-        return index;
     }
 
     private static List<MaterializedPoint> MaterializePoints(FeatureCollection source, string field)
