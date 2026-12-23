@@ -66,6 +66,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
   run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
+  run_fixture cert-verify-fixture-expansion-v2 "${PYTHON_BIN}" scripts/certification/test_verify_fixture_expansion_v2.py
   run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
   run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
   run_fixture ci-fixture-agent-notes "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py

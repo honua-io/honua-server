@@ -17,7 +17,7 @@
     "id": "honua.canonical-json-digest/v1",
     "description": "SHA-256 over the canonical compact sorted-key UTF-8 JSON serialization of spec."
   },
-  "specRevision": "sha256:5e0eff54d5cb4d4890ca59df39d5499c7c629836d12f776779d232fe019d8612",
+  "specRevision": "sha256:33390b32d34d0731e6557890339109fa51a33611d57d8ee86f02a4c32cebfaef",
   "spec": {
     "scenarioFamilies": [
       {
@@ -424,7 +424,7 @@
         },
         "owningCapabilityKey": "serve.vector-tiles",
         "owningCapabilityMaturity": {
-          "implemented": 11
+          "implemented": 12
         },
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
@@ -611,7 +611,7 @@
         },
         "owningCapabilityKey": "admin.control-plane",
         "owningCapabilityMaturity": {
-          "implemented": 419,
+          "implemented": 436,
           "experimental": 2
         },
         "owningCapabilityStatus": null,
