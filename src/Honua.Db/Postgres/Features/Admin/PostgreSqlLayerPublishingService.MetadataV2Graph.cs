@@ -556,7 +556,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 layerId);
         }
 
-        graph = WithPrimaryAmongExistingLayers(graph, resource);
         var readyStatus = LayerReadyStatus(enabled, now);
         var service = ResolveUniquePublishedFeatureService(graph, serviceName, layerId);
         service ??= BuildPublishedService(graph, serviceName, srid, now);
@@ -583,6 +582,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         else
         {
+            graph = WithPrimaryAmongExistingLayers(graph, resource);
             var serviceLayerIndex = ResolvePublishedLayerIndex(
                 graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
             service = WithLayerIndexHighWater(service, serviceLayerIndex);
