@@ -112,7 +112,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
     [InlineData("round(3.14159, 1e20)", 3.14159)]
     public void ExpressionFunctions_LargeNumericArguments_ClampWithoutOverflow(string expr, object expected)
     {
-        var result = ExpressionEngine.Evaluate(expr, new DictContext());
+        var result = ExpressionEngine.Evaluate(expr, new ExpressionEngineTests.MapContext());
 
         if (expected is double expectedDouble)
         {
@@ -130,7 +130,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         var local = new DateTime(2025, 6, 15, 12, 0, 0, DateTimeKind.Local);
         var expectedUtc = new DateTimeOffset(local).ToUniversalTime();
         var epochMs = new DateTimeOffset(2024, 3, 20, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
-        var context = new DictContext
+        var context = new ExpressionEngineTests.MapContext
         {
             ["localDt"] = local,
             ["epochLong"] = epochMs,
@@ -183,10 +183,5 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         var row = ReadFeatures(uri!).Should().ContainSingle().Subject;
         row.Attributes.Exists("v").Should().BeTrue();
         row.Attributes.GetOptionalValue("v").Should().BeNull();
-    }
-
-    private sealed class DictContext : Dictionary<string, object?>, IExpressionContext
-    {
-        public bool TryGetField(string name, out object? value) => TryGetValue(name, out value);
     }
 }
