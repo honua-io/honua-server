@@ -1745,6 +1745,12 @@ catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaFloorR
     await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
     return;
 }
+catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaCompatibilityRefusal(ex)
+    && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+{
+    await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
+    return;
+}
 catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsAttachmentBindingRefusal(ex)
     && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
 {
