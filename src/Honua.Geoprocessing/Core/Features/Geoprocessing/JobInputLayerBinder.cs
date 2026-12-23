@@ -104,7 +104,8 @@ internal sealed class JobInputLayerBinder(
             : submission.Security;
     }
 
-    // The layers the submitter was admitted through, for the datasets whose layers show different rows.
+    // The layers the submitter was admitted through. They are kept even while a dataset has only one, because another layer
+    // can take its place before the job runs or its result is published.
     public async Task<IReadOnlyList<JobInputLayer>> ResolveGrantedLayersAsync(
         JobInputPlan input,
         AuthorizedJobInputSubmission submission,
@@ -157,7 +158,12 @@ internal sealed class JobInputLayerBinder(
                 throw LayerNotNamed(resource);
             }
 
-            var layer = readable.Count > 1 ? PrimaryAmong(reader.Snapshot, resource, readable) : readable.FirstOrDefault()?[0];
+            var layer = readable switch
+            {
+                [] => null,
+                [var sameRows] => Array.Find(sameRows, static layer => layer.IsPrimary) ?? sameRows[0],
+                _ => PrimaryAmong(reader.Snapshot, resource, readable),
+            };
             if (layer is not null)
             {
                 layers.Add(new JobInputLayer(storageLayerId, layer.Metadata.Id));
@@ -167,20 +173,14 @@ internal sealed class JobInputLayerBinder(
         return layers;
     }
 
-    // The layers the caller may read, grouped by the rows they show. Empty for a dataset whose layers all show the same rows.
+    // The layers the caller may read, grouped by the rows they show.
     private async Task<List<MetadataV2Layer[]>> ReadableViewsAsync(
         LayerReader reader,
         MetadataV2Object resource,
         CancellationToken cancellationToken)
     {
         var readable = new List<MetadataV2Layer[]>();
-        var views = LayersByRowsShown(reader.Snapshot, resource).ToArray();
-        if (views.Length < 2)
-        {
-            return readable;
-        }
-
-        foreach (var view in views)
+        foreach (var view in LayersByRowsShown(reader.Snapshot, resource))
         {
             var layers = await ReadableAsync(reader, view, cancellationToken).ConfigureAwait(false);
             if (layers.Length > 0)

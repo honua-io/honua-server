@@ -34,27 +34,20 @@ internal sealed class PublishResultAudience(ILayerAccessAuthorizer authorizer, M
             : (await authorizer.AuthorizeLayerAsync(_signedInUser, storageLayerId, AuthorizationOperation.Query, cancellationToken)
                 .ConfigureAwait(false)).IsAllowed;
 
-    // Null when the number alone says which rows the job read. A job without a recorded layer read the whole dataset when an
-    // administrator submitted it, and then only a layer that shows the whole dataset vouches for its rows.
+    // Null for a dataset that has no layers. A job without a recorded layer read the whole dataset, and only a layer that
+    // shows the whole dataset vouches for its rows.
     private MetadataV2Layer[]? LayersToCheck(JobSecurityScopeState job, int storageLayerId)
     {
-        if (snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } dataset)
+        if (snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } dataset
+            || snapshot.Index.PublicationsByResource[dataset.Metadata.Id].ToArray() is not { Length: > 0 } layers)
         {
             return null;
         }
 
-        var published = snapshot.Index.PublicationsByResource[dataset.Metadata.Id].ToArray();
-        var routable = Array.FindAll(published, snapshot.IsRoutable);
-        if (job.InputLayerFor(storageLayerId) is { } layerId)
-        {
-            return Array.FindAll(routable, layer => string.Equals(layer.Metadata.Id, layerId, StringComparison.Ordinal));
-        }
-
-        var readWholeDataset = job.SubmitterIsAdministrator && published.Length > 0;
-        var layersDiffer = routable.Select(layer => LayerReadSecurityTarget.ViewOf(snapshot, dataset, layer)).Distinct().Skip(1).Any();
-        return readWholeDataset || layersDiffer
-            ? Array.FindAll(routable, layer => ShowsWholeDataset(dataset, layer))
-            : null;
+        var published = Array.FindAll(layers, snapshot.IsRoutable);
+        return job.InputLayerFor(storageLayerId) is { } layerId
+            ? Array.FindAll(published, layer => string.Equals(layer.Metadata.Id, layerId, StringComparison.Ordinal))
+            : Array.FindAll(published, layer => ShowsWholeDataset(dataset, layer));
     }
 
     private bool ShowsWholeDataset(MetadataV2Object dataset, MetadataV2Layer layer)

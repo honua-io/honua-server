@@ -229,6 +229,33 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         }
     }
 
+    // The job is submitted while the dataset has only the unfiltered layer, which is replaced by the filtered one afterwards.
+    [IntegrationTest]
+    [Endpoint("POST /mcp tools/call honua_publish_result")]
+    public async Task PublishResult_LayerThatTheJobReadIsReplaced_IsRefusedAndTheJobReadsNothing()
+    {
+        var previous = fixture.WithdrawFilteredLayer();
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var job = await SubmitAsync(DatasetNumber, "analyst");
+            (await RunAsync(job)).Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            fixture.App.MutateV2Graph(_ => previous);
+            _ = fixture.WithdrawUnfilteredLayer();
+            fixture.ShowLayersToBackgroundWork();
+
+            var publish = () => EnsureAudienceNotWidenedAsync(job);
+            var rerun = await ExecuteAsync(job, []);
+
+            await publish.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
+            rerun.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
     [IntegrationTheory]
     [Endpoint("POST /mcp tools/call honua_publish_result")]
     [InlineData(FilteredLayer, "analyst")]

@@ -104,8 +104,14 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
         };
     });
 
-    // Returns the graph to restore.
+    // Both return the graph to restore.
     public MetadataV2Graph WithdrawUnfilteredLayer()
+        => Withdraw(static layer => !layer.Metadata.Id.EndsWith(FilteredSuffix, StringComparison.Ordinal));
+
+    public MetadataV2Graph WithdrawFilteredLayer()
+        => Withdraw(static layer => layer.Metadata.Id.EndsWith(FilteredSuffix, StringComparison.Ordinal));
+
+    private MetadataV2Graph Withdraw(Func<MetadataV2Layer, bool> isWithdrawn)
     {
         MetadataV2Graph? previous = null;
         App.MutateV2Graph(graph =>
@@ -115,10 +121,9 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
             {
                 Publications =
                 [
-                    .. graph.Publications.Select(static layer =>
-                        layer.ResourceId == "res-layer-0" && !layer.Metadata.Id.EndsWith(FilteredSuffix, StringComparison.Ordinal)
-                            ? layer with { Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } }
-                            : layer),
+                    .. graph.Publications.Select(layer => layer.ResourceId == "res-layer-0" && isWithdrawn(layer)
+                        ? layer with { Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } }
+                        : layer),
                 ],
             };
         });
