@@ -797,7 +797,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         var triple = validation.Resource;
         var service = triple.Service;
-        if (!IsGrpcEnabled(service))
+        if (!ServiceProtocols.IsProtocolEnabled(service, triple.Publication, GrpcProtocolName))
         {
             throw new RpcException(new Status(StatusCode.NotFound, "Grpc is not enabled for this service."));
         }

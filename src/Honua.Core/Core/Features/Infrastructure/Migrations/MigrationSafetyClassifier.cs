@@ -160,6 +160,9 @@ public static class MigrationSafetyClassifier
     }
 
     public static IReadOnlyList<string> DetectBreakingRules(string sql)
+        => DetectBreakingRules(sql, existingTables: null);
+
+    public static IReadOnlyList<string> DetectBreakingRules(string sql, IReadOnlySet<string>? existingTables)
     {
         ArgumentNullException.ThrowIfNull(sql);
 
@@ -187,8 +190,18 @@ public static class MigrationSafetyClassifier
         }
 
         return matchedRules.Union(
-            MigrationNarrowingAnalyzer.Detect(scopedSql.Replace(ExecutionScopeBoundary, ';').Replace(UntrustedDynamicScope, ' ')),
+            MigrationNarrowingAnalyzer.Detect(
+                scopedSql.Replace(ExecutionScopeBoundary, ';').Replace(UntrustedDynamicScope, ' '),
+                existingTables),
             StringComparer.Ordinal).ToArray();
+    }
+
+    public static IReadOnlySet<string> FindCreatedTables(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        var scopedSql = ExtractExecutableSql(sql);
+        return MigrationNarrowingAnalyzer.FindCreatedTables(
+            scopedSql.Replace(ExecutionScopeBoundary, ';').Replace(UntrustedDynamicScope, ' '));
     }
 
     public static bool HasCompatibilityReviewMarker(string sql)

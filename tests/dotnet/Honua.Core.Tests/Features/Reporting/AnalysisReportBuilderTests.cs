@@ -43,6 +43,50 @@ public sealed class AnalysisReportBuilderTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void Build_BufferAggregateWithoutDissolvedMetadata_DoesNotClaimWithoutDissolution()
+    {
+        var builder = CreateBuilder(out _);
+        var package = AnalysisResultPackage.CreateCompleted(
+            resultPackageId: "pkg-buf-empty",
+            summary: new ResultSummary { Title = "Buffer result" },
+            artifacts: [new ArtifactRef { ArtifactId = "a-1", Kind = ArtifactKind.FeatureLayer, Label = "out", Metadata = new Dictionary<string, string>() }],
+            workspaceRefs: [],
+            provenance: new ProvenanceRecord { Sources = [], ProcessDefinitions = ["analytics.buffer-aggregate"] });
+
+        var report = builder.Build("job-buf-empty", package);
+
+        var summary = report.Sections.OfType<NarrativeSection>().Single().DeterministicText;
+        summary.Should().NotContain("without dissolution");
+        summary.Should().Contain("not recorded");
+    }
+
+    [UnitTheory]
+    [InlineData("analytics.density", "Bin mode", "hex")]
+    [InlineData("generalization.dissolve", "Geometry union", "Enabled")]
+    [InlineData("surface.slope", "Units", "degrees")]
+    [Operation(Operations.Metadata)]
+    public void Build_TemplateWithoutParameterMetadata_DoesNotFabricateDefaultValues(
+        string processId,
+        string metricLabel,
+        string fabricatedDefault)
+    {
+        var builder = CreateBuilder(out _);
+        var package = AnalysisResultPackage.CreateCompleted(
+            resultPackageId: $"pkg-{processId}",
+            summary: new ResultSummary { Title = "Analysis result" },
+            artifacts: [new ArtifactRef { ArtifactId = "a-1", Kind = ArtifactKind.File, Label = "out", Metadata = new Dictionary<string, string>() }],
+            workspaceRefs: [],
+            provenance: new ProvenanceRecord { Sources = [], ProcessDefinitions = [processId] });
+
+        var report = builder.Build($"job-{processId}", package);
+
+        var metric = report.Sections.OfType<KeyMetricSection>().Single(section => section.Label == metricLabel);
+        metric.Value.Should().NotBe(fabricatedDefault);
+        metric.Value.Should().Be("Not recorded");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void Build_UnknownProcess_UsesGenericTemplate()
     {
         var builder = CreateBuilder(out _);

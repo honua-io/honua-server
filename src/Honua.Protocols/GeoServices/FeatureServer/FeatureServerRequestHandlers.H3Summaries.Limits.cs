@@ -196,14 +196,17 @@ internal static partial class FeatureServerEndpoints
         (int? Limit, int? Bins, double? Min, double? Max, ImmutableArray<SpatialAggregationRangeBucketDefinition>? Ranges) options)
     {
         var includeOther = TryReadBool(input.Element, "includeOther", out var parsedIncludeOther) && parsedIncludeOther;
+        var canonicalField = !string.IsNullOrWhiteSpace(identity.Field)
+            ? ResolveSchemaFieldName(input.Resource, identity.Field)
+            : identity.Field;
         return new SpatialAggregationSummaryDefinition
         {
             Id = identity.Id,
             Kind = identity.Kind,
             Title = identity.Title,
-            Field = identity.Field,
-            FieldType = !string.IsNullOrWhiteSpace(identity.Field) &&
-                TryResolveSpatialAggregationFieldType(input.Resource, identity.Field, out var fieldType)
+            Field = canonicalField,
+            FieldType = !string.IsNullOrWhiteSpace(canonicalField) &&
+                TryResolveSpatialAggregationFieldType(input.Resource, canonicalField, out var fieldType)
                     ? fieldType
                     : null,
             Unit = identity.Unit,

@@ -4099,7 +4099,7 @@
           "Services"
         ],
         "summary": "Get Service Settings Caps",
-        "description": "Get operational settings caps for a service.",
+        "description": "Get operational settings caps for a service. MapServer and WMS enforce defaultFormat, supportedFormats, and maxFeaturesPerLayer; the remaining fields are stored only and are not yet enforced on protocol surfaces.",
         "operationId": "getServiceSettingsCaps",
         "parameters": [
           {
@@ -4141,7 +4141,7 @@
           "Services"
         ],
         "summary": "Update Service Settings Caps",
-        "description": "Update operational settings caps for a service. Omitted or null fields are left unchanged; empty strings clear optional text fields; numeric caps must be greater than zero.",
+        "description": "Update operational settings caps for a service. Omitted or null fields are left unchanged; empty strings clear optional text fields; numeric caps must be greater than zero. MapServer and WMS enforce defaultFormat, supportedFormats, and maxFeaturesPerLayer; maxRecordCount, defaultRecordCount, queryTimeoutMs, maxEditsPerTransaction, maxPayloadBytes, defaultTileMatrixSet, supportsAttachments, and maxAttachmentSizeBytes are currently stored only and are not yet enforced on protocol surfaces.",
         "operationId": "updateServiceSettingsCaps",
         "parameters": [
           {
@@ -9835,10 +9835,12 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum number of rows to stream.",
+            "description": "Maximum number of rows to stream (1 to 1000000). When omitted, exports up to 1000000 rows; the X-Audit-Export-Truncated response header (HTTP/1.x) or trailer (HTTP/2+) reports whether additional matching rows exist.",
             "schema": {
               "type": "integer",
-              "format": "int32"
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 1000000
             }
           },
           {
@@ -35095,6 +35097,12 @@
             }
           },
           "acceptedIssuerSubjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "customTrustAnchorCertificates": {
             "type": "array",
             "items": {
               "type": "string"

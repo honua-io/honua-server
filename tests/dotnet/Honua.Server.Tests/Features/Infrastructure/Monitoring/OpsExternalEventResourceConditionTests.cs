@@ -110,6 +110,30 @@ public sealed class OpsExternalEventResourceConditionTests
     }
 
     [UnitTheory]
+    [InlineData("RDS-EVENT-0223")]
+    [InlineData("RDS-EVENT-0224")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_StorageAutoscalingLimit_MapsToStorageWarningAndClosesWhenExtended(string eventId)
+    {
+        var limitReached = Report(
+            "aws.rds",
+            "RDS DB Instance Event",
+            $$"""{"EventCategories":["failure"],"EventID":"{{eventId}}"}""") with
+        {
+            Resource = Database
+        };
+        var extended = limitReached with
+        {
+            Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""",
+            After = TimeSpan.FromHours(1),
+        };
+
+        Findings(Start.AddMinutes(30), limitReached)
+            .Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Warning);
+        Findings(Start.AddHours(2), limitReached, extended).Should().BeEmpty();
+    }
+
+    [UnitTheory]
     [InlineData("aws.batch", "Batch Job State Change", """{"status":"FAILED"}""", 24)]
     [InlineData("aws.ecs", "ECS Task State Change", """{"lastStatus":"STOPPED","containers":[{"exitCode":1}]}""", 24)]
     [InlineData("aws.ecs", "ECS Task State Change", """{"lastStatus":"STOPPED","stoppedReason":"CannotPullContainerError: denied"}""", 24)]

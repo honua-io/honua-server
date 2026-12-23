@@ -104,6 +104,15 @@ class LegacyCiteParserTests(unittest.TestCase):
             self.assertIn("cite-result-gate.sh", text, name)
             self.assertIn("--exit-code-from cite-runner", text, name)
 
+    def test_wms11_runner_adopts_exit_code_fails_timeout_and_checks_session_total(self) -> None:
+        text = (CITE_DIR / "run-cite-wms11-tests.sh").read_text(encoding="utf-8")
+        self.assertIn("--exit-code-from cite-runner", text)
+        self.assertIn("docker inspect --format '{{.State.ExitCode}}'", text)
+        self.assertIn("runner_timed_out=true", text)
+        self.assertIn("exit 124", text)
+        self.assertIn("TOTAL_TESTS == EXPECTED_TOTAL_TESTS", text)
+        self.assertNotIn('elif [[ -n "${RESULTS_XML:-}" && -f "$RESULTS_XML" && "$COMPLETE_RESULTS" != "true" ]]', text)
+
     def test_wfs20_pass_crash_and_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results = Path(tmp) / "results"

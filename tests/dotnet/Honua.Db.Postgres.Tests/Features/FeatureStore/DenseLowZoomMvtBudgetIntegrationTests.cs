@@ -540,7 +540,8 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             resource,
             mapping,
             connection: null,
-            connectionEncryptionService: null);
+            connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
     }
 
     private sealed class FixtureConnectionProvider : IAdoNetDatabaseConnectionProvider

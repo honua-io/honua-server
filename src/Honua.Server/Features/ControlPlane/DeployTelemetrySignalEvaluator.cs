@@ -211,9 +211,10 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // A missing probe service is unavailable evidence, even when the backend is ready. Preserve
         // that specific reason at the exposure deadline. With no service these helpers return a
         // bounded decision without running a probe, so an expired candidate still cannot cut over.
+        var exposureStart = ExposureDeadlineStart(operation);
         if (candidateReady && healthProbe == null && (policy.HasHealthProbe || policy.HasGoldenQuery))
         {
-            var missingProbeDeadline = EvidenceDeadline.BeforeExposure(operation.CreatedAt, policy);
+            var missingProbeDeadline = EvidenceDeadline.BeforeExposure(exposureStart, policy);
             return policy.HasHealthProbe
                 ? await EvaluateHealthProbeAsync(operation, policy, missingProbeDeadline, cancellationToken).ConfigureAwait(false)
                 : await EvaluateGoldenQueryAsync(operation, policy, missingProbeDeadline, cancellationToken).ConfigureAwait(false);
@@ -223,7 +224,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // the backend's own health gate passes, hold only to the exposure deadline, then fail the rollout
         // without activating the candidate. The deadline bounds the whole staged phase: a standby that
         // only turns ready after it is rolled back too, never cut over late.
-        var exposureDeadlineElapsed = DateTimeOffset.UtcNow - operation.CreatedAt >= policy.ExposureDeadline;
+        var exposureDeadlineElapsed = DateTimeOffset.UtcNow - exposureStart >= policy.ExposureDeadline;
         if (!candidateReady || exposureDeadlineElapsed)
         {
             return HoldUntilExposureDeadline(
@@ -238,7 +239,7 @@ internal sealed class DeployTelemetrySignalEvaluator(
         // The readiness and golden-query probes can run against the staged revision. A failing probe
         // drives the same rollback path as after exposure; a probe that cannot run holds, bounded by the
         // exposure deadline rather than by a warmup that has not started.
-        var evidenceDeadline = EvidenceDeadline.BeforeExposure(operation.CreatedAt, policy);
+        var evidenceDeadline = EvidenceDeadline.BeforeExposure(exposureStart, policy);
         if (policy.HasHealthProbe)
         {
             var healthDecision = await EvaluateHealthProbeAsync(operation, policy, evidenceDeadline, cancellationToken).ConfigureAwait(false);
@@ -299,16 +300,19 @@ internal sealed class DeployTelemetrySignalEvaluator(
         };
     }
 
+    private static DateTimeOffset ExposureDeadlineStart(WorkflowOperationRecord operation)
+        => operation.SubmittedAt ?? operation.CreatedAt;
+
     private static DeployTelemetryDecision HoldUntilExposureDeadline(
         WorkflowOperationRecord operation,
         DeployTelemetryPolicy policy,
         string waitingFor,
         string failure)
     {
-        var sinceCreated = DateTimeOffset.UtcNow - operation.CreatedAt;
-        if (sinceCreated < policy.ExposureDeadline)
+        var sinceSubmitted = DateTimeOffset.UtcNow - ExposureDeadlineStart(operation);
+        if (sinceSubmitted < policy.ExposureDeadline)
         {
-            var remainingExposure = policy.ExposureDeadline - sinceCreated;
+            var remainingExposure = policy.ExposureDeadline - sinceSubmitted;
             return new DeployTelemetryDecision
             {
                 WaitForMoreTelemetry = true,

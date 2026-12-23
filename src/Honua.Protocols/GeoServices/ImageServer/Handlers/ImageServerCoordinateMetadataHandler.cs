@@ -372,18 +372,15 @@ internal sealed class ImageServerCoordinateMetadataHandler
             var parsed = new List<MapPoint>();
             if (geometriesElement.ValueKind == JsonValueKind.Array)
             {
-                var geometryIndex = 0;
-                while (geometryIndex < geometriesElement.GetArrayLength())
+                foreach (var element in geometriesElement.EnumerateArray())
                 {
-                    if (TryReadPointGeometry(
-                            geometriesElement[geometryIndex],
-                            fallbackSrid,
-                            out var parsedPoint))
+                    if (!TryReadPointGeometry(element, fallbackSrid, out var parsedPoint))
                     {
-                        parsed.Add(parsedPoint);
+                        error = "geometries must contain valid point geometries.";
+                        return false;
                     }
 
-                    geometryIndex++;
+                    parsed.Add(parsedPoint);
                 }
             }
             else if (TryReadPointGeometry(geometriesElement, fallbackSrid, out var point))

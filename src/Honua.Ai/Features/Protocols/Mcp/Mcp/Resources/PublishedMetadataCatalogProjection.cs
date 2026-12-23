@@ -238,7 +238,7 @@ internal static class PublishedMetadataCatalogProjection
 
         var featureServerEnabled = ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.FeatureServer);
         var servingLayerIds = featureServerEnabled
-            ? allowed.Where(snapshot.IsRoutable)
+            ? allowed.Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
                 .Select(publication => publication.LayerIndex!.Value).Order().ToArray()
             : Array.Empty<int>();
         var serving = servingLayerIds.Length > 0;

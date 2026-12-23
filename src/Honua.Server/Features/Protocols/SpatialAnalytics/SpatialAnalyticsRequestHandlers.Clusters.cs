@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
@@ -44,13 +45,14 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return readError!;
         }
 
-        var (validatedLayerId, resource, _, resourceError) = await ValidateRestResourceAsync(
+        var (validatedLayerId, resource, publication, resourceError) = await ValidateRestResourceAsync(
             context, serviceId, layerId, cancellationToken);
         if (resourceError != null)
         {
             return resourceError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         return await HandleClustersCoreAsync(
             context,
             values,
@@ -82,12 +84,13 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return readError!;
         }
 
-        var (layerId, resource, resourceError) = await ValidateOgcResourceAsync(context, collectionId, cancellationToken);
+        var (layerId, resource, publication, resourceError) = await ValidateOgcResourceAsync(context, collectionId, cancellationToken);
         if (resourceError != null)
         {
             return resourceError;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         return await HandleClustersCoreAsync(
             context,
             values,

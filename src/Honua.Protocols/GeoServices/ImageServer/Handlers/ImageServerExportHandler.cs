@@ -254,7 +254,10 @@ internal sealed partial class ImageServerExportHandler
             {
                 var cogExport = await ImageServerCogExport.TryRenderAsync(
                     context,
-                    new(new(snapshot, resolvedLayer.Publication, []), request, exportQuery),
+                    new(new(snapshot, resolvedLayer.Publication, []), request, exportQuery)
+                    {
+                        LockRasterIds = mosaicRule.Method == MosaicMethod.LockRaster ? mosaicRule.LockRasterIds ?? [] : null,
+                    },
                     cancellationToken).ConfigureAwait(false);
                 if (cogExport?.Image is { } cogImage)
                 {
@@ -905,9 +908,17 @@ internal sealed partial class ImageServerExportHandler
                 };
             }
 
-            if (!string.IsNullOrEmpty(request.Interpolation))
+            if (!string.IsNullOrWhiteSpace(request.Interpolation))
             {
-                query = query with { ResamplingAlgorithm = ParseInterpolation(request.Interpolation) };
+                if (ParseInterpolation(request.Interpolation) is not { } resamplingAlgorithm)
+                {
+                    error = new ExportParameterParseError(
+                        $"interpolation '{request.Interpolation}' is not supported. Supported: RSP_NearestNeighbor, RSP_BilinearInterpolation, RSP_CubicConvolution.",
+                        IsNotImplemented: true);
+                    return false;
+                }
+
+                query = query with { ResamplingAlgorithm = resamplingAlgorithm };
             }
 
             return true;
@@ -1130,16 +1141,14 @@ internal sealed partial class ImageServerExportHandler
         return true;
     }
 
-    private static ResamplingAlgorithm ParseInterpolation(string interpolation)
-    {
-        return interpolation switch
+    private static ResamplingAlgorithm? ParseInterpolation(string interpolation)
+        => interpolation.Trim().ToLowerInvariant() switch
         {
-            "RSP_NearestNeighbor" => ResamplingAlgorithm.NearestNeighbor,
-            "RSP_BilinearInterpolation" => ResamplingAlgorithm.Bilinear,
-            "RSP_CubicConvolution" => ResamplingAlgorithm.Bicubic,
-            _ => ResamplingAlgorithm.Bilinear,
+            "rsp_nearestneighbor" => ResamplingAlgorithm.NearestNeighbor,
+            "rsp_bilinearinterpolation" => ResamplingAlgorithm.Bilinear,
+            "rsp_cubicconvolution" => ResamplingAlgorithm.Bicubic,
+            _ => null,
         };
-    }
 
     private static bool IsEsriPixelType(string pixelType)
         => pixelType.Trim().ToUpperInvariant() is

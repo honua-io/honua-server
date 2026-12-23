@@ -104,7 +104,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         {
             var binding = call.Arg<FeatureProviderBinding>();
             return new PostgresStorageMappedFeatureReader(
-                connections, pool, binding.Resource, binding.StorageMapping, null, null);
+                connections, pool, binding.Resource, binding.StorageMapping, null, null,
+                readSecurity: new LayerReadSecurityResolver(null, null, null, null));
         });
         return new FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),

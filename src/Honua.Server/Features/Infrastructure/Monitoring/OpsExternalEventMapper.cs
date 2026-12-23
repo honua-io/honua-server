@@ -319,6 +319,12 @@ internal static class OpsExternalEventMapper
             return new("rds-storage", "The database ran out of storage and shut down", "RDS stopped the instance because its storage is full. Requests that need the database fail until the storage is extended. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
         }
 
+        // AWS files storage autoscaling limit events under "failure", though the instance remains available until storage fills.
+        if (Text(detail, "EventID") is "RDS-EVENT-0223" or "RDS-EVENT-0224")
+        {
+            return Warning("rds-storage", "The database reached its storage autoscaling limit", "RDS stopped or paused automatic storage scaling. Review free storage and the maximum allocated storage limit; capacity changes require operator approval.");
+        }
+
         if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))
         {
             return new("rds-recovered", "The database recovered", "RDS reports the instance recovered.") { Severity = OpsFindingSeverity.Info };

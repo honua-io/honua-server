@@ -152,6 +152,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("catalog", "Catalog", ["honua://catalog/processes", "honua://catalog/features"]),
             ("ops-health", "Ops health", ["honua://ops/health"]),
             ("ops-findings", "Ops findings", ["honua://ops/findings"]),
+            ("styles", "Style", ["honua://styles/{styleId}"]),
             ("published-services", "Published service", ["honua://published-services/{serviceId}"]),
             ("deployments", "Deployment", ["honua://deployments/{deploymentId}"]),
             (

@@ -224,6 +224,45 @@ public sealed class SourceExecutorTests
         result.Warnings.Should().ContainSingle(w => w.Contains("1 CSV row(s) had invalid WKT", StringComparison.Ordinal));
     }
 
+    [UnitTheory]
+    [InlineData("name,x\nalpha,42\n", "x", "42")]
+    [InlineData("name,y\nalpha,99\n", "y", "99")]
+    [InlineData("name,long\nalpha,123\n", "long", "123")]
+    [InlineData("name,lon\nalpha,10\n", "lon", "10")]
+    [InlineData("name,lat\nalpha,20\n", "lat", "20")]
+    public async Task CsvSource_UnpairedCoordinateColumn_IsPreservedAsAttribute(
+        string inline,
+        string columnName,
+        string expectedValue)
+    {
+        var executor = new CsvSourceExecutor(Options());
+
+        var (status, uri) = await RunAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        features[0].Geometry.Should().BeNull();
+        features[0].Attributes.GetOptionalValue(columnName).Should().Be(expectedValue);
+    }
+
+    [UnitTest]
+    public async Task CsvSource_WktWithUnpairedLon_PreservesLonAttribute()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "name,lon,wkt\nalpha,10,\"POINT (1 2)\"\n";
+
+        var (status, uri) = await RunAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().ContainSingle();
+        features[0].Geometry.Should().BeOfType<Point>();
+        features[0].Attributes.GetOptionalValue("lon").Should().Be("10");
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
