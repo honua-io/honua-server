@@ -66,11 +66,10 @@ internal sealed class GeometryProcessor : IGeometryProcessor
 
         // GML 3.2 surface patches follow the ISO 19107 right-hand rule (exterior ring CCW, holes
         // CW). Stored data is frequently CW-exterior (GSR applyEdits, shapefile imports), so
-        // enforce the orientation to match the GeoJSON path; ST_ForcePolygonCCW is a no-op for
-        // non-polygonal geometry. The geometric surface orientation is preserved through the GML
-        // axis-flip option: option 16 relabels axes into srsName (lat/lon) order without reversing
+        // enforce the orientation to match the GeoJSON path. The geometric surface orientation is
+        // preserved through the GML axis-flip option: option 16 relabels axes into srsName (lat/lon) order without reversing
         // the ring, so the CCW-exterior winding still holds (matches GeoServer).
-        return $"ST_AsGML(3, ST_ForcePolygonCCW({baseGeometry}), {FeatureQueryEncoding.GeometryTextPrecision}, {GetGmlOptions(query)}, NULL, {gmlIdExpression})";
+        return $"ST_AsGML(3, {WithCounterClockwiseShells(baseGeometry)}, {FeatureQueryEncoding.GeometryTextPrecision}, {GetGmlOptions(query)}, NULL, {gmlIdExpression})";
     }
 
     public string GetGeometryGeoJsonExpression(CoreGeometryStorageType storageType, FeatureQuery query)
@@ -87,8 +86,7 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         // Stored data is frequently CW-exterior (GSR applyEdits, shapefile imports), and
         // the preformatted fast paths pass this text through verbatim, so enforce the
         // orientation here to match the NTS slow path (which already enforces RFC 7946).
-        // ST_ForcePolygonCCW returns non-polygonal geometries unchanged.
-        return $"ST_AsGeoJSON(ST_ForcePolygonCCW({baseGeometry}), {_geoJsonTextPrecision}, 0)";
+        return $"ST_AsGeoJSON({WithCounterClockwiseShells(baseGeometry)}, {_geoJsonTextPrecision}, 0)";
     }
 
     public string GetGeometryKmlExpression(CoreGeometryStorageType storageType, FeatureQuery query)
@@ -102,10 +100,14 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         }
 
         // KML polygons use right-hand-rule winding (exterior CCW, holes CW); normalize CW-exterior
-        // stored data to match the GeoJSON/GML paths. ST_ForcePolygonCCW passes non-polygonal
-        // geometry through unchanged.
-        return $"ST_AsKML(ST_ForcePolygonCCW({baseGeometry}), {FeatureQueryEncoding.GeometryTextPrecision})";
+        // stored data to match the GeoJSON/GML paths.
+        return $"ST_AsKML({WithCounterClockwiseShells(baseGeometry)}, {FeatureQueryEncoding.GeometryTextPrecision})";
     }
+
+    // ST_ForcePolygonCCW also reverses lines before PostGIS 3.4.5, 3.5.4 and 3.6.1, and skips polygons inside a
+    // collection in those releases. Reversing before and after ST_ForcePolygonCW turns polygon rings only, in all of them.
+    private static string WithCounterClockwiseShells(string geometry)
+        => $"ST_Reverse(ST_ForcePolygonCW(ST_Reverse({geometry})))";
 
     public string GetGeometryWriteExpression(CoreGeometryStorageType storageType, string parameterName, int? layerSrid)
     {

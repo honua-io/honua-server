@@ -105,6 +105,32 @@ public sealed class ZarrTileServiceAuthorizationTests
             Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData("tile")]
+    [InlineData("window")]
+    [Operation(Operations.Query)]
+    public async Task HandlePlanAsync_LayerIndexSharedWithAForbiddenPublication_RefusesBeforeReadingTheStore(string plan)
+    {
+        var store = Substitute.For<IZarrStore>();
+        store.ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ZarrRegistration>());
+        using var provider = BuildServices(
+            CreateSharedIndexGraph(), CreateForbiddenExceptAuthorizer(PublicPublicationId), store);
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IZarrTileService>();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+
+        var result = plan == "tile"
+            ? await service.HandleTilePlanAsync(
+                context,
+                new ZarrTileRouteTarget { LayerId = SharedLayerIndex, TileMatrixSetId = "WebMercatorQuad", Z = 0, X = 0, Y = 0 },
+                CancellationToken.None)
+            : await service.HandleWindowPlanAsync(context, SharedLayerIndex, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        await store.DidNotReceive().ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
     private static ILayerAccessAuthorizer CreateForbiddenExceptAuthorizer(string allowedPublicationId)
         => CreateAuthorizerWithPolicy(pub => pub.Metadata.Id == allowedPublicationId
             ? AccessDecision.Allowed()
