@@ -9,13 +9,13 @@ internal static class ExecutionWorkerContractCompatibility
     {
         if (requiredContractVersion < 1)
         {
-            return $"The execution worker supports job contract version {ExecutionWorkerLaunch.MaxSupportedContractVersion}, "
+            return $"The execution worker supports job contract versions up to {ExecutionWorkerLaunch.MaxSupportedContractVersion}, "
                 + $"but the job declared invalid contract version {requiredContractVersion}.";
         }
 
         if (requiredContractVersion > ExecutionWorkerLaunch.MaxSupportedContractVersion)
         {
-            return $"The execution worker supports job contract version {ExecutionWorkerLaunch.MaxSupportedContractVersion}, "
+            return $"The execution worker supports job contract versions up to {ExecutionWorkerLaunch.MaxSupportedContractVersion}, "
                 + $"but the job requires version {requiredContractVersion}.";
         }
 

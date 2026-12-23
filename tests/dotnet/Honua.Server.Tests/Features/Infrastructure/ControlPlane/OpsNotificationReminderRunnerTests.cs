@@ -29,7 +29,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 [Protocol(TestProtocols.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
+public sealed partial class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
     [IntegrationTest]
     public async Task DisabledDelivery_PreservesPendingIdentityUntilEnabledAndSurvivesRunnerRestart()

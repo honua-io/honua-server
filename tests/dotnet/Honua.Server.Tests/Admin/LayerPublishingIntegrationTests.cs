@@ -2655,7 +2655,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         return api.Data!;
     }
 
-    private PublishLayerRequest SourceTablePublishRequest(string description) => new()
+    private PublishLayerRequest SourceTablePublishRequest(string description, string[]? exactlyTypedFields = null) => new()
     {
         Schema = _schema,
         Table = _tableName,
@@ -2665,7 +2665,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         GeometryType = "Point",
         Srid = 4326,
         PrimaryKey = "id",
-        Fields = ["id", "name", "population"],
+        Fields = exactlyTypedFields ?? ["id", "name", "population"],
+        ExactTypes = exactlyTypedFields is not null,
         ServiceName = _serviceName,
         Enabled = true
     };

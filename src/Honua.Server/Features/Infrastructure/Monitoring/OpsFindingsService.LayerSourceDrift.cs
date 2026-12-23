@@ -13,17 +13,19 @@ internal sealed partial class OpsFindingsService
 
     private readonly ILayerSourceDriftProbe? _layerSourceDriftProbe;
 
-    private async Task<EvidenceSourceEnvelope> EvaluateLayerSourceDriftAsync(
+    private sealed record LayerSourceDriftEvaluation(EvidenceSourceEnvelope Source, IReadOnlySet<string> UncheckedFindingIds);
+
+    private async Task<LayerSourceDriftEvaluation> EvaluateLayerSourceDriftAsync(
         DateTimeOffset now,
         List<OpsFinding> findings,
         CancellationToken cancellationToken)
     {
         if (_layerSourceDriftProbe is null)
         {
-            return EvidencePostureFactory.NotConfigured(
+            return new(EvidencePostureFactory.NotConfigured(
                 LayerSourceDriftSourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
-                LayerSourceDriftBackendId);
+                LayerSourceDriftBackendId), new HashSet<string>());
         }
 
         LayerSourceDriftScanResult scan;
@@ -33,12 +35,12 @@ internal sealed partial class OpsFindingsService
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            return EvidencePostureFactory.Unavailable(
+            return new(EvidencePostureFactory.Unavailable(
                 LayerSourceDriftSourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 LayerSourceDriftBackendId,
                 EvidencePostureVocabulary.ReasonCodes.SourceUnavailable,
-                maximumAge: SignalValidity);
+                maximumAge: SignalValidity), new HashSet<string>());
         }
 
         foreach (var drift in scan.DriftedLayers)
@@ -46,8 +48,14 @@ internal sealed partial class OpsFindingsService
             findings.Add(BuildLayerSourceDriftFinding(drift, now));
         }
 
-        return BuildLayerSourceDriftPosture(scan, now);
+        return new(
+            BuildLayerSourceDriftPosture(scan, now),
+            scan.UncheckedLayerIds
+                .Select(id => OpsFindingId.Create(RuleLayerSourceDrift, LayerSubject(id)))
+                .ToHashSet(StringComparer.Ordinal));
     }
+
+    private static OpsFindingSubject LayerSubject(int storageLayerId) => new() { WorkloadId = $"layer:{storageLayerId}" };
 
     private static EvidenceSourceEnvelope BuildLayerSourceDriftPosture(LayerSourceDriftScanResult scan, DateTimeOffset now)
     {
@@ -74,7 +82,7 @@ internal sealed partial class OpsFindingsService
 
     private static OpsFinding BuildLayerSourceDriftFinding(LayerSourceDriftEntry drift, DateTimeOffset now)
     {
-        var subject = new OpsFindingSubject { WorkloadId = $"layer:{drift.StorageLayerId}" };
+        var subject = LayerSubject(drift.StorageLayerId);
         var evidence = new List<string> { $"layer:{drift.StorageLayerId}" };
         if (!string.IsNullOrWhiteSpace(drift.QualifiedTableName))
         {
