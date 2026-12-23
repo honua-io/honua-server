@@ -28,6 +28,7 @@ public sealed class DatabaseMigrationSafetyTests
         var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         var scripts = EnumerateMigrationFiles().ToDictionary(
             path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText);
+        scripts.Should().NotBeEmpty("migration discovery must find journaled SQL files");
         var hashes = ReadMigrationHashes(root);
         hashes.Keys.Should().BeEquivalentTo(scripts.Keys);
         foreach (var (path, sql) in scripts)
@@ -124,9 +125,11 @@ public sealed class DatabaseMigrationSafetyTests
     public void MigrationScripts_ShouldRequireExplicitCompatibilityReview_ForPotentiallyBreakingSchemaChanges()
     {
         var violations = new List<string>();
+        var scannedCount = 0;
 
         foreach (var migrationFile in EnumerateMigrationFiles())
         {
+            scannedCount++;
             var sql = File.ReadAllText(migrationFile);
             var classification = MigrationSafetyClassifier.Classify(Path.GetFileName(migrationFile), sql);
 
@@ -141,6 +144,7 @@ public sealed class DatabaseMigrationSafetyTests
                 "'-- honua:compatibility-review reason=<why this migration is rollout-safe>'.");
         }
 
+        scannedCount.Should().BeGreaterThan(0, "migration safety check must scan at least one SQL file");
         violations.Should().BeEmpty(
             "Potentially breaking migrations must declare an explicit compatibility review so rollout safety is visible in code review and CI.");
     }

@@ -80,11 +80,13 @@ public sealed class EndpointRegistryDriftTests
 
         var discovered = ScanAllModuleEndpoints(repoRoot);
         var registered = BuildRegistrySet();
+        registered.Should().NotBeEmpty("EndpointRegistry must contain registered endpoints");
 
         var enforceable = discovered
             .Where(d => StartsWithEnforcedPrefix(d.Path))
             .Where(d => !SourceExclusions.Contains((d.Method, d.Path)))
             .ToList();
+        enforceable.Should().NotBeEmpty("the endpoint scan must match at least one enforceable route");
 
         var missing = enforceable
             .Where(d => !registered.Contains((d.Method, d.Path)))
@@ -115,8 +117,12 @@ public sealed class EndpointRegistryDriftTests
             .Where(Directory.Exists)
             .ToArray();
         var literalRoutes = CollectLiteralRouteFragments(anchorRoots);
+        literalRoutes.Should().NotBeEmpty("source roots must contain literal route fragments");
 
-        var orphans = BuildRegistrySet()
+        var registry = BuildRegistrySet();
+        registry.Should().NotBeEmpty("EndpointRegistry must contain registered endpoints");
+
+        var orphans = registry
             .Where(entry => !KnownNonFeatureRegistryEntries.Contains(entry))
             .Where(entry => !IsAnchoredInFeatures(entry.Path, literalRoutes))
             .Select(entry => $"{entry.Method} {entry.Path}")
