@@ -308,6 +308,18 @@ public sealed class OgcServiceMigrationScannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ScanSourceAsync_WcsEnvelopeWithoutAxisLabels_RecordsBoundsInGridOrder()
+    {
+        var description = WcsDescribeCoverage.Replace(" axisLabels=\"Lat Long\"", string.Empty, StringComparison.Ordinal);
+
+        var axes = await ScanCoverageAxesAsync("WCS", description);
+
+        AssertAxisBounds(axes, "Lat", "-90", "90");
+        AssertAxisBounds(axes, "Long", "-180", "180");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ScanSourceAsync_OgcApiCoverageWithThreeDimensionalBbox_RecordsBoundsPerAxis()
     {
         var collections = OgcApiCoveragesCollections

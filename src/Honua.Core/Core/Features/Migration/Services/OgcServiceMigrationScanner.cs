@@ -827,14 +827,22 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     {
         var envelope = Descendants(coverageElement, "Envelope")
             .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
-            .FirstOrDefault(static element => element.Attribute("axisLabels") is not null);
-        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
+            .MaxBy(static element => element.Attribute("axisLabels") is not null);
+        var gridLabels = Descendants(coverageElement, "axisLabels")
+            .SelectMany(static element => SplitTokens(element.Value))
+            .ToArray();
         var lower = SplitTokens(envelope is null ? null : ChildValue(envelope, "lowerCorner"));
         var upper = SplitTokens(envelope is null ? null : ChildValue(envelope, "upperCorner"));
 
         // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
-        return Descendants(coverageElement, "axisLabels")
-            .SelectMany(static element => SplitTokens(element.Value))
+        // An envelope that names no axes can only be read in the order of the grid labels.
+        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
+        if (envelopeLabels.Length == 0 && gridLabels.Length == lower.Length)
+        {
+            envelopeLabels = gridLabels;
+        }
+
+        return gridLabels
             .Concat(envelopeLabels)
             .Distinct(StringComparer.Ordinal)
             .Select(axis =>
