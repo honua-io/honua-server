@@ -49,44 +49,41 @@ public sealed class JobInputLayerBinderTests
         (await grant.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("enrichment dataset");
     }
 
-    [UnitTheory]
-    [InlineData("colour = 'blue'", true)]
-    [InlineData("colour = 'red'", false)]
-    public async Task ResolveGrantedLayers_NamedInputIsAlsoTheEnrichmentDataset_IsRefusedWhenTheLayersDiffer(string otherFilter, bool refused)
+    [UnitTest]
+    public async Task ResolveGrantedLayers_NamedInputIsAlsoTheEnrichmentDatasetOfDifferentLayers_IsRefused()
     {
-        await using var services = Serve("colour = 'red'", otherFilter, primary: ["red"]);
-        JobInputLayer[] named = [new(DatasetNumber, "red")];
+        await using var services = Serve("colour = 'red'", "colour = 'blue'", primary: ["red"]);
 
-        var grant = () => GrantAsync(services, EnrichmentPlan(null), named);
+        var grant = () => GrantAsync(services, EnrichmentPlan(null), [new(DatasetNumber, "red")]);
 
-        if (refused)
-        {
-            await grant.Should().ThrowAsync<GeoprocessingValidationException>();
-        }
-        else
-        {
-            (await grant()).Should().Equal(named);
-        }
+        await grant.Should().ThrowAsync<GeoprocessingValidationException>();
     }
 
-    [UnitTheory]
-    [InlineData("colour = 'blue'", true)]
-    [InlineData("colour = 'red'", false)]
-    public async Task ResolveNames_DatasetNamedOnceAndNumberedOnce_IsRefusedWhenTheLayersDiffer(string otherFilter, bool refused)
+    [UnitTest]
+    public async Task ResolveGrantedLayers_NamedInputIsAlsoTheEnrichmentDatasetOfAlikeLayers_IsReadThroughTheNamedLayer()
     {
-        await using var services = Serve("colour = 'red'", otherFilter, primary: ["red"]);
-        var plan = PlanOf("analytics.spatial-join", new Dictionary<string, string> { ["layerId"] = "red-service/0", ["joinLayerId"] = "5" });
+        await using var services = Serve("colour = 'red'", "colour = 'red'", primary: ["red"]);
+        JobInputLayer[] named = [new(DatasetNumber, "red")];
 
-        var resolve = () => Binder(services).ResolveNamesAsync(plan, new(Catalog, Submitter), CancellationToken.None);
+        (await GrantAsync(services, EnrichmentPlan(null), named)).Should().Equal(named);
+    }
 
-        if (refused)
-        {
-            await resolve.Should().ThrowAsync<GeoprocessingValidationException>();
-        }
-        else
-        {
-            (await resolve()).NamedLayers.Should().Equal(new JobInputLayer(DatasetNumber, "red"));
-        }
+    [UnitTest]
+    public async Task ResolveNames_DatasetOfDifferentLayersNamedOnceAndNumberedOnce_IsRefused()
+    {
+        await using var services = Serve("colour = 'red'", "colour = 'blue'", primary: ["red"]);
+
+        var resolve = () => JoinNamedWithNumberedAsync(services);
+
+        await resolve.Should().ThrowAsync<GeoprocessingValidationException>();
+    }
+
+    [UnitTest]
+    public async Task ResolveNames_DatasetOfAlikeLayersNamedOnceAndNumberedOnce_IsReadThroughTheNamedLayer()
+    {
+        await using var services = Serve("colour = 'red'", "colour = 'red'", primary: ["red"]);
+
+        (await JoinNamedWithNumberedAsync(services)).NamedLayers.Should().Equal(new JobInputLayer(DatasetNumber, "red"));
     }
 
     [UnitTest]
@@ -99,6 +96,12 @@ public sealed class JobInputLayerBinderTests
         var bound = await guard.EnsureLayerReadAccessAsync(EnrichmentPlan("5"), Submitter, CancellationToken.None);
 
         bound.Steps[0].Inputs[EnrichmentJobExecutor.AuthorizedSourceLayerInput].Should().Be("5");
+    }
+
+    private static Task<JobInputPlan> JoinNamedWithNumberedAsync(ServiceProvider services)
+    {
+        var plan = PlanOf("analytics.spatial-join", new Dictionary<string, string> { ["layerId"] = "red-service/0", ["joinLayerId"] = "5" });
+        return Binder(services).ResolveNamesAsync(plan, new(Catalog, Submitter), CancellationToken.None);
     }
 
     private static Task<IReadOnlyList<JobInputLayer>> GrantAsync(ServiceProvider services, AnalysisPlan plan, JobInputLayer[] named)
@@ -151,17 +154,7 @@ public sealed class JobInputLayerBinderTests
         return new MetadataV2Graph
         {
             Services = [Service("red"), Service("blue")],
-            Resources =
-            [
-                new MetadataV2Object
-                {
-                    Metadata = new MetadataV2ObjectMetadata { Id = "dataset", Name = "parcels" },
-                    Type = MetadataV2ObjectType.FeatureDataset,
-                    AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-                    StorageBindingIds = ["storage"],
-                    PrimaryStorageBindingId = "storage",
-                },
-            ],
+            Resources = [Dataset()],
             StorageBindings =
             [
                 new MetadataV2StorageBinding
@@ -173,24 +166,37 @@ public sealed class JobInputLayerBinderTests
                     Locator = "public.parcels",
                 },
             ],
-            Publications = [Layer("red", redFilter), Layer("blue", blueFilter)],
-        };
-        static MetadataV2Service Service(string name) => new()
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = $"{name}-service", Name = $"{name}-service" },
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-        };
-
-        MetadataV2Layer Layer(string name, string filter) => new()
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = name, Name = name },
-            ResourceId = "dataset",
-            ServiceId = $"{name}-service",
-            StorageBindingId = "storage",
-            LayerIndex = 0,
-            IsPrimary = primary.Contains(name),
-            PublicationType = MetadataV2LayerType.OgcCollection,
-            PermanentFilter = new MetadataV2PermanentFilter { Expression = filter },
+            Publications =
+            [
+                Layer("red", redFilter) with { IsPrimary = primary.Contains("red") },
+                Layer("blue", blueFilter) with { IsPrimary = primary.Contains("blue") },
+            ],
         };
     }
+
+    private static MetadataV2Object Dataset() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "dataset", Name = "parcels" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+        StorageBindingIds = ["storage"],
+        PrimaryStorageBindingId = "storage",
+    };
+
+    private static MetadataV2Service Service(string name) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"{name}-service", Name = $"{name}-service" },
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+    };
+
+    private static MetadataV2Layer Layer(string name, string filter) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = name, Name = name },
+        ResourceId = "dataset",
+        ServiceId = $"{name}-service",
+        StorageBindingId = "storage",
+        LayerIndex = 0,
+        PublicationType = MetadataV2LayerType.OgcCollection,
+        PermanentFilter = new MetadataV2PermanentFilter { Expression = filter },
+    };
 }

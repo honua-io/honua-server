@@ -199,7 +199,7 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
     [UnitTest]
     public async Task DatasetNumber_CallerMayNotReadThePrimaryLayer_NeverSelectsTheEntryOfAnotherLayer()
     {
-        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", primaryIsPublic: false);
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", otherServiceAccess: new AccessPolicy());
 
         var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
         var searched = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("42"));
@@ -230,7 +230,7 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
     [UnitTest]
     public async Task SharedCollectionName_CallerMayNotReadThePrimaryLayer_NeverSelectsTheEntryOfAnotherLayer()
     {
-        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", primaryIsPublic: false, sharedPath: "parcels-view");
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", otherServiceAccess: new AccessPolicy(), sharedPath: "parcels-view");
 
         var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
         var search = () => SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("parcels-view"));
@@ -251,12 +251,12 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
     }
 
     private static DefaultHttpContext BuildTwoFilteredLayersContext(
-        string? primaryService, bool primaryIsPublic = true, string? sharedPath = null)
+        string? primaryService, AccessPolicy? otherServiceAccess = null, string? sharedPath = null)
     {
         var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-a", "svc-a", protocols: ["Stac"], accessPolicy: anonymousAccess)
-            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: new AccessPolicy { AllowAnonymous = primaryIsPublic })
+            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: otherServiceAccess ?? anonymousAccess)
             .AddResource("res-shared", "parcels")
             .AddStorageBinding("bind-shared", "res-shared", "public.parcels", storageLayerId: 42)
             .AddPublication("layer-a", "svc-a", "res-shared", null, 0, "bind-shared", isPrimary: primaryService == "svc-a")

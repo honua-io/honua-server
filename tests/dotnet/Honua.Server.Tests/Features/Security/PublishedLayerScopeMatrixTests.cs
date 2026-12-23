@@ -67,8 +67,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [InlineData("ogc tile", "/ogc/tiles/collections/pub-layer-0{suffix}/tiles/WebMercatorQuad/8/99/40?f=mvt")]
     public async Task Rows_DatasetPublishedWithAndWithoutAFilter_FollowTheLayerThatWasAsked(string surface, string url)
     {
-        var all = await ReadAsync(url, filtered: false);
-        var some = await ReadAsync(url, filtered: true);
+        var all = await ReadAsync(url, LayerView.Unfiltered);
+        var some = await ReadAsync(url, LayerView.Filtered);
 
         all.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow, surface)
             .And.Contain(PublishedLayerScopeMatrixFixture.HiddenRow, "the layer without a filter shows every row ({0})", surface);
@@ -132,8 +132,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [InlineData("odata count", "/odata/Features({layer})?$count=true&$top=1", "@odata.count")]
     public async Task Counts_DatasetPublishedWithAndWithoutAFilter_FollowTheLayerThatWasAsked(string surface, string url, string count)
     {
-        var all = await ReadAsync(url, filtered: false);
-        var some = await ReadAsync(url, filtered: true);
+        var all = await ReadAsync(url, LayerView.Unfiltered);
+        var some = await ReadAsync(url, LayerView.Filtered);
 
         NumberAt(all, count).Should().Be(fixture.AllRows, "{0}: {1}", surface, all);
         NumberAt(some, count).Should().Be(1, "{0}: {1}", surface, some);
@@ -152,8 +152,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [InlineData("wmts capabilities", "/ogc/services/{service}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0")]
     public async Task TimeExtent_DatasetPublishedWithAndWithoutAFilter_FollowsTheLayerThatWasAsked(string surface, string url)
     {
-        (await ReadAsync(url, filtered: false)).Should().Contain("1950-01-01", surface);
-        (await ReadAsync(url, filtered: true)).Should().Contain("2001-01-01", surface).And.NotContain("1950-01-01", surface);
+        (await ReadAsync(url, LayerView.Unfiltered)).Should().Contain("1950-01-01", surface);
+        (await ReadAsync(url, LayerView.Filtered)).Should().Contain("2001-01-01", surface).And.NotContain("1950-01-01", surface);
     }
 
     [IntegrationTest]
@@ -164,8 +164,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         const string url = "/ogc/features/collections/pub-layer-0{suffix}/aggregate";
         const string body = """{"figures":{"rows":{"kind":"count"}}}""";
 
-        var all = await PostAsync(url, body, filtered: false);
-        var some = await PostAsync(url, body, filtered: true);
+        var all = await PostAsync(url, body, LayerView.Unfiltered);
+        var some = await PostAsync(url, body, LayerView.Filtered);
 
         NumberAt(all, "figures.rows.value").Should().Be(fixture.AllRows, all);
         NumberAt(some, "figures.rows.value").Should().Be(1, some);
@@ -181,8 +181,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     {
         var url = $"/ogc/features/collections/pub-layer-0{{suffix}}/{analysis}";
 
-        var all = await PostAsync(url, body, filtered: false);
-        var some = await PostAsync(url, body, filtered: true);
+        var all = await PostAsync(url, body, LayerView.Unfiltered);
+        var some = await PostAsync(url, body, LayerView.Filtered);
 
         all.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
         some.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
@@ -192,10 +192,10 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [Protocol(TestProtocols.Grpc)]
     [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
-    [InlineData(WebAppFixture.TestServiceId, 0, true)]
-    [InlineData(PublishedLayerScopeMatrixFixture.FilteredService, PublishedLayerScopeMatrixFixture.FilteredIndex, false)]
+    [InlineData(WebAppFixture.TestServiceId, 0, 1)]
+    [InlineData(PublishedLayerScopeMatrixFixture.FilteredService, PublishedLayerScopeMatrixFixture.FilteredIndex, 0)]
     public async Task GrpcQuery_DatasetPublishedWithAndWithoutAFilter_ReturnsTheRowsOfTheLayerThatWasAsked(
-        string service, int layer, bool showsHiddenRow)
+        string service, int layer, int hiddenRows)
     {
         using var client = new FeatureServiceGrpcClient(fixture.App);
 
@@ -205,16 +205,16 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
 
         var names = response.Features.Select(static feature => feature.Attributes["name"].StringValue).ToArray();
         names.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow);
-        names.Contains(PublishedLayerScopeMatrixFixture.HiddenRow).Should().Be(showsHiddenRow);
+        names.Count(static name => name == PublishedLayerScopeMatrixFixture.HiddenRow).Should().Be(hiddenRows);
     }
 
-    private async Task<string> ReadAsync(string template, bool filtered)
-        => await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await fixture.App.CreateAdminClient().GetAsync(fixture.Address(template, filtered)));
+    private async Task<string> ReadAsync(string template, LayerView view)
+        => await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await fixture.App.CreateAdminClient().GetAsync(fixture.Address(template, view)));
 
-    private async Task<string> PostAsync(string template, string body, bool filtered)
+    private async Task<string> PostAsync(string template, string body, LayerView view)
     {
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        return await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await fixture.App.CreateAdminClient().PostAsync(fixture.Address(template, filtered), content));
+        return await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await fixture.App.CreateAdminClient().PostAsync(fixture.Address(template, view), content));
     }
 
     private static long NumberAt(string json, string path)

@@ -22,16 +22,17 @@ public sealed class PublishedLayerStreamScopeTests(PublishedLayerScopeMatrixFixt
 
     [IntegrationTheory]
     [Endpoint("GET /api/v1/streaming/features")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Stream_DatasetPublishedWithAndWithoutAFilter_DeliversTheRowsOfTheLayerThatWasAsked(bool filtered)
+    [InlineData(LayerView.Unfiltered)]
+    [InlineData(LayerView.Filtered)]
+    public async Task Stream_DatasetPublishedWithAndWithoutAFilter_DeliversTheRowsOfTheLayerThatWasAsked(LayerView view)
     {
+        var filtered = view == LayerView.Filtered;
         fixture.App.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create"]);
         fixture.ShowLayersToBackgroundWork();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var client = fixture.App.CreateAdminClient();
         using var request = new HttpRequestMessage(
-            HttpMethod.Get, fixture.Address("/api/v1/streaming/features?serviceId={service}&layers={layer}&mode=" + (filtered ? "delta" : "snapshot"), filtered));
+            HttpMethod.Get, fixture.Address("/api/v1/streaming/features?serviceId={service}&layers={layer}&mode=" + (filtered ? "delta" : "snapshot"), view));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         (response.IsSuccessStatusCode ? null : await response.Content.ReadAsStringAsync(timeout.Token)).Should().BeNull();

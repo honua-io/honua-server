@@ -50,21 +50,7 @@ internal sealed partial class PostgresFeatureLayerCopyService(
         var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveFeatureResource(snapshot, sourceLayerId);
         var tenantId = JobSecurityScope.Current?.Submitter?.TenantId;
-        var visible = snapshot.Graph.Publications.Where(publication =>
-            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
-            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
-            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
-            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, tenantId))
-            .ToArray();
-        if (visible.Length == 0)
-        {
-            throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
-        }
-
-        var publication = JobSecurityScope.Current?.InputLayerFor(sourceLayerId) is { } inputLayer
-            ? visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
-                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.")
-            : SelectLayerToCopy(snapshot, resource, visible);
+        var publication = SelectLayerToCopy(snapshot, resource, sourceLayerId);
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
         var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
@@ -218,8 +204,25 @@ internal sealed partial class PostgresFeatureLayerCopyService(
     private static MetadataV2Layer SelectLayerToCopy(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource,
-        MetadataV2Layer[] visible)
+        int sourceLayerId)
     {
+        var visible = snapshot.Graph.Publications.Where(publication =>
+            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
+            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
+            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
+            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, JobSecurityScope.Current?.Submitter?.TenantId))
+            .ToArray();
+        if (visible.Length == 0)
+        {
+            throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
+        if (JobSecurityScope.Current?.InputLayerFor(sourceLayerId) is { } inputLayer)
+        {
+            return visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
+                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
         if (LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource) is not null)
         {
             return visible[0];

@@ -159,14 +159,18 @@ public sealed class PublishedLayerScopeAnalyzer : DiagnosticAnalyzer
 
     private static bool EntersScopeBefore(IOperation operation)
     {
-        var isOpenedForPagedScope = IsOpenedForPagedScope(operation);
-
         // The rows of a stream are read when it is enumerated, which can be after the scope is left.
-        if (!isOpenedForPagedScope && OpensStream(operation) && IsReturned(operation.Syntax))
+        if (!IsOpenedForPagedScope(operation) && OpensStream(operation) && IsReturned(operation.Syntax))
         {
             return false;
         }
 
+        return IsReachedInsideScope(operation);
+    }
+
+    private static bool IsReachedInsideScope(IOperation operation)
+    {
+        var isOpenedForPagedScope = IsOpenedForPagedScope(operation);
         var insideScope = false;
         SyntaxNode child = operation.Syntax;
         for (var node = child.Parent; node is not null && node is not TypeDeclarationSyntax; child = node, node = node.Parent)

@@ -48,19 +48,29 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
 
     [IntegrationTheory]
     [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
-    [InlineData(DatasetNumber, "admin", true)]
-    [InlineData(FilteredLayer, "admin", false)]
-    [InlineData(FilteredLayer, "analyst", false)]
-    [InlineData(UnfilteredLayer, "analyst", true)]
-    public async Task SubmitJob_InputLayer_JobReadsThatLayer(string layer, string role, bool readsHiddenRow)
+    [InlineData(DatasetNumber, "admin")]
+    [InlineData(UnfilteredLayer, "analyst")]
+    public async Task SubmitJob_WholeDatasetOrUnfilteredLayer_JobReadsEveryRow(string layer, string role)
     {
         fixture.ShowLayersToBackgroundWork();
 
         var names = await RunAsync(await SubmitAsync(layer, role));
 
-        names.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow);
-        names.Contains(PublishedLayerScopeMatrixFixture.HiddenRow).Should().Be(readsHiddenRow);
-        names.Length.Should().Be(readsHiddenRow ? (int)fixture.AllRows : 1);
+        names.Should().HaveCount((int)fixture.AllRows)
+            .And.Contain([PublishedLayerScopeMatrixFixture.ShownRow, PublishedLayerScopeMatrixFixture.HiddenRow]);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    [InlineData("admin")]
+    [InlineData("analyst")]
+    public async Task SubmitJob_FilteredLayer_JobReadsOnlyTheRowsOfThatLayer(string role)
+    {
+        fixture.ShowLayersToBackgroundWork();
+
+        var names = await RunAsync(await SubmitAsync(FilteredLayer, role));
+
+        names.Should().Equal(PublishedLayerScopeMatrixFixture.ShownRow);
     }
 
     [IntegrationTest]

@@ -216,7 +216,7 @@ internal sealed partial class ReplicaConflictResolutionService
                 claimed.StorageLayerId is { } tokenLayerId)
             {
                 var snapshot = await _applier
-                    .CaptureStateTokenAsync(new(claimed.ServiceId, claimed.LayerId, tokenLayerId, claimed.ObjectId), cancellationToken)
+                    .CaptureStateTokenAsync(RowOf(claimed, tokenLayerId), cancellationToken)
                     .ConfigureAwait(false);
                 expectedStateToken = snapshot.StateToken;
                 expectedRowAbsent = !snapshot.Exists;
@@ -806,6 +806,14 @@ internal sealed partial class ReplicaConflictResolutionService
     }
 
     // Re-baselining runs after the claim is released, because the detection update only applies while the conflict is pending.
+    private static ReplicaConflictRow RowOf(ReplicaConflictRecord conflict, int storageLayerId) => new()
+    {
+        ServiceId = conflict.ServiceId,
+        PublicLayerId = conflict.LayerId,
+        StorageLayerId = storageLayerId,
+        ObjectId = conflict.ObjectId,
+    };
+
     private async Task RebaselineAsync(ReplicaConflictRecord conflict, CancellationToken cancellationToken)
     {
         if (_applier is null || conflict.StorageLayerId is not { } storageLayerId)
@@ -815,7 +823,7 @@ internal sealed partial class ReplicaConflictResolutionService
 
         try
         {
-            var row = new ReplicaConflictRow(conflict.ServiceId, conflict.LayerId, storageLayerId, conflict.ObjectId);
+            var row = RowOf(conflict, storageLayerId);
 
             // State, then committed max, then settled prefix horizon, then a re-read. Requiring
             // prefix >= committed guarantees (1) every edit already reflected in snapshot is

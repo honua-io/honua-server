@@ -196,15 +196,23 @@ public sealed class LayerPermanentFilterTests
     }
 
     [UnitTheory]
-    [InlineData("role", "admin", true)]
-    [InlineData("Role", "Admin", true)]
-    [InlineData(ClaimTypes.Role, "admin", true)]
-    [InlineData("group", "admin", false)]
-    [InlineData("role", "viewer", false)]
-    public async Task ApplyAsync_JobInputOfADatasetWithDifferentLayers_IsTheWholeDatasetOnlyForAnAdministrator(
-        string claimType,
-        string role,
-        bool readsTheDataset)
+    [InlineData("role", "admin")]
+    [InlineData("Role", "Admin")]
+    [InlineData(ClaimTypes.Role, "admin")]
+    public async Task ApplyAsync_AdministratorsJobInputOfADatasetWithDifferentLayers_IsTheWholeDataset(string claimType, string role)
+        => (await ReadJobInputAsync(claimType, role)).EnforcedSqlFilter.Should().BeNull();
+
+    [UnitTheory]
+    [InlineData("group", "admin")]
+    [InlineData("role", "viewer")]
+    public async Task ApplyAsync_JobInputOfADatasetWithDifferentLayers_IsRefusedWithoutTheAdministratorRole(string claimType, string role)
+    {
+        var read = () => ReadJobInputAsync(claimType, role);
+
+        await read.Should().ThrowAsync<PublishedLayerNotNamedException>();
+    }
+
+    private static async Task<FeatureQuery> ReadJobInputAsync(string claimType, string role)
     {
         var resource = CreateResource("res-1", filter: null);
         var graph = CreatePublishedGraph(resource);
@@ -213,16 +221,7 @@ public sealed class LayerPermanentFilterTests
 
         using var job = JobSecurityScope.Begin(submitter);
         using var input = LayerDefinitionFilterScope.PushJobInput(await graph.GetCurrentAsync(CancellationToken.None), 42);
-        var act = () => resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
-
-        if (readsTheDataset)
-        {
-            (await act()).EnforcedSqlFilter.Should().BeNull();
-        }
-        else
-        {
-            await act.Should().ThrowAsync<PublishedLayerNotNamedException>();
-        }
+        return await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
     }
 
     [UnitTest]
@@ -270,22 +269,30 @@ public sealed class LayerPermanentFilterTests
         }
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task NameOrKeep_SecondDatasetIsNotNamed_KeepsWhatTheRequestIsFor(bool wholeResource)
+    [UnitTest]
+    public async Task NameOrKeep_SecondDatasetIsNotNamed_KeepsTheWholeResource()
+    {
+        using var request = LayerDefinitionFilterScope.PushWholeResource();
+
+        (await ReadWithoutNamingASecondLayerAsync()).EnforcedSqlFilter.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task NameOrKeep_SecondDatasetIsNotNamed_KeepsTheNamedLayers()
+    {
+        using var request = LayerDefinitionFilterScope.PushEach(
+            [CreateLayer("pub-open", "res-1", filter: null), CreateLayer("pub-other", "res-2", filter: null)]);
+
+        (await ReadWithoutNamingASecondLayerAsync()).EnforcedSqlFilter.Should().BeNull();
+    }
+
+    private static async Task<FeatureQuery> ReadWithoutNamingASecondLayerAsync()
     {
         var resource = CreateResource("res-1", filter: null);
         var resolver = new LayerReadSecurityResolver(CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
 
-        using var request = wholeResource
-            ? LayerDefinitionFilterScope.PushWholeResource()
-            : LayerDefinitionFilterScope.PushEach(
-                [CreateLayer("pub-open", "res-1", filter: null), CreateLayer("pub-other", "res-2", filter: null)]);
         using var second = LayerDefinitionFilterScope.NameOrKeep(null);
-        var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
-
-        applied.EnforcedSqlFilter.Should().BeNull();
+        return await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
     }
 
     [UnitTest]
@@ -294,14 +301,19 @@ public sealed class LayerPermanentFilterTests
         MetadataV2PermanentFilter active = new() { Expression = "status = 'active'" };
         MetadataV2PermanentFilter open = new() { Expression = "status = 'open'" };
         var resource = CreateResource("res-1", filter: null);
-        static MetadataV2Layer Listed(string id, int index, MetadataV2PermanentFilter filter, bool inStac) => CreateLayer(id, "res-1", filter) with
+        static MetadataV2Layer Collection(int index, MetadataV2PermanentFilter filter) => CreateLayer($"pub-{index}", "res-1", filter) with
         {
             LayerIndex = index,
-            PublicationType = inStac ? MetadataV2LayerType.StacCollection : MetadataV2LayerType.OgcCollection,
+            PublicationType = MetadataV2LayerType.OgcCollection,
         };
-        var (first, second) = (Listed("stac-1", 1, active, inStac: true), Listed("stac-2", 2, open, inStac: true));
+        static MetadataV2Layer StacCollection(int index, MetadataV2PermanentFilter filter) => CreateLayer($"stac-{index}", "res-1", filter) with
+        {
+            LayerIndex = index,
+            PublicationType = MetadataV2LayerType.StacCollection,
+        };
+        var (first, second) = (StacCollection(1, active), StacCollection(2, open));
         var snapshot = await CreatePublishedGraph(
-            resource, Listed("pub-1", 1, open, inStac: false), first, Listed("pub-2", 2, active, inStac: false), second)
+            resource, Collection(1, open), first, Collection(2, active), second)
             .GetCurrentAsync(CancellationToken.None);
 
         LayerReadSecurityTarget.ViewOf(snapshot, resource, first)

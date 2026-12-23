@@ -129,20 +129,35 @@ internal sealed class JobInputLayerBinder(
                 "The enrichment dataset and a named input are layers of the same dataset. A job reads a dataset through one layer.");
         }
 
-        List<JobInputLayer> layers = [.. input.NamedLayers];
-        foreach (var storageLayerId in unnamed)
+        return snapshot is null
+            ? input.NamedLayers
+            :
+            [
+                .. input.NamedLayers,
+                .. await ResolveUnnamedAsync(new LayerReader(snapshot, submission.Principal), (unnamed, numbered), cancellationToken).ConfigureAwait(false),
+            ];
+    }
+
+    private async Task<List<JobInputLayer>> ResolveUnnamedAsync(
+        LayerReader reader,
+        (int[] Unnamed, HashSet<int> Numbered) inputs,
+        CancellationToken cancellationToken)
+    {
+        var layers = new List<JobInputLayer>();
+        foreach (var storageLayerId in inputs.Unnamed)
         {
-            if (snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
+            if (reader.Snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
             {
                 continue;
             }
 
-            var readable = await ReadableViewsAsync(new LayerReader(snapshot, submission.Principal), resource, cancellationToken).ConfigureAwait(false);
-            var layer = readable.Count < 2
-                ? readable.FirstOrDefault()?[0]
-                : numbered.Contains(storageLayerId)
-                    ? throw LayerNotNamed(resource)
-                    : PrimaryAmong(snapshot, resource, readable);
+            var readable = await ReadableViewsAsync(reader, resource, cancellationToken).ConfigureAwait(false);
+            if (readable.Count > 1 && inputs.Numbered.Contains(storageLayerId))
+            {
+                throw LayerNotNamed(resource);
+            }
+
+            var layer = readable.Count > 1 ? PrimaryAmong(reader.Snapshot, resource, readable) : readable.FirstOrDefault()?[0];
             if (layer is not null)
             {
                 layers.Add(new JobInputLayer(storageLayerId, layer.Metadata.Id));

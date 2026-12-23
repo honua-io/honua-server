@@ -21,8 +21,6 @@ internal sealed record SecuredFeatureTable(
     LayerReadSecurityResolver ReadSecurity,
     string? SchemaName);
 
-internal readonly record struct ProfiledField(string Name, bool IsNumeric);
-
 internal sealed partial class PostgresFieldProfilingService : IFieldProfilingService
 {
     private const int MaxSampleValues = 20;
@@ -115,10 +113,9 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             return null; // Skip fields with non-standard names
 
         var textPath = DatabaseSchema.BuildJsonPath(field.Name);
-        var isNumeric = field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-            or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal;
+        var isNumeric = IsNumeric(field);
 
-        var statsSql = BuildProfileStatsSql(_featuresTable, new ProfiledField(field.Name, isNumeric), sample.RowFilter);
+        var statsSql = BuildProfileStatsSql(_featuresTable, field, sample.RowFilter);
 
         await using var statsCmd = new NpgsqlCommand(statsSql, connection);
         BindSample(statsCmd, sample);
@@ -233,11 +230,14 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             """;
     }
 
-    internal static string BuildProfileStatsSql(string featuresTable, ProfiledField field, SqlFragment? rowFilter = null)
+    private static bool IsNumeric(MetadataV2Field field)
+        => field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal;
+
+    internal static string BuildProfileStatsSql(string featuresTable, MetadataV2Field field, SqlFragment? rowFilter = null)
     {
-        var (fieldName, isNumeric) = field;
-        var textPath = DatabaseSchema.BuildJsonPath(fieldName);
-        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
+        var textPath = DatabaseSchema.BuildJsonPath(field.Name);
+        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(field.Name);
 
         // Build statistics query — CTE bounds the scan to sampleLimit rows.
         // Aggregates on the sample are approximate but sufficient for styling decisions.
@@ -246,7 +246,7 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         // (ST_AsMVT preserves JSONB types). This keeps profiling aligned with
         // the MapLibre typeof == "number" guard in the generated expression.
         const string finiteNumberGuard = "NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)";
-        var numericAggregates = isNumeric
+        var numericAggregates = IsNumeric(field)
             ? $"""
                ,
                    MIN(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS min_val,

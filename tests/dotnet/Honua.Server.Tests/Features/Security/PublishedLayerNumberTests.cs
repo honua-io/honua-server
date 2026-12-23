@@ -230,11 +230,11 @@ public sealed class PublishedLayerNumberTests(PublishedLayerScopeMatrixFixture f
 
     private async Task ExpectEachNamedLayerToServeItsRowsAsync(HttpClient client)
     {
-        foreach (var filtered in new[] { false, true })
+        foreach (var view in Enum.GetValues<LayerView>())
         {
-            var id = fixture.Address("pub-layer-0{suffix}", filtered);
+            var id = fixture.Address("pub-layer-0{suffix}", view);
             var rows = await client.GetStringAsync($"/ogc/features/collections/{id}/items?limit=1000");
-            rows.Contains(PublishedLayerScopeMatrixFixture.HiddenRow, StringComparison.Ordinal).Should().Be(!filtered);
+            rows.Contains(PublishedLayerScopeMatrixFixture.HiddenRow, StringComparison.Ordinal).Should().Be(view == LayerView.Unfiltered);
         }
     }
 

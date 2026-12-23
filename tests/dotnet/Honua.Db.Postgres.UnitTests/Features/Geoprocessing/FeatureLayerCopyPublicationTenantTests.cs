@@ -79,12 +79,12 @@ public sealed class FeatureLayerCopyPublicationTenantTests
     }
 
     [Theory]
-    [InlineData(true, "status = 'closed'")]
-    [InlineData(false, "")]
-    public async Task CopyAsync_NoLayerShowsWhatTheSubmitterWouldCopy_IsRefused(bool administrator, string secondFilter)
+    [InlineData("admin", "status = 'closed'")]
+    [InlineData("viewer", "")]
+    public async Task CopyAsync_NoLayerShowsWhatTheSubmitterWouldCopy_IsRefused(string role, string secondFilter)
     {
         var copier = CreateCopier(CreateFilteredSnapshot("status = 'open'", secondFilter));
-        using var scope = JobSecurityScope.Begin(administrator ? Administrator : new JobSecurityContext("actor", "tenant-a", []));
+        using var scope = JobSecurityScope.Begin(SubmitterWithRole(role));
 
         await Assert.ThrowsAsync<PublishedLayerNotNamedException>(() =>
             copier.CopyAsync(1, "copy", new FeatureQuery(), "job", 1024, CancellationToken.None));
@@ -92,8 +92,10 @@ public sealed class FeatureLayerCopyPublicationTenantTests
         Assert.Null(_selected);
     }
 
-    private static JobSecurityContext Administrator
-        => new("admin", "tenant-a", [new JobSecurityClaim(System.Security.Claims.ClaimTypes.Role, "admin")]);
+    private static JobSecurityContext Administrator => SubmitterWithRole("admin");
+
+    private static JobSecurityContext SubmitterWithRole(string role)
+        => new("actor", "tenant-a", [new JobSecurityClaim(System.Security.Claims.ClaimTypes.Role, role)]);
 
     private static MetadataV2GraphSnapshot CreateFilteredSnapshot(string firstFilter, string secondFilter)
     {

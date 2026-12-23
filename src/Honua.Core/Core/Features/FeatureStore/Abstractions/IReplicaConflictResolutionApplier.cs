@@ -16,7 +16,16 @@ public interface IReplicaConflictResolutionApplier
         CancellationToken cancellationToken = default);
 }
 
-public sealed record ReplicaConflictRow(string ServiceId, int PublicLayerId, int StorageLayerId, long ObjectId);
+public sealed record ReplicaConflictRow
+{
+    public required string ServiceId { get; init; }
+
+    public required int PublicLayerId { get; init; }
+
+    public required int StorageLayerId { get; init; }
+
+    public required long ObjectId { get; init; }
+}
 
 public readonly record struct ReplicaConflictRowSnapshot(
     bool Exists,

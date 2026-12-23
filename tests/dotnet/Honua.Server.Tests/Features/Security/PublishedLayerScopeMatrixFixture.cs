@@ -18,6 +18,12 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Security;
 
+public enum LayerView
+{
+    Unfiltered,
+    Filtered,
+}
+
 // One dataset, published by one service without a filter and by another with one. Every surface that reads it has to
 // return all rows through the first layer and only the matching rows through the second.
 public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
@@ -132,10 +138,10 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
         ((TestMetadataV2GraphProvider)App.GetService<IMetadataV2GraphProvider>()).SetGraph(current!);
     }
 
-    public string Address(string template, bool filtered) => template
-        .Replace("{service}", filtered ? FilteredService : WebAppFixture.TestServiceId, StringComparison.Ordinal)
-        .Replace("{layer}", filtered ? "41" : "0", StringComparison.Ordinal)
-        .Replace("{suffix}", filtered ? FilteredSuffix : string.Empty, StringComparison.Ordinal);
+    public string Address(string template, LayerView view) => template
+        .Replace("{service}", view == LayerView.Filtered ? FilteredService : WebAppFixture.TestServiceId, StringComparison.Ordinal)
+        .Replace("{layer}", view == LayerView.Filtered ? "41" : "0", StringComparison.Ordinal)
+        .Replace("{suffix}", view == LayerView.Filtered ? FilteredSuffix : string.Empty, StringComparison.Ordinal);
 
     private Task InsertRowAsync(string name, double latitude, string timestamp)
         => App.Postgres.ExecuteAsync(
