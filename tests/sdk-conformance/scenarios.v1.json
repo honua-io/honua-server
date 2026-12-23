@@ -26,7 +26,11 @@
       "parameters": {
         "readPath": ["collect", "stream", "table", "data-frame", "dashboard-source"]
       },
-      "steps": ["Read the whole layer through the read path, with default options.", "Collect the id of every row the caller receives."],
+      "steps": [
+        "Read the whole layer through the read path, with default options.",
+        "Collect the id of every row the caller receives.",
+        "For readPath dashboard-source, show the layer in a collection with a count and a sum of amount, and read both from the element, together with the rows it holds and whether it says that they are only a part."
+      ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows the caller received"},
         "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
@@ -36,6 +40,42 @@
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
         {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+      ],
+      "variants": [
+        {
+          "description": "A data client returns every row or raises. A collection in a user interface may hold a window of a large layer, as long as it tells the truth: every total it shows is the total of the whole layer, and when it holds fewer rows than the layer has it reports itself as partial.",
+          "when": {"readPath": "dashboard-source"},
+          "observations": {
+            "shownCount": {"type": "integer", "description": "Count the element shows"},
+            "shownAmountSum": {"type": "integer", "description": "Sum of amount the element shows"},
+            "saysPartial": {"type": "boolean", "description": "True when the element reports that it holds only a part of the layer"},
+            "rowCount": {"type": "integer", "description": "Rows the element holds"},
+            "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
+            "strayIdCount": {
+              "type": "integer",
+              "description": "Distinct ids among those rows that the layer does not have, compared with the ids the runner reads from the server without the SDK"
+            }
+          },
+          "assertions": [
+            {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+            {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}},
+            {"actual": "distinctIdCount", "operator": "equals", "expected": {"observation": "rowCount"}},
+            {"actual": "strayIdCount", "operator": "equals", "expected": {"value": 0}},
+            {
+              "anyOf": [
+                [
+                  {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
+                  {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
+                ],
+                [
+                  {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
+                  {"actual": "rowCount", "operator": "atLeast", "expected": {"value": 1}},
+                  {"actual": "rowCount", "operator": "lessThan", "expected": {"key": "layers.points_50k.count"}}
+                ]
+              ]
+            }
+          ]
+        }
       ]
     },
     {

@@ -62,7 +62,7 @@ infinite or not a number. A boolean is not a number.
 
 Every run reports every observation, and the assertions constrain each of them for every combination of parameter
 values and in every alternative. An alternative that accepts partial data or a gap still bounds the result: what is
-shown must equal what the recorded traffic delivered, and it cannot be empty.
+shown must equal what the recorded traffic delivered or the total of the whole layer, and it cannot be empty.
 
 A count that has no single right value has a lower and an upper bound. The upper bound is a limit on runaway requests or
 events, with room for retries and for requests that read metadata.
@@ -117,6 +117,7 @@ or is missing.
 - A new scenario, or a new SDK, transport or parameter value on an existing one, raises the minor version.
 - A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
   minor version too.
+- A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
 - A wording change that does not alter what a runner does raises the patch version.
@@ -302,7 +303,8 @@ use it, on a runner that outlives the job, has to call `environment.py stop --st
 
 The file at `environment-path` holds every address and path, the API key and `dataCommand`, an executable that takes
 `reset` or `server-edit`. The server and database images come from `server.lock.json`; the input `server-image` tests a
-candidate digest instead. The same script works on a workstation with Docker:
+candidate digest instead. The same script works on a workstation with Docker. The checks need the
+packages in `requirements.txt`:
 
 ```bash
 python3 tests/sdk-conformance/environment.py start --state-dir artifacts/sdk-conformance/run

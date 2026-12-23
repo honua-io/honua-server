@@ -87,7 +87,7 @@ def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"
-    unknown = set(gap.get("observations", [])) - covered[0].scenario["observations"].keys()
+    unknown = set(gap.get("observations", [])).difference(*(case.scenario["observations"] for case in covered))
     if unknown:
         return f"names observations the scenario does not have: {', '.join(sorted(unknown))}"
     return None

@@ -76,6 +76,24 @@ class AlternativeOutcomeTests(unittest.TestCase):
                 ("distinctIdCount", 1), ("rowCount", 0), ("idsSha256", "all"), ("errorKind", "other"),
                 ("reportedPartial", False), ("invalidRowCount", 999)]))
 
+    def test_a_collection_in_a_user_interface(self):
+        collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])
+        complete = {"shownCount": 50250, "shownAmountSum": 900, "saysPartial": False, "rowCount": 50250,
+                    "distinctIdCount": 50250, "strayIdCount": 0}
+        window = {**complete, "saysPartial": True, "rowCount": 2000, "distinctIdCount": 2000}
+        totals_of_the_window = [("shownCount", 2000), ("shownAmountSum", 40)]
+        self.assert_outcomes(collection, OutcomeExpectation({}, complete, [
+            *totals_of_the_window, ("saysPartial", True), ("rowCount", 50249), ("distinctIdCount", 50249), ("strayIdCount", 1)]))
+        self.assert_outcomes(collection, OutcomeExpectation({}, window, [
+            *totals_of_the_window, ("saysPartial", False), ("rowCount", 0), ("distinctIdCount", 1999), ("strayIdCount", 1)]))
+        smallest_and_largest = ({"rowCount": rows, "distinctIdCount": rows} for rows in (1, 50249))
+        for held in smallest_and_largest:
+            self.assertEqual([], failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
+        for rows, says_partial in ((0, True), (50249, False), (50250, True), (50251, True), (50251, False)):
+            with self.subTest(rows=rows, says_partial=says_partial):
+                held = {"rowCount": rows, "distinctIdCount": rows, "saysPartial": says_partial}
+                self.assertTrue(failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
+
     def test_dashboard_totals(self):
         complete = {"saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250,
                     "loadedAmountSum": 900, "rank3Count": 7, "enabledCount": 8, "unknownCount": 9, "lateResponseCount": 1,

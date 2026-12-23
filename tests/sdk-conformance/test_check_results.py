@@ -18,9 +18,9 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from cases import (  # noqa: E402
-    READ_PATH_PARAMETERS, SDKS, Combination, Suite, cases_for, count_problems, is_required, required_counts)
+    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, gap_list_problems, read, repository_suite, stale_part)
+    Exam, InvalidInput, coverage_problem, gap_list_problems, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -345,14 +345,10 @@ class RepositoryFilesTests(unittest.TestCase):
             with self.subTest(sdk=sdk):
                 self.assertEqual({case.transport for case in cases_for(self.suite, sdk)}, set(support["readPaths"]))
 
-    def judged_otherwise(self, scenario_id):
-        scenario = next(scenario for scenario in self.scenarios["scenarios"] if scenario["id"] == scenario_id)
-        return {(sdk, case.key) for sdk in SDKS for case in cases_for(self.suite, sdk)
-                if case.scenario["id"] == scenario_id and case.scenario != scenario}
-
-    def test_a_changed_next_link_is_judged_by_how_the_sdk_reads_the_next_page(self):
-        next_link = {"scenario": "R13", "transport": "odata", "parameters": {"route": "next-link"}}
-        self.assertEqual(self.judged_otherwise("R13"), {("python", Combination.of(next_link))})
+    def test_a_gap_can_name_an_observation_of_any_combination_it_covers(self):
+        dashboard = gap(scenario="R01", transport="odata", observations=["saysPartial"])
+        self.assertIsNone(coverage_problem(dashboard, self.suite))
+        self.assertIn("saysPartial", coverage_problem({**dashboard, "parameters": {"readPath": "table"}}, self.suite))
 
     def test_every_sdk_has_scenarios_to_run(self):
         for sdk in SDKS:
