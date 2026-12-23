@@ -78,12 +78,28 @@ jobs:
       - name: Build matrix from manifest
         id: matrix
         shell: bash
+        env:
+          SERVER_CURRENT_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.server_current_ref || '' }}
+          CURRENT_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.current_only || false }}
         run: |
           set -euo pipefail
 
           manifest="$SDK_COMPATIBILITY_MANIFEST"
-          server_current_ref="${{ github.event_name == 'workflow_dispatch' && inputs.server_current_ref || '' }}"
-          current_only="${{ github.event_name == 'workflow_dispatch' && inputs.current_only || false }}"
+          server_current_ref="$SERVER_CURRENT_REF"
+          current_only="$CURRENT_ONLY"
+          if [ -n "$server_current_ref" ]; then
+            if [[ ! "$server_current_ref" =~ ^[0-9A-Za-z][0-9A-Za-z._/-]{0,127}$ || "$server_current_ref" == *..* || "$server_current_ref" == *//* || "$server_current_ref" == *.lock || "$server_current_ref" == */ || "$server_current_ref" == *@* ]]; then
+              echo "::error::server_current_ref must be a valid git ref or commit SHA." >&2
+              exit 1
+            fi
+          fi
+          case "$current_only" in
+            true|false) ;;
+            *)
+              echo "::error::current_only must be 'true' or 'false'." >&2
+              exit 1
+              ;;
+          esac
           matrix="$(
             bash scripts/ci/build-sdk-compatibility-matrix.sh \
               "$manifest" "$GITHUB_SHA" "$server_current_ref" "$current_only"
