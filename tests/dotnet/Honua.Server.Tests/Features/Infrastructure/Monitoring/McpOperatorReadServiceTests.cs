@@ -121,6 +121,33 @@ public sealed class McpOperatorReadServiceTests
     }
 
     [UnitTest]
+    public async Task ListProposalsAsync_ProposalCanNoLongerBeApproved_IsSettledAndLeftOut()
+    {
+        var stale = Proposal("p-stale", "tenant-a", OperationProposalStatus.AwaitingApproval);
+        var unreadable = Proposal("p-unreadable", "tenant-a", OperationProposalStatus.AwaitingApproval);
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        proposalStore.ListActiveAsync(Arg.Any<OperationClass?>(), Arg.Any<CancellationToken>()).Returns([stale, unreadable]);
+        var settlement = Substitute.For<IOperationProposalSettlement>();
+        settlement.SettleAsync(stale, Arg.Any<CancellationToken>())
+            .Returns(stale with { Status = OperationProposalStatus.Rejected });
+        settlement.SettleAsync(unreadable, Arg.Any<CancellationToken>())
+            .Returns<Task<OperationProposal>>(_ => throw new InvalidOperationException("Target cannot be read."));
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddLogging();
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(settlement);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
+
+        var result = await service.ListProposalsAsync(
+            AdminPrincipal, new McpListProposalsArgument { Status = "AwaitingApproval" }, CancellationToken.None);
+
+        result.GetProperty("proposalCount").GetInt32().Should().Be(1);
+        result.GetProperty("proposals")[0].GetProperty("proposalId").GetString().Should().Be("p-unreadable");
+    }
+
+    [UnitTest]
     public async Task ListImportsAsync_DeniesUnauthorizedCaller()
     {
         var service = BuildUnauthorizedService(_ => { });
