@@ -59,7 +59,7 @@ internal static partial class OgcClassicRasterSupport
 
     private sealed class CogTileReadTarget(ICogTileResolver resolver, ILogger logger)
     {
-        private int _failedReads;
+        private volatile bool _hasFailedRead;
         private volatile CogTileRefusedException? _refusal;
         private volatile CogTileRefusedException? _undrawable;
 
@@ -70,7 +70,8 @@ internal static partial class OgcClassicRasterSupport
         // A file nobody can draw must not hide the others; any other refusal would leave holes in the map.
         public CogTileRefusedException? Refusal => _refusal ?? (Tiles.IsEmpty ? _undrawable : null);
 
-        public bool EveryReadFailed(int readCount) => Volatile.Read(ref _failedReads) == readCount;
+        // Tiles beyond the edge of a file are empty without being read, so they say nothing about storage.
+        public bool OnlyFailed => Tiles.IsEmpty && _hasFailedRead;
 
         public void RecordRefusal(CogTileRead read, CogTileRefusedException refused)
         {
@@ -86,7 +87,7 @@ internal static partial class OgcClassicRasterSupport
 
         public void RecordFailure(CogTileRead read, Exception exception)
         {
-            Interlocked.Increment(ref _failedReads);
+            _hasFailedRead = true;
             OgcClassicLog.CogTileReadForMapFailed(logger, read.Registration!.Id, read.Tile.Z, read.Tile.Y, read.Tile.X, exception);
         }
     }
@@ -217,7 +218,7 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, refusal);
         }
 
-        if (target.EveryReadFailed(reads.Length))
+        if (target.OnlyFailed)
         {
             return new RasterMapRenderResult(null, StandardErrorHelpers.CreateServiceUnavailable(
                 context, "The layer's COG imagery could not be read."));

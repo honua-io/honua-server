@@ -47,7 +47,7 @@ JPEGTables (TIFF tag 347, GDAL's default `JPEGTABLESMODE=1`), the tables are spl
 response is a complete JPEG stream. 8-bit chunky grayscale, RGB and YCbCr (GDAL's default for three-band
 JPEG COGs) tiles are supported; other JPEG layouts are not served. DEFLATE, LZW, ZSTD and uncompressed
 chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes and separate planes are unsupported. The default
-`format=png` does not transcode JPEG tiles that are served as they are stored; reprojected tiles of a JPEG file are available as PNG. When an object store reader is configured, registration reads the COG
+`format=png` does not transcode JPEG tiles that are served as they are stored; tiles of a JPEG file in another projection are available as PNG. When an object store reader is configured, registration reads the COG
 header and refuses a source no tile could serve (no EPSG code, untiled, unsupported codec, sample type,
 band or JPEG layout, unreadable header) with `422` and the support-matrix code below. A tile the source does not cover returns `404`; a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
 
@@ -65,8 +65,8 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 
 | Source codec | Predictor | Pixel layout | Source grid | Output formats | Unsupported behavior |
 |---|---|---|---|---|---|
-| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
-| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `jpg` (zero-transcode pass-through) | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
+| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented` here, `415` on layer tile routes; GDAL promotion hint when a native worker is registered |
+| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `jpg` (zero-transcode pass-through) | `501 Not Implemented` here, `415` on layer tile routes; GDAL promotion hint when a native worker is registered |
 | Any codec above | `1` or `2` | Chunky 1-band grayscale or 3-band RGB; 8-, 16- and 32-bit integers, 32- and 64-bit floats | Any EPSG code, or `EPSG:3857` off the grid, in any [registered tile matrix set](../configuration/tile-matrix-sets.md) | `png`, `jpg`, `webp` for unsigned 8- and 16-bit samples; `tiff`/`cog` for every sample type | `415` with `unsupported_codec` or `unsupported_sample_type` |
 | Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code or geotransform, overviews compressed differently from the image, an internal mask that is not one bit per pixel or not tiled like its image, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
 

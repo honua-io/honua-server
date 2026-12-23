@@ -182,6 +182,20 @@ public sealed class WmsCogMapRenderTests
         map.GetPixel(32, 32).Should().Be(reprojectedFirst ? SKColors.Red : SKColors.Blue);
     }
 
+    // protects=a storage outage is reported; fails_when=empty tiles beyond the edge of a file make the map look blank but
+    // successful; no_claim=maps where some imagery could be read.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_ReadsFailBesideEmptyTiles_ReturnsServiceUnavailable()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default).ReturnsForAnyArgs(call =>
+            call.Arg<CogRegistration>().Id == 8 ? throw new IOException("storage unreachable") : null);
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [ReprojectedRegistration(4326) with { Id = 8 }, ReprojectedRegistration(4326)]);
+
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {
