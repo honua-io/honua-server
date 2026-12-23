@@ -56,6 +56,7 @@ class SeededDatabaseTests(unittest.TestCase):
         cls.connection = psycopg.connect(DSN, autocommit=True)
         cls.addClassCleanup(cls.connection.close)
         seed.require_test_database(cls.connection)
+        cls.started = cls.connection.execute("SELECT clock_timestamp()").fetchone()[0]
         cls.answer_key = seed.seed(cls.connection, SCENARIOS)
 
     def fetch(self, query):
@@ -65,6 +66,12 @@ class SeededDatabaseTests(unittest.TestCase):
         return self.fetch(
             "SELECT md5(string_agg(concat_ws('|', objectid, attributes, ST_AsEWKT(geometry)), ',' ORDER BY objectid)) "
             f"FROM honua.features WHERE layer_id = {layer_id}")
+
+    def test_the_seed_leaves_statistics_on_the_tables_it_fills(self):
+        analyzed = self.connection.execute(
+            "SELECT relname FROM pg_stat_user_tables WHERE last_analyze >= %s "
+            "AND relname IN ('features', 'feature_changes') ORDER BY relname", (self.started,)).fetchall()
+        self.assertEqual(analyzed, [("feature_changes",), ("features",)])
 
     def test_answer_key_matches_the_scenario_list(self):
         seed.verify_against_scenarios(self.answer_key, SCENARIOS)
