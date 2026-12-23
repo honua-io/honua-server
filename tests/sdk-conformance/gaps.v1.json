@@ -178,6 +178,17 @@
     },
     {
       "sdk": "python",
+      "scenario": "R08",
+      "transport": "ogc-features",
+      "parameters": {"srid": 3851},
+      "observations": ["sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11945",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
       "scenario": "R10",
       "transport": "ogc-features",
       "observations": ["polygonCount", "polygonIdsSha256", "idListCount", "idListIdsSha256"],

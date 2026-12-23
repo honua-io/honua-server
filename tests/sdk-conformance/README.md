@@ -114,7 +114,7 @@ or is missing.
 
 `version` is `major.minor.patch`.
 
-- A new scenario, or a new SDK or transport on an existing one, raises the minor version.
+- A new scenario, or a new SDK, transport or parameter value on an existing one, raises the minor version.
 - A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
   minor version too.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
@@ -148,6 +148,7 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `editable` | 72006 | 100 | Edits and attachments |
 | `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
 | `points_900` | 72008 | 900 | Few enough rows for one exported file. Categories, times and amounts that rows share |
+| `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
 
 All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.
