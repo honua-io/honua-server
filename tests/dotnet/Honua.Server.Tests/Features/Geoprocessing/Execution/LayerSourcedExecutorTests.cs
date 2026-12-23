@@ -1059,20 +1059,23 @@ public sealed partial class LayerSourcedExecutorTests
     [UnitTest]
     public async Task SpatialJoin_Dwithin_MatchesNeighboursWithinDistance()
     {
-        // Target point at origin; join layer has one point 3 units away and one 30 away.
+        // Target point at origin in WGS 84; join layer has one point ~3 m away and one ~30 m away.
         var source = new FakeTwoLayerDagFeatureSource(HonuaLayerSourceId, new Dictionary<int, IReadOnlyList<DagSourceFeature>>
         {
-            [1] = [NamedPoint(0, 0, "target")],
+            [1] =
+            [
+                new DagSourceFeature { GeometryGeoJson = """{"type":"Point","coordinates":[0,0]}""", Attributes = new Dictionary<string, object?> { ["name"] = "target" }, Srid = 4326 },
+            ],
             [2] =
             [
-                NamedPoint(3, 0, "near"),
-                NamedPoint(30, 0, "far"),
+                NamedPoint(3.0 / 111_320.0, 0, "near"),
+                NamedPoint(30.0 / 111_320.0, 0, "far"),
             ],
         });
 
         var (status, uri, _) = await RunAsync(
             new LayerSpatialJoinExecutor(
-                BufferScopeFactory(source, 2, 3857, false,
+                BufferScopeFactory(source, 2, 4326, true,
                     schemaFields: [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]),
                 Options(), NullLogger<LayerSpatialJoinExecutor>.Instance),
             LayerSpatialJoinExecutor.HandledProcessId,
@@ -1086,7 +1089,7 @@ public sealed partial class LayerSourcedExecutorTests
         var features = ReadFeatures(uri!);
         features.Should().ContainSingle();
         Convert.ToInt64(features[0].Attributes.GetOptionalValue(LayerSpatialJoinExecutor.JoinCountAttribute), CultureInfo.InvariantCulture)
-            .Should().Be(1, "only the point within 5 units matches");
+            .Should().Be(1, "only the point within 5 meters matches");
         CarriedValues(features[0], "name").Should().BeEquivalentTo(new[] { "near" });
     }
 
