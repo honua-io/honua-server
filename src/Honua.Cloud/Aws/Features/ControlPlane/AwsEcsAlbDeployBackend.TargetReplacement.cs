@@ -93,14 +93,17 @@ internal sealed partial class AwsEcsAlbDeployBackend
         ZeroTrafficObservationContext context, AwsAlbWeightSummary albWeights, CancellationToken cancellationToken)
     {
         var spec = context.Operation.Deploy!;
+        var zeroTrafficTaskDefinition = !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && albWeights.MatchesExpectedShare(0);
         var unsettled = new DeployObservation
         {
-            Status = spec.TrafficExposedAt is null ? WorkflowOperationStatus.Submitted : WorkflowOperationStatus.Reconciling,
+            Status = zeroTrafficTaskDefinition && spec.TrafficExposedAt is null
+                ? WorkflowOperationStatus.Submitted
+                : WorkflowOperationStatus.Reconciling,
             ProviderOperationId = context.Operation.ProviderOperationId,
             ObservedRevision = context.PrimaryRevision,
             Message = $"ECS canary service '{context.Target.CanaryService}' is reconciling: {context.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
         };
-        return !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && albWeights.MatchesExpectedShare(0)
+        return zeroTrafficTaskDefinition
             ? ObserveBoundedWait(context.Operation, unsettled)
             : await ObserveUnsettledTargetsAsync(context.Operation, unsettled, cancellationToken).ConfigureAwait(false);
     }
