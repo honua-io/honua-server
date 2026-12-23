@@ -914,6 +914,17 @@ internal static partial class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' contains a malformed vertex.");
         }
 
+        var (xv, yv) = ReadVertexXy(vertex, parameterName);
+        if (!double.IsFinite(xv) || !double.IsFinite(yv))
+        {
+            throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
+        }
+
+        return [xv, yv];
+    }
+
+    private static (double X, double Y) ReadVertexXy(JsonElement vertex, string parameterName)
+    {
         double? vx = null;
         double? vy = null;
         foreach (var ordinate in vertex.EnumerateArray())
@@ -939,17 +950,9 @@ internal static partial class NAServerParameterTranslation
             }
         }
 
-        if (vx is not { } xv || vy is not { } yv)
-        {
-            throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
-        }
-
-        if (!double.IsFinite(xv) || !double.IsFinite(yv))
-        {
-            throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
-        }
-
-        return [xv, yv];
+        return vx is { } x && vy is { } y
+            ? (x, y)
+            : throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
     }
 
     private static string? GetValue(IReadOnlyDictionary<string, string> parameters, string key)
