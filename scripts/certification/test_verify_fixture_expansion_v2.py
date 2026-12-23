@@ -30,7 +30,35 @@ def _restamp(manifest: dict) -> dict:
     }
 
 
+def _root_with_matrix(tmp: str, change) -> Path:
+    """A repository copy holding the frozen fixture and a capability matrix that `change` edited."""
+    root = Path(tmp)
+    v1_path = root / verifier.V1_MANIFEST_RELATIVE_PATH
+    v1_path.parent.mkdir(parents=True)
+    v1_path.write_text((REPO_ROOT / verifier.V1_MANIFEST_RELATIVE_PATH).read_text(encoding="utf-8"))
+    matrix = json.loads((REPO_ROOT / verifier.CAPABILITY_MATRIX_RELATIVE_PATH).read_text(encoding="utf-8"))
+    for row in matrix["capabilities"]:
+        change(row["maturity"])
+    (root / verifier.CAPABILITY_MATRIX_RELATIVE_PATH).write_text(json.dumps(matrix))
+    return root
+
+
 class VerifyFixtureExpansionV2Tests(unittest.TestCase):
+    def test_a_new_operation_at_a_known_maturity_is_no_drift(self) -> None:
+        def add_operation(maturity: dict) -> None:
+            for level in maturity:
+                maturity[level] += 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _root_with_matrix(tmp, add_operation)
+            self.assertEqual([], verifier.verify(_load_manifest(), root))
+
+    def test_a_capability_with_another_maturity_is_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _root_with_matrix(tmp, lambda maturity: maturity.update(deprecated=1))
+            problems = verifier.verify(_load_manifest(), root)
+        self.assertTrue(any("owningCapabilityMaturity drift" in p for p in problems), problems)
+
     def test_repo_manifest_passes(self) -> None:
         manifest = _load_manifest()
         problems = verifier.verify(manifest, REPO_ROOT)
@@ -95,7 +123,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
     def test_unknown_capability_and_maturity_inflation_fail_closed(self) -> None:
         manifest = _load_manifest()
         manifest["spec"]["cases"][0]["owningCapabilityKey"] = "serve.nonexistent"
-        manifest["spec"]["cases"][1]["owningCapabilityMaturity"] = {"supported": 99}
+        manifest["spec"]["cases"][1]["owningCapabilityMaturity"] = ["supported"]
         manifest["spec"]["cases"][2]["promotesMaturity"] = True
         problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(any("unknown capability key" in p for p in problems), problems)

@@ -22,7 +22,7 @@ Defines the additive 2027.1 scenario-depth expansion contract for issue `#3435` 
 Every case binds:
 - a deterministic generator reference pointing at canonical seed/fixture inputs,
 - structured `expectedResult` (status codes, invariant, optional finite non-negative tolerance),
-- a real `owningCapabilityKey` whose exact maturity/status matches `docs/gis/data/capability-matrix.v1.json`,
+- a real `owningCapabilityKey` whose maturity levels and status match `docs/gis/data/capability-matrix.v1.json`,
 - explicit `applicableProtocols` and governed `notApplicableProtocols` reasons, and
 - `promotesMaturity: false`.
 

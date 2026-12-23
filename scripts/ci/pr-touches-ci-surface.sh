@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Decide whether a pull request's diff touches the CI surface: anything under
-# `.github/` (workflows, actions, `ci-shards.json`), `scripts/ci/`, or the external
-# example runner and its input tests. PR Gate's
+# `.github/` (workflows, actions, `ci-shards.json`), `scripts/ci/`, the external
+# example runner and its input tests, or the generated capability matrix and the
+# authored manifest that a router fixture compares it with. PR Gate's
 # `ci-router-validation` job runs `scripts/ci/validate-ci-router.sh` and
 # `scripts/ci/validate-single-merge-authority.sh` only when this answers true;
 # ci.yml's trunk-only `ci-router-validation` job already runs them
@@ -72,7 +73,7 @@ trap 'trap - ERR; answer true "classifier error at line ${LINENO}; running the c
 
 matches_ci_surface() {
   case "$1" in
-    .github/*|scripts/ci/*|scripts/*.py|scripts/*.sh|docker/*Dockerfile*|docker/*compose*.yml|docker/*compose*.yaml|tests/python/unit/test_validated_sample_inputs.py) return 0 ;;
+    .github/*|scripts/ci/*|scripts/*.py|scripts/*.sh|docker/*Dockerfile*|docker/*compose*.yml|docker/*compose*.yaml|docs/gis/data/capability-matrix.v1.json|docs/gis/data/client-certification-fixture-expansion.v2.json|tests/python/unit/test_validated_sample_inputs.py) return 0 ;;
     *) return 1 ;;
   esac
 }
