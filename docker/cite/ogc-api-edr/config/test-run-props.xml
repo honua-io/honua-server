@@ -3,5 +3,7 @@
 <properties version="1.0">
   <comment>Honua OGC API EDR 1.0 diagnostic profile</comment>
   <entry key="iut">http://honua-server:8080/edr</entry>
-  <entry key="noofcollections">0</entry>
+  <entry key="apiDefinition">http://honua-server:8080/edr/openapi.json</entry>
+  <!-- Upper bound on collections queried. The suite skips every query test at 0 or -1. -->
+  <entry key="noofcollections">100</entry>
 </properties>
