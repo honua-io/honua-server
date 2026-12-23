@@ -180,7 +180,7 @@ public sealed class AuditWaveHostingRenderAndCacheTests
         var context = new DefaultHttpContext { RequestServices = sp };
         var query = new FeatureQuery { Where = "secret_note = 'classified'" };
 
-        var result = await VectorTileQuery.ForLayerAsync(context, resource, query);
+        var result = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(resource, null), query);
         result.IsRefused.Should().BeTrue();
         result.Value.EnforcedMaskedFields.Should().Contain("secret_note");
     }

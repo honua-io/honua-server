@@ -11,6 +11,45 @@ internal static class GdalOutputGridProbe
 {
     private const long MaxProbeVrtCharacters = 4L * 1024L * 1024L;
 
+    internal readonly record struct ReprojectGridVerificationRequest
+    {
+        public required IGdalCommandRunner Runner { get; init; }
+        public required GdalOutputGridGuard.ReprojectGridCheck GridCheck { get; init; }
+        public required GdalOutputGridGuard.GridAdmissionDecision InitialDecision { get; init; }
+        public required bool AddedAlpha { get; init; }
+        public required IReadOnlyList<string> WarpArgs { get; init; }
+        public required string Workspace { get; init; }
+        public required string ErrorPrefix { get; init; }
+    }
+
+    internal static async Task<JobExecutionResult?> VerifyReprojectOutputGridAsync(
+        ReprojectGridVerificationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var requiresProbe = request.InitialDecision.RequiresProbe;
+        if (!requiresProbe && request.AddedAlpha)
+        {
+            var alphaDecision = GdalOutputGridGuard.EvaluateReproject(request.GridCheck with { ExtraOutputBands = 1 });
+            if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+            {
+                return JobExecutionResult.InvalidInput($"{request.ErrorPrefix}: {alphaDecision.Error}");
+            }
+
+            requiresProbe = alphaDecision.RequiresProbe;
+        }
+
+        return requiresProbe
+            ? await VerifyWarpOutputGridAsync(
+                request.Runner,
+                request.WarpArgs,
+                request.Workspace,
+                request.GridCheck.Options,
+                minBytesPerPixel: request.AddedAlpha ? 2L : 1L,
+                request.ErrorPrefix,
+                cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
     internal static async Task<JobExecutionResult?> VerifyWarpOutputGridAsync(
         IGdalCommandRunner runner,
         IReadOnlyList<string> warpArgs,

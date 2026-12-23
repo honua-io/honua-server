@@ -511,7 +511,7 @@ public class ImageServerIdentifyHandlerTests
     [UnitTheory]
     [Operation(Operations.Identify)]
     [InlineData("""{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[3]}}""")]
-    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1],"Raster":{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[2,0]}}}}""")]
+    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2 1","Raster":{"rasterFunction":"ExtractBand","rasterFunctionArguments":{"BandIds":[2,0]}}}}""")]
     public async Task IdentifyAsync_WithInapplicableBandSelection_ReturnsBadRequest(string renderingRule)
     {
         SetupSuccessfulIdentify();

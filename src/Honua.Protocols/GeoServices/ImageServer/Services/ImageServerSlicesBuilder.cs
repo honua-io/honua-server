@@ -5,8 +5,13 @@ using Honua.Protocols.GeoServices.ImageServer.Models;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
+internal sealed class ImageServerSliceLimitException(int maxSlices)
+    : InvalidOperationException($"The requested multidimensional slices exceed the maximum limit of {maxSlices}.");
+
 internal static class ImageServerSlicesBuilder
 {
+    internal const int MaxTotalSlices = 10_000;
+
     public static ImageServerSlice[] Build(ImageServerMultidimensionalInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
@@ -15,6 +20,8 @@ internal static class ImageServerSlicesBuilder
         {
             return [];
         }
+
+        EnsureWithinSliceLimit(info.Variables);
 
         var slices = new List<ImageServerSlice>();
         long sliceId = 0;
@@ -50,6 +57,35 @@ internal static class ImageServerSlicesBuilder
         }
 
         return [.. slices];
+    }
+
+    private static void EnsureWithinSliceLimit(ImageServerMultidimensionalVariable[] variables)
+    {
+        long total = 0;
+        foreach (var variable in variables)
+        {
+            var sliceableDimensions = variable.Dimensions
+                .Where(static d => d.Values is { Length: > 0 })
+                .ToArray();
+            if (sliceableDimensions.Length == 0)
+            {
+                continue;
+            }
+
+            long product = 1;
+            foreach (var dimension in sliceableDimensions)
+            {
+                var length = dimension.Values!.Length;
+                if (product > (MaxTotalSlices - total) / length)
+                {
+                    throw new ImageServerSliceLimitException(MaxTotalSlices);
+                }
+
+                product *= length;
+            }
+
+            total += product;
+        }
     }
 
     private static IEnumerable<double[]> CartesianProduct(ImageServerMultidimensionalDimension[] dimensions)

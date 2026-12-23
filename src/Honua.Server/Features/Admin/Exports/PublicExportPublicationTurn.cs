@@ -11,6 +11,14 @@ namespace Honua.Server.Features.Admin.Exports;
 internal static class PublicExportPublicationTurn
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Turns = new(StringComparer.Ordinal);
+    private static readonly SemaphoreSlim CatalogTurn = new(1, 1);
+
+    // Always acquired after any per-publication turn so lock order is fixed across promotions and revocations.
+    public static async Task<IDisposable> EnterCatalogAsync(CancellationToken cancellationToken)
+    {
+        await CatalogTurn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return new Held(CatalogTurn);
+    }
 
     public static async Task<IDisposable> EnterAsync(string publicationId, CancellationToken cancellationToken)
     {

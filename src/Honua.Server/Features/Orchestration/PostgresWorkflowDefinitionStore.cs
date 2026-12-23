@@ -6,6 +6,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -46,13 +47,39 @@ internal sealed partial class PostgresWorkflowDefinitionStore(ControlPlaneStorag
         ArgumentException.ThrowIfNullOrWhiteSpace(workflowId);
         return storage.Database.ExecuteAsync(async (connection, _, token) =>
         {
-            await using var command = new NpgsqlCommand($"""
-                WITH schedules AS (DELETE FROM {_schedules} WHERE workflow_id = @id),
-                     triggers AS (DELETE FROM {_triggers} WHERE workflow_id = @id)
-                DELETE FROM {_definitions} WHERE workflow_id = @id RETURNING workflow_id
-                """, connection);
-            command.Parameters.AddWithValue("id", workflowId);
+            await using var command = DeleteCommand(workflowId);
+            command.Connection = connection;
             return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is string;
+        }, StatementRepeat.NotAfterSend, cancellationToken);
+    }
+
+    public Task<bool> TryReplaceAsync(
+        WorkflowDefinition expected,
+        WorkflowDefinition? replacement,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return storage.Database.ExecuteAsync(async (connection, _, token) =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+            await using var read = new NpgsqlCommand(
+                $"SELECT record::text FROM {_definitions} WHERE workflow_id = @id FOR UPDATE", connection, transaction);
+            read.Parameters.AddWithValue("id", expected.WorkflowId);
+            if (await read.ExecuteScalarAsync(token).ConfigureAwait(false) is not string payload
+                || Decode(payload) is not { } stored
+                || (stored.CreatedAt, stored.UpdatedAt) != (expected.CreatedAt, expected.UpdatedAt))
+            {
+                return false;
+            }
+
+            await using var change = replacement is null
+                ? DeleteCommand(expected.WorkflowId)
+                : WriteCommand($"UPDATE {_definitions} SET record = @record WHERE workflow_id = @id", replacement);
+            change.Connection = connection;
+            change.Transaction = transaction;
+            await change.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
+            return true;
         }, StatementRepeat.NotAfterSend, cancellationToken);
     }
 
@@ -86,13 +113,34 @@ internal sealed partial class PostgresWorkflowDefinitionStore(ControlPlaneStorag
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.WorkflowId);
         return storage.Database.ExecuteAsync(async (connection, _, token) =>
         {
-            await using var command = new NpgsqlCommand(sql, connection);
-            command.Parameters.AddWithValue("id", definition.WorkflowId);
-            command.Parameters.AddWithValue("record", NpgsqlDbType.Jsonb,
-                WorkflowJsonb.Serialize(Seal(definition), OrchestrationJsonContext.Default.WorkflowDefinition));
+            await using var command = WriteCommand(sql, definition);
+            command.Connection = connection;
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
         }, StatementRepeat.NotAfterSend, cancellationToken);
     }
+
+    private NpgsqlCommand WriteCommand(string sql, WorkflowDefinition definition)
+        => new(sql)
+        {
+            Parameters =
+            {
+                new NpgsqlParameter("id", definition.WorkflowId),
+                new NpgsqlParameter("record", NpgsqlDbType.Jsonb)
+                {
+                    Value = WorkflowJsonb.Serialize(Seal(definition), OrchestrationJsonContext.Default.WorkflowDefinition)
+                }
+            }
+        };
+
+    private NpgsqlCommand DeleteCommand(string workflowId)
+        => new($"""
+            WITH schedules AS (DELETE FROM {_schedules} WHERE workflow_id = @id),
+                 triggers AS (DELETE FROM {_triggers} WHERE workflow_id = @id)
+            DELETE FROM {_definitions} WHERE workflow_id = @id RETURNING workflow_id
+            """)
+        {
+            Parameters = { new NpgsqlParameter("id", workflowId) }
+        };
 
     private WorkflowDefinition Decode(string payload)
     {

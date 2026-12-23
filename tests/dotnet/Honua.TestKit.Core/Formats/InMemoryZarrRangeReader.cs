@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -57,5 +58,19 @@ public sealed class InMemoryZarrRangeReader : ICloudRangeReader
             throw new FileNotFoundException(key);
         }
         return Task.FromResult((long)data.Length);
+    }
+
+    public Task<CloudObjectMetadata> GetObjectMetadataAsync(string bucket, string key, CancellationToken cancellationToken = default)
+    {
+        if (!_objects.TryGetValue(key, out var data))
+        {
+            throw new FileNotFoundException(key);
+        }
+
+        return Task.FromResult(new CloudObjectMetadata
+        {
+            SizeBytes = data.Length,
+            ETag = System.Convert.ToHexString(SHA256.HashData(data)),
+        });
     }
 }

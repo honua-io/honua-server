@@ -81,24 +81,51 @@ internal static class ImageServerCatalogSecurity
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var pinned = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, secondaryLayerId);
-        MetadataV2Object? resource = pinned?.Resource;
-        if (resource is null && !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(secondaryLayerId, out resource))
+        MetadataV2Object[] resources = pinned?.Resource is { } published
+            ? [published]
+            : RasterSourcesOf(snapshot, secondaryLayerId);
+        foreach (var resource in resources)
         {
-            return null;
+            var services = PublishingServices(snapshot, resource, pinned);
+            if (await AuthorizeThroughAnyServiceAsync(context, (resource, services), cancellationToken)
+                    .ConfigureAwait(false) is { } accessError)
+            {
+                return accessError;
+            }
         }
 
+        return null;
+    }
+
+    // Without a published layer, nothing says which dataset the raster belongs to, so the caller needs access to every candidate.
+    private static MetadataV2Object[] RasterSourcesOf(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        var resources = snapshot.ResourcesForStorageLayer(storageLayerId).ToArray();
+        var rasters = resources.Where(static resource => resource.Type == MetadataV2ObjectType.RasterDataset).ToArray();
+        return rasters.Length > 0 ? rasters : resources;
+    }
+
+    private static MetadataV2Service[] PublishingServices(
+        MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, ImageServerV2Lookups.ResolvedImageLayer? pinned)
+    {
         var services = snapshot.Graph.Publications
             .Where(pub => string.Equals(pub.ResourceId, resource.Metadata.Id, StringComparison.Ordinal))
             .Select(pub => snapshot.Index.ServicesById.GetValueOrDefault(pub.ServiceId))
-            .Where(static svc => svc is not null)
+            .OfType<MetadataV2Service>()
             .Distinct()
             .ToArray();
-        if (services.Length == 0 && pinned is { } pinnedLayer &&
-            snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService))
-        {
-            services = [pinnedService];
-        }
+        return services.Length == 0 && pinned is { } pinnedLayer &&
+            snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService)
+                ? [pinnedService]
+                : services;
+    }
 
+    private static async Task<IResult?> AuthorizeThroughAnyServiceAsync(
+        HttpContext context,
+        (MetadataV2Object Resource, MetadataV2Service[] Services) target,
+        CancellationToken cancellationToken)
+    {
+        var (resource, services) = target;
         if (services.Length == 0)
         {
             if (!TenantScopeHelpers.IsTenantVisible(context, resource, service: null))

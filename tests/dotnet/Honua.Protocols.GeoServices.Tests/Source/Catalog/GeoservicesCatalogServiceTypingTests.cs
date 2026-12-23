@@ -23,7 +23,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.Catalog;
 
 [Collection("Database.GeoServicesCatalog")]
 [Protocol(TestProtocols.GeoservicesCatalog)]
-public sealed class GeoservicesCatalogServiceTypingTests : IClassFixture<GeoservicesCatalogServiceTypingTests.DefaultTypingFixture>
+public sealed partial class GeoservicesCatalogServiceTypingTests : IClassFixture<GeoservicesCatalogServiceTypingTests.DefaultTypingFixture>
 {
     private readonly WebAppFixture _fixture;
 

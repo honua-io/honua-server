@@ -131,7 +131,7 @@ public sealed class McpAccessAuditPostgresIntegrationTests(DatabaseFixtureAdapte
             new FeatureStorageMapping("layer_a", SchemaName: _schema, PrimaryKeyColumn: "objectid", GeometryColumn: null),
             connection: null,
             connectionEncryptionService: null,
-            fieldMaskSource: masks);
+            readSecurity: new(null, null, null, masks));
 
         var services = new ServiceCollection();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));

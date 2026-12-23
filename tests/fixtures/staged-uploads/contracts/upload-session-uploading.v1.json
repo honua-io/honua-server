@@ -1,0 +1,16 @@
+{
+  "contractVersion": 1,
+  "sessionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "state": "uploading",
+  "fileName": "terrain.las",
+  "mediaType": "application/octet-stream",
+  "sizeBytes": 20,
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "partSizeBytes": 8,
+  "partCount": 3,
+  "acknowledgedParts": [
+    1
+  ],
+  "createdAt": "2027-01-02T03:04:05+00:00",
+  "expiresAt": "2027-01-03T03:04:05+00:00"
+}

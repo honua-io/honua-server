@@ -33,6 +33,21 @@ public static class MetadataV2VerticalUnits
 
     public const string UsSurveyFeet = "usSurveyFeet";
 
+    private const double MetersPerFoot = 0.3048;
+
+    private const double MetersPerUsSurveyFoot = 1200.0 / 3937.0;
+
+    public static double ToMeters(double value, string? unit)
+    {
+        TryNormalize(unit, out var normalized);
+        return normalized switch
+        {
+            Feet => value * MetersPerFoot,
+            UsSurveyFeet => value * MetersPerUsSurveyFoot,
+            _ => value
+        };
+    }
+
     public static bool TryNormalize(string? rawUnit, out string normalized)
     {
         if (string.IsNullOrWhiteSpace(rawUnit))

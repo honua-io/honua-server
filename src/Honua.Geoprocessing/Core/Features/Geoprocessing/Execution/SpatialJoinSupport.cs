@@ -56,9 +56,12 @@ internal static class SpatialJoinSupport
         CancellationToken cancellationToken = default)
     {
         var attributes = OverlayExecutorSupport.CopyAttributes(target);
+        var uniqueCarryFields = carryFields
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
         var carried = new Dictionary<string, List<object?>>(StringComparer.Ordinal);
-        foreach (var field in carryFields)
+        foreach (var field in uniqueCarryFields)
         {
             carried[field] = [];
         }
@@ -93,9 +96,9 @@ internal static class SpatialJoinSupport
                 // overlapping layers buffer targets x matches x fields values before the
                 // artifact-size check ever runs. Charge each one against the shared
                 // budget so the job fails fast instead of exhausting the worker.
-                budget?.Charge(carryFields.Count);
+                budget?.Charge(uniqueCarryFields.Count);
 
-                foreach (var field in carryFields)
+                foreach (var field in uniqueCarryFields)
                 {
                     carried[field].Add(ReadValue(candidate, field));
                 }
@@ -109,7 +112,7 @@ internal static class SpatialJoinSupport
         // count with the carried array, so the result silently violated the contract every
         // consumer reads. The computed field is the one this process
         // promises, so it wins the collision.
-        foreach (var field in carryFields)
+        foreach (var field in uniqueCarryFields)
         {
             OverlayExecutorSupport.Upsert(attributes, field, carried[field].ToArray());
         }
@@ -320,26 +323,22 @@ internal static class SpatialJoinSupport
 
     private static IEnumerable<IFeature> QueryWrapped(STRtree<IFeature> index, NtsEnvelope envelope)
     {
-        if (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0)
-        {
-            return index.Query(envelope);
-        }
-
         if (envelope.Width >= 360.0)
         {
-            return index.Query(new NtsEnvelope(-180.0, 180.0, envelope.MinY, envelope.MaxY));
+            return index.Query(new NtsEnvelope(-1e9, 1e9, envelope.MinY, envelope.MaxY));
         }
 
         var seen = new HashSet<IFeature>(ReferenceEqualityComparer.Instance);
-        CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX), Math.Min(180.0, envelope.MaxX), envelope.MinY, envelope.MaxY), seen);
-        if (envelope.MaxX > 180.0)
+        // Query the unclipped envelope first so indexed features stored beyond -180..180 are matched directly.
+        CollectRange(index, envelope, seen);
+        if (envelope.MaxX > 0.0)
         {
-            CollectRange(index, new NtsEnvelope(-180.0, Math.Min(180.0, envelope.MaxX - 360.0), envelope.MinY, envelope.MaxY), seen);
+            CollectRange(index, new NtsEnvelope(envelope.MinX - 360.0, envelope.MaxX - 360.0, envelope.MinY, envelope.MaxY), seen);
         }
 
-        if (envelope.MinX < -180.0)
+        if (envelope.MinX < 0.0)
         {
-            CollectRange(index, new NtsEnvelope(Math.Max(-180.0, envelope.MinX + 360.0), 180.0, envelope.MinY, envelope.MaxY), seen);
+            CollectRange(index, new NtsEnvelope(envelope.MinX + 360.0, envelope.MaxX + 360.0, envelope.MinY, envelope.MaxY), seen);
         }
 
         return seen;

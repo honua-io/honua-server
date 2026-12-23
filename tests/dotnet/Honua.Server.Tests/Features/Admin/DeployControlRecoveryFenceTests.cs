@@ -131,6 +131,25 @@ public sealed class DeployControlRecoveryFenceTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/deploy/operations/{operationId}/rollback")]
+    public async Task Rollback_WithNonJsonContentTypeBody_ReturnsUnsupportedMediaTypeWithoutTransition()
+    {
+        var activation = await CreateProtectedActivationAsync();
+        using var content = new StringContent(
+            JsonSerializer.Serialize(activation.SatisfiedFence() with { TargetId = "some-other-target" }),
+            System.Text.Encoding.UTF8,
+            "application/x-www-form-urlencoded");
+
+        var response = await _client.PostAsync(
+            $"/api/v1/admin/deploy/operations/{activation.OperationId}/rollback",
+            content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType, await response.Content.ReadAsStringAsync());
+        var stored = await _store.GetAsync(activation.OperationId);
+        stored!.Status.Should().NotBe(WorkflowOperationStatus.RolledBack);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/deploy/operations/{operationId}/rollback")]
     public async Task Rollback_WithNoFence_KeepsPreFenceBehaviourForExistingCallers()
     {
         var activation = await CreateProtectedActivationAsync();

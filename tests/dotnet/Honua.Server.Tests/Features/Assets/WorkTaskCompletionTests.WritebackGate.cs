@@ -200,6 +200,56 @@ public sealed partial class WorkTaskCompletionTests
         stored.RootElement.GetProperty("population").GetInt32().Should().Be(4);
     }
 
+    [IntegrationTheory]
+    [InlineData(4, HttpStatusCode.OK)]
+    [InlineData(2, HttpStatusCode.BadRequest)]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/tasks/{taskId}/completion")]
+    public async Task Complete_MappedValue_IsJudgedByTheStoredSubtypesDomain(int condition, HttpStatusCode expected)
+    {
+        await MapInspectionFieldsAsync();
+        await RestrictConditionDomainAsync();
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, resource => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields, new MetadataV2Field { Name = "asset_kind", Type = MetadataV2FieldType.Integer, Nullable = true }],
+            Subtypes = ConditionSubtypes(),
+        });
+        var assetId = _assets[0].AssetId;
+        await AssetTestData.ExecuteAsync(_fixture,
+            $"UPDATE \"{_fixture.CurrentSchema}\".features SET attributes = attributes || '{{\"asset_kind\":7}}'::jsonb WHERE layer_id = {WebAppFixture.TestLayerId} AND objectid = {long.Parse(assetId, System.Globalization.CultureInfo.InvariantCulture)}");
+        var taskId = await StartedInspectionAsync(assetId);
+
+        var response = await CompleteAsync(taskId, Completion(3, Later, condition));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+    }
+
+    private static MetadataV2Subtypes ConditionSubtypes()
+        => new()
+        {
+            SubtypeField = "asset_kind",
+            Subtypes =
+            [
+                new MetadataV2Subtype
+                {
+                    Code = JsonElement.Parse("7"),
+                    Name = "Valve",
+                    FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                    {
+                        ["population"] = new() { Domain = CodedConditions(4) },
+                    },
+                },
+            ],
+        };
+
+    private static MetadataV2FieldDomain CodedConditions(params int[] codes)
+        => new()
+        {
+            Name = "ConditionDomain",
+            Type = "codedValue",
+            CodedValues = [.. codes.Select(code => new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(code), Name = $"Condition {code}" })],
+        };
+
     private sealed class RecordingWritebackHooks : IFeatureEditHooks
     {
         public List<(FeatureEditHookScope Scope, FeatureEditOutcome Outcome)> AfterCalls { get; } = [];
@@ -222,16 +272,7 @@ public sealed partial class WorkTaskCompletionTests
             SchemaFields = [.. resource.SchemaFields.Select(field => field.Name == "population"
                 ? field with
                 {
-                    Domain = new MetadataV2FieldDomain
-                    {
-                        Name = "ConditionDomain",
-                        Type = "codedValue",
-                        CodedValues =
-                        [
-                            new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(1), Name = "Poor" },
-                            new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(2), Name = "Good" },
-                        ],
-                    },
+                    Domain = CodedConditions(1, 2),
                 }
                 : field)],
         });

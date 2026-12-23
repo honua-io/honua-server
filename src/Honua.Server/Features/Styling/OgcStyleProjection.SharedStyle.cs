@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Styling;
@@ -120,7 +121,7 @@ internal sealed partial class OgcStyleProjection
             StyleId = styleId,
             StoredVersion = sheet.StoredVersion,
             ReportedVersion = SharedStyleIdentity.ReportedVersion(sheet.StoredVersion),
-            EntityTag = SharedStyleIdentity.EntityTag(sheet.StoredVersion, contentHash),
+            EntityTag = ServedStyleEntityTag.Of(sheet.StoredVersion, canonical),
             ContentHash = contentHash,
             ImpactHash = string.Empty,
             ImpactComplete = associationsComplete && consumerScan.Complete,

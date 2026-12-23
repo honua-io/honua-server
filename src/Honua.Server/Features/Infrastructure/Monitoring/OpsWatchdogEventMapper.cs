@@ -11,13 +11,14 @@ internal static class OpsWatchdogEventMapper
 {
     internal const string Rule = "watchdog-incident";
 
+    internal static readonly OpsExternalEventKind IncidentKind = new("honua.watchdog", "Honua watchdog incident");
+
     private const int MaxMessageLength = 1024;
     private const int MaxStageLength = 128;
 
     internal static OpsFinding? Map(JsonElement envelope)
     {
-        if (Text(envelope, "source") != "honua.watchdog" ||
-            Text(envelope, "detail-type") != "Honua watchdog incident" ||
+        if (!OpsExternalEventMapper.IsOfKind(envelope, IncidentKind) ||
             !envelope.TryGetProperty("detail", out var detail) || detail.ValueKind != JsonValueKind.Object ||
             !detail.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out var version) || version != 1)
         {

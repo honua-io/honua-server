@@ -259,6 +259,7 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `Import__Limits__MaxPreviewFeatures` | `100` | Max features returned by a preview. Published as `limits.preview.maxPreviewFeatures` in the capability manifest. |
 | `Import__Limits__MaxPreviewCountScan` | `100000` | Max features a preview reads to count a streaming file whose header carries no total. |
 | `Import__Limits__BatchSize` | `1000` | Insert batch size for import writes. |
+| `Import__Limits__MaxFeaturesPerFile` | `0` (no limit) | Most features one GeoJSON file, or one create-only import, may hold. A file with more is refused before any feature is stored. |
 | `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
 | `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
 | `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |
@@ -300,6 +301,8 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `TileOptions__SimplifyZoom` | see `.env.example` | Zoom at or below which each geometry is simplified, by at most one tile grid cell, before encoding. |
 | `TileOptions__CacheMaxAge` | see `.env.example` | `Cache-Control: max-age` for tile responses (seconds). |
 | `TileOptions__TileExtent` / `TileOptions__TileBuffer` | `4096` / `256` | MVT tile extent and buffer. |
+| `TileMatrixSets__Catalog__<n>` | empty | Built-in catalogue tile matrix set ids to advertise, or `*` for all. See [Tile matrix sets](tile-matrix-sets.md). |
+| `TileMatrixSets__CustomJsonFiles__<n>` | empty | Paths to OGC TMS 2.0 JSON tile matrix set files. See [Tile matrix sets](tile-matrix-sets.md). |
 | `Limits__Analytics__MaxInputFeatures` | `100000` | Max input features for spatial analytics queries. |
 | `Limits__Analytics__MaxInputBytes` | `536870912` | Max cumulative serialized geometry and attribute bytes a layer-sourced geoprocessing job streams from one layer before computing; exceeding it fails the job with a resource-limit message. |
 | `Limits__Elevation__MaxSampleCount` | `500` | Max samples per elevation profile request. |

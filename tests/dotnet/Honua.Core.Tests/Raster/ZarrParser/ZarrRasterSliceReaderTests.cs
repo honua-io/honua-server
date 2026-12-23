@@ -351,5 +351,11 @@ public sealed class ZarrRasterSliceReaderTests
             ZarrStoreMetadata metadata,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+
+        public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
+            long id,
+            string? rootVersion,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 }

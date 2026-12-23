@@ -124,7 +124,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         resp1.NumFeaturesAppended.Should().Be(2);
         resp1.NumFeaturesFailed.Should().Be(2);
         resp1.Errors!.Select(static e => e.Index).Should().Equal(1, 3);
-        harness.QueryCallCount.Should().Be(1);
+        var queriesBeforeReplay = harness.QueryCallCount;
         harness.Writer.ApplyCallCount.Should().Be(1);
 
         // Simulate committed f0(A) and f2(C) now present in storage.
@@ -146,7 +146,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
         resp2.NumFeaturesAppended.Should().Be(2);
         resp2.NumFeaturesFailed.Should().Be(2);
         resp2.Errors!.Select(static e => e.Index).Should().Equal(1, 3);
-        harness.QueryCallCount.Should().Be(1, "idempotent replay must happen before LoadAppendUpsertMatchesAsync");
+        harness.QueryCallCount.Should().Be(queriesBeforeReplay, "idempotent replay must happen before LoadAppendUpsertMatchesAsync");
         harness.Writer.ApplyCallCount.Should().Be(1, "idempotent replay must not re-apply edits");
 
         // Reusing the same key for different edits must fail with 409 Conflict.
@@ -157,6 +157,54 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             rollbackOnFailure: false,
             idempotencyKey: "append-upsert-k1");
         AssertGeoServicesConflict(conflictStatus, conflictBody);
+    }
+
+    [UnitTheory]
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task HandleLayerAppend_StoreKeepsRefusingANewKey_Returns409AndFreesTheIdempotencyKey(int attempts)
+    {
+        using var harness = new AppendIdempotencyHarness();
+        harness.Writer.Refusal = new ExpectedAbsenceException("Refused.") { LookAgain = attempts > 1 };
+        Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
+            """[{"attributes":{"code":"A","valid":true}}]""",
+            upsert: true,
+            upsertMatchingField: "code",
+            rollbackOnFailure: false,
+            idempotencyKey: "append-refused");
+
+        var refused = await AppendAsync();
+
+        AssertGeoServicesConflict(refused.Status, refused.Body);
+        harness.Writer.ApplyCallCount.Should().Be(attempts);
+
+        harness.Writer.Refusal = null;
+        var retried = await AppendAsync();
+        JsonSerializer.Deserialize(retried.Body, FeatureServerJsonContext.Default.AppendResponse)!
+            .NumFeaturesAppended.Should().Be(1, retried.Body);
+    }
+
+    [UnitTest]
+    public async Task HandleLayerAppend_UpsertOfANewKeyIsCancelled_FreesTheIdempotencyKey()
+    {
+        using var harness = new AppendIdempotencyHarness();
+        using var request = new CancellationTokenSource();
+        harness.RequestAborted = request.Token;
+        harness.Writer.Cancelling = request;
+        Task<(int Status, string Body)> AppendAsync() => harness.PostLayerAppendAsync(
+            """[{"attributes":{"code":"A","valid":true}}]""",
+            upsert: true,
+            upsertMatchingField: "code",
+            rollbackOnFailure: false,
+            idempotencyKey: "append-cancelled");
+
+        await ((Func<Task>)AppendAsync).Should().ThrowAsync<OperationCanceledException>();
+
+        harness.RequestAborted = CancellationToken.None;
+        harness.Writer.Cancelling = null;
+        var retried = await AppendAsync();
+        JsonSerializer.Deserialize(retried.Body, FeatureServerJsonContext.Default.AppendResponse)!
+            .NumFeaturesAppended.Should().Be(1, retried.Body);
     }
 
     [UnitTest]
@@ -356,6 +404,8 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             return IdempotencyCaller.Resolve(context)!;
         }
 
+        public CancellationToken RequestAborted { get; set; }
+
         public async Task<(int Status, string Body)> PostLayerAppendAsync(
             string editsJson,
             bool upsert,
@@ -363,7 +413,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             bool rollbackOnFailure,
             string idempotencyKey)
         {
-            var context = new DefaultHttpContext { RequestServices = _services };
+            var context = new DefaultHttpContext { RequestServices = _services, RequestAborted = RequestAborted };
             context.Request.Method = HttpMethods.Post;
             context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/0/append";
             context.Request.ContentType = "application/x-www-form-urlencoded";
@@ -398,6 +448,10 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
 
         public int ApplyCallCount { get; private set; }
 
+        public ExpectedAbsenceException? Refusal { get; set; }
+
+        public CancellationTokenSource? Cancelling { get; set; }
+
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
@@ -413,6 +467,13 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             CancellationToken cancellationToken = default)
         {
             ApplyCallCount++;
+            Cancelling?.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Refusal is not null)
+            {
+                throw Refusal;
+            }
+
             var createdIds = new List<long>();
             var createResults = new EditOperationResult[editBatch.Creates.Length];
             var createdCount = 0;

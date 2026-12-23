@@ -255,19 +255,13 @@ internal static partial class RoleEndpoints
                     ApiResponse<object>.Failure("Role names cannot be changed after creation."));
             }
 
-            var updated = new RoleDefinition
+            var result = await store.UpdateRoleDescriptionAsync(id, request.Description, context.RequestAborted);
+            if (result is null)
             {
-                RoleId = existing.RoleId,
-                Name = existing.Name,
-                Description = request.Description ?? existing.Description,
-                IsBuiltIn = existing.IsBuiltIn,
-                Permissions = existing.Permissions,
-                CreatedAt = existing.CreatedAt,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            };
+                return TypedResults.NotFound(ApiResponse<object>.Failure("Role not found"));
+            }
 
-            var result = await store.UpdateRoleAsync(updated, context.RequestAborted);
-            return TypedResults.Ok(ApiResponse<RoleResponse>.CreateSuccess(ToResponse(result!)));
+            return TypedResults.Ok(ApiResponse<RoleResponse>.CreateSuccess(ToResponse(result)));
         }
         // Intentional catch-all request-handling boundary: this is the role
         // update endpoint; the failure is logged and mapped to a generic error

@@ -21,6 +21,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -87,7 +88,8 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         public DefaultHost()
         {
             Fixture = new WebAppFixture()
-                .ReplaceService<IExecutionJobStore>(_jobs);
+                .ReplaceService<IExecutionJobStore>(_jobs)
+                .ReplaceService<IJobWorkerPresence>(new StubJobWorkerPresence(RuntimeProfiles.Native));
         }
 
         public void ClearJobs() => _jobs.Clear();

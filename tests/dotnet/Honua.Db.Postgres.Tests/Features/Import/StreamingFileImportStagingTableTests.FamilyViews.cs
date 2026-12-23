@@ -89,4 +89,58 @@ public sealed partial class StreamingFileImportStagingTableTests
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    [IntegrationTest]
+    public async Task Migration289_UpgradesLegacyPerTypeView_ToRetainRowsWithoutGeometry()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("family_view_migrate");
+        try
+        {
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            var viewName = GeometryFamilyViews.ViewName("shapes", "Point");
+            await CreateLegacyPointViewAsync(connection, schema, viewName);
+
+            (await ReadViewIdsAsync(connection, schema, viewName)).Should().Equal(1);
+            var migrationSql = await File.ReadAllTextAsync(
+                RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "289_RefreshGeometryFamilyViews.sql"));
+            await using (var migrate = new NpgsqlCommand(migrationSql, connection))
+            {
+                await migrate.ExecuteNonQueryAsync();
+                await migrate.ExecuteNonQueryAsync();
+            }
+
+            (await ReadViewIdsAsync(connection, schema, viewName)).Should().Equal(1, 2);
+            await using var comment = new NpgsqlCommand(
+                $"""SELECT obj_description('"{schema}"."{viewName}"'::regclass, 'pg_class')""", connection);
+            ((string)(await comment.ExecuteScalarAsync())!).Should().Be($"{GeometryFamilyViews.MarkerPrefix}geom");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task CreateLegacyPointViewAsync(NpgsqlConnection connection, string schema, string viewName)
+    {
+        await using var setup = new NpgsqlCommand($"""
+            CREATE TABLE "{schema}".shapes (id integer PRIMARY KEY, geom geometry(Geometry, 4326));
+            INSERT INTO "{schema}".shapes VALUES
+                (1, ST_SetSRID(ST_Point(1, 1), 4326)),
+                (2, NULL),
+                (3, ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326));
+            CREATE VIEW "{schema}"."{viewName}" AS
+            SELECT * FROM "{schema}".shapes
+            WHERE GeometryType(geom) IN ({GeometryFamilyViews.TypeList("Point")})
+            WITH LOCAL CHECK OPTION;
+            COMMENT ON VIEW "{schema}"."{viewName}" IS '{GeometryFamilyViews.MarkerPrefix}geom';
+            """, connection);
+        await setup.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<int[]> ReadViewIdsAsync(NpgsqlConnection connection, string schema, string viewName)
+    {
+        await using var command = new NpgsqlCommand(
+            $"""SELECT array_agg(id ORDER BY id) FROM "{schema}"."{viewName}" """, connection);
+        return (int[])(await command.ExecuteScalarAsync())!;
+    }
 }

@@ -14,6 +14,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -60,7 +61,7 @@ public sealed class PostgresBoundFeatureStoreRegistrationTests(PostgresFixture f
         // Keep the real feature-store factory and its query/data/cache collaborators,
         // primary provider, bound provider, data-source cache, and gate. Only public
         // catalog/security boundaries are substituted to avoid server bootstrap.
-        services.AddSingleton(Substitute.For<IMetadataV2GraphProvider>());
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(new MetadataV2Graph()));
         services.AddSingleton(Substitute.For<IConnectionEncryptionService>());
         services.AddSingleton(Substitute.For<ISecureConnectionResolver>());
         services.AddSingleton(Substitute.For<IConnectionSecretResolver>());
@@ -84,7 +85,7 @@ public sealed class PostgresBoundFeatureStoreRegistrationTests(PostgresFixture f
             SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
         };
         var binding = new FeatureProviderBinding(
-            new MetadataV2Service(), resource, new MetadataV2Layer(),
+            new MetadataV2Service(), resource, new MetadataV2Layer { ResourceId = resource.Metadata.Id },
             new MetadataV2StorageBinding { ConnectionId = "registered-source", ResourceId = resource.Metadata.Id },
             new FeatureStorageMapping("registration_pool_probe", SchemaName: "public", PrimaryKeyColumn: "id", GeometryColumn: null),
             1, featureStore,

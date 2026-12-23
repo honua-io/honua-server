@@ -239,6 +239,22 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(lanes, LANES.split())
         self.assertLessEqual(set(lanes), set(document["jobs"]["release-promise-receipt"]["needs"]))
 
+    def test_candidate_runs_use_isolated_per_dispatch_concurrency_group(self):
+        document = self.workflow("ci.yml")
+        group = document["concurrency"]["group"]
+        self.assertIn("inputs.candidate_id", group)
+        self.assertIn("format('-candidate-{0}-{1}', inputs.candidate_id, github.run_id)", group)
+        self.assertLess(group.index("inputs.candidate_id"), group.index("inputs.inherit_verdict_from"))
+        self.assertLess(group.index("inputs.candidate_id"), group.index("inputs.deferred_shards"))
+        self.assertLess(group.index("inputs.candidate_id"), group.index("inputs.selective_base"))
+        self.assertEqual(document["concurrency"]["cancel-in-progress"], "${{ github.ref != 'refs/heads/trunk' }}")
+
+    def test_operator_guide_documents_locking_candidate_before_trunk_moves(self):
+        guide = (ROOT / "docs/guides/operate/nightly-images.md").read_text(encoding="utf-8")
+        self.assertIn("candidate_id", guide)
+        self.assertIn("full-ci", guide)
+        self.assertIn("before trunk moves", guide)
+
 
 if __name__ == "__main__":
     unittest.main()

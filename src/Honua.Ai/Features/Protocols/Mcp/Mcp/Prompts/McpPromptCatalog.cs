@@ -107,12 +107,14 @@ internal static class McpPromptCatalog
                 + "Drive the workflow with the honua MCP tools on that view:\n"
                 + "1. Call honua_query_features to retrieve the parcel geometry and attributes.\n"
                 + "2. Call honua_geocode_address if only an address is known to resolve the parcel.\n"
-                + "3. Hand-author the constraint-overlay plan from honua://catalog/processes, then call honua_validate_plan and honua_execute_plan.\n"
+                + "3. Hand-author the constraint-overlay plan from honua://catalog/processes, then call honua_validate_plan and honua_execute_plan. "
+                + "If the answer is a proposalId, a person must approve it before the job runs.\n"
                 + "4. When the plan buffers a published layer, use process analytics.buffer-aggregate with the plan's layerId, which identifies storage; map-tool serviceLayerIndex identifies a service publication. "
                 + "geometry.buffer accepts one WKB geometry and must not be used to buffer a published layer.\n"
-                + "5. To publish the decision layer, switch tools/list to view \"configure\" and call only honua_publish_service. "
+                + "5. To publish the decision layer, switch tools/list to view \"configure\" and call honua_publish_result, "
+                + "with sourceId set to the completed overlay job's id. "
                 + "Over MCP it files a proposal: give the person its proposalId and ask them to review that exact proposal "
-                + "in Console Approvals. The service is published once they approve it.\n"
+                + "in Console Approvals. The layer is published once they approve it.\n"
                 + "Summarize each constraint as pass/fail with the supporting honua://jobs/{jobId}/results evidence."),
 
         new McpPromptDefinition(
@@ -177,7 +179,8 @@ internal static class McpPromptCatalog
                 + "1. Either call honua_ingest_dataset with inline CSV or GeoJSON content (up to 4 MB), its format "
                 + "and a datasetName, then honua_publish_service; or, for a completed built-in job whose artifact is inline GeoJSON "
                 + "with no table binding, call honua_ingest_job_artifact with kind server-job-artifact and the job/artifact identities "
-                + "(not the bytes or a path), then honua_publish_service. honua_publish_result remains only for an already materialized table; "
+                + "(not the bytes or a path), then honua_publish_service; or, for a completed job, call honua_publish_result with sourceId set to the job id "
+                + "to publish its feature result as a layer in one step; "
                 + "or create a PostGIS connection by secret reference with honua_admin_connections_create "
                 + "(secretReference and secretType, never a password). Use a secret stored under the install's connection prefix "
                 + "(on the AWS Launch Stack, the stack output ConnectionSecretPrefix; pass aws:secretsmanager: followed by the "

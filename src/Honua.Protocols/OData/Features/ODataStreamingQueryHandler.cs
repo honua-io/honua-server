@@ -425,6 +425,7 @@ internal sealed partial class ODataStreamingQueryHandler(
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OData);
             requestActivity?.SetTag(HonuaTelemetry.Tags.LayerId, publicLayerId.ToString(CultureInfo.InvariantCulture));
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
             if (trackChangesRequested)
             {
                 featureActivity = HonuaTelemetry.StartFeatureActivity("query", HonuaTelemetry.Protocols.OData,
@@ -769,6 +770,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 return ODataUtilityService.CreateODataError(context, "InvalidQuery", queryError);
             }
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
             var count = await featureReader.CountAsync(storageLayerId, featureQuery, effectiveToken);
 
             ODataUtilityService.SetODataHeaders(context);

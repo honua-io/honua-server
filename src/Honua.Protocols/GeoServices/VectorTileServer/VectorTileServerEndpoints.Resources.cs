@@ -12,7 +12,7 @@
 // Sprites are scoped-minimal: resources/sprites/sprite[.json|.png|
 // @2x.json|@2x.png] serve an empty sprite index / 1x1 transparent PNG. resources/fonts/
 // {fontstack}/{range}.pbf serves the bundled face's glyphs for the requested fontstack and
-// range, or not-found for an unserved fontstack or range (VectorTileEmbeddedAssets).
+// range, or not-found for an unserved fontstack or range (BundledGlyphs).
 
 using System.Diagnostics;
 using Honua.Core.Features.Authorization.Domain;
@@ -88,7 +88,7 @@ internal static partial class VectorTileServerEndpoints
             .WithTags("VectorTileServer")
             .AllowAnonymous()
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
-            .Produces(200, contentType: VectorTileEmbeddedAssets.GlyphPbfContentType)
+            .Produces(200, contentType: BundledGlyphs.PbfContentType)
             .Produces(404);
     }
 
@@ -413,14 +413,14 @@ internal static partial class VectorTileServerEndpoints
             return serviceError;
         }
 
-        if (!VectorTileEmbeddedAssets.TryGetGlyphPbf(fontstack, range, out var glyphPbf))
+        if (BundledGlyphs.FindGlyphPbf(fontstack, range) is not { } glyphPbf)
         {
             return StandardErrorHelpers.CreateNotFound(
                 context,
                 $"Glyph range '{range}' is not available for fontstack '{fontstack}'.");
         }
 
-        return Results.Bytes(glyphPbf, VectorTileEmbeddedAssets.GlyphPbfContentType);
+        return Results.Bytes(glyphPbf, BundledGlyphs.PbfContentType);
     }
 
     private static async Task<IResult?> ValidateVectorTileServiceAsync(HttpContext context)

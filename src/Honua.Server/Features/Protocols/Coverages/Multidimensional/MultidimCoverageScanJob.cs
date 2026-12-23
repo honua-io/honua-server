@@ -191,16 +191,11 @@ internal static class MultidimCoverageScanJob
         ArgumentNullException.ThrowIfNull(registration);
 
         var existing = await zarrStore.ListByLayerAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
-        var alreadyRegistered = existing.Any(candidate =>
+        var zarr = existing.FirstOrDefault(candidate =>
             candidate.Provider == registration.Provider &&
             string.Equals(candidate.Bucket, registration.Bucket, StringComparison.Ordinal) &&
             string.Equals(candidate.RootPath, zarrRootPath, StringComparison.Ordinal));
-        if (alreadyRegistered)
-        {
-            return; // Already registered by an earlier poll.
-        }
-
-        var zarr = await zarrStore.RegisterAsync(
+        zarr ??= await zarrStore.RegisterAsync(
             new ZarrRegistrationRequest
             {
                 LayerId = registration.LayerId,

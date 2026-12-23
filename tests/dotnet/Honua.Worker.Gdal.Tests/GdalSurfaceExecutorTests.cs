@@ -68,7 +68,52 @@ public sealed class GdalSurfaceExecutorTests
             invocation.Tool.Should().Be("gdaldem");
             invocation.Arguments.Should().StartWith(new[] { "slope" });
             invocation.Arguments.Should().NotContain("-p", because: "default slope units are degrees");
-            invocation.Arguments.Should().ContainInOrder("-s", "1");
+            invocation.Arguments.Should().NotContain("-s", because: "omitting -s lets gdaldem derive horizontal scale from CRS units");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Slope_ExplicitZFactor_PassesScaleFlag()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("ok"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalSurfaceJobExecutor.SlopeProcessId,
+                ("source", GdalCli.RasterBase64("fake-dem")),
+                ("zFactor", "111120"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments.Should().ContainInOrder("-s", "111120");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Hillshade_Default_OmitsScaleFlag()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("ok"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalSurfaceJobExecutor.HillshadeProcessId,
+                ("source", GdalCli.RasterBase64("fake-dem")));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments.Should().NotContain("-s");
         }
         finally
         {

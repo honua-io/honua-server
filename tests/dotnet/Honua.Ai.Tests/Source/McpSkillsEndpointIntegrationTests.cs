@@ -42,12 +42,7 @@ public sealed class McpSkillsEndpointIntegrationTests : IAsyncLifetime
             var uri = entry.GetProperty("uri").GetString()!;
             var fetched = (await SendAsync("skills/get", uri)).GetProperty("result").GetProperty("skill");
             Assert.Equal(entry.GetRawText(), fetched.GetRawText());
-            var directory = System.IO.Path.Join(FindRoot().FullName, "skills",
-                entry.GetProperty("frontmatter").GetProperty("name").GetString()!);
-            var expectedUris = Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-                .Select(path => "skill://" + System.IO.Path.GetRelativePath(
-                    System.IO.Path.Join(FindRoot().FullName, "skills"), path).Replace('\\', '/'))
-                .Order(StringComparer.Ordinal).ToArray();
+            var expectedUris = EmbeddedSkillResourceUris(entry.GetProperty("frontmatter").GetProperty("name").GetString()!);
             Assert.Equal(expectedUris, entry.GetProperty("resources").EnumerateArray()
                 .Select(resource => resource.GetProperty("uri").GetString()!).Order(StringComparer.Ordinal).ToArray());
             foreach (var resource in entry.GetProperty("resources").EnumerateArray())
@@ -63,6 +58,16 @@ public sealed class McpSkillsEndpointIntegrationTests : IAsyncLifetime
         return typeof(OperatingSkillsResource).Assembly.GetManifestResourceNames()
             .Where(static name => name.StartsWith(resourcePrefix, StringComparison.Ordinal)
                 && name.EndsWith("/SKILL.md", StringComparison.Ordinal))
+            .Select(static name => "skill://" + name[resourcePrefix.Length..])
+            .Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static string[] EmbeddedSkillResourceUris(string skillName)
+    {
+        const string resourcePrefix = "Honua.Ai.Skills/";
+        var skillPrefix = resourcePrefix + skillName + "/";
+        return typeof(OperatingSkillsResource).Assembly.GetManifestResourceNames()
+            .Where(name => name.StartsWith(skillPrefix, StringComparison.Ordinal))
             .Select(static name => "skill://" + name[resourcePrefix.Length..])
             .Order(StringComparer.Ordinal).ToArray();
     }
