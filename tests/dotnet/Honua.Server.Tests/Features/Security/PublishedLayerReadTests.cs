@@ -256,17 +256,7 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     [InlineData("MapServer", "svc-test-map")]
     public async Task QueryRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsTheAdvertisedLayer(string serviceType, string serviceId)
         => await WithRelatedLayersAsync(
-            layers =>
-            {
-                var primary = layers.Single(layer => layer.ServiceId == serviceId);
-                return layers.Except([primary]).Append(primary with { LayerIndex = 90, ServiceLocalId = "90", IsPrimary = true })
-                    .Append(primary with
-                    {
-                        Metadata = primary.Metadata with { Id = "pub-lowest-number" },
-                        IsPrimary = false,
-                        PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'no such row'" },
-                    });
-            },
+            layers => WithASiblingAtTheLowestNumber(layers, serviceId),
             async () =>
             {
                 var service = $"/rest/services/{WebAppFixture.TestServiceId}/{serviceType}";
@@ -281,6 +271,49 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
                 NamesOf(related.GetProperty("relatedRecordGroups")[0].GetProperty("relatedRecords"))
                     .Should().NotBeEmpty().And.BeEquivalentTo(NamesOf(listed.GetProperty("features")));
             });
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryRelatedRecords")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords")]
+    public async Task GrpcRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsThePrimaryLayer()
+        => await WithRelatedLayersAsync(
+            static layers => WithASiblingAtTheLowestNumber(layers, "svc-test"),
+            async () =>
+            {
+                using var client = new FeatureServiceGrpcClient(fixture.App);
+
+                var response = await client.Service.QueryRelatedRecordsAsync(
+                    new Proto.QueryRelatedRecordsRequest
+                    {
+                        ServiceId = WebAppFixture.TestServiceId,
+                        LayerId = WebAppFixture.TestLayerId,
+                        RelationshipId = 1,
+                        ObjectIds = { fixture.PublishedId },
+                        OutFields = { "name" },
+                    },
+                    client.Headers);
+
+                response.Groups.SelectMany(static group => group.Features.Select(static feature => feature.Attributes["name"].StringValue))
+                    .Should().Equal(PublishedLayerReadFixture.PublishedChild);
+            });
+
+    private static IEnumerable<MetadataV2Layer> WithASiblingAtTheLowestNumber(IReadOnlyList<MetadataV2Layer> layers, string serviceId)
+    {
+        var primary = layers.Single(layer => layer.ServiceId == serviceId);
+        return
+        [
+            .. layers.Except([primary]),
+            primary with { LayerIndex = 90, ServiceLocalId = "90", IsPrimary = true },
+            primary with
+            {
+                Metadata = primary.Metadata with { Id = "pub-lowest-number" },
+                IsPrimary = false,
+                PermanentFilter = new MetadataV2PermanentFilter { Expression = $"name = '{PublishedLayerReadFixture.OtherChild}'" },
+            },
+        ];
+    }
 
     private static string?[] NamesOf(JsonElement rows)
         => [.. rows.EnumerateArray().Select(static row => row.GetProperty("attributes").GetProperty("name").GetString())];
